@@ -364,12 +364,13 @@ test('first-open scope and exact shared-body hydration preserve saved labels acr
   setup:{providers:[{id:'one',sharedCatalogKey:'other-scope'}]},
   modelCatalogs:{'account-one':{phase:'ready',models:['saved','second'],metadata:{configSchema:{fields:[{id:'reasoning_effort',choices:['low','high']}]}}},'other-scope':{phase:'ready',models:['wrong-scope']}}},root;
  const render=()=>React.createElement(ModelControl,{state,session,act:record(calls)});
- const pending=()=>{
+ const pending=(knownConnection=false)=>{
   assert.equal(field(root,'chat-provider').props.value,'one');
   assert.equal(field(root,'chat-model').props.value,'saved');assert.equal(field(root,'chat-model').props.disabled,true);
   const text=renderedText(root.toJSON());assert.equal((text.match(/Loading model settings/g)||[]).length,1);
   assert.doesNotMatch(text,/not available|not in the discovered list|Manual ID|Loading model capabilities|Effort is not configurable|wrong-scope/);
-  assert.equal(root.root.findAllByProps({className:'a-picker-advanced'}).length,0);
+  assert.equal(root.root.findAllByProps({className:'a-picker-advanced'}).length,knownConnection?1:0);
+  if(knownConnection)assert.equal(root.root.findAllByType('button').find(b=>b.children.includes('Enter an exact model ID')).props.disabled,false);
  };
  try{
   await renderAct(async()=>root=create(render()));pending();
@@ -392,15 +393,39 @@ test('first-open scope and exact shared-body hydration preserve saved labels acr
   assert.equal(calls.filter(c=>c.args?.operation==='configuration.catalog').length,reads,'Warm reopen does not request the roster again');
   // The next exact key may hydrate separately. Other account lists are never substituted.
   state={...state,runtimeControl:{...state.runtimeControl,first:{'configuration.catalog':{configurationRevision:4,providers:[{...providers[0],sharedCatalogKey:'new-account'}],effective:selection}}}};
-  await renderAct(async()=>root.update(render()));pending();
-  for(const phase of ['queued','working']){
+  await renderAct(async()=>root.update(render()));pending(true);
+  for(const phase of ['unloaded','queued','working']){
    state={...state,modelCatalogs:{...state.modelCatalogs,'new-account':{phase}}};
-   await renderAct(async()=>root.update(render()));pending();
+   await renderAct(async()=>root.update(render()));pending(true);
   }
   state={...state,modelCatalogs:{...state.modelCatalogs,'new-account':{phase:'ready',models:['saved']}}};
   await renderAct(async()=>root.update(render()));assert.deepEqual(optionValues(root,'chat-model'),['','saved']);
   assert.equal(calls.some(c=>['conversation.configure','conversation.send','providers.models'].includes(c.name)),false);
   assert.equal(calls.some(c=>c.args?.args?.refresh),false);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+for(const phase of ['missing','unloaded','queued','working'])test('manual opt-in is usable during '+phase+' discovery and survives its late exact catalog',async()=>{
+ const calls=[],selection={instance:'one',model:'saved'},session={id:'chat',selection,nextMessageRevision:7};
+ let state={view:{composerModel:{open:true,sessionId:'chat',...selection}},modelCatalogs:phase==='missing'?{}:{exact:{phase}},
+  runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,nextMessageRevision:7,providers:[{id:'one',sharedCatalogKey:'exact'}],connectionBindings:{one:{eligible:true}},effective:selection}}}},root;
+ const render=()=>React.createElement(ModelControl,{state,session,act:record(calls)});
+ try{
+  await renderAct(async()=>root=create(render()));
+  assert.equal(field(root,'chat-model').props.disabled,true);assert.equal(field(root,'chat-model').props.value,'saved');
+  assert.doesNotMatch(renderedText(root.toJSON()),/Manual ID|not in the discovered list|not available/);
+  await renderAct(async()=>root.root.findAllByType('button').find(b=>b.children.includes('Enter an exact model ID')).props.onClick());
+  assert.equal(field(root,'chat-model').props.disabled,false);
+  await renderAct(async()=>field(root,'chat-model').props.onChange({target:{value:'gpt-6.1-sol'}}));
+  const input=field(root,'chat-model');
+  state={...state,modelCatalogs:{exact:{sharedCatalogKey:'exact',phase:'ready',models:['saved','other']}}};
+  await renderAct(async()=>root.update(render()));
+  assert.equal(field(root,'chat-model'),input,'Late discovery preserves the same explicit input');
+  assert.equal(input.props.value,'gpt-6.1-sol');
+  assert.equal(calls.some(c=>c.name==='conversation.configure'),false,'Catalog arrival never saves or replaces manual text');
+  await renderAct(async()=>input.props.onKeyDown({key:'Enter',preventDefault(){},currentTarget:{value:'gpt-6.1-sol'}}));
+  assert.deepEqual(calls.filter(c=>c.name==='conversation.configure').map(c=>c.args),[{sessionId:'chat',expectedRevision:7,selection:{instance:'one',model:'gpt-6.1-sol'}}]);
+  assert.equal(calls.some(c=>['providers.models','conversation.send','session.create'].includes(c.name)),false);
  }finally{await renderAct(async()=>root?.unmount())}
 });
 
