@@ -4,6 +4,7 @@ import {createRoot} from 'react-dom/client';
 import {MarkdownComposer} from '../../src/markdown-composer.jsx';
 import {useTranscriptSuggestion} from '../../src/use-transcript-suggestion.jsx';
 import {SuggestionSettings,SuggestionAdvancedSettings} from '../../src/suggestion-model-settings.jsx';
+import {SuggestionStatus} from '../../src/suggestion-status.jsx';
 import {createConversationNavigation} from '../../src/conversation-navigation.js';
 import '../../src/reference.css';
 import '../../src/transcript-suggestion.css';
@@ -94,6 +95,6 @@ function App(){
  return <><form onSubmit={event=>{event.preventDefault();if(!quoteApi.current?.suggestionValidating())sends.current.push('form submit')}}>
   <MarkdownComposer value={draft} readOnly={!!live.current.draftNavigationPending} editorRef={editorRef} quoteApi={quoteApi} onChange={text=>{suggestion.supersede('editor-change');setDraft(text)}} onSend={()=>{if(!quoteApi.current?.suggestionValidating())sends.current.push(draft)}} onFiles={()=>{}} suggestion={suggestion.ghost} onSuggestionSupersede={suggestion.supersede} onComposing={setComposing} {...props}/>
   <button type="submit">Send fixture</button>
- </form><SuggestionSettings state={state} act={act} navigate={()=>setAdvanced(true)}/><button type="button" onClick={()=>setAdvanced(true)}>Advanced settings</button>{advanced&&<SuggestionAdvancedSettings state={state} act={act} navigate={()=>{}}/>}</>;
+ </form><SuggestionStatus disposition={suggestion.disposition} onReview={()=>setAdvanced(true)}/><SuggestionSettings state={state} act={act} navigate={()=>setAdvanced(true)}/><button type="button" onClick={()=>setAdvanced(true)}>Advanced settings</button>{advanced&&<SuggestionAdvancedSettings state={state} act={act} navigate={()=>{}}/>}</>;
 }
 createRoot(document.getElementById('fixture')).render(<App/>);
