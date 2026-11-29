@@ -45,7 +45,10 @@ try{
  await expect(second).toBeFocused();
  // Exercise the same production pointer controller as keyboard reordering.
  const firstGrip=queue().getByRole('button',{name:'Reorder Second message'}),otherGrip=queue().getByRole('button',{name:'Reorder **First** queued message'});
- const a=await firstGrip.boundingBox(),b=await otherGrip.boundingBox();await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2,b.y+b.height-2,{steps:8});await page.mouse.up();
+ // State publication precedes save settlement; measure only an admitted, settled gesture.
+ await expect(firstGrip).not.toHaveAttribute('aria-disabled','true');
+ await queue().evaluate(async node=>{await Promise.all(node.getAnimations({subtree:true}).filter(animation=>animation.effect?.getComputedTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{})))});
+ const a=await firstGrip.boundingBox(),b=await otherGrip.boundingBox();report.pointerStart={a,b,disabled:await firstGrip.getAttribute('aria-disabled')};await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2,b.y+b.height-2,{steps:8});await page.mouse.up();
  await expect.poll(async()=>(await snapshot()).queue.items[1].text).toBe('Second message');
  report.checks.push('explicit after-turn submission, keyboard and drag reorder');
  await page.evaluate(()=>window.queueFixture.hold());await expect(queue()).toContainText('paused');
