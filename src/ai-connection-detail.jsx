@@ -3,6 +3,7 @@ import {RefreshCw,Trash2} from 'lucide-react';
 import {ChatGPTAccount} from './chatgpt-sign-in';
 import {ProviderKeyPreview} from './provider-key-preview';
 import {ProviderMessageTest} from './provider-message-test';
+import {modelCatalogFor} from './model-catalog';
 import {connectionTestability} from './setup-data';
 
 export function ConnectionPreference({id,providers,labels,busy,onChange}){
@@ -20,7 +21,7 @@ export function ConnectionPreference({id,providers,labels,busy,onChange}){
 }
 
 export function AIConnectionDetail({selected,service,state,session,act,busy,onModel,onDecisions,onCredentials,onRefresh,onCheck,onRemove,onAdvanced}){
- const entry=state.setup?.providerCatalogs?.[selected?.id],check=connectionTestability(state.modelCatalogs?.[entry?.sharedCatalogKey]||entry);
+ const check=connectionTestability(modelCatalogFor(state,selected));
  return <>
   {service.auth==='signin'&&<ChatGPTAccount account={selected?.account}/>}
   <p role={selected?.authenticationRequired?'alert':undefined}>{selected?.authenticationRequired?'Reconnect this account to continue.':selected?.accountConnected||selected?.credentialsConfigured?'Connected. Choose how Amplifier uses this account.':'Add credentials to use this connection.'}</p>

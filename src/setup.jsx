@@ -58,9 +58,9 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
  const keyMode=draft.credentialMode||'environment',usesKey=draft.module!=='provider-openai-chatgpt';
  useEffect(()=>{if(!draft.module||keyMode!=='environment'||!usesKey)return;const timer=setTimeout(()=>run('providers.credentials',{module:draft.module,...(draft.envVar?{envVar:draft.envVar}:{})}),250);return()=>clearTimeout(timer)},[draft.module,draft.envVar,keyMode]);
  const pending=['providers.save','providers.remove','providers.login','providers.move','providers.reorder'].some(action=>busy(operation(action)));
- const metadata=setup.providerCatalogs?.[draft.id]?.metadata||setup.metadata?.[draft.module]||(setup.providerMetadata?.module===draft.module?setup.providerMetadata:null);
+ const catalog=state.modelCatalogs?.[selected?.sharedCatalogKey];
+ const metadata=catalog?.metadata||setup.metadata?.[draft.module]||(setup.providerMetadata?.module===draft.module?setup.providerMetadata:null);
  useEffect(()=>{if(!/^provider-[A-Za-z0-9_.-]+$/.test(draft.module)||metadata)return;const timer=setTimeout(()=>run('providers.schema',{module:draft.module,...(draft.id?{id:draft.id}:{})}),250);return()=>clearTimeout(timer)},[draft.module,session?.workspace]);
- const connectionCatalog=setup.providerCatalogs?.[draft.id],catalog=state.modelCatalogs?.[connectionCatalog?.sharedCatalogKey]||connectionCatalog;
  const connectionCheck=connectionTestability(catalog);
  const models=modelOptions(catalog?.models||[]);const login=setup.login?.providerId===draft.id?setup.login:null,loginPhase=login?.status||login?.phase,loginUrl=safeLoginUrl(login?.url);let config,error='';try{config=providerConfig(configText)}catch(caught){error=caught.message}
  const [shownProviders,providerFilter]=useListFilter(state,act,'providers',providers,row=>[row.id,row.module,row.config?.default_model,row.config?.model],'Filter providers');

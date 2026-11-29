@@ -4,8 +4,9 @@ export function readOutbox(storage){
  try{return JSON.parse(storage?.getItem(key)||'[]').filter(row=>row&&typeof row.id==='string'&&typeof row.commandId==='string'&&(row.sessionId===null||typeof row.sessionId==='string')&&typeof row.text==='string'&&Array.isArray(row.attachmentIds)&&row.attachmentIds.every(id=>typeof id==='string')&&['sending','failed','unknown'].includes(row.status)).map(row=>({...row,status:row.status==='sending'?'unknown':row.status}));}catch{return []}
 }
 export function outboxMatches(entry,scope){return typeof scope==='string'&&!!scope&&entry.scope===scope}
-export function outboxMessages(messages,entries,sessionId,scope){
- const pending=entries.filter(row=>row.sessionId===(sessionId??null)&&outboxMatches(row,scope));
+export function outboxMessages(messages,entries,sessionId,scope,queuedItems=[]){
+ const queued=new Set(queuedItems.map(item=>item.id));
+ const pending=entries.filter(row=>row.sessionId===(sessionId??null)&&outboxMatches(row,scope)&&!queued.has(row.commandId));
  const confirmed=messages.map(message=>{const entry=pending.find(row=>row.commandId===message.inputId);return entry&&!['accepted','queued_for_update','held'].includes(message.delivery?.status)?{...message,localDelivery:{...entry,...(['failed','sending','queued'].includes(message.delivery?.status)?{status:message.delivery.status}:{})}}:message});
  const unsaved=pending.filter(row=>!row.closed&&!messages.some(message=>message.inputId===row.commandId)).map(row=>({id:row.id,inputId:row.commandId,role:'user',text:row.text,recipientAgentId:row.recipientAgentId,recipientAgentLabel:row.recipientAgentLabel,via:row.via,createdAt:row.createdAt,attachments:row.attachments,replyTo:row.replyTo,localDelivery:row}));
  // Keep an old failed attempt at the time it was written. Server order is

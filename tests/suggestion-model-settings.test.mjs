@@ -16,15 +16,15 @@ const metadata={info:{config_fields:[]},configSchema:{fields:[{id:'reasoning_eff
 const models=['haiku-fixture','sonnet-fixture','opus-fixture','other-fixture'];
 const config={enabled:true,provider:'anthropic',model:'haiku-fixture',effort:'low',revision:'config'};
 const field=(root,label)=>root.root.findAll(node=>typeof node.type==='string'&&node.props['aria-label']===label)[0];
-function frame(){return {client:{hostInstanceId:crypto.randomUUID(),historyScope:'principal'},view:{},modelCatalogs:{'global-key':{phase:'ready',supported:true,provenance:'provider-api',loadedAt:100,modelsDeferred:true,metadata}},setup:{providerCatalogs:{anthropic:{phase:'ready',supported:true,sharedCatalogKey:'global-key',loadedAt:100,models,metadata}}}}}
+function frame(){return {client:{hostInstanceId:crypto.randomUUID(),historyScope:'principal'},view:{},modelCatalogs:{'global-key':{phase:'ready',supported:true,provenance:'provider-api',loadedAt:100,models,metadata}},setup:{providers:[{id:'anthropic',sharedCatalogKey:'global-key'}]}}}
 async function mounted(state){
  publishSuggestionModels(suggestionScope(state),{suggestionModels:config,providers:[{id:'anthropic',displayName:'Global account',module:'provider-anthropic',sharedCatalogKey:'global-key'}]},0);
  const calls=[],act=async(action,args)=>{calls.push({action,args});return {accepted:true}};let root;
  const render=()=>renderAct(async()=>{const element=React.createElement(SuggestionSetup,{state,act,navigate(){}});if(root)root.update(element);else root=create(element)});
  await render();return {root,calls,render,close:()=>renderAct(async()=>root.unmount())};
 }
-test('deferred shared projection uses exact saved-global-key full setup catalog without configurationTarget',async()=>{
- const state=frame();state.modelCatalogs['global-key'].metadata={info:{},configSchema:{fields:[]}};
+test('one shared catalog supplies suggestion models and efforts without discovery',async()=>{
+ const state=frame();
  const h=await mounted(state);try{
   assert.equal(field(h.root,'Model').type,'select');
   assert.deepEqual(field(h.root,'Model').findAllByType('option').map(row=>row.props.value).filter(Boolean),models);
@@ -55,25 +55,24 @@ test('compact suggestion picker keeps hidden stale filters from dropping choices
  }finally{await h.close()}
 });
 
-test('deferred summary without full bytes demands global models once, then consumes exact host publication',async()=>{
- const state=frame();delete state.setup.providerCatalogs.anthropic;
+test('missing mirror stays passive and consumes later service publication',async()=>{
+ const state=frame();delete state.modelCatalogs['global-key'];
  const h=await mounted(state);try{
   assert.equal(field(h.root,'Model').type,'input');
-  await h.render();assert.deepEqual(h.calls.filter(row=>row.action==='providers.models'),[{action:'providers.models',args:{id:'anthropic',scope:'global',configurationTarget:{kind:'global'}}}]);
-  state.setup.providerCatalogs.anthropic={phase:'ready',sharedCatalogKey:'global-key',loadedAt:100,models,metadata};
+  await h.render();assert.equal(h.calls.some(row=>row.action==='providers.models'),false);
+  state.modelCatalogs['global-key']={phase:'ready',supported:true,models,metadata};
   await h.render();assert.equal(field(h.root,'Model').type,'select');
   assert.deepEqual(field(h.root,'Model').findAllByType('option').map(row=>row.props.value).filter(Boolean),models);
-  assert.equal(h.calls.filter(row=>row.action==='providers.models').length,1);
-  assert.equal(h.calls.filter(row=>row.action==='providers.suggestionModels').length,1,'Re-project recommendations only after this discovery becomes ready');
-  await h.render();assert.equal(h.calls.filter(row=>row.action==='providers.suggestionModels').length,1,'No recommendation refresh loop on rerender');
+  assert.equal(h.calls.some(row=>row.action==='providers.models'),false);
+  await h.render();assert.equal(h.calls.some(row=>row.action==='providers.suggestionModels'),false,'Publication never initiates a probe');
  }finally{await h.close()}
 });
-test('foreign-key workspace catalog cannot hydrate a global suggestion selection',async()=>{
- const state=frame();state.setup.configurationTarget={kind:'workspace',workspaceId:'other'};state.setup.providerCatalogs.anthropic.sharedCatalogKey='workspace-key';
+test('unrelated Settings references cannot replace a suggestion connection catalog',async()=>{
+ const state=frame();state.setup.providers=[{id:'anthropic',sharedCatalogKey:'workspace-key'}];
+ state.modelCatalogs['workspace-key']={phase:'ready',models:['foreign-model'],metadata};
  const h=await mounted(state);try{
-  assert.equal(field(h.root,'Model').type,'input');
-  assert.deepEqual(h.calls.filter(row=>row.action==='providers.models'),[{action:'providers.models',args:{id:'anthropic',scope:'global',configurationTarget:{kind:'global'}}}]);
-  await h.render();assert.equal(h.calls.filter(row=>row.action==='providers.models').length,1,'No discovery spin');
+  assert.deepEqual(field(h.root,'Model').findAllByType('option').map(row=>row.props.value).filter(Boolean),models);
+  assert.equal(h.calls.some(row=>row.action==='providers.models'),false);
  }finally{await h.close()}
 });
 test('authoritative current empty list must not resurrect a prior full setup catalog',async()=>{
@@ -83,11 +82,11 @@ test('authoritative current empty list must not resurrect a prior full setup cat
   assert.equal(h.calls.some(row=>row.action==='providers.models'),false);
  }finally{await h.close()}
 });
-test('older full catalog cannot replace a newer deferred shared generation',async()=>{
- const state=frame();state.modelCatalogs['global-key'].loadedAt=101;
+test('refreshing catalog retains its list and does not initiate another refresh',async()=>{
+ const state=frame();state.modelCatalogs['global-key']={...state.modelCatalogs['global-key'],refreshing:true};
  const h=await mounted(state);try{
-  assert.equal(field(h.root,'Model').type,'input');
-  assert.equal(h.calls.filter(row=>row.action==='providers.models').length,1);
+  assert.deepEqual(field(h.root,'Model').findAllByType('option').map(row=>row.props.value).filter(Boolean),models);
+  assert.equal(h.calls.some(row=>row.action==='providers.models'),false);
  }finally{await h.close()}
 });
 const button=(root,name)=>root.root.findAllByType('button').find(node=>node.children.join('')===name);
@@ -184,7 +183,7 @@ test('held compact setup completion after account A-B-A does not enable either a
  }finally{await h.close()}
 });
 test('unadvertised saved effort is preserved as summary, never a useless select or silent reset',async()=>{
- const state=frame();state.setup.providerCatalogs.anthropic.metadata={configSchema:{fields:[]}};state.modelCatalogs['global-key'].metadata={configSchema:{fields:[]}};
+ const state=frame();{configSchema:{fields:[]}};state.modelCatalogs['global-key'].metadata={configSchema:{fields:[]}};
  publishSuggestionModels(suggestionScope(state),{suggestionModels:{...config,effort:'saved-only'},providers:[{id:'anthropic',sharedCatalogKey:'global-key'}]},0);
  let root;const calls=[];try{
   await renderAct(async()=>root=create(React.createElement(SuggestionSetup,{state,act:async(action,args)=>{calls.push({action,args});return {accepted:true}},navigate(){}})));

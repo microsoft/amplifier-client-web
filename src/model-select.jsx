@@ -13,7 +13,7 @@ export function ModelOriginNotice({entry}){
 // Only the host's exact connection entry supplies options. Saved/default IDs
 // are displayed separately and never promoted into discovery results.
 export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,models:provided,state,act,disabled=false,placeholder='Enter an exact model or deployment ID',editable=false,renderOptions,presentation='full',allowManual=true}){
- const loading=entry?.phase==='working'||entry?.phase==='queued',region=useRef(null),edited=useRef(false),identity=useRef(entry?.sharedCatalogKey);
+ const loading=entry?.refreshing||entry?.phase==='working'||entry?.phase==='queued',region=useRef(null),edited=useRef(false),identity=useRef(entry?.sharedCatalogKey);
  const [exactScope,setExactScope]=useState(null),scope=id+':'+(entry?.sharedCatalogKey??'');
  if(identity.current!==entry?.sharedCatalogKey){edited.current=false;identity.current=entry?.sharedCatalogKey}
  const models=modelOptions(entry?.models??provided??[]);
@@ -35,7 +35,6 @@ export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,m
   {!manual&&<button type="button" disabled={disabled} onClick={()=>setExactScope(scope)}>Enter an exact model ID</button>}
   {manual&&!manualFallback&&input}
   <div data-part="model-pricing-announcement" aria-live="polite" aria-atomic="true">{value&&<ModelPricing model={models.find(row=>row.id===value)}/>}</div>
-  {entry?.loadedAt!=null&&<small>Last successful refresh: {new Date(entry.loadedAt*1000).toLocaleString()}</small>}
  </>;
  return <div className="a-model-select" ref={region} data-activity-region="models" data-model-presentation={presentation}>
   {!compact&&<ModelOriginNotice entry={entry}/>}
@@ -44,10 +43,10 @@ export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,m
    <option value="">{compact||originNotice?'Choose a model…':'Choose a discovered model…'}</option>{visibleModels.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
   </select></>}
   {allowManual&&manualFallback?input:!models.length&&<small role="status">{loading?'Loading provider models…':'Choose an available model, or review Advanced settings for an unverified exact ID.'}</small>}
-  {compact&&<details className="a-model-details"><summary>Model details</summary><ModelOriginNotice entry={entry}/>{value&&<ModelPricing model={models.find(row=>row.id===value)}/>}<p>{allowManual&&<button type="button" className="a-link" disabled={disabled||manual} onClick={()=>setExactScope(scope)}>Enter an exact model ID</button>}</p>{entry?.loadedAt!=null&&<small>Last refreshed: {new Date(entry.loadedAt*1000).toLocaleString()}</small>}</details>}
+  {compact&&<details className="a-model-details"><summary>Model details</summary><ModelOriginNotice entry={entry}/>{value&&<ModelPricing model={models.find(row=>row.id===value)}/>}<p>{allowManual&&<button type="button" className="a-link" disabled={disabled||manual} onClick={()=>setExactScope(scope)}>Enter an exact model ID</button>}</p></details>}
   {entry?.error&&<small className="a-danger" role="status">{entry.error}</small>}
   {entry?.phase==='error'&&!entry.error&&<small className="a-danger" role="status">Model list unavailable. Enter a model ID or refresh this connection.</small>}
-  {entry?.stale&&<small role="status">Model list is stale. Refresh to check this connection.</small>}
+  {entry?.refreshError&&<small role="status">The model list could not be updated. Saved models remain available.</small>}
   {entry?.phase==='ready'&&!models.length&&<small>{entry.supported===false?'This connection does not supply verified model discovery.':'This connection returned no models.'}</small>}
   {!compact&&(renderOptions ? renderOptions(options) : options)}
  </div>;
