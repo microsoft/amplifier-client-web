@@ -16,6 +16,7 @@ on:
       - 'src/setup.jsx'
       - 'src/routing-settings.jsx'
       - 'tests/queued-messages*'
+      - 'tests/manual-model-entry-browser.mjs'
       - 'tests/fixtures/queued-messages-mounted.jsx'
       - 'tests/chat-controls.test.mjs'
       - 'tests/provider-interactions.test.mjs'
@@ -99,6 +100,10 @@ jobs:
         env:
           AMPLIFIER_TEST_ARTIFACTS: output/catalog-message-queue/browser
         run: node tests/queued-messages-browser.mjs 2>&1 | tee output/catalog-message-queue/browser.log
+      - name: Manual model ID and continued conversation
+        env:
+          AMPLIFIER_TEST_ARTIFACTS: output/catalog-message-queue/manual-model
+        run: node tests/manual-model-entry-browser.mjs 2>&1 | tee output/catalog-message-queue/manual-model.log
       - name: Retain finite evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
