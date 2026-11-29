@@ -69,6 +69,10 @@ has a read-only retry and can recover on a fresh connection; neither runs a
 suggestion or discovers models.
 There is no automatic model selection or fallback; a configured connection is
 not a claim that every provider or model supports this feature.
+When the host confirms that a suggestion has not started because the conversation
+or its history is not ready, the client can try once per relevant readiness change.
+It keeps the same saved connection and model. Refreshes and timers do not repeat
+the request; failed, timed-out or uncertain model calls are never replayed.
 The saved connection/model card has a **Change** action. Optional recommendations
 come from the selected module's purpose ranking for that exact catalog, with its
 live/configured/static provenance; an unknown module is never guessed from its

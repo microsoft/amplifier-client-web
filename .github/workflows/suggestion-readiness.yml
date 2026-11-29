@@ -1,0 +1,56 @@
+name: Suggestion readiness
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/suggestion-readiness.yml'
+      - 'src/*suggestion*'
+      - 'tests/*suggestion*'
+      - 'tests/fixtures/transcript-suggestion-mounted.jsx'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'build-inputs.lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  suggestion-readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run prepare:inputs
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Record exact source and locked inputs
+        run: |
+          mkdir -p output/suggestion-readiness
+          git rev-parse HEAD > output/suggestion-readiness/source.txt
+          sha256sum package-lock.json build-inputs.lock.json > output/suggestion-readiness/inputs.sha256
+      - name: Controller and React readiness regressions
+        run: |
+          node --test --test-reporter=spec tests/suggestion-readiness.test.mjs tests/transcript-suggestion.test.mjs tests/transcript-suggestion-hook.test.mjs 2>&1 | tee output/suggestion-readiness/unit.log
+      - name: Mounted suggestion journey
+        env:
+          AMPLIFIER_TEST_ARTIFACTS: output/suggestion-readiness/browser
+        run: node tests/transcript-suggestion-mounted-browser.mjs 2>&1 | tee output/suggestion-readiness/browser.log
+      - name: Retain finite evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: suggestion-readiness-${{ github.run_id }}
+          path: output/suggestion-readiness
+          if-no-files-found: warn
+          retention-days: 14

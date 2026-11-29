@@ -50,6 +50,41 @@ async function scenario({wrongReady=false,ready=false,response}={}){
  const render=()=>renderAct(async()=>{if(root)root.update(React.createElement(Probe));else root=create(React.createElement(Probe))});
  return {calls,cancelGuards,state,get ghost(){return suggestion?.ghost},get disposition(){return suggestion?.disposition},get owner(){return suggestion?.owner},get generateInterface(){return suggestion?.generate},get status(){return suggestion?.status},get canGenerate(){return suggestion?.canGenerate},render,edit:reason=>renderAct(async()=>suggestion.supersede(reason)),configure:patch=>renderAct(async()=>configure(patch)),recipient:next=>{recipient=next},block:()=>{blocked=true},async close(){await renderAct(async()=>root?.unmount());Object.assign(globalThis,originals)}};
 }
+test('readiness becoming ready before the deferred response reaches React still triggers one fresh request',async()=>{
+ let release,attempts=0;
+ const h=await scenario({response:async(action,args)=>{
+  if(action==='session.suggestion.request')attempts++;
+  if(attempts===1)return new Promise(resolve=>{release=()=>resolve({accepted:true,result:{...args,
+   configRevision:'config',status:'deferred',reason:'transcript_unavailable',dispatchState:'not_started'}})});
+  return {accepted:true,result:{...args,configRevision:'config',status:'empty',dispatchState:'claimed'}};
+ }});
+ try{
+  await h.render();assert.equal(attempts,1);
+  h.state.sessions[0].historyLoaded=true;await h.render();assert.equal(attempts,1);
+  await renderAct(async()=>release());assert.equal(attempts,2);
+  await h.render();assert.equal(attempts,2);
+ }finally{await h.close()}
+});
+
+test('mounted readiness recovery starts once on a real history event and never polls deferred work',async()=>{
+ let attempts=0;
+ const h=await scenario({response:async(action,args)=>{
+  if(action==='session.suggestion.request')attempts++;
+  return {accepted:true,result:{...args,configRevision:'config',sourceKey:null,
+   status:attempts===1?'deferred':'empty',reason:attempts===1?'transcript_unavailable':null,
+   dispatchState:attempts===1?'not_started':'claimed'}};
+ }});
+ try{
+  await h.render();assert.equal(attempts,1);assert.equal(h.disposition.status,'deferred');
+  await h.render();await h.render();assert.equal(attempts,1);
+  assert.equal(h.calls.some(row=>row.action==='session.suggestion.status'),false);
+  h.state.sessions[0].historyLoaded=true;await h.render();assert.equal(attempts,2);
+  await h.render();h.state.sessions[0].historyLoaded=false;await h.render();
+  assert.equal(attempts,2);assert.equal(h.calls.some(row=>row.action==='session.suggestion.cancel'),false);
+  assert.equal(h.calls.some(row=>row.action==='providers.configureSuggestions'),false);
+ }finally{await h.close()}
+});
+
 for(const change of ['hostInstanceId','historyScope']){
  test('changing '+change+' never sends the old request cancellation to its successor',async()=>{
   const h=await scenario();try{
