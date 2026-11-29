@@ -250,7 +250,6 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
    {optionsContent}
    {children}
    {usingChatGPTPlan&&<p className="a-caption">Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></p>}
-   {!needsConnectionHelp&&manageConnections}
    {!isDraft&&!embedded&&<button type="button" className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{composerModel:{...draft,open:false},panel:'chat-models'}})}>Model &amp; tools settings</button>}
   </details>
   {needsConnectionHelp&&manageConnections}
