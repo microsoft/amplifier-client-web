@@ -9,13 +9,15 @@ import '../../src/reference.css';
 const first={id:'one',text:'**First** queued message',attachments:[],canSendNow:true,configuration:{bundle:'work',selection:{instance:'account',model:'future-model'}}};
 function App(){
  const [queue,setQueue]=useState({revision:1,status:'ready',items:[first]});
+ const [view,setView]=useState({composerModel:{open:false,sessionId:'chat'}});
  const [draft,setDraft]=useState(''),[entry,setEntry]=useState({phase:'ready',models:['current-model','future-model'],metadata:{configSchema:{fields:[]}}});
  const editor=useRef(null),quoteApi=useRef(null),latest=useRef(null),calls=useRef([]),nextId=useRef(1);
  const session={id:'chat',status:'working',queuedMessages:queue};
- const state={client:{hostInstanceId:'fixture'},view:{composerModel:{open:false,sessionId:'chat'}},modelCatalogs:{account:entry},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[{id:'account',sharedCatalogKey:'account'}],effective:{instance:'account',model:'current-model'}}}}};
+ const state={client:{hostInstanceId:'fixture'},view,modelCatalogs:{account:entry},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[{id:'account',sharedCatalogKey:'account'}],effective:{instance:'account',model:'current-model'}}}}};
  latest.current={queue,draft};
  async function dispatch(action,args){
   calls.current.push({action,args});
+  if(action==='view.update'){setView(current=>({...current,...args.patch}));return {accepted:true}}
   if(!action.startsWith('conversation.queue.'))return {accepted:true};
   const current=latest.current.queue;
   if(args.expectedQueueRevision!==current.revision)throw Error('The queue changed.');
