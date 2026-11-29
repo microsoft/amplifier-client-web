@@ -310,9 +310,11 @@ test('only the current configured roster and exact shared catalog key supply cho
   assert.match(renderedText(root.toJSON()),/Saved selection: .*saved-only.*not in the discovered list/);
   state={...state,configurationRevision:3};
   await renderAct(async()=>root.update(render()));
-  assert.deepEqual(optionValues(root,'chat-provider'),[''],'A previous configuration revision is not a roster fallback');
-  assert.deepEqual(field(root,'chat-provider').findByType('option').children,['Loading connections…'],'A stale roster is unresolved, not an authoritative empty configuration');
-  assert.equal(field(root,'chat-provider').props.value,'');
+  assert.deepEqual(optionValues(root,'chat-provider'),[],'A previous configuration revision is not a roster fallback');
+  assert.equal(field(root,'chat-provider').props.readOnly,true,'A stale roster preserves the saved label while unresolved');
+  assert.equal(field(root,'chat-provider').props.value,'configured');
+  assert.match(renderedText(root.toJSON()),/Loading model settings/);
+  assert.doesNotMatch(renderedText(root.toJSON()),/not available|not in the discovered list|Manual ID|Loading model capabilities/);
   assert.equal(field(root,'chat-model').props.disabled,true);
   assert.equal(field(root,'chat-model').props.value,'saved-only');
   assert.equal(calls.filter(c=>c.args?.operation==='configuration.catalog').length,1);
@@ -332,7 +334,6 @@ test('only the current configured roster and exact shared catalog key supply cho
 });
 
 for(const [name,entry] of [
- ['unavailable',undefined],
  ['unsupported',{phase:'ready',supported:false,models:[]}],
  ['empty',{phase:'ready',models:[]}],
  ['failed',{phase:'error',models:[],error:'Discovery failed'}]
@@ -353,6 +354,89 @@ for(const [name,entry] of [
   await renderAct(async()=>field(root,'chat-model').props.onBlur({target:{value:' deployment-id '}}));
   assert.deepEqual(calls.filter(c=>c.name==='conversation.configure').map(c=>c.args),[{sessionId:'chat',expectedRevision:7,selection:{instance:'one',model:'deployment-id'}}]);
   assert.equal(calls.some(c=>['conversation.send','session.create','bundle.switch'].includes(c.name)),false);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('first-open scope and exact shared-body hydration preserve saved labels across chats, then stay warm',async()=>{
+ const calls=[],selection={instance:'one',model:'saved'},providers=[{id:'one',sharedCatalogKey:'account-one'}];
+ let session={id:'first',selection,status:'idle'},state={configurationRevision:4,
+  view:{composerModel:{open:true,sessionId:'first',...selection}},runtimeControl:{},
+  setup:{providers:[{id:'one',sharedCatalogKey:'other-scope'}]},
+  modelCatalogs:{'account-one':{phase:'ready',models:['saved','second'],metadata:{configSchema:{fields:[{id:'reasoning_effort',choices:['low','high']}]}}},'other-scope':{phase:'ready',models:['wrong-scope']}}},root;
+ const render=()=>React.createElement(ModelControl,{state,session,act:record(calls)});
+ const pending=()=>{
+  assert.equal(field(root,'chat-provider').props.value,'one');
+  assert.equal(field(root,'chat-model').props.value,'saved');assert.equal(field(root,'chat-model').props.disabled,true);
+  const text=renderedText(root.toJSON());assert.equal((text.match(/Loading model settings/g)||[]).length,1);
+  assert.doesNotMatch(text,/not available|not in the discovered list|Manual ID|Loading model capabilities|Effort is not configurable|wrong-scope/);
+  assert.equal(root.root.findAllByProps({className:'a-picker-advanced'}).length,0);
+ };
+ try{
+  await renderAct(async()=>root=create(render()));pending();
+  assert.equal(calls.filter(c=>c.args?.operation==='configuration.catalog').length,1);
+  for(const id of ['first','second']){
+   if(id==='second'){
+    session={...session,id};state={...state,view:{composerModel:{open:true,sessionId:id,...selection}}};
+    await renderAct(async()=>root.update(render()));pending();
+   }
+   state={...state,runtimeControl:{...state.runtimeControl,[id]:{'configuration.catalog':{configurationRevision:4,providers,effective:selection}}}};
+   await renderAct(async()=>root.update(render()));
+   assert.deepEqual(optionValues(root,'chat-model'),['','saved','second']);
+   assert.equal(field(root,'chat-effort').props.disabled,false);
+   assert.doesNotMatch(renderedText(root.toJSON()),/Loading model settings|not available|not in the discovered list/);
+  }
+  const reads=calls.filter(c=>c.args?.operation==='configuration.catalog').length;
+  session={...session,id:'first'};state={...state,view:{composerModel:{open:true,sessionId:'first',...selection}}};
+  await renderAct(async()=>root.update(render()));
+  assert.equal(field(root,'chat-model').type,'select');
+  assert.equal(calls.filter(c=>c.args?.operation==='configuration.catalog').length,reads,'Warm reopen does not request the roster again');
+  // The next exact key may hydrate separately. Other account lists are never substituted.
+  state={...state,runtimeControl:{...state.runtimeControl,first:{'configuration.catalog':{configurationRevision:4,providers:[{...providers[0],sharedCatalogKey:'new-account'}],effective:selection}}}};
+  await renderAct(async()=>root.update(render()));pending();
+  for(const phase of ['queued','working']){
+   state={...state,modelCatalogs:{...state.modelCatalogs,'new-account':{phase}}};
+   await renderAct(async()=>root.update(render()));pending();
+  }
+  state={...state,modelCatalogs:{...state.modelCatalogs,'new-account':{phase:'ready',models:['saved']}}};
+  await renderAct(async()=>root.update(render()));assert.deepEqual(optionValues(root,'chat-model'),['','saved']);
+  assert.equal(calls.some(c=>['conversation.configure','conversation.send','providers.models'].includes(c.name)),false);
+  assert.equal(calls.some(c=>c.args?.args?.refresh),false);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('resolved missing connection and failed discovery remain actionable without declaring a model missing',async()=>{
+ const selection={instance:'gone',model:'saved'},session={id:'chat',selection};
+ let state={view:{composerModel:{open:true,sessionId:'chat',...selection}},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[],effective:selection}}}},root;
+ const render=()=>React.createElement(ModelControl,{state,session,act:record([])});
+ try{
+  await renderAct(async()=>root=create(render()));
+  assert.match(renderedText(root.toJSON()),/Saved connection gone is not available/);
+  assert.doesNotMatch(renderedText(root.toJSON()),/Loading model settings|not in the discovered list|Manual ID/);
+  assert.equal(field(root,'chat-model').props.value,'saved');
+  assert.equal(root.root.findAllByType('button').filter(b=>b.children.includes('Manage connections')).length,1);
+  state={...state,modelCatalogs:{exact:{phase:'error',models:[],error:'Connection denied'}},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[{id:'gone',sharedCatalogKey:'exact'}],effective:selection}}}};
+  await renderAct(async()=>root.update(render()));
+  assert.match(renderedText(root.toJSON()),/Connection denied/);assert.equal(field(root,'chat-model').props.disabled,false);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('current roster read failure offers an explicit passive retry while stale errors stay hidden',async()=>{
+ const calls=[],selection={instance:'one',model:'saved'},session={id:'chat',selection,nextMessageRevision:3};
+ let state={configurationRevision:7,view:{composerModel:{open:true,sessionId:'chat',...selection}},runtimeControl:{chat:{'configuration.catalog':{phase:'error',configurationRevision:6,error:'Old scope failed',selectionIssue:'Old selection issue',connectionBindings:{one:{eligible:false,reason:'Old connection binding'}}}}}},root;
+ const render=()=>React.createElement(ModelControl,{state,session,act:record(calls)});
+ try{
+  await renderAct(async()=>root=create(render()));
+  assert.doesNotMatch(renderedText(root.toJSON()),/Old scope failed|Old selection issue|Old connection binding/);
+  state={...state,runtimeControl:{chat:{'configuration.catalog':{phase:'error',configurationRevision:7,nextMessageRevision:3,error:'Could not read model settings. Your selection is preserved. Try again.'}}}};
+  await renderAct(async()=>root.update(render()));
+  assert.match(renderedText(root.toJSON()),/Could not read model settings. Your selection is preserved. Try again./);
+  assert.doesNotMatch(renderedText(root.toJSON()),/Loading model settings|not available|not in the discovered list|Manual ID/);
+  await renderAct(async()=>root.root.findAllByType('button').find(b=>b.children.includes('Retry model settings')).props.onClick());
+  assert.deepEqual(calls.filter(c=>c.name==='runtime.control').at(-1),{name:'runtime.control',args:{sessionId:'chat',operation:'configuration.catalog',args:{}}});
+  state={...state,modelCatalogs:{exact:{phase:'ready',models:['saved']}},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:7,nextMessageRevision:3,providers:[{id:'one',sharedCatalogKey:'exact'}],effective:selection}}}};
+  await renderAct(async()=>root.update(render()));
+  assert.equal(field(root,'chat-model').type,'select');assert.equal(field(root,'chat-model').props.value,'saved');
+  assert.equal(calls.some(c=>c.name==='providers.models'||c.args?.args?.refresh||c.name==='conversation.configure'),false);
  }finally{await renderAct(async()=>root?.unmount())}
 });
 
@@ -386,8 +470,8 @@ test('runtime report displays the saved selection but never supplies the configu
  let root;await renderAct(async()=>{root=create(React.createElement(ModelControl,{state:{view:{}},session,act:async()=>({accepted:true}),working:false}))});
  assert.deepEqual(root.root.findByProps({'aria-label':'Model and reasoning settings'}).findByType('span').children,['routing-alias · same-model (high)']);
  await renderAct(async()=>root.root.findByProps({'aria-label':'Model and reasoning settings'}).props.onClick());
- assert.deepEqual(optionValues(root,'chat-provider'),['']);
- assert.equal(field(root,'chat-provider').props.value,'');
+ assert.deepEqual(optionValues(root,'chat-provider'),[]);
+ assert.equal(field(root,'chat-provider').props.value,'routing-alias');
  assert.equal(field(root,'chat-model').props.value,'same-model');
  assert.equal(field(root,'chat-model').props.disabled,true);
  await renderAct(async()=>root.unmount());
@@ -786,6 +870,7 @@ test('a draft inherits connection defaults and keeps generic choices for a model
   modelListInfo:{request_reasoning_efforts:{exact:['low','high']}},configSchema:{fields:[{id:'reasoning_effort',choices:['none','low','high']}]}};
  const state={view:{composerModel:{open:true,sessionId:null},newSessionDraft:{workspace:'/trial',selection:{}}},
   setup:{providersRequestedWorkspace:'/trial',providers:[row]},
+  modelCatalogs:{account:{phase:'ready',supported:false,models:[]}},
   draftDefaults:{'["/trial",""]':{phase:'ready',effective:{...selection,effort:'none'}}}};
  let root;
  try{

@@ -99,6 +99,7 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
  const controls=state.runtimeControl?.[sessionId]||{},catalog=controls['configuration.catalog'];
  const catalogIsCurrent=catalog?.configurationRevision===configurationRevision&&(catalog?.nextMessageRevision||0)===nextMessageRevision;
  const rosterIsCurrent=catalog?.configurationRevision===configurationRevision;
+ const rosterPending=!isDraft&&(!rosterIsCurrent||!Array.isArray(catalog?.providers));
  const pendingBundle=session?.pendingBundleSelection;
  const providers=isDraft?cachedProviders:(rosterIsCurrent?catalog.providers||[]:[]);
  const pinned=isDraft?!!setup.selection?.model:(catalog?.pinned??!!(session?.runtimeReport?.selection||session?.selection));
@@ -149,8 +150,14 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
   if(compact&&open)close('outside');
  },[state.view?.panel]);
  const selected=providers.find(row=>row.id===draft.instance);
- const binding=!isDraft&&catalog?.connectionBindings?.[draft.instance];
+ const binding=!isDraft&&rosterIsCurrent&&catalog?.connectionBindings?.[draft.instance];
  const entry=binding?.eligible===false?null:modelCatalogFor(state,selected);
+ // An unanswered scope read is not an empty connection list. The shared body
+ // can also arrive after its exact connection reference; neither absence is a
+ // discovery result or permission to borrow another account's catalog.
+ const modelPending=rosterPending||!!selected?.sharedCatalogKey&&binding?.eligible!==false&&
+  (!entry||(['working','queued'].includes(entry.phase)&&!entry.models?.length));
+ const missingConnection=!rosterPending&&!!draft.instance&&!selected;
  const metadata=entry?.metadata||selected||{};
  const exactChoices=requestEfforts(metadata,selected,draft.model);
  const choices=exactChoices??(providerFields(metadata,{model:draft.model,default_model:draft.model}).find(field=>field.id==='reasoning_effort')?.choices||[]).map(row=>typeof row==='object'?row.value:row);
@@ -240,18 +247,18 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
   </div>;
  }
  const manageConnections=<div className="a-dialog-actions"><button type="button" className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{composerModel:{...draft,open:false},panel:'settings',settingsSection:'setup',settingsExpanded:['ai-connections'],aiConnectionEditor:{...(state.view?.aiConnectionEditor||{}),step:'list'}}})}>Manage connections</button></div>;
- const needsConnectionHelp=noProviders||binding?.eligible===false||!!failure||delayed;
- const renderModelOptions=optionsContent=><>
+ const needsConnectionHelp=noProviders||missingConnection||binding?.eligible===false||!!failure||delayed;
+ const renderModelOptions=(optionsContent,pending=false)=><>
   {settingsNotice(selectedImpact || savedBundleImpact || (!touched.current && savedModelImpact))}
-   <div data-composer-page="effort">
+   {(!pending||choices.length>0)&&<div data-composer-page="effort">
    {choices.length>0?<><label htmlFor="chat-effort">Effort <strong>{effortLabel}</strong></label>{draft.effort&&!choices.includes(draft.effort)&&<small>Saved effort {effort} is not advertised for this model. Choose an available effort to replace it.</small>}<input id="chat-effort" type="range" min={defaultPosition?-1:0} max={choices.length-1} step="1" value={sliderPosition} aria-valuetext={draft.effort&&!choices.includes(draft.effort)?'Choose effort; saved value is not advertised':effortLabel} disabled={blocked||!draft.model||binding?.eligible===false} data-action={isDraft?'view.update':'conversation.configure'} onChange={previewEffort} onPointerUp={commitEffort} onKeyUp={commitEffort} onBlur={commitEffort}/><div className="a-effort-labels"><span>{defaultPosition?'Provider default':choices[0]}</span><span>{choices.at(-1)}</span></div></>:<small>{binding?.eligible===false?'Saved connection settings need review before changing effort.':entry?.metadata||selected?.configSchema||selected?.info?.config_fields?'Effort is not configurable for this model.':failure||delayed||entry?.phase==='error'?'Model capabilities unavailable.':'Loading model capabilities…'}{effort&&` Saved effort: ${effort}.`}</small>}
-   </div>
-  <details className="a-picker-advanced"><summary>Advanced</summary>
+   </div>}
+  {!pending&&<details className="a-picker-advanced"><summary>Advanced</summary>
    {optionsContent}
    {children}
    {usingChatGPTPlan&&<p className="a-caption">Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></p>}
    {!isDraft&&!embedded&&<button type="button" className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{composerModel:{...draft,open:false},panel:'chat-models'}})}>Model &amp; tools settings</button>}
-  </details>
+  </details>}
   {needsConnectionHelp&&manageConnections}
  </>;
  const renderPanel=embedded?content=>content:renderPopover;
@@ -263,17 +270,18 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
    <div className="a-settings-row a-composer-options-heading"><strong id={`${descriptionId}-heading`}>Model for this chat</strong>{!embedded&&<button type="button" className="a-icon" aria-label={compact?'Close chat options':'Close model settings'} data-action="view.update" onClick={close}><X/></button>}</div>
    {binding?.eligible===false&&<p role="status">{binding.reason} The existing selection is preserved.</p>}
    <div data-composer-page="provider">
-   <label htmlFor="chat-provider">Connection</label><ProviderSelect controlId="chat-provider" value={draft.instance} providers={providers} options={options} placeholderDisabled data-action={isDraft?'view.update':'conversation.configure'} disabled={blocked} onChange={chooseProvider} placeholder={providers.length?'Choose a connection':noProviders?'No connections configured':failure||delayed?'Connections unavailable':'Loading connections…'}/>
-   {draft.instance&&!selected&&<small>Saved connection {draft.instance} is not available in this configuration scope.</small>}
+   <label htmlFor="chat-provider">Connection</label>{rosterPending?<input id="chat-provider" value={draft.instance||''} disabled readOnly/>:<ProviderSelect controlId="chat-provider" value={draft.instance} providers={providers} options={options} placeholderDisabled data-action={isDraft?'view.update':'conversation.configure'} disabled={blocked} onChange={chooseProvider} placeholder={providers.length?'Choose a connection':noProviders?'No connections configured':failure||delayed?'Connections unavailable':'Loading connections…'}/>}
+   {missingConnection&&<small>Saved connection {draft.instance} is not available.</small>}
    </div>
    <div data-composer-page="model">
-   <label htmlFor="chat-model">Model</label>{binding?.eligible===false?<><input id="chat-model" aria-label="Conversation model" value={draft.model||''} disabled readOnly/><p className="a-caption">The configured connection’s model list cannot be used for this chat until its saved connection settings match. This does not mean the model is unavailable. Choose a different connection above or review the saved configuration.</p></>:<ModelSelect key={draft.instance} id="chat-model" label="Conversation model" value={draft.model||''} entry={entry} state={state} act={act} disabled={blocked||!selected} onChange={model=>{touched.current=true;edit({model,...(model!==draft.model?{effort:''}:{})})}} onCommit={model=>apply({model,effort:draft.model===model?draft.effort:''})} renderOptions={renderModelOptions}/>}
+   <label htmlFor="chat-model">Model</label>{modelPending||missingConnection?<><input id="chat-model" aria-label="Conversation model" value={draft.model||''} disabled readOnly/>{modelPending&&!failure&&<small role="status">Loading model settings…</small>}{renderModelOptions(null,true)}</>:binding?.eligible===false?<><input id="chat-model" aria-label="Conversation model" value={draft.model||''} disabled readOnly/><p className="a-caption">The configured connection’s model list cannot be used for this chat until its saved connection settings match. This does not mean the model is unavailable. Choose a different connection above or review the saved configuration.</p></>:<ModelSelect key={draft.instance} id="chat-model" label="Conversation model" value={draft.model||''} entry={entry} state={state} act={act} disabled={blocked||!selected} onChange={model=>{touched.current=true;edit({model,...(model!==draft.model?{effort:''}:{})})}} onCommit={model=>apply({model,effort:draft.model===model?draft.effort:''})} renderOptions={renderModelOptions}/>}
    </div>
    {binding?.eligible===false&&renderModelOptions(null)}
    {embedded&&session?.failure?.code==='transition_intent_required'&&<button type="button" className="a-soft" disabled={blocked||!selected||!draft.model||binding?.eligible===false} onClick={()=>apply({model:draft.model})}>Use this model for my next message</button>}
-   {catalog?.selectionIssue&&<p role="status">{catalog.selectionIssue}</p>}
-   {catalog?.defaultError&&<p role="status">{catalog.defaultError}</p>}
+   {catalogIsCurrent&&catalog?.selectionIssue&&<p role="status">{catalog.selectionIssue}</p>}
+   {catalogIsCurrent&&catalog?.defaultError&&<p role="status">{catalog.defaultError}</p>}
    {isDraft&&(failure||delayed)&&<div className="a-discovery-recovery" role="status">{delayed&&!failure&&<p>Model settings are taking longer than expected. You can retry without refreshing or losing your draft.</p>}<button type="button" className="a-soft" onClick={discovery.retry}>Retry model settings</button></div>}
+   {!isDraft&&rosterIsCurrent&&catalog?.phase==='error'&&<button type="button" className="a-soft" disabled={blocked} onClick={()=>act('runtime.control',{sessionId,operation:'configuration.catalog',args:{}})}>Retry model settings</button>}
    {failure&&<small className="a-danger" role="status">{failure}</small>}
 
   </section>)}
