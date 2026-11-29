@@ -81,8 +81,28 @@ export function suggestionWitness(state){
  return {sessionId:session.id,lastMessageId:tail.id,key:JSON.stringify([suggestionScope(state),deliveryScope(state,session),session.id,state.configurationRevision??0,session.nextMessageRevision??0,session.interruptionRevision??0,visibleTranscriptWitness(session)])};
 }
 
-const terminalStatuses=new Set(['empty','disabled','missing_selection','unsupported','stale','failed','timeout','cancelled','expired','duplicate_source','busy']);
+const terminalStatuses=new Set(['empty','disabled','missing_selection','unsupported','stale','failed','timeout','cancelled','expired','duplicate_source','busy','deferred']);
+const deferredReasons=new Set(['conversation_unavailable','conversation_busy','transcript_unavailable','input_not_settled','capture_source_changed']);
+function readinessWitness(state){
+ const session=state?.sessions?.find(row=>row.id===state.selectedSessionId);
+ const updates=state?.updates||{},drain=updates.drain||{};
+ const history=JSON.stringify([session?.historyLoading,session?.historyLoaded,!!session?.historyError,
+  session?.nativeRevision,session?.messages?.length,(session?.messages||[]).slice(-8).map(row=>row.id)]);
+ return {
+  conversation_busy:JSON.stringify([session?.status,(session?.workers||[]).slice(-8).map(row=>[row.id,row.status])]),
+  conversation_unavailable:JSON.stringify([updates.phase==='activating',!!updates.pendingRestart,
+   updates.pendingReplacement!=null,['draining','replacing','releasing'].includes(drain.phase),!!drain.safeUpdate&&drain.phase==='waiting']),
+  transcript_unavailable:history,capture_source_changed:history,
+  input_not_settled:JSON.stringify([session?.status,(session?.messages||[]).slice(-8).map(row=>[row.id,row.delivery?.status,row.inputStatus?.phase])]),
+ };
+}
 const reasonCopies={
+ conversation_ineligible:'Suggestions are unavailable for this kind of conversation.',
+ conversation_unavailable:'Suggestions are waiting for this conversation to be ready.',
+ conversation_busy:'Suggestions are waiting for this conversation to finish.',
+ transcript_unavailable:'Suggestions are waiting for conversation history to be ready.',
+ input_not_settled:'Suggestions are waiting for the latest message to finish.',
+ capture_source_changed:'The conversation changed before a suggestion could start.',
  runtime_not_prepared:'This connection is not prepared for suggestions. Review setup; no other connection was used.',
  qualified_source_mismatch:'This connection’s installed source is not qualified for suggestions.',
  prior_attempt_unavailable:'A previous attempt exists, but its result is unavailable. It will not retry automatically.',
@@ -98,6 +118,7 @@ const publicSuggestionReason=reason=>Object.hasOwn(reasonCopies,reason)||['resto
 // Never project provider prose, endpoint values or arbitrary diagnostic strings.
 export function suggestionDispositionText(disposition){
  const status=disposition?.status;
+ if(status==='deferred'&&deferredReasons.has(disposition?.reason))return reasonCopies[disposition.reason];
  if(disposition?.reason==='no_usable_exchange')return 'No suggestion for this conversation yet.';
  if(['expired','stale','history_unavailable','awaiting_response'].includes(status)||['restore_no_match','transcript_unavailable','input_not_settled'].includes(disposition?.reason))return null;
  if(status==='empty'||status==='history_unavailable'||status==='awaiting_response')return null;
@@ -108,7 +129,7 @@ export function suggestionDispositionText(disposition){
 // Transport is deliberately injected: this controller never sends a draft.
 export function createSuggestionController({readState,canUse=()=>true,readStatus,readRestore,now=Date.now,requestId=()=>crypto.randomUUID()}){
  let scope=null,current=null,epoch=0,incarnation=0,candidate=null,request=null,restoring=null;
- const spent=new Set(),ready=new Map(),attempts=new Map(),withdrawals=new Map();
+ const spent=new Set(),ready=new Map(),attempts=new Map(),withdrawals=new Map(),deferred=new Map();
  const alive=saved=>saved.expiresAt===null||saved.expiresAt>now();
  const retentionMatches=(saved,result)=>saved.retention===(result.retention??null)&&(saved.expiresAt===null?result.expiresAt===null:result.expiresAt!==null);
  const remember=key=>{spent.add(key);while(spent.size>128)spent.delete(spent.values().next().value)};
@@ -120,6 +141,7 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
   if(!sessionId)return;
   for(const [key,saved]of ready)if(saved.args.sessionId===sessionId)ready.delete(key);
   for(const [key,saved]of attempts)if(saved.args.sessionId===sessionId)attempts.set(key,{...saved,status:'dismissed'});
+  for(const [key,saved]of deferred)if(saved.args.sessionId===sessionId)deferred.delete(key);
  }
  function invalidate(){dismissSession(current?.sessionId);suspend()}
  function observe(state,configRevision,eligible,{retainReady=false,invalidateAttempt=false,recipient}={}){
@@ -132,8 +154,8 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
   // semantic witness still invalidates visible stale text; only a new response
   // or explicit configuration/source selection can allocate inference again.
   const attemptKey=witness&&JSON.stringify([nextScope,deliveryScope(state,session),session.id,witness.lastMessageId,configRevision,recipient,session.nextMessageRevision??0,session.interruptionRevision??0]);
-  if(nextScope!==scope){incarnation++;scope=nextScope;spent.clear();ready.clear();attempts.clear();withdrawals.clear();suspend()}
-  for(const map of [ready,attempts])for(const [savedKey,saved]of map)if(Object.hasOwn(state?.conversationOrganization?.archived||{},saved.args.sessionId)||state?.sessions?.some(row=>row.id===saved.args.sessionId&&row.archived))map.delete(savedKey);
+  if(nextScope!==scope){incarnation++;scope=nextScope;spent.clear();ready.clear();attempts.clear();withdrawals.clear();deferred.clear();suspend()}
+  for(const map of [ready,attempts,deferred])for(const [savedKey,saved]of map)if(Object.hasOwn(state?.conversationOrganization?.archived||{},saved.args.sessionId)||state?.sessions?.some(row=>row.id===saved.args.sessionId&&row.archived))map.delete(savedKey);
   if(current&&current.sessionId===state?.selectedSessionId&&(current.key!==key||!eligible&&!retainReady)){
    ready.delete(current.key);
   }
@@ -141,8 +163,23 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
   // draft text can suspend assistance without deleting its exact receipt.
   // Concrete Stop/ownership/structured-editor boundaries still invalidate it.
   if(hardInvalidation)dismissSession(state?.selectedSessionId);
+  // Only an exact fresh host receipt proves that no inference started. A new
+  // reason-specific readiness transition may retry it; renders/focus/timers cannot.
+  // Terminal provider outcomes and historical hash-only receipts never enter here.
+  const readiness=readinessWitness(state),waiting=deferred.get(attemptKey);
+  const readyNow=waiting&&readiness[waiting.reason];
+  if(waiting&&readyNow!==waiting.readiness)waiting.changed=readyNow;
+  const readyForReason=waiting?.reason!=='conversation_unavailable'||JSON.parse(readyNow).every(value=>!value);
+  if(waiting?.changed&&eligible&&readyForReason&&!hardInvalidation){
+   // Consume this receipt once. A later fresh no-dispatch receipt can wait
+   // again; identical status values in a later real activity cycle are valid.
+   deferred.delete(attemptKey);
+   spent.delete(attemptKey);
+   for(const [savedKey,saved]of attempts)if(saved.key===attemptKey&&saved.status==='deferred')attempts.delete(savedKey);
+   suspend();
+  }
   if(current?.key!==key||current?.eligible!==eligible)suspend();
-  current={key,attemptKey,witness,eligible,configRevision,sessionId:state?.selectedSessionId};
+  current={key,attemptKey,witness,eligible,configRevision,readiness,sessionId:state?.selectedSessionId};
  }
  function available(){
   return !!candidate&&current?.eligible&&canUse()&&suggestionEligible(readState())&&suggestionWitness(readState())?.key===current.witness?.key&&candidate.epoch===epoch&&alive(candidate);
@@ -176,11 +213,11 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
  return {
   observe,
   generation:()=>epoch,
-  forgetSession(sessionId){for(const map of [ready,attempts])for(const [key,saved]of map)if(saved.args.sessionId===sessionId)map.delete(key);if(current?.sessionId===sessionId)suspend()},
+  forgetSession(sessionId){for(const map of [ready,attempts,deferred])for(const [key,saved]of map)if(saved.args.sessionId===sessionId)map.delete(key);if(current?.sessionId===sessionId)suspend()},
   attempted:()=>!current?.key||spent.has(current.attemptKey),
   nextRequest(){
    if(!current?.eligible||!current.witness||!canUse()||request||spent.has(current.attemptKey)||candidate)return null;
-   remember(current.attemptKey);request={key:current.attemptKey,epoch,expiresAt:now()+60000,args:{sessionId:current.witness.sessionId,requestId:requestId(),expectedLastMessageId:current.witness.lastMessageId}};
+   remember(current.attemptKey);request={key:current.attemptKey,epoch,readiness:current.readiness,expiresAt:now()+60000,args:{sessionId:current.witness.sessionId,requestId:requestId(),expectedLastMessageId:current.witness.lastMessageId}};
    const captured=incarnation,capturedScope=scope;let claimed=false;
    const currentOwner=()=>incarnation===captured&&suggestionScope(readState())===capturedScope;
    withdrawals.set(request.args.requestId,{current:currentOwner,claim:()=>{if(claimed||!currentOwner())return false;claimed=true;return true}});
@@ -190,7 +227,7 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
   },
   resumeRequest(){
    const saved=attempts.get(current?.key);
-   if(!current?.eligible||!canUse()||!saved||ready.has(current.key)||saved.status==='dismissed')return null;
+   if(!current?.eligible||!canUse()||!saved||ready.has(current.key)||['dismissed','deferred'].includes(saved.status))return null;
    request={...saved,epoch,args:{sessionId:saved.args.sessionId,requestId:saved.args.requestId}};
    return request.args;
   },
@@ -206,6 +243,11 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
    if(!this.requestCurrent(args)||result?.requestId!==args.requestId||result?.sessionId!==args.sessionId)return false;
    if(terminalStatuses.has(result.status)){
     if(result.configRevision!=null&&result.configRevision!==current.configRevision||request.sourceKey&&result.sourceKey!=null&&request.sourceKey!==result.sourceKey)return false;
+    if(result.status==='deferred'){
+     if(result.dispatchState!=='not_started'||result.configRevision!==current.configRevision||!deferredReasons.has(result.reason))return false;
+     deferred.set(request.key,{...request,reason:result.reason,readiness:request.readiness[result.reason],changed:null});
+     while(deferred.size>32)deferred.delete(deferred.keys().next().value);
+    }
     retain({...request,status:result.status,reason:publicSuggestionReason(result.reason)});ready.delete(current.key);request=null;return true;
    }
    if(result.status!=='pending'&&result.status!=='ready')return false;
@@ -310,6 +352,6 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
   },
   invalidate,
   suspend,
-  reset({preserveWithdrawal=false}={}){invalidate();if(!preserveWithdrawal)incarnation++;scope=null;current=null;spent.clear();ready.clear();attempts.clear();withdrawals.clear()},
+  reset({preserveWithdrawal=false}={}){invalidate();if(!preserveWithdrawal)incarnation++;scope=null;current=null;spent.clear();ready.clear();attempts.clear();withdrawals.clear();deferred.clear()},
  };
 }

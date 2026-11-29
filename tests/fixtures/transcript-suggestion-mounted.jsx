@@ -16,7 +16,7 @@ function App(){
  const [state,setState]=useState(initial),[draft,setDraft]=useState(''),[props,setProps]=useState({}),[blocked,setBlocked]=useState(false),[composing,setComposing]=useState(false),[connected,setConnected]=useState(true),[advanced,setAdvanced]=useState(false);
  const live=useRef(null),editorRef=useRef(null),quoteApi=useRef(null),sends=useRef([]),calls=useRef([]),selection=useRef({...config}),pending=useRef(false),sequence=useRef(1);
  const attempts=useRef(new Map()),source=useRef(1),held=useRef([]),holdStatus=useRef(false),holdModels=useRef(false),modelReads=useRef([]),stagedId=useRef(null);
- const pendingMetadata=useRef(false);
+ const pendingMetadata=useRef(false),deferredReason=useRef(null);
  const failSave=useRef(false);
  const navigation=useRef(createConversationNavigation()),navigationToken=useRef(null);
  live.current=navigation.current.apply({...state,view:{...state.view,draft}});
@@ -39,14 +39,14 @@ function App(){
   if(action==='view.update'){setState(current=>({...current,view:{...current.view,...args.patch}}));return {accepted:true}}
   if(action==='providers.configureSuggestions'){if(failSave.current)throw Error('Fixture save failure');if(args.expectedSuggestionModelsRevision!==selection.current.revision)return {accepted:false,code:'suggestion_configuration_changed',error:'Suggestion setup changed.'};selection.current={...selection.current,...args,revision:'config'+(++sequence.current)};return {accepted:true,result:{suggestionModels:selection.current,configurationChanged:true}}}
   if(action.endsWith('request')){
-   attempts.current.set(args.requestId,{source:source.current,expiresAt:Date.now()+60000});
+   attempts.current.set(args.requestId,{source:source.current,expiresAt:Date.now()+60000,deferredReason:deferredReason.current});
    if(pendingMetadata.current)setTimeout(()=>setState(current=>({...current,revision:(current.revision||0)+1,sessions:current.sessions.map(session=>({...session,messagesRevision:(session.messagesRevision||0)+1,historyRevision:(session.historyRevision||0)+1,messageWindow:{...session.messageWindow,revision:'acknowledged',beforeCursor:'refreshed-cursor'},messages:session.messages.map(row=>({...row,revision:(row.revision||0)+1,updatedAt:Date.now()}))}))})),100);
   }
   if(action.endsWith('cancel')){const attempt=attempts.current.get(args.requestId);if(attempt&&attempt.phase!=='ready')attempt.cancelled=true}
   const response=()=>{
-   const attempt=attempts.current.get(args.requestId),status=attempt?.cancelled?'cancelled':attempt?.source!==source.current?'stale':pending.current?'pending':'ready';
+   const attempt=attempts.current.get(args.requestId),status=attempt?.cancelled?'cancelled':attempt?.source!==source.current?'stale':attempt?.deferredReason?'deferred':pending.current?'pending':'ready';
    if(attempt)attempt.phase=status;
-   return {accepted:true,result:{requestId:args.requestId,sessionId:args.sessionId,status,suggestion:status==='ready'?'**literal** @participant /not-a-command':null,sourceKey:'source:'+args.sessionId+':'+source.current,configRevision:selection.current.revision,expiresAt:attempt?.expiresAt}};
+   return {accepted:true,result:{requestId:args.requestId,sessionId:args.sessionId,status,suggestion:status==='ready'?'**literal** @participant /not-a-command':null,sourceKey:'source:'+args.sessionId+':'+source.current,configRevision:selection.current.revision,expiresAt:attempt?.expiresAt,reason:attempt?.deferredReason,dispatchState:status==='deferred'?'not_started':'claimed'}};
   };
   if(action.endsWith('status')&&holdStatus.current)return new Promise(resolve=>held.current.push(()=>resolve(response())));
   return response();
@@ -55,6 +55,8 @@ function App(){
  useLayoutEffect(()=>{
   window.suggestionFixture={
    setProps,setBlocked,setState,setConnected,setDraft,setPending:value=>{pending.current=value},select:id=>setState(current=>({...current,selectedSessionId:id})),failSave:value=>{failSave.current=value},
+   deferSuggestions:reason=>{deferredReason.current=reason},
+   historyReady:()=>setState(current=>({...current,sessions:current.sessions.map(session=>({...session,historyLoaded:true}))})),
    beginDraft(){navigationToken.current=navigation.current.beginDraft();setState(current=>({...current}))},
    settleDraft(){navigation.current.settle(navigationToken.current);setState(current=>({...current,selectedSessionId:null}))},
    returnFromDeparture(){navigation.current.settle(navigationToken.current);setState(current=>({...current,selectedSessionId:'one',view:{...current.view,workSurface:'chat'}}))},
