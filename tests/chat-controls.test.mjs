@@ -433,16 +433,29 @@ test('model picker omits runtime routing prose and refresh controls',async()=>{
  await renderAct(async()=>root.unmount());
 });
 
-test('a configured model picker manages connections without changing this conversation',async()=>{
- const calls=[],session={id:'chat',status:'idle'},state={view:{composerModel:{open:true,sessionId:'chat'}},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[{id:'one',info:{defaults:{model:'first'}}}],effective:{instance:'one',model:'first'}}}}};
+test('a healthy configured picker leaves connection management in Settings',async()=>{
+ const calls=[],session={id:'chat',status:'idle'},state={view:{composerModel:{open:true,sessionId:'chat'}},modelCatalogs:{account:{phase:'ready',models:['first']}},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[{id:'one',sharedCatalogKey:'account',info:{defaults:{model:'first'}}}],effective:{instance:'one',model:'first'}}}}};
  let root;await renderAct(async()=>root=create(React.createElement(ModelControl,{state,session,act:async(...args)=>calls.push(args)})));
- const button=root.root.findAllByType('button').find(row=>row.children.includes('Manage connections'));assert.ok(button);
- calls.length=0;await renderAct(async()=>button.props.onClick());
- assert.equal(calls.length,1);assert.equal(calls[0][0],'view.update');
- assert.equal(calls[0][1].patch.panel,'settings');assert.equal(calls[0][1].patch.composerModel.open,false);
- assert.equal(calls[0][1].patch.aiConnectionEditor.step,'list');
- assert.deepEqual(calls[0][1].patch.settingsExpanded,['ai-connections']);
- await renderAct(async()=>root.unmount());
+ try{
+  assert.deepEqual(optionValues(root,'chat-model'),['','first']);
+  assert.equal(root.root.findAllByType('button').some(row=>row.children.includes('Manage connections')),false);
+  assert.equal(root.root.findAllByType('button').some(row=>row.children.includes('Refresh this connection')),false);
+  assert.equal(calls.some(([action,args])=>action==='view.update'&&args.patch.panel==='settings'),false);
+ }finally{await renderAct(async()=>root.unmount())}
+});
+for(const problem of ['catalog-error','saved-binding'])test(problem+' retains an explicit Settings recovery link without changing this conversation',async()=>{
+ const calls=[],session={id:'chat',status:'idle'},catalog={configurationRevision:0,providers:[{id:'one',info:{defaults:{model:'first'}}}],effective:{instance:'one',model:'first'}};
+ if(problem==='catalog-error')catalog.error='Connection settings unavailable.';
+ else catalog.connectionBindings={one:{eligible:false,reason:'Saved connection settings changed.'}};
+ const state={view:{composerModel:{open:true,sessionId:'chat'}},runtimeControl:{chat:{'configuration.catalog':catalog}}};
+ let root;await renderAct(async()=>root=create(React.createElement(ModelControl,{state,session,act:async(...args)=>calls.push(args)})));
+ try{
+  const button=root.root.findAllByType('button').find(row=>row.children.includes('Manage connections'));assert.ok(button);
+  calls.length=0;await renderAct(async()=>button.props.onClick());
+  assert.equal(calls.length,1);assert.equal(calls[0][0],'view.update');
+  assert.equal(calls[0][1].patch.panel,'settings');assert.equal(calls[0][1].patch.composerModel.open,false);
+  assert.equal(calls[0][1].patch.aiConnectionEditor.step,'list');assert.deepEqual(calls[0][1].patch.settingsExpanded,['ai-connections']);
+ }finally{await renderAct(async()=>root.unmount())}
 });
 
 for(const lost of ['evicted','restarted'])test('draft discovery recovers '+lost+' results without remount or a message send',async()=>{

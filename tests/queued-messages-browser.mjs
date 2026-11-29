@@ -26,21 +26,29 @@ try{
  const before=await queue().boundingBox();await history.evaluate(node=>node.scrollTop-=150);const after=await queue().boundingBox();assert.ok(after.y>before.y+100,'Queue scrolls with history, not composer');
  report.checks.push('scrolling collapsed queue with inline actions and rendered expansion');
  const editor=page.getByRole('textbox',{name:'Message Amplifier',exact:true});
- await editor.fill('Keep my current draft');await history.evaluate(node=>node.scrollTop=node.scrollHeight);
+ async function writeDraft(text){
+  await editor.focus();await editor.press('ControlOrMeta+A');await editor.press('Backspace');
+  if(text)await page.keyboard.insertText(text);
+  await expect.poll(async()=>(await snapshot()).draft).toBe(text);
+ }
+ await writeDraft('Keep my current draft');await history.evaluate(node=>node.scrollTop=node.scrollHeight);
  await queue().getByRole('button',{name:'Edit queued message'}).click();await expect(queue()).toContainText('Your current draft is kept');
  assert.equal((await snapshot()).queue.items.length,1);await expect(editor).toHaveText('Keep my current draft');
- await editor.fill('');await queue().getByRole('button',{name:'Edit queued message'}).click();await expect(queue()).toHaveCount(0);await expect(editor).toContainText('First');
+ await writeDraft('');await queue().getByRole('button',{name:'Edit queued message'}).click();await expect(queue()).toHaveCount(0);await expect(editor).toContainText('First');
  report.checks.push('edit preserves a nonempty draft and transfers only after it is clear');
  await page.getByLabel('Choose when to send').click();await page.getByRole('button',{name:'Send after this turn',exact:true}).click();await expect(queue()).toBeVisible();
  assert.equal((await snapshot()).calls.filter(row=>row.action==='conversation.send').at(-1).args.deliveryMode,'after_turn');await expect(editor).toBeEmpty();
- await editor.fill('Second message');await page.getByLabel('Choose when to send').click();await page.getByRole('button',{name:'Send after this turn',exact:true}).click();
+ await writeDraft('Second message');await page.getByLabel('Choose when to send').click();await page.getByRole('button',{name:'Send after this turn',exact:true}).click();
  await queue().getByRole('button',{name:'2 queued messages',exact:true}).click();
  const second=queue().getByRole('button',{name:'Reorder Second message'});await second.focus();await second.press('ArrowUp');
  await expect.poll(async()=>(await snapshot()).queue.items[0].text).toBe('Second message');
  await expect(second).toBeFocused();
  // Exercise the same production pointer controller as keyboard reordering.
  const firstGrip=queue().getByRole('button',{name:'Reorder Second message'}),otherGrip=queue().getByRole('button',{name:'Reorder **First** queued message'});
- const a=await firstGrip.boundingBox(),b=await otherGrip.boundingBox();await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2,b.y+b.height-2,{steps:8});await page.mouse.up();
+ // State publication precedes save settlement; measure only an admitted, settled gesture.
+ await expect(firstGrip).not.toHaveAttribute('aria-disabled','true');
+ await queue().evaluate(async node=>{await Promise.all(node.getAnimations({subtree:true}).filter(animation=>animation.effect?.getComputedTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{})))});
+ const a=await firstGrip.boundingBox(),b=await otherGrip.boundingBox();report.pointerStart={a,b,disabled:await firstGrip.getAttribute('aria-disabled')};await page.mouse.move(a.x+a.width/2,a.y+a.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width/2,b.y+b.height-2,{steps:8});await page.mouse.up();
  await expect.poll(async()=>(await snapshot()).queue.items[1].text).toBe('Second message');
  report.checks.push('explicit after-turn submission, keyboard and drag reorder');
  await page.evaluate(()=>window.queueFixture.hold());await expect(queue()).toContainText('paused');
@@ -55,6 +63,6 @@ try{
  report.checks.push('chat picker observes service publication without a refresh action or probe');
  await page.screenshot({path:output+'/queue.png',fullPage:true});
  assert.deepEqual(report.errors,[]);assert.deepEqual(report.blockedRequests,[]);report.status='PASS';
-}catch(error){report.status='FAIL';report.failure=error.stack||String(error);if(page)await page.screenshot({path:output+'/failure.png',fullPage:true}).catch(()=>{});throw error}
+}catch(error){report.status='FAIL';report.failure=error.stack||String(error);if(page)report.snapshot=await snapshot().catch(()=>null);if(page)await page.screenshot({path:output+'/failure.png',fullPage:true}).catch(()=>{});throw error}
 finally{await writeFile(output+'/result.json',JSON.stringify(report,null,2)+'\n');await browser?.close();await vite?.close()}
 console.log(JSON.stringify(report));

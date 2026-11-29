@@ -57,6 +57,7 @@ export function QueuedMessages({session,state,dispatch,onEdit,onDraftFocus,disab
    }}/>}
   </>}
   {queue.status==='held'&&<button type="button" className="a-icon a-queued-resume" aria-label="Resume queued messages" title="Resume queued messages" disabled={busy} onClick={()=>perform('resume')}><Play size={16}/></button>}
+  {queue.status==='held'&&typeof queue.reason==='string'&&queue.reason.trim()&&<p role="status" className="a-caption">{queue.reason}</p>}
   {error&&<p role="status" className="a-caption">{error}{draftConflict&&<button type="button" className="a-link" onClick={onDraftFocus}>Go to draft</button>}</p>}
  </section>;
 }
