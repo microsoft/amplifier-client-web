@@ -250,6 +250,11 @@
         "AMPLIFIER_UNIFIED_ROOT": "{root}",
         "AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/appearance-lifecycle"
       }
+    },
+    {
+      "id": "queued-messages",
+      "command": ["node", "tests/queued-messages-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/queued-messages"}
     }
   ]
 }

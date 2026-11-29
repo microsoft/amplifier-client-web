@@ -175,27 +175,24 @@ for(const isDraft of [false,true])test('authoritative empty refresh replaces cac
  const render=()=>{
   const state={configurationRevision:1,view:{composerModel:{open:true,sessionId:isDraft?null:'chat',instance:'one',model:'saved'},newSessionDraft:{workspace:'/trial',selection:{instance:'one',model:'saved'}}},
    modelCatalogs:{'account-one':entry},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:1,providers,effective:{instance:'one',model:'saved'}}}},
-   setup:{providersRequestedWorkspace:'/trial',providers,providerCatalogs:{one:{sharedCatalogKey:'account-one'}}},
+   setup:{providersRequestedWorkspace:'/trial',providers},
    draftDefaults:{'["/trial",""]':{phase:'ready',providers,effective:{instance:'one',model:'saved'}}}};
   return React.createElement(ModelControl,{state,session:isDraft?null:{id:'chat'},act:async(name,args)=>calls.push({name,args})});
  };
  const values=()=>root.root.findByProps({'data-activity-region':'models'}).findAllByType('option').map(n=>n.props.value).filter(Boolean);
  try{
   await renderAct(async()=>root=create(render()));assert.deepEqual(values(),['saved','retired']);
-  for(const transient of [{phase:'working'},{phase:'error'},{phase:'ready',modelsDeferred:true}]){
+  for(const transient of [{phase:'working'},{phase:'error'},{phase:'ready',refreshing:true}]){
    // Retention belongs to the host's shared entry, never a client-side union.
    entry={...transient,models:['saved','retired']};await renderAct(async()=>root.update(render()));
    assert.deepEqual(values(),['saved','retired']);
   }
-  const refresh=root.root.findAllByType('button').find(n=>n.children.includes('Refresh this connection'));
-  await renderAct(async()=>refresh.props.onClick());
-  assert.deepEqual(calls.at(-1),isDraft
-   ?{name:'providers.models',args:{id:'one',workspace:'/trial',refresh:true}}
-   :{name:'runtime.control',args:{sessionId:'chat',operation:'configuration.catalog',args:{refresh:true,instance:'one'}}});
+  assert.equal(root.root.findAllByType('button').some(n=>n.children.includes('Refresh this connection')),false);
+  assert.equal(calls.some(row=>row.name==='providers.models'||row.args?.args?.refresh),false);
   entry={phase:'ready',models:[]};await renderAct(async()=>root.update(render()));
   assert.deepEqual(values(),[]);assert.equal(field(root,'chat-model').type,'input');assert.equal(field(root,'chat-model').props.value,'saved');
   assert.match(renderedText(root.toJSON()),/Saved selection: .*saved.*not in the discovered list/);
-  entry={phase:'ready',modelsDeferred:true};await renderAct(async()=>root.update(render()));assert.deepEqual(values(),[]);
+  entry={phase:'ready',refreshing:true};await renderAct(async()=>root.update(render()));assert.deepEqual(values(),[]);
   entry={phase:'ready',models:['fresh']};await renderAct(async()=>root.update(render()));
   assert.deepEqual(values(),['fresh']);assert.equal(field(root,'chat-model').props.value,'');
   assert.equal(values().includes('default-only'),false,'Defaults are not discovery');
@@ -213,7 +210,7 @@ test('draft model controls discover without creating a session and save choices 
  await renderAct(async()=>root.root.findByProps({'aria-label':'Model and reasoning settings'}).props.onClick());
  await renderAct(async()=>{await new Promise(r=>setTimeout(r,300))});
  assert.deepEqual(calls.find(c=>c.name==='providers.list').args,{workspace:'/future'});
- state={...state,draftDefaults:{'["/future","work"]':{phase:'ready',effective:{instance:'one',model:'first'}}},modelCatalogs:{'account-one':{phase:'ready',models:['first','chosen']}},setup:{providersRequestedWorkspace:'/future',providers:[{id:'one',module:'provider-test',displayName:'Test connection',sharedCatalogKey:'account-one',config:{model:'first'}}],providerCatalogs:{one:{sharedCatalogKey:'account-one'}}}};
+ state={...state,draftDefaults:{'["/future","work"]':{phase:'ready',effective:{instance:'one',model:'first'}}},modelCatalogs:{'account-one':{phase:'ready',models:['first','chosen']}},setup:{providersRequestedWorkspace:'/future',providers:[{id:'one',module:'provider-test',displayName:'Test connection',sharedCatalogKey:'account-one',config:{model:'first'}}]}};
  await renderAct(async()=>root.update(render()));
  const picker=()=>root.root.findAllByProps({id:'chat-model'}).find(n=>typeof n.type==='string');
  await renderAct(async()=>picker().props.onChange({target:{value:'chosen'}}));
@@ -262,8 +259,7 @@ test('same-type connections stay separate and changing models never changes the 
  assert.deepEqual(optionValues(root,'chat-model'),['','opus-only']);
  await renderAct(async()=>field(root,'chat-model').props.onChange({target:{value:'opus-only'}}));
  assert.deepEqual(calls.filter(c=>c.name==='conversation.configure').at(-1).args,{sessionId:'chat',expectedRevision:1,selection:{instance:'opus',model:'opus-only'}});
- await renderAct(async()=>root.root.findAllByType('button').find(n=>n.children.includes('Refresh this connection')).props.onClick());
- assert.deepEqual(calls.at(-1),{name:'runtime.control',args:{sessionId:'chat',operation:'configuration.catalog',args:{refresh:true,instance:'opus'}}});
+ assert.equal(calls.some(row=>row.name==='providers.models'||row.args?.args?.refresh),false,'Changing a connection only observes the shared catalog');
  await renderAct(async()=>root.unmount());
 });
 
@@ -277,7 +273,7 @@ test('deleted connection remains unavailable until an explicit replacement is se
  assert.deepEqual(optionValues(root,'chat-provider'),['','remaining']);
  assert.match(JSON.stringify(root.toJSON()),/Saved connection .*removed.*not available/);
  assert.match(JSON.stringify(root.toJSON()),/Choose a replacement/);
- assert.equal(root.root.findAllByType('button').find(n=>n.children.includes('Refresh this connection')).props.disabled,true);
+ assert.equal(root.root.findAllByType('button').some(n=>n.children.includes('Refresh this connection')),false);
  assert.equal(calls.some(c=>c.name==='conversation.configure'),false);
  await renderAct(async()=>root.root.findByProps({id:'chat-provider'}).props.onChange({target:{value:'remaining'}}));
  assert.equal(calls.some(c=>c.name==='conversation.configure'),false);
@@ -429,11 +425,11 @@ test('an empty resolved provider catalog offers setup instead of loading forever
  await renderAct(async()=>root.unmount());
 });
 
-test('model picker discloses inherited routing from the shared runtime catalog',async()=>{
+test('model picker omits runtime routing prose and refresh controls',async()=>{
  const session={id:'routing-chat',status:'idle'},state={view:{composerModel:{open:true,sessionId:'routing-chat'}},runtimeControl:{'routing-chat':{'configuration.catalog':{configurationRevision:0,providers:[],delegationRouting:{modelInheritance:'bundle',resolverActive:true,resolverName:'personal',matrixSource:'user',crossProviderRestriction:'not_enforced'}}}}};
  let root;await renderAct(async()=>{root=create(React.createElement(ModelControl,{state,session,act:async()=>{},working:false}))});
- const text=root.root.findByType('details').findByProps({'data-part':'delegation-routing'}).children.join('');
- assert.match(text,/bundle and agent model settings/);assert.match(text,/personal/);assert.match(text,/user settings/);assert.match(text,/Other connected providers may be used/);
+ assert.equal(root.root.findAllByProps({'data-part':'delegation-routing'}).length,0);
+ assert.doesNotMatch(renderedText(root.toJSON()),/bundle and agent model settings|Refresh this connection|Last successful refresh/);
  await renderAct(async()=>root.unmount());
 });
 
@@ -776,7 +772,7 @@ test('a draft inherits connection defaults and keeps generic choices for a model
  const calls=[],selection={instance:'one',model:'legacy'},row={id:'one',sharedCatalogKey:'account',config:{reasoning_effort:'none'},
   modelListInfo:{request_reasoning_efforts:{exact:['low','high']}},configSchema:{fields:[{id:'reasoning_effort',choices:['none','low','high']}]}};
  const state={view:{composerModel:{open:true,sessionId:null},newSessionDraft:{workspace:'/trial',selection:{}}},
-  setup:{providersRequestedWorkspace:'/trial',providers:[row],providerCatalogs:{one:{sharedCatalogKey:'account'}}},
+  setup:{providersRequestedWorkspace:'/trial',providers:[row]},
   draftDefaults:{'["/trial",""]':{phase:'ready',effective:{...selection,effort:'none'}}}};
  let root;
  try{

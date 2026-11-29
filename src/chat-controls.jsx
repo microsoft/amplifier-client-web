@@ -1,7 +1,7 @@
 import {conversationHistoryPending} from './history-window.js';
 import {configurationHeld} from './configuration-recovery';
 import {ownershipState} from './ownership.js';
-import {delegationRoutingLabel} from './delegation-routing.js';
+import {modelCatalogFor} from './model-catalog.js';
 import {useOutsideDismiss} from './use-outside-dismiss';
 import React,{useEffect,useState,useRef,useId} from 'react';
 import {X,Paperclip,Download} from 'lucide-react';
@@ -94,7 +94,6 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
  },[shared,sessionId]);
  const edit=patch=>{const next={...draft,...patch,...(embedded?{open:true,sessionId}:{})};setDraft(next);act('view.update',{patch:{composerModel:next}})};
  const managed=setup.location?.kind==='managed';
- const location=managed?{location:{kind:'managed'}}:{};
  const draftCatalog=state.setup?.providersRequestedWorkspace===setup.workspace&&(state.setup?.providersLocation?.kind==='managed')===managed?state.setup:EMPTY;
  const cachedProviders=(draftCatalog.providers||[]).filter(row=>row.enabled!==false);
  const controls=state.runtimeControl?.[sessionId]||{},catalog=controls['configuration.catalog'];
@@ -150,9 +149,8 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
   if(compact&&open)close('outside');
  },[state.view?.panel]);
  const selected=providers.find(row=>row.id===draft.instance);
- const draftEntry=draftCatalog.providerCatalogs?.[draft.instance];
  const binding=!isDraft&&catalog?.connectionBindings?.[draft.instance];
- const entry=binding?.eligible===false?null:state.modelCatalogs?.[isDraft?draftEntry?.sharedCatalogKey:selected?.sharedCatalogKey]||(isDraft?draftEntry:null);
+ const entry=binding?.eligible===false?null:modelCatalogFor(state,selected);
  const metadata=entry?.metadata||selected||{};
  const exactChoices=requestEfforts(metadata,selected,draft.model);
  const choices=exactChoices??(providerFields(metadata,{model:draft.model,default_model:draft.model}).find(field=>field.id==='reasoning_effort')?.choices||[]).map(row=>typeof row==='object'?row.value:row);
@@ -185,8 +183,6 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
   if(!value||blocked)return;
   const row=providers.find(row=>row.id===value);
   if(!row)return;touched.current=true;edit({instance:value,model:'',effort:''});
-  if(isDraft&&!draftCatalog.providerCatalogs?.[value])act('providers.models',{id:value,workspace:setup.workspace,...location});
-  else if(!isDraft&&!state.modelCatalogs?.[row.sharedCatalogKey])act('runtime.control',{sessionId,operation:'configuration.catalog',args:{}});
  }
  function previewEffort(event){if(blocked)return;const index=Number(event.currentTarget.value),value=defaultPosition&&index===-1?'':choices[index];touched.current=true;effortPending.current={sessionId,instance:draft.instance,model:draft.model,effort:value,revision:draftRevision.current.revision};setDraft({...draft,effort:value});}
  function commitEffort(){const pending=effortPending.current;effortPending.current=null;if(pending&&pending.sessionId===sessionId&&pending.instance===draft.instance&&pending.model===draft.model&&(choices.includes(pending.effort)||(defaultPosition&&pending.effort==='')))apply({effort:pending.effort},pending.revision);}
@@ -243,7 +239,7 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
    {restoreOffered&&<button type="button" className="a-link" data-action="conversation.configure" disabled={blocked} onClick={restorePrevious}>Keep {options.find(row=>row.id===previous.selection.instance)?.label||previous.selection.instance} · {previous.selection.model}</button>}
   </div>;
  }
- const manageConnections=<div className="a-dialog-actions"><button type="button" className="a-link" disabled={!selected} onClick={()=>isDraft?act('providers.models',{id:draft.instance,workspace:setup.workspace,...location,refresh:true}):act('runtime.control',{sessionId,operation:'configuration.catalog',args:{refresh:true,instance:draft.instance}})}>Refresh this connection</button><button type="button" className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{composerModel:{...draft,open:false},panel:'settings',settingsSection:'setup',settingsExpanded:['ai-connections'],aiConnectionEditor:{...(state.view?.aiConnectionEditor||{}),step:'list'}}})}>Manage connections</button></div>;
+ const manageConnections=<div className="a-dialog-actions"><button type="button" className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{composerModel:{...draft,open:false},panel:'settings',settingsSection:'setup',settingsExpanded:['ai-connections'],aiConnectionEditor:{...(state.view?.aiConnectionEditor||{}),step:'list'}}})}>Manage connections</button></div>;
  const needsConnectionHelp=noProviders||binding?.eligible===false||!!failure||delayed;
  const renderModelOptions=optionsContent=><>
   {settingsNotice(selectedImpact || savedBundleImpact || (!touched.current && savedModelImpact))}
@@ -252,7 +248,6 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
    </div>
   <details className="a-picker-advanced"><summary>Advanced</summary>
    {optionsContent}
-   {!isDraft&&<p className="a-muted" data-part="delegation-routing">{delegationRoutingLabel(catalog?.delegationRouting||session?.runtimeReport?.delegationRouting)}</p>}
    {children}
    {usingChatGPTPlan&&<p className="a-caption">Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></p>}
    {!needsConnectionHelp&&manageConnections}

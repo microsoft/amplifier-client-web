@@ -178,3 +178,23 @@ for(const status of ['failed','unknown'])test(`a ${status} preparation-allowance
  assert.deepEqual(box.current.current,before);
  assert.match(errors[0],/review preparation and send a fresh message/i);
 });
+
+for(const deliveryMode of ['now','after_turn'])test('composer '+deliveryMode+' preserves submitted config and only Send now may resume a held chat',async()=>{
+ const box=outbox(),delivered=[],paused={id:session.id},state={view:{},sessions:[session],selectedSessionId:session.id},latest={current:state};
+ const send=callback('send','\n async function submitWorker(',{
+  dictationControl:{current:null},referenceDraftLock:{current:false},draft:'Keep this request',availableAttachments:[],uploadCount:{current:0},busy:false,newChatPending:false,historyPending:false,executionUnavailable:false,
+  pausedChat:paused,responseActive:true,callActive:false,setPreparation(){},preserveOtherDraft(){},session,quoteApi:{current:null},crypto:{randomUUID:()=> 'queued-input'},externalConversation:false,detail:{focused:false},chatScroll:{current:null},setError(error){if(error)throw Error(error)},setQuoteNotice(){},notice:undefined,quoteNoticeAfterSend(){},editDraft(){},clearTimeout(){},draftTimer:{current:null},stagedDraft:{current:null},outbox:box,deliveryScope:scope,latest,state,mode:'text',Date,stagedDraftPayload:{current:null},saveDraft:async()=>{},reportError(error){throw error},outboxMatches:matches,deliver:async(entry,resume)=>delivered.push({entry,resume}),
+ });
+ await send({preventDefault(){}},deliveryMode);
+ assert.equal(delivered.length,1);assert.equal(delivered[0].entry.deliveryMode,deliveryMode);
+ assert.equal(delivered[0].entry.expectedConfigurationRevision,7);assert.equal(delivered[0].entry.expectedInterruptionRevision,3);
+ assert.equal(delivered[0].resume,deliveryMode==='after_turn'?null:paused);
+});
+for(const conflict of ['text','attachment','moved-chat'])test('editing queue refuses '+conflict+' without withdrawing the saved message',async()=>{
+ const owner={...session,queuedMessages:{revision:3,items:[{id:'queued'}]},draftAttachments:conflict==='attachment'?[{id:'file'}]:[]};
+ const current={selectedSessionId:session.id,sessions:[owner],view:{}},calls=[];
+ const edit=callback('editQueuedMessage','\n async function submitWorker(',{
+  pendingView:{current:{apply:value=>value}},latest:{current},referenceDraftLock:{current:false},uploadCount:{current:0},lastDraft:{current:conflict==='text'?'Current draft':''},setReferencingDraft(){},clearTimeout(){},draftTimer:{current:null},stagedDraft:{current:'token'},stagedDraftPayload:{current:{}},saveDraft:async()=>{if(conflict==='moved-chat')current.selectedSessionId='other'},dispatch:async(...args)=>calls.push(args),composerRef:{current:null}
+ });
+ await assert.rejects(edit({id:'queued'},3),/draft|conversation changed/);assert.deepEqual(calls,[]);
+});

@@ -1,0 +1,22 @@
+#amp-one .a-queued-messages{position:relative;max-width:100%;margin:12px 0;color:var(--a-muted);font-size:.875rem}
+#amp-one .a-queued-single,#amp-one .a-queued-line{display:flex;align-items:center;gap:6px;min-width:0}
+#amp-one .a-queued-single>div{flex:1;min-width:0}
+#amp-one .a-queued-label{flex-shrink:0}
+#amp-one .a-queued-preview{display:flex;align-items:center;gap:6px;min-width:0;flex:1;background:none;border:0;color:inherit;text-align:left;font:inherit;padding:6px 0;cursor:pointer}
+#amp-one .a-queued-preview>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#amp-one .a-queued-preview>svg{flex-shrink:0;transition:transform .12s}
+#amp-one .a-queued-preview[aria-expanded=true]>svg{transform:rotate(180deg)}
+#amp-one .a-queued-actions{display:flex;flex-shrink:0;gap:2px}
+#amp-one .a-queued-actions .a-icon,#amp-one .a-queued-resume{padding:5px;min-width:32px;min-height:32px}
+#amp-one .a-queued-body{color:var(--a-ink);padding:6px 8px 10px 20px;overflow-wrap:anywhere}
+#amp-one .a-queued-messages .a-reorder-item{display:block;min-width:0}
+#amp-one .a-queued-messages .a-queued-resume{position:absolute;right:0;top:0}
+#amp-one .a-queued-messages:has(.a-queued-resume)>.a-queued-single,#amp-one .a-queued-messages:has(.a-queued-resume)>.a-queued-count{margin-right:36px}
+#amp-one .a-queued-messages .a-caption{margin:4px 0}
+#amp-one .a-send-timing{position:relative}
+#amp-one .a-send-timing>summary{display:flex;align-items:center;justify-content:center;min-height:36px;min-width:24px;cursor:pointer;list-style:none}
+#amp-one .a-send-timing>summary::-webkit-details-marker{display:none}
+#amp-one .a-send-timing-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:10;min-width:185px;background:var(--a-surface);border:1px solid var(--a-line);border-radius:10px;padding:4px;box-shadow:0 6px 24px #0003}
+#amp-one .a-send-timing-menu>button{display:block;width:100%;background:none;border:0;text-align:left;padding:10px;font:inherit;color:var(--a-ink);cursor:pointer;border-radius:6px}
+#amp-one .a-send-timing-menu>button:hover{background:var(--a-soft)}
+@media(prefers-reduced-motion:reduce){#amp-one .a-queued-preview>svg{transition:none}}

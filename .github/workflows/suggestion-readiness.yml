@@ -5,6 +5,24 @@ on:
     paths:
       - '.github/workflows/suggestion-readiness.yml'
       - 'src/*suggestion*'
+      - 'src/*queue*'
+      - 'src/*catalog*'
+      - 'src/*model*'
+      - 'src/*connection*'
+      - 'src/chat-controls.jsx'
+      - 'src/main.jsx'
+      - 'src/message-outbox.jsx'
+      - 'src/reorder-*'
+      - 'src/setup.jsx'
+      - 'src/routing-settings.jsx'
+      - 'tests/queued-messages*'
+      - 'tests/fixtures/queued-messages-mounted.jsx'
+      - 'tests/chat-controls.test.mjs'
+      - 'tests/provider-interactions.test.mjs'
+      - 'tests/ai-connection-actions.test.mjs'
+      - 'tests/conversation-send.test.mjs'
+      - 'tests/composer.test.mjs'
+      - 'tests/reorder-focus.test.mjs'
       - 'tests/*suggestion*'
       - 'tests/fixtures/transcript-suggestion-mounted.jsx'
       - 'package.json'
@@ -52,5 +70,40 @@ jobs:
         with:
           name: suggestion-readiness-${{ github.run_id }}
           path: output/suggestion-readiness
+          if-no-files-found: warn
+          retention-days: 14
+
+  catalog-message-queue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run prepare:inputs
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Record source and inputs
+        run: |
+          mkdir -p output/catalog-message-queue
+          git rev-parse HEAD > output/catalog-message-queue/source.txt
+          sha256sum package-lock.json build-inputs.lock.json > output/catalog-message-queue/inputs.sha256
+      - name: Catalog, queue and composer regressions
+        run: |
+          node --test tests/queued-messages.test.mjs tests/chat-controls.test.mjs tests/provider-interactions.test.mjs tests/ai-connection-actions.test.mjs tests/suggestion-model-settings.test.mjs tests/conversation-send.test.mjs tests/composer.test.mjs tests/routing-order.test.mjs tests/reorder-focus.test.mjs 2>&1 | tee output/catalog-message-queue/unit.log
+      - name: Mounted queue, composer and shared picker
+        env:
+          AMPLIFIER_TEST_ARTIFACTS: output/catalog-message-queue/browser
+        run: node tests/queued-messages-browser.mjs 2>&1 | tee output/catalog-message-queue/browser.log
+      - name: Retain finite evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: catalog-message-queue-${{ github.run_id }}
+          path: output/catalog-message-queue
           if-no-files-found: warn
           retention-days: 14

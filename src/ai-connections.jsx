@@ -11,6 +11,7 @@ import {SettingsActions,SettingsLayoutContext} from './settings-layout';
 import {useSettingsDraft,useGuardedSettingsDraft} from './settings-drafts';
 import {ResultNotice} from './settings-ui';
 import {ModelSelect,ModelOriginNotice} from './model-select';
+import {modelCatalogFor} from './model-catalog.js';
 import {modelOptions,providerFields} from './setup-data';
 import {ConfigurationDiagnostics} from './registry';
 import {AIConnectionDetail,ConnectionPreference} from './ai-connection-detail';
@@ -132,7 +133,7 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
    edit({step:'model'});run('providers.models',{id:d.id});
   }
  },[step,d.saved,login?.status,login?.loginId,busy,layout.active]);
- const connectionCatalog=setup.providerCatalogs?.[d.id],catalog=state.modelCatalogs?.[connectionCatalog?.sharedCatalogKey]||connectionCatalog,models=modelOptions(catalog?.models||[]);
+ const catalog=modelCatalogFor(state,selected),models=modelOptions(catalog?.models||[]);
  const effortField=providerFields(catalog?.metadata||selected,{model:d.model,default_model:d.model}).find(field=>field.id==='reasoning_effort');
  const effortChoices=(effortField?.choices||[]).map(value=>typeof value==='object'?value.value:value);
  const defaultEffort=selected?.config?.reasoning_effort??'';
@@ -146,7 +147,7 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
   // snapshot. The host still rejects a change made after this render.
   run('providers.finishSetup',{id:d.id,model,expectedModel:model,effort,scope,initializeRouting:false},'effort');
  };
- const modelBusy=setupPending(setup.operations?.['providers.models:'+d.id])||catalog?.phase==='working';
+ const modelBusy=setupPending(setup.operations?.['providers.models:'+d.id])||catalog?.refreshing||catalog?.phase==='working';
  const credential=credentialOperation?.phase==='ready'&&credentialOperation.commandId
   &&setup.credentialCheck?.commandId===credentialOperation.commandId
   &&setup.credentialCheck?.module===d.module&&setup.credentialCheck.checkedAt?setup.credentialCheck:null;

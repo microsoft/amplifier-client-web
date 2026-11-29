@@ -13,8 +13,8 @@ for(const source of ['configured','static','simulated','unsupported']){
  test(`Settings keeps ${source} choices but disables API connection checks`,async()=>{
   const entry={phase:'ready',provenance:source,models:[{id:'Exact/Alias'}],
    metadata:{modelListInfo:{version:1,source},supports:{test:false},configSchema:{fields:[]}}};
-  const state={view:{providerEditor:{id:'one',module:'provider-fixture',detailOpen:true}},setup:{
-   providers:[{id:'one',module:'provider-fixture',config:{}}],providerCatalogs:{one:entry}}};
+  const state={view:{providerEditor:{id:'one',module:'provider-fixture',detailOpen:true}},modelCatalogs:{one:entry},setup:{
+   providers:[{id:'one',module:'provider-fixture',config:{},sharedCatalogKey:'one'}]}};
   let root;const calls=[];
   try{
    await renderAct(async()=>{root=create(React.createElement(ProviderSettings,{state,act:async(...args)=>calls.push(args)}))});
@@ -167,7 +167,7 @@ test('compact exact-ID entry and failed discovery stay outside Model details wit
   assert.deepEqual(committed,[]);
   await renderAct(async()=>input.props.onKeyDown({key:'Enter',currentTarget:{value:'private-deployment'},preventDefault(){}}));
   assert.deepEqual(changed,['private-deployment']);assert.deepEqual(committed,['private-deployment']);
-  entry={...entry,phase:'error',error:'Discovery failed',stale:true};
+  entry={...entry,phase:'error',error:'Discovery failed',refreshError:'Discovery failed'};
   await renderAct(async()=>root.update(render()));
   assert.equal(root.root.findAllByType('input').length,1);
   assert.equal(insideDetails(root.root.findByType('input')),false);
@@ -207,13 +207,13 @@ test('model selector retains only host-supplied refresh data and never unions ea
   entry={...entry,phase:'working'};await renderAct(async()=>root.update(render()));
   assert.equal(root.root.findByType('select').props.disabled,false);
   assert.deepEqual(values(),['','catalog-model'],'Last successful rows are retained in the shared host entry');
-  entry={...entry,phase:'error',error:'Discovery failed',stale:true};await renderAct(async()=>root.update(render()));
+  entry={...entry,phase:'error',error:'Discovery failed',refreshError:'Discovery failed'};await renderAct(async()=>root.update(render()));
   assert.deepEqual(values(),['','catalog-model']);
   assert.equal(root.root.findByType('select').props.id,'choice-catalog');
   assert.equal(root.root.findByType('select').props.value,'');
   assert.match(JSON.stringify(root.toJSON()),/Discovery failed/);
-  assert.match(JSON.stringify(root.toJSON()),/Last successful refresh/);
-  assert.match(JSON.stringify(root.toJSON()),/Model list is stale/);
+  assert.doesNotMatch(JSON.stringify(root.toJSON()),/Last successful refresh/);
+  assert.match(JSON.stringify(root.toJSON()),/Saved models remain available/);
   const manual=root.root.find(node=>node.type==='input'&&node.props.id==='choice');
   await renderAct(async()=>manual.props.onChange({target:{value:'new-model-id'}}));
   assert.deepEqual(committed,[],'Typing alone does not commit a manual ID');

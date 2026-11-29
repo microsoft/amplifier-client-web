@@ -102,18 +102,10 @@ export function SuggestionSetup({state,act,navigate,verified=true,compact=false,
  const privateDraft=draft?.scope===scope?draft.value:null;
  const value={...(config||{enabled:false,provider:'',model:'',effort:null}),...privateDraft};
  const providers=availableProviders(data),chosen=providers.find(row=>row.id===value.provider),id=useId(),requested=useRef(new Set()),[catalogError,setCatalogError]=useState('');
- const catalogKey=chosen?.sharedCatalogKey,shared=catalogKey?state.modelCatalogs?.[catalogKey]:undefined,setupEntry=state.setup?.providerCatalogs?.[chosen?.id];
- const matching=catalogKey&&setupEntry?.sharedCatalogKey===catalogKey?setupEntry:undefined;
- const hydrated=shared?.modelsDeferred&&!Array.isArray(shared.models)&&shared.phase==='ready'&&matching?.phase==='ready'&&Array.isArray(matching.models)&&!(shared.loadedAt!=null&&matching.loadedAt<shared.loadedAt);
- const entry=hydrated?{...shared,...matching,modelsDeferred:false}:shared||matching,needsCatalog=!entry||entry.modelsDeferred&&!Array.isArray(entry.models);
+ const catalogKey=chosen?.sharedCatalogKey,entry=catalogKey?state.modelCatalogs?.[catalogKey]:undefined,needsCatalog=!entry;
  const proposed=chosen?.suggestionRecommendation;
  const recommendation=entry?.phase==='ready'&&entry.supported!==false&&!entry.stale&&proposed?.basis==='provider-purpose'&&['provider-api','configured','static'].includes(proposed.provenance)&&proposed.provenance===entry.provenance&&entry.models?.some(row=>(typeof row==='string'?row:row.id)===proposed.model)?proposed:null;
  const choices=(providerFields(entry?.metadata||chosen,{model:value.model,default_model:value.model}).find(field=>field.id==='reasoning_effort')?.choices||[]).map(row=>typeof row==='object'?row.value:row);
- useEffect(()=>{
-  const key=JSON.stringify([scope,config?.revision,value.provider,catalogKey]);
-  if(!verified||!layout.active||!chosen||!needsCatalog||requested.current.has(key))return;
-  requested.current.add(key);void refreshCatalog();
- },[scope,config?.revision,value.provider,catalogKey,needsCatalog,layout.active,verified]);
  useEffect(()=>{
   const key=JSON.stringify([scope,config?.revision,value.provider,catalogKey]),projection=key+':recommendation:'+entry?.loadedAt;
   if(!verified||!layout.active||entry?.phase!=='ready'||needsCatalog||!requested.current.has(key)||requested.current.has(projection))return;

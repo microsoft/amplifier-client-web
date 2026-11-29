@@ -4,6 +4,7 @@ import React,{useContext,useEffect,useRef,useState} from 'react';
 import {Plus,RefreshCw,Trash2,Network} from 'lucide-react';
 import {Collection,CollectionRow,OrderEditor} from './settings-collections';
 import {useListFilter} from './list-filter.jsx';
+import {modelCatalogFor} from './model-catalog';
 import {ModelSelect} from './model-select';
 import {ResultNotice} from './settings-ui';
 import {updateRole,updateCandidate,blankRouting,providerConfig,currentRoutingOrder,routingOrderDraft} from './setup-data';
@@ -39,8 +40,8 @@ export function RoutingSettings({state,act}){
  const changeCandidate=patch=>change(updateCandidate(matrix,role,index,patch));
  const matches=candidate?providers.filter(p=>p.id===candidate.provider||p.module==='provider-'+candidate.provider||p.module===candidate.provider):[];
  const exact=matches.find(p=>p.id===candidate?.provider),suggestions=exact?[exact]:matches;
- const models=[...new Map(suggestions.flatMap(p=>(setup.modelCatalogs?.[p.id]||[]).map(model=>[typeof model==='string'?model:model.id,model])).filter(([id])=>id)).values()];
- const entry=exact?setup.providerCatalogs?.[exact.id]:undefined;
+ const models=[...new Map(suggestions.flatMap(p=>(modelCatalogFor(state,p)?.models||[]).map(model=>[typeof model==='string'?model:model.id,model])).filter(([id])=>id)).values()];
+ const entry=exact?modelCatalogFor(state,exact):undefined;
  useEffect(()=>{const saved=state.actionStatus?.['routing.save'];if(saved?.phase==='ready'&&saved.target?.name===latest.current.name)edit({profileKey:latest.current.name});},[state.actionStatus?.['routing.save']?.updatedAt]);
  const pending=busy(operation('routing.save'))||busy(operation('routing.use'));
  return <section className="a-settings-section" data-part="routing-settings" data-candidate-open={!!draft.candidateOpen}>

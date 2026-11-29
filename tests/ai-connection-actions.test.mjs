@@ -50,9 +50,8 @@ test('preferred connection saves are single-flight before the pending render',as
 test('advanced provider editor also saves active-chat intent for the next message',async()=>{
  const {ProviderSettings}=await vite.ssrLoadModule('/src/setup.jsx');
  const calls=[],session={id:'active-chat',status:'working',nextMessageRevision:7};
- const current={view:{providerEditor:{id:'one',module:'provider-openai',config:'{"reasoning_effort":"none"}',model:'chosen-model',detailOpen:true}},
-  setup:{providers:[{id:'one',module:'provider-openai',credentialsConfigured:true,config:{default_model:'chosen-model'}}],
-   providerCatalogs:{one:{metadata:{configSchema:{fields:[]}}}}}};
+ const current={view:{providerEditor:{id:'one',module:'provider-openai',sharedCatalogKey:'key',config:'{"reasoning_effort":"none"}',model:'chosen-model',detailOpen:true}},
+  setup:{providers:[{id:'one',module:'provider-openai',credentialsConfigured:true,config:{default_model:'chosen-model'}}]}};
  let root;
  try{
   await act(async()=>root=create(React.createElement(ProviderSettings,{state:current,session,act:async(action,args)=>{calls.push([action,args]);return {accepted:true,result:{revision:8}}}})));
@@ -67,8 +66,7 @@ test('advanced provider editor also saves active-chat intent for the next messag
 
 for(const choice of ['medium','none',''])test('basic default effort sends narrow intent, including distinct provider default: '+choice,async()=>{
  const current={...state({step:'model',id:'one',module:'provider-openai',model:'chosen-model',settingDefault:true}),
-  setup:{providersLoadedAt:1,providers:[{id:'one',module:'provider-openai',config:{default_model:'chosen-model',reasoning_effort:'high',api_key:'[REDACTED]'}}],
-   providerCatalogs:{one:{sharedCatalogKey:'key'}}},
+  setup:{providersLoadedAt:1,providers:[{id:'one',module:'provider-openai',sharedCatalogKey:'key',config:{default_model:'chosen-model',reasoning_effort:'high',api_key:'[REDACTED]'}}]},
   modelCatalogs:{key:{phase:'ready',models:['chosen-model'],metadata:{configSchema:{fields:[{id:'reasoning_effort',choices:['none','medium','high']}]}}}}};
  const calls=[];let root;
  try{
@@ -85,8 +83,7 @@ for(const choice of ['medium','none',''])test('basic default effort sends narrow
 
 test('effort-only edit cannot overwrite a refreshed model with the retained editor draft',async()=>{
  let current={...state({step:'model',id:'one',module:'provider-openai',model:'model-a',settingDefault:true}),
-  setup:{providersLoadedAt:1,providers:[{id:'one',module:'provider-openai',config:{default_model:'model-a',reasoning_effort:'medium'}}],
-   providerCatalogs:{one:{sharedCatalogKey:'key'}}},
+  setup:{providersLoadedAt:1,providers:[{id:'one',module:'provider-openai',sharedCatalogKey:'key',config:{default_model:'model-a',reasoning_effort:'medium'}}]},
   modelCatalogs:{key:{phase:'ready',models:['model-a','model-b'],metadata:{configSchema:{fields:[{id:'reasoning_effort',choices:['none','medium','high']}]}}}}};
  let saved={default_model:'model-a',reasoning_effort:'medium'},root;const calls=[];
  const dispatch=async(action,args)=>{
@@ -124,8 +121,7 @@ test('effort-only edit cannot overwrite a refreshed model with the retained edit
 
 test('effort precondition stays bound to the draft if the host changes before the response',async()=>{
  const current={...state({step:'model',id:'one',module:'provider-openai',model:'model-a',settingDefault:true}),
-  setup:{providersLoadedAt:1,providers:[{id:'one',module:'provider-openai',config:{default_model:'model-a',reasoning_effort:'medium'}}],
-   providerCatalogs:{one:{sharedCatalogKey:'key'}}},
+  setup:{providersLoadedAt:1,providers:[{id:'one',module:'provider-openai',sharedCatalogKey:'key',config:{default_model:'model-a',reasoning_effort:'medium'}}]},
   modelCatalogs:{key:{phase:'ready',models:['model-a','model-b'],metadata:{configSchema:{fields:[{id:'reasoning_effort',choices:['none','medium','high']}]}}}}};
  const saved={default_model:'model-b',reasoning_effort:'none'},calls=[];let root;
  try{
@@ -151,8 +147,8 @@ test('connection detail respects per-connection local catalog testability',async
  let root;const calls=[];
  try{
   await act(async()=>{root=create(React.createElement(AIConnectionDetail,{
-   selected:{id:'one',config:{}},service:{auth:'key'},state:{setup:{providerCatalogs:{
-    one:{phase:'ready',metadata:{supports:{test:false},modelListInfo:{version:1,source:'configured'}}}}}},
+   selected:{id:'one',sharedCatalogKey:'key',config:{}},service:{auth:'key'},state:{modelCatalogs:{
+    key:{phase:'ready',metadata:{supports:{test:false},modelListInfo:{version:1,source:'configured'}}}}},
    onCheck:()=>calls.push('test'),act:async()=>{},busy:false}))});
   const button=root.root.findAll(node=>node.type==='button'&&node.children.includes('Check connection'))[0];
   assert.equal(button.props.disabled,true);
@@ -424,18 +420,17 @@ test('everyday model setup retains explicit origin and error truth for empty and
  const render=entry=>React.createElement(AIConnections,{state:{
   ...state({step:'model',id:'one',module:'provider-openai',model:'saved-exact'}),
   modelCatalogs:{key:entry},
-  setup:{providersLoadedAt:1,providers:[{id:'one',module:'provider-openai',config:{default_model:'saved-exact'}}],
-   providerCatalogs:{one:{sharedCatalogKey:'key'}}}},
+  setup:{providersLoadedAt:1,providers:[{id:'one',module:'provider-openai',sharedCatalogKey:'key',config:{default_model:'saved-exact'}}]}},
   act:async(...args)=>{calls.push(args);return {accepted:true}},navigate:()=>{}});
  try{
   for(const entry of [
    {phase:'ready',supported:true,provenance:'static',models:[]},
-   {phase:'error',supported:true,provenance:'static',models:['old-model'],stale:true,error:'Refresh failed'}
+   {phase:'error',supported:true,provenance:'static',models:['old-model'],refreshError:'Refresh failed',error:'Refresh failed'}
   ]){
    await act(async()=>{if(root)root.update(render(entry));else root=create(render(entry))});
    assert.equal(root.root.findByProps({'data-model-origin':'static'}).props.children,'Static recommendations — not a live inventory.');
    assert.equal(root.root.findByProps({id:'ai-model-manual'}).props.value,'saved-exact');
-   if(entry.phase==='error')assert.ok(JSON.stringify(root.toJSON()).includes('Model list is stale'));
+   if(entry.phase==='error')assert.ok(JSON.stringify(root.toJSON()).includes('Saved models remain available'));
    else assert.ok(JSON.stringify(root.toJSON()).includes('This connection returned no models'));
   }
   assert.equal(calls.some(([action])=>['providers.test','providers.login','providers.finishSetup'].includes(action)),false);

@@ -119,7 +119,7 @@ outcome, without duplicate model work. The host owns durable private suggestion
 storage; ghosts are never stored as drafts or in a second persistent browser cache.
 Starting a new chat before it has a response makes no request. In suggested-message
 Advanced settings, restoring the default instruction stages an edit requiring Save.
-Advanced model details (pricing, catalog origin and refresh time) stay in a
+Advanced model details (pricing and catalog origin) stay in a
 secondary disclosure; ordinary connection/model controls remain readable.
 
 Writing offers Automatic with its actual platform outcome, explicit **Send
@@ -213,3 +213,30 @@ trademarks or logos is subject to and must follow
 [Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general).
 Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
 Any use of third-party trademarks or logos are subject to those third-party's policies.
+
+## Shared models and queued messages
+
+Chat pickers and Settings observe the same service-owned `modelCatalogs` map,
+referenced by each connection's `sharedCatalogKey`. Opening a picker never probes
+a provider. Only Settings offers an explicit model refresh; the last valid list
+stays usable during refresh or a transient refresh failure. Selection, exact
+model IDs, connection isolation and provider support remain explicit.
+
+While work is active, **Send now** delivers to the existing work with its current
+settings. **Send after this turn** submits a durable service-owned message for a
+later turn, with that item's captured configuration. One collapsed queue line
+sits at the end of the scrolling history. Each preview exposes Cancel, Edit and,
+when available, Send now; expanded messages use the normal rich rendering.
+Multiple items can be dragged or reordered with the same keyboard control used
+elsewhere. Stop holds the queue until Resume; an idle-looking delegate wait does
+not release it. Sending one held item leaves the others held.
+
+Editing withdraws an item only when the service can atomically put its text,
+quotes and attachments into this client's empty saved draft. A nonempty draft
+keeps both drafts intact. Queue mutations carry the displayed revision; stale or
+uncertain receipts do not cause automatic replays. Browser storage is not the
+queue's persistence owner.
+
+`tests/queued-messages-browser.mjs` mounts the production queue, composer, picker
+and reorder controls with synthetic service receipts. Unified owns installed-host
+queue/turn admission and paired browser qualification.
