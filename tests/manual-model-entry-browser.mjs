@@ -108,6 +108,7 @@ try{
  assert.equal(actions('conversation.send').length,0,'Enter in model input only saves selection');
  assert.deepEqual(session.messages,originalMessages);
  report.checks.push('Unlisted gpt-6.1-sol saves once on the existing OpenAI connection; typing/Enter do not send');
+ await close().click();await expect(dialog).toHaveCount(0);
  const composer=page.getByRole('textbox',{name:'Message Amplifier',exact:true});
  await composer.click();await page.keyboard.insertText('Continue this conversation and repeat the marker.');
  await expect.poll(()=>readComposerDraft(composer)).toBe('Continue this conversation and repeat the marker.');
