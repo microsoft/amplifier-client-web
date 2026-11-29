@@ -14,8 +14,8 @@ globalThis.requestAnimationFrame=fn=>fn();
 test.after(()=>vite.close());
 const item=(id='one',text='**First** queued message')=>({id,text,attachments:[],canSendNow:true,configuration:{bundle:'work',selection:{instance:'account',model:'next-model'}}});
 const button=(root,label)=>root.root.findByProps({'aria-label':label});
-async function mount({items=[item()],status='ready',dispatch,onEdit,disabled=false}={}){
- const calls=[],edits=[],state={client:{hostInstanceId:crypto.randomUUID()}},session={id:'chat',queuedMessages:{revision:8,status,items}};
+async function mount({items=[item()],status='ready',reason,dispatch,onEdit,disabled=false}={}){
+ const calls=[],edits=[],state={client:{hostInstanceId:crypto.randomUUID()}},session={id:'chat',queuedMessages:{revision:8,status,items,...(reason!==undefined?{reason}:{})}};
  let root;
  const render=()=>React.createElement(QueuedMessages,{session,state,disabled,dispatch:dispatch||(async(action,args)=>{calls.push({action,args});return {accepted:true,result:{revision:9}}}),onEdit:onEdit||(async(...args)=>{edits.push(args);return {accepted:true}}),onDraftFocus:()=>calls.push('focus')});
  await act(async()=>root=create(render()));
@@ -93,4 +93,21 @@ test('send timing offers the two explicit deliveries without submitting on open'
   assert.equal(root.root.findByType('summary').props['aria-label'],'Choose when to send');assert.deepEqual(calls,[]);
   for(const [i,mode]of ['now','after_turn'].entries()){await act(async()=>root.root.findAllByType('button')[i].props.onClick({}));assert.equal(calls.at(-1),mode)}
  }finally{await act(async()=>root.unmount())}
+});
+
+test('a held queue exposes its saved delivery reason and removes it when ready',async()=>{
+ const reason='The saved source changed. Review this message before sending it.';
+ const f=await mount({status:'held',reason});try{
+  assert.equal(f.root.root.findByProps({role:'status'}).children.join(''),reason);
+  assert.equal(f.session.queuedMessages.items.length,1);assert.deepEqual(f.calls,[]);
+  f.session.queuedMessages={...f.session.queuedMessages,status:'ready'};await f.update();
+  assert.equal(f.root.root.findAllByProps({role:'status'}).length,0);assert.deepEqual(f.calls,[]);
+ }finally{await f.close()}
+});
+for(const reason of [undefined,'','  '])test('ordinary Stop with '+JSON.stringify(reason)+' reason stays compact',async()=>{
+ const f=await mount({status:'held',reason});try{
+  assert.equal(f.root.root.findAllByProps({role:'status'}).length,0);
+  assert.equal(button(f.root,'Resume queued messages').props.disabled,false);
+  assert.deepEqual(f.calls,[]);
+ }finally{await f.close()}
 });
