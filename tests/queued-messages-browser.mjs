@@ -10,7 +10,7 @@ const snapshot=()=>page.evaluate(()=>window.queueFixture.snapshot());
 const queue=()=>page.getByRole('region',{name:'Queued messages'});
 try{
  await mkdir(output,{recursive:true});
- vite=await createServer({configFile:false,root,server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']},plugins:[{name:'queued-messages-mounted',configureServer(server){server.middlewares.use((req,res,next)=>{if(req.url!=='/queued-messages-mounted')return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main id="amp-one"><div id="fixture"></div></main><script type="module" src="/tests/fixtures/queued-messages-mounted.jsx"></script>')})}}]});
+ vite=await createServer({configFile:false,root,server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']},plugins:[{name:'queued-messages-mounted',configureServer(server){server.middlewares.use((req,res,next)=>{if(req.url!=='/queued-messages-mounted')return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main id="amp-one" class="a-chat-shell"><div id="fixture"></div></main><script type="module" src="/tests/fixtures/queued-messages-mounted.jsx"></script>')})}}]});
  await vite.listen();browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
  page=await browser.newPage({viewport:{width:900,height:750}});page.on('pageerror',error=>report.errors.push(error.message));
  await page.route('**/api/**',route=>{report.blockedRequests.push(new URL(route.request().url()).pathname);return route.abort('blockedbyclient')});
@@ -50,7 +50,7 @@ try{
  await page.getByLabel('Model and reasoning settings').click();
  assert.equal(await page.getByRole('button',{name:'Refresh this connection'}).count(),0);
  await page.evaluate(()=>window.queueFixture.publishCatalog({phase:'ready',refreshing:true,models:['service-published-model']}));
- await expect(page.locator('#chat-model option')).toContainText(['Choose a model','service-published-model']);
+ await expect(page.locator('#chat-model option')).toContainText(['Choose a discovered model','service-published-model']);
  assert.equal((await snapshot()).calls.some(row=>row.action==='providers.models'||row.args?.args?.refresh),false);
  report.checks.push('chat picker observes service publication without a refresh action or probe');
  await page.screenshot({path:output+'/queue.png',fullPage:true});

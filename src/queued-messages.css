@@ -2,7 +2,7 @@
 #amp-one .a-queued-single,#amp-one .a-queued-line{display:flex;align-items:center;gap:6px;min-width:0}
 #amp-one .a-queued-single>div{flex:1;min-width:0}
 #amp-one .a-queued-label{flex-shrink:0}
-#amp-one .a-queued-preview{display:flex;align-items:center;gap:6px;min-width:0;flex:1;background:none;border:0;color:inherit;text-align:left;font:inherit;padding:6px 0;cursor:pointer}
+#amp-one .a-queued-preview{display:flex;align-items:center;justify-content:flex-start;gap:6px;min-width:0;flex:1;background:none;border:0;color:inherit;text-align:left;font:inherit;padding:6px 0;cursor:pointer}
 #amp-one .a-queued-preview>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #amp-one .a-queued-preview>svg{flex-shrink:0;transition:transform .12s}
 #amp-one .a-queued-preview[aria-expanded=true]>svg{transform:rotate(180deg)}
