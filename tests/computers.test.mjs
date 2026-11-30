@@ -95,3 +95,12 @@ test('closing a pending preview discards its eventual image without interrupting
  await act(()=>pending.resolve({image:{mimeType:'image/png',data:'cGl4ZWxz'}}));
  assert.equal(f.root.root.findAllByType('img').length,0);assert.equal(f.calls.some(c=>c.name==='computers.interrupt'),false);
 });
+
+
+test('unfinished setup shows its actual next step and unknown access is not full access',async t=>{
+ const f=await fixture(t,{initial:report('a',{devices:[{...device,accessMode:null,state:'needs_setup'}]}),handle:async()=>({ready:false,error:{message:'Enable Screen Recording on this Mac.'}})});
+ assert.ok(f.root.root.findAllByType('p').some(n=>content(n).includes('Access not confirmed')));
+ await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
+ assert.ok(f.root.root.findAllByType('p').some(n=>content(n)==='Enable Screen Recording on this Mac.'));
+ assert.equal(f.root.root.findAllByType('a').length,0);
+});
