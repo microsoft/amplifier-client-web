@@ -104,3 +104,14 @@ test('unfinished setup shows its actual next step and unknown access is not full
  assert.ok(f.root.root.findAllByType('p').some(n=>content(n)==='Enable Screen Recording on this Mac.'));
  assert.equal(f.root.root.findAllByType('a').length,0);
 });
+
+test('native setup does not block selecting a connected computer for browser work',async t=>{
+ const f=await fixture(t,{initial:report('a',{devices:[{...device,state:'needs_setup'}]}),handle:async()=>report()});
+ await f.click('Computer');
+ const pick=button(f.root,'Office MacSome access needs setup · Browser only');
+ assert.equal(pick.props.disabled,false);
+ assert.ok(button(f.root,'Choose a window or tab'));
+ assert.ok(button(f.root,'Finish setup'));
+ await act(()=>pick.props.onClick());
+ assert.deepEqual(f.calls.find(c=>c.name==='computers.select').args,{sessionId:'a',deviceId:'mac'});
+});
