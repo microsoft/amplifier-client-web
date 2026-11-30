@@ -60,7 +60,22 @@ Run `node tests/computers-browser.mjs` for real browser interactions against the
 synthetic Computers host fixture. It covers setup handoff, exact optional targets,
 preview, interruption during a pending preview, draft preservation and browser
 user activation for sharing. This is separate from installed Unified/Reach and
-physical-device qualification.
+physical-device qualification. For the paired boundary, run
+`node tests/computers-host-browser.mjs /path/to/amplifier-unified` using that host's
+locked Python environment (`AMPLIFIER_TEST_PYTHON` can select it). This starts an
+owned production App/Unified HTTP/action path and actual stdio MCP connection with
+synthetic device/runtime/media; it makes no provider call or personal-device action.
+The fixture also supports `--serve` and `--attach http://127.0.0.1:PORT` for an
+isolated host with a separately running test browser. Keep such a proxy loopback-only
+and remove it after the test.
+For an authorized real-device qualification, set
+`AMPLIFIER_TEST_COMPUTER_CONFIG` to a private mode-0600 JSON file containing the
+released caller's absolute `command`, string `args`, optional `id`/`name`, and
+optional `expectedDeviceId`, then use `--serve`. This replaces the synthetic MCP
+server with the actual public caller; no pairing or credentials are fabricated.
+Synthetic work/media/aging scenarios are disabled in that mode. Use a separate
+explicit owned-target driver for real actions, and preserve existing device state.
+
 
 ## Switching between chats
 
