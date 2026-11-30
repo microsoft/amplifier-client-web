@@ -37,7 +37,7 @@ export function AIConnectionDetail({selected,service,state,session,act,busy,onMo
     {!service.decisionOnly&&<button type="button" className="a-soft" disabled={busy||selected?.enabled===false||!check.supported} onClick={onCheck}>Check connection</button>}
     <button type="button" className="a-link" disabled={busy} onClick={onRefresh}><RefreshCw/>Refresh credentials</button>
    </div>
-   {service.decisionOnly?<p className="a-caption">Saving credentials does not test this service. Its first UI-use task reports the selected model, actual results and any fallback.</p>:<><p className="a-caption">{check.reason}</p>
+   {service.decisionOnly?<p className="a-caption">Saving credentials does not test this service. Tools using this connection report their results separately.</p>:<><p className="a-caption">{check.reason}</p>
    <ProviderMessageTest key={selected?.id} state={state} id={selected?.id} sessionId={session?.id} act={act} disabled={busy}/></>}
   </div></details>
   <div className="a-dialog-actions a-connection-secondary-actions"><button type="button" className="a-link" onClick={onAdvanced}>Full connection settings</button><button type="button" className="a-link a-danger" disabled={busy} onClick={onRemove}><Trash2/>Remove connection</button></div>

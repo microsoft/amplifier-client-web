@@ -75,7 +75,6 @@ try{
   }
   const result=ownerShell.response(route.request());if(result!==undefined)return route.fulfill({json:result});
   if(url.pathname==='/api/state')return route.fulfill({json:snapshot(owner)});
-  if(canvasTransitionOnly&&url.pathname==='/api/ui-use/v1/state')return route.fulfill({json:{targets:[],target:'unavailable',preferences:{target:'unavailable',selection:'standard'},computer:{detail:'Synthetic unavailable desktop.'}}});
   if(url.pathname==='/api/actions'&&route.request().method()==='GET'){
    if(holdCatalog){heldCatalog=route;return}
    return route.fulfill({json:catalogResponse()});

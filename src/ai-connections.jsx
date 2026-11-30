@@ -1,4 +1,3 @@
-import {DecisionModelSettings} from './decision-model-settings';
 import {ConfigurationScopeSelect,useConfigurationScope,useConfigurationId} from './configuration-scope';
 import {AttentionBadge} from './attention';
 import {ProviderKeyPreview} from './provider-key-preview';
@@ -33,7 +32,6 @@ export async function readCredentialCompletion(id,{signal,read=apiRequest}={}){
 }
 
 export function AIConnections({state,session,act,navigate,onReturnToChat,readCompletion=readCredentialCompletion}){
- const [decisionSettingsOpened,setDecisionSettingsOpened]=useState(false);
  const layout=useContext(SettingsLayoutContext);
  const setup=state.setup||{},providers=(setup.providers||[]).filter(p=>p.enabled!==false);
  const services=[...aiServices,...(setup.decisionModels?.services||[]).filter(s=>!aiServices.some(existing=>existing.module===s.module))];
@@ -168,7 +166,6 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
   finally{if(alive.current&&version===transition.current){setTransitionPending(false);sending.current=false}}
  }
  const choose=s=>changeConnection('settings.connection.select',{module:s.module});
- const connectDecision=module=>module?choose({module}):changeConnection('settings.connection.start');
  const needsEndpoint=service.auth==='optional-key'||service.endpoint===true;
  const endpointKey=service.endpoint_config_key||'base_url',savedEndpoint=selected?.config?.[endpointKey]||'';
  const saveConnection=()=>run('providers.save',{id:d.id,module:d.module,config:{...selected?.config,...(service.decisionOnly?{chat_enabled:false}:{}),...(needsEndpoint?{[endpointKey]:d.baseUrl?.trim()}: {})},scope:scope,...(service.auth==='signin'?{}:credentialMode==='environment'?{apiKeyEnv:credential?.envVar}:credentialMode==='github-cli'?{useGitHubCli:true}:{apiKey:key})},service.decisionOnly?'decisions':service.auth==='signin'?'signin':'models');
@@ -184,7 +181,6 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
    <ConnectionPreference id={configId('preferred-chat-connection')} providers={providers} labels={labels} busy={busy} onChange={order=>run('providers.reorder',{...order,scope})}/>
    {completed&&onReturnToChat&&<div className="a-ai-welcome"><h4>Your connection is saved</h4><p>Return to chat to write a message or attach a file. Your unfinished message is kept.</p><button type="button" className="a-primary" disabled={busy} onClick={()=>{setCompleted(false);onReturnToChat()}}>Return to chat</button></div>}
    {!providersLoaded&&!providers.length?<div role="status">{listOperation?.phase==='error'?<><p>Could not load AI connections. {loadError}</p><button type="button" className="a-soft" onClick={()=>act('providers.list',{})}>Retry loading connections</button></>:'Loading AI connections…'}</div>:!providers.length?<div className="a-ai-welcome"><Sparkles aria-hidden="true"/><h4>Start with one connection</h4><p>Choose a service, connect your account, and choose a model. You can add more later.</p><button className="a-primary" data-action="settings.connection.start" disabled={busy} onClick={()=>changeConnection('settings.connection.start')}><Plus/>Connect AI</button></div>:<><div className="a-everyday-list">{providers.map(p=><SettingsLink key={p.id} disabled={busy} title={<>{labels.get(p.id)}{p.authenticationRequired&&<AttentionBadge count={1}/>}</>} description={(serviceFor(p.module,p.config||{}).decisionOnly?'Decision models':p.config?.default_model||p.config?.model||'Choose a model')+' · '+(p.authenticationRequired?'Sign-in needed':p.accountConnected?'Account connected':p.credentialsConfigured?'Credentials available':p.keySource==='provider-managed'?'Account sign-in':'Connection needs setup')+(p.credential?.preview?.masked?' · Key '+p.credential.preview.masked:'')} onClick={()=>{setError('');setNotice('');edit({step:'detail',id:p.id,module:p.module,authMode:chatGPTMode(p.config?.auth_mode),model:p.config?.default_model||p.config?.model||'',scope,baseUrl:p.config?.[serviceFor(p.module,p.config||{}).endpoint_config_key||'base_url']||'',previousLoginId:setup.login?.loginId,saved:true,initializeRouting:false})}}/>)}</div><button className="a-soft" data-action="settings.connection.start" disabled={busy} onClick={()=>changeConnection('settings.connection.start')}><Plus/>Connect another service</button></>}
-   <details className="a-everyday-disclosure" onToggle={event=>{if(event.currentTarget.open)setDecisionSettingsOpened(true)}}><summary>Decision models (optional)</summary>{decisionSettingsOpened&&<DecisionModelSettings state={state} act={act} navigate={navigate} onConnect={connectDecision} labels={labels}/>}</details>
    <ConfigurationDiagnostics state={state} act={act} scope={scope} navigate={navigate}/>
    <div className="a-everyday-footer"><p className="a-caption">Connections are stored on the Amplifier host. Existing conversations keep their settings.</p><button className="a-link" data-action="view.update" onClick={advanced}>Advanced connection settings<ExternalLink/></button></div>
   </>:<>
@@ -197,7 +193,7 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
      onCredentials={()=>{edit({step:'connect',previousLoginId:login?.loginId,credentialMode:'private'});scanCredentials(d.module)}}
      onRefresh={()=>run('providers.list',{refresh:true})} onCheck={()=>run('providers.test',{id:d.id})}
      onRemove={()=>run('providers.remove',{id:d.id,scope:scope})} onAdvanced={advanced}/>
-    :step==='decisions'?<>{notice&&<ResultNotice phase="ready" message={notice}/>}<DecisionModelSettings state={state} act={act} navigate={navigate} onConnect={connectDecision} labels={labels}/></>:step==='connect'?<>
+    :step==='decisions'?<>{notice&&<ResultNotice phase="ready" message={notice}/>}<p>Computer task models are configured through Amplifier Reach.</p><button type="button" className="a-soft" onClick={()=>navigate('computers')}>Open Computers</button></>:step==='connect'?<>
      {service.auth==='signin'?<>
       {login&&login.loginId!==d.previousLoginId?<DeviceSignIn login={login} busy={busy} onCancel={()=>run('providers.loginCancel',{id:d.id})} onRetry={()=>run('providers.login',loginArgs)} onEnablePlan={()=>run('providers.login',{...loginArgs,enablePlan:true})}/>:<><ChatGPTSignInChoice mode={authMode} onChange={authMode=>edit({authMode})} disabled={busy}/><SettingsActions><button className="a-primary" data-action={selected?'providers.login':'providers.save'} disabled={busy} onClick={()=>selected?run('providers.login',loginArgs):saveConnection()}>{busy?'Getting ready…':authMode==='chatgpt_plan'?'Continue with ChatGPT':'Get sign-in code'}</button></SettingsActions></>}
      </>:<>

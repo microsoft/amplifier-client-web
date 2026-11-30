@@ -17,7 +17,6 @@ import {RuntimeSettings} from './runtime-settings';
 import {ModelControl} from './chat-controls';
 import {RecoveryAllowance} from './recovery-allowance';
 import {ScheduleVisibilityContext} from './schedules';
-import {DesktopReadiness} from './desktop-readiness';
 import {BundleControl} from './bundle-controls';
 import {BundleSettings} from './bundles';
 import {CapacityControls} from './capacity';
@@ -30,13 +29,13 @@ export const chatPageTitles={
  'chat-error':'Error details','session-details':'Chat info','chat-rename':'Rename','chat-share':'Share or save',
  'chat-help':'Help & diagnostics','chat-advanced':'Advanced',
  'chat-work':'Work & automation','chat-models':'Model & tools',
- 'chat-memory':'Memory & past work','chat-files':'Project file access','chat-write-files':'Access & approvals','chat-context':'Context & recovery','chat-computer':'Computer access',
+ 'chat-memory':'Memory & past work','chat-files':'Project file access','chat-write-files':'Access & approvals','chat-context':'Context & recovery','chat-computer':'Screen sharing',
 };
 const groups=[
  ['chat-work','Work & automation','Saved tasks, goals, schedules, workers and execution folders','direction'],
  ['chat-models','Model & tools','Tools, skills, bundles and budgets','tools'],
  ['chat-context','Context & recovery','Context limits, provider support and recovery','limits'],
- ['chat-computer','Computer access','Screen sources, permission and capture','computer'],
+ ['chat-computer','Screen sharing','Share a window for guidance without computer control','computer'],
 ];
 function Info({session,state,act,open,questionReviewState}){
  const [report,setReport]=useState(null),[error,setError]=useState('');
@@ -110,7 +109,6 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
   {groups.filter(row=>runtimeSeen.current.has(row[0])).map(activeGroup=><div key={activeGroup[0]} hidden={group?.[0]!==activeGroup[0]}>{back}{page==='runtime'&&<h3>{activeGroup[1]}</h3>}<ScheduleVisibilityContext.Provider value={group?.[0]===activeGroup[0]}><RuntimeSettings state={state} session={session} act={act} scheduleAct={dispatch} group={activeGroup[3]} computerControls={computerControls} extras={<>
    {activeGroup[3]==='direction'&&<section className="a-settings-section"><h3>Tasks &amp; workers</h3><div className="a-dialog-actions"><SubagentHistoryButton state={state} session={session} act={act}/><button type="button" className="a-soft" onClick={()=>open('coordination')}>Tasks and workers</button><button type="button" className="a-soft" onClick={()=>open('worker')}>Delegate work</button></div></section>}
    {activeGroup[3]==='tools'&&<><details><summary>Conversation bundle</summary><BundleControl state={state} session={session} act={act} working={working}/></details><details><summary>Conversation modules</summary><SettingsPageContext.Provider value="loaded-modules"><BundleSettings state={state} session={session} act={act}/></SettingsPageContext.Provider></details><details><summary>Save &amp; share a bundle</summary><SettingsPageContext.Provider value="share-bundle"><BundleSettings state={state} session={session} act={act}/></SettingsPageContext.Provider></details></>}
-   {activeGroup[3]==='computer'&&<DesktopReadiness state={state} session={session} act={act}/>}
    {activeGroup[3]==='limits'&&<details><summary>Recovery &amp; recorded errors</summary><ConversationDetails session={session} act={act}/></details>}
   </>}/></ScheduleVisibilityContext.Provider></div>)}
  </div>;

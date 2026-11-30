@@ -15,7 +15,7 @@ test('every destination round-trips through the existing public view action',()=
  }
  assert.equal(seen.size,36);assert.ok(seen.has('chat-input'));assert.ok(seen.has('suggestion-advanced'));assert.ok(seen.has('instance-branding'));assert.ok(seen.has('external-agents'));assert.ok(seen.has('linked-instances'));assert.ok(seen.has('storage'));assert.ok(seen.has('testing'));assert.ok(seen.has('model-capacity'));
  assert.ok(!seen.has('browser-appearance'));assert.ok(!seen.has('custom-appearance'));
- assert.ok(seen.has('desktop'));assert.ok(!seen.has('publishing'));assert.ok(seen.has('workspaces'));
+ assert.ok(seen.has('computers'));assert.ok(!seen.has('desktop'));assert.ok(!seen.has('publishing'));assert.ok(seen.has('workspaces'));
  assert.throws(()=>settingsPatch('not-a-page'),/Unknown settings page/);
 });
 test('one suggested-messages Advanced destination belongs to Chat & input and links from global Advanced',()=>{
@@ -86,3 +86,5 @@ test('appearance profiles stay on one settings page and retired appearance subpa
   assert.equal(settingsLocation({settingsExpanded:[page]}).page,'ai-connections');
  }
 });
+
+test('old desktop destination opens the single Computers page',()=>{assert.equal(settingsLocation({settingsExpanded:['desktop']}).page,'computers');assert.deepEqual(settingsPatch('desktop'),settingsPatch('computers'))});

@@ -35,6 +35,33 @@ npm run dev
 Open the local address printed by Vite. API and WebSocket requests are proxied to
 the development host. This client does not install or start the agent backend.
 
+## Computers and screen sharing
+
+Choose **Computer** beside the message box to select a computer connected through
+[Amplifier Reach](https://github.com/bkrabach/amplifier-smart-tool-reach). Selecting
+a particular window or browser tab is optional. Computer work shows a compact
+activity row with **Interrupt** and an optional **View** snapshot. Opening the
+picker or listing computers does not capture a screen or run a model.
+
+**Settings → Computers** reuses existing connections. **Open Amplifier Reach**
+hands unfinished setup and connection management to Reach's own interface;
+Unified does not maintain a second browser-profile, permissions or model setup
+screen. Hosts must expose the session-bound `computers.*` actions and projection.
+A loopback-only setup address on another computer must not be offered as the
+viewing browser's localhost.
+
+**Share screen — view only** remains available without installing a helper.
+The browser asks the user to choose a source. Sharing permits explicit snapshots,
+not keyboard or mouse control, and has no application renewal timer. It ends on
+Stop sharing, a source ending, switching chats or disconnecting. Voice and text
+can use the same live source; saved snapshots remain in the conversation.
+
+Run `node tests/computers-browser.mjs` for real browser interactions against the
+synthetic Computers host fixture. It covers setup handoff, exact optional targets,
+preview, interruption during a pending preview, draft preservation and browser
+user activation for sharing. This is separate from installed Unified/Reach and
+physical-device qualification.
+
 ## Switching between chats
 
 The browser can keep one previously displayed message page in memory on its live

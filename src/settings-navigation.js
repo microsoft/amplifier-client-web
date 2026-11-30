@@ -2,6 +2,7 @@ export const chatSettingsPages={"conversation": "session-details", "runtime": "c
 // Unknown or retired saved destinations fall back without migrating configuration.
 export const settingsSections=[
  {id:'ai',title:'AI connections',scope:'Across workspaces on this Amplifier host',pages:[['ai-connections','AI connections'],['overview','AI connections']]},
+ {id:'computers',title:'Computers',scope:'Computers connected through Amplifier Reach',pages:[['computers','Computers']]},
  {id:'external-agents',title:'External agents',scope:'Connections on this Amplifier host',pages:[['external-agents','External agents']]},
  {id:'linked-instances',title:'Linked instances',scope:'Connections between Amplifiers',pages:[['linked-instances','Linked instances']]},
  {id:'smart-tools',title:'Smart Tools',scope:'This Amplifier host',pages:[['smart-tools','Smart Tools']]},
@@ -11,7 +12,7 @@ export const settingsSections=[
  {id:'workspaces',title:'Workspaces',scope:'New workspaces on this host',pages:[['workspaces','Workspaces'],['workspace-starters','Workspace starters']]},
  {id:'voice',title:'Voice',scope:'Future voice connections',pages:[['voice','Voice']]},
  {id:'notifications',title:'Notifications',scope:'This app',pages:[['notifications','Notifications']]},
- {id:'privacy',title:'Privacy & files',scope:'Your work and access choices',pages:[['privacy','Privacy & files'],['access-approvals','Access & approvals'],['permissions','File access'],['desktop','Screen & computer access'],['diagnostics','App diagnostic capture'],['history','Saved work'],['storage','Storage']]},
+ {id:'privacy',title:'Privacy & files',scope:'Your work and access choices',pages:[['privacy','Privacy & files'],['access-approvals','Access & approvals'],['permissions','File access'],['diagnostics','App diagnostic capture'],['history','Saved work'],['storage','Storage']]},
  {id:'testing',title:'Testing & resources',scope:'Across workspaces on this Amplifier installation',pages:[['testing','Testing & resources']]},
  {id:'updates',title:'Updates',scope:'This Amplifier host',pages:[['updates','Updates']]},
  {id:'advanced',title:'Advanced',scope:'Full configuration',pages:[['advanced','Advanced'],['model-capacity','Model capacity'],['providers','Provider configuration'],['routing','Model rules'],['app-bundles','Configured bundles'],['add-bundles','Discover bundles'],['defaults','Conversation defaults'],['registries','Module & source registries'],['tool-connections','Tool connections'],['repair','Backup & repair'],['reset','Advanced recovery'],['ready-conversations','Ready conversations'],['automation','Terminal & automation'],['install-app','Install app'],]},
@@ -25,10 +26,11 @@ export const advancedGroups=[
 const legacySections={setup:['overview','ai-connections','advanced','appearance','voice','providers','routing','defaults','conversation','install-app','runtime'],capabilities:['smart-tools','tool-connections','app-bundles','add-bundles','loaded-modules','registries','share-bundle'],maintenance:['privacy','ready-conversations','updates','diagnostics','history','recall','outputs','publishing','permissions','notifications','automation','repair','reset']};
 export function settingsLocation(view={},sections=settingsSections){
  const pages=new Set(sections.flatMap(section=>section.pages.map(([page])=>page)));
- const page=view.panel==='appearance'?'appearance':view.settingsExpanded?.find?.(page=>pages.has(page))||({capabilities:'app-bundles',maintenance:'updates'})[view.settingsSection]||'ai-connections';
+ const page=view.panel==='appearance'?'appearance':view.settingsExpanded?.map?.(page=>page==='desktop'?'computers':page).find(page=>pages.has(page))||({capabilities:'app-bundles',maintenance:'updates'})[view.settingsSection]||'ai-connections';
  return {page,section:sections.find(section=>section.pages.some(([key])=>key===page))};
 }
 export function settingsPatch(page,sections=settingsSections){
+ if(page==='desktop')page='computers';
  if(chatSettingsPages[page])return {panel:chatSettingsPages[page],settingsCanvas:false};
  if(['outputs','publishing'].includes(page))return {panel:'settings',settingsExpanded:[page]};
  if(!sections.some(section=>section.pages.some(([id])=>id===page)))throw new Error('Unknown settings page');
