@@ -85,6 +85,13 @@ still current and send only the changed surroundings. A changed page arrives
 normally. A fresh connection starts with a complete snapshot. This optimization
 stores no chat text in browser storage and does not change loading older messages.
 
+## Connect another computer
+
+Settings → Advanced → Install app → **Connect another computer** opens the host’s
+existing secure setup page. Consumer hosts offer a connection-file download and
+comparison code there; other supported hosts retain their certificate setup
+instructions. The link neither changes trust nor signs another device in.
+
 ## Suggested messages
 
 On a host that supports app-level suggestions, Settings → Chat & input has one
