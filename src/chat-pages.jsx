@@ -6,6 +6,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {ArrowLeft,ChevronRight} from 'lucide-react';
 import {ConversationName,ConversationDetails,ConversationFailure} from './conversation-controls';
 import {ConversationUsage} from './conversation-usage.jsx';
+import {ExternalAgentUsage} from './external-agent-usage.jsx';
 import {ConversationExport} from './conversation-export.jsx';
 import {ConversationSharing} from './conversation-library';
 import {CopyDetail} from './navigation-details';
@@ -92,6 +93,7 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
   {session.externalAgent.sessionId&&<CopyDetail label="Agent session ID" value={session.externalAgent.sessionId}/>}
   {session.workspace&&<CopyDetail label="Workspace" value={session.workspace}/>}
   <p role="status">{session.error||session.externalAgent.error||session.status}</p>
+  <ExternalAgentUsage session={session} act={dispatch}/>
   <button type="button" className="a-link" onClick={()=>open('chat-write-files')}>Access &amp; approvals</button>
  </div>;
  return <div className="a-chat-pages">
