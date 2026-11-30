@@ -1,25 +1,25 @@
 {
   "citations": [
     {
-      "git_blob": "4013fb7798017ea5a8ff2e3d3283b3848a8727d7",
+      "git_blob": "80b7c70939bc2d6074340016da6160435462df48",
       "path": "README.md",
-      "ref": "4308c1e1a770ca6d7dd0d430611e1db412c82bb4",
-      "sha256": "8762e8a05d3078a73fbb1b79c8e15ef30a0685181d59dbd6278e6516402a66db",
-      "url": "https://github.com/microsoft/amplifier-client-web/blob/4308c1e1a770ca6d7dd0d430611e1db412c82bb4/README.md"
+      "ref": "2781f6be65ac81c10cc5efe1a20af1bc258cd80c",
+      "sha256": "99eef69275732197c1dfad6eb17784db0cbc64442e692180a395cc50aaf070c2",
+      "url": "https://github.com/microsoft/amplifier-client-web/blob/2781f6be65ac81c10cc5efe1a20af1bc258cd80c/README.md"
     },
     {
-      "git_blob": "2340a58175980650fa4636963a28251953287ebf",
+      "git_blob": "9aded1102d6f06c3dacb850387330290b4459931",
       "path": "package.json",
-      "ref": "4308c1e1a770ca6d7dd0d430611e1db412c82bb4",
-      "sha256": "6a883c73941de85dd5b011e1d460c2ed2a593cd3506b00bf3a25ddab88f52011",
-      "url": "https://github.com/microsoft/amplifier-client-web/blob/4308c1e1a770ca6d7dd0d430611e1db412c82bb4/package.json"
+      "ref": "2781f6be65ac81c10cc5efe1a20af1bc258cd80c",
+      "sha256": "35985f464b636982b6ca854091a6fb647aed3bc6fab6a784d2b0e05161aa1d7b",
+      "url": "https://github.com/microsoft/amplifier-client-web/blob/2781f6be65ac81c10cc5efe1a20af1bc258cd80c/package.json"
     },
     {
       "git_blob": "c53611002ff3b3aea0e1a6cbbb105983aca37810",
       "path": "AGENTS.md",
-      "ref": "4308c1e1a770ca6d7dd0d430611e1db412c82bb4",
+      "ref": "2781f6be65ac81c10cc5efe1a20af1bc258cd80c",
       "sha256": "87e4b33530af7652b0d290de675e5fb1dc452f71e90a45398dfdedab52e321c7",
-      "url": "https://github.com/microsoft/amplifier-client-web/blob/4308c1e1a770ca6d7dd0d430611e1db412c82bb4/AGENTS.md"
+      "url": "https://github.com/microsoft/amplifier-client-web/blob/2781f6be65ac81c10cc5efe1a20af1bc258cd80c/AGENTS.md"
     },
     {
       "git_blob": "6a8bbcf76ef11fda970c0bc0480e3c3b2d1565d8",
@@ -101,10 +101,11 @@
     "Connects by the current Unified HTTP/SSE/WebSocket interface, not the separate AHP client interface.",
     "Unified selects an exact accepted public source revision through its repository-delivery workflow; source changes require explicit selection, paired qualification and Unified release.",
     "Developer source is not a standalone consumer installer.",
-    "The Shell SDK is an independently authored browser extension helper, selected through the client input lock and Unified assembly. A map or source release does not update the bundled client or qualify a host pairing."
+    "The Shell SDK is an independently authored browser extension helper, selected through the client input lock and Unified assembly. A map or source release does not update the bundled client or qualify a host pairing.",
+    "Computers presents the Unified host’s Amplifier Reach connections, conversation target, activity and optional preview. It has no browser or desktop controller; browser screen sharing is view-only. Amplifier Reach owns control, access modes and profile setup."
   ],
   "purpose": "Present Amplifier conversations, workspaces and interactive work surfaces in a browser.",
-  "ref": "4308c1e1a770ca6d7dd0d430611e1db412c82bb4",
+  "ref": "2781f6be65ac81c10cc5efe1a20af1bc258cd80c",
   "repository": "microsoft/amplifier-client-web",
   "roles": [
     "Experience"
