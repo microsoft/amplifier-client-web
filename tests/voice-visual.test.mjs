@@ -8,14 +8,6 @@ test('missing browser permission API is explicit, no request or capture',async()
 test('reconnect and replaced call revoke, release tracks, never restore a source',()=>{for(const reason of ['disconnect','replace','revoke']){const {value,requests}=client();let stopped=0;value.stream={getTracks:()=>[{stop(){stopped++}}]};value.grant={id:'grant',callId:reason==='replace'?'old-call':target.id};value.sync(target,reason!=='disconnect',reason==='revoke'?{available:false}:{available:true});assert.equal(stopped,1);assert.equal(value.grant,null);assert.match(requests[0][0],/revoke/);value.sync(target,true,{available:true,id:'grant'});assert.equal(value.stream,null);value.dispose()}});
 test('stale commands return an explicit error without attempting a video frame',async()=>{const {value,requests}=client();await value.capture({id:'late',grantId:'old',callId:'old',sessionId:'other'});assert.match(requests[0][1].body.error,/no longer authorized/);assert.equal(requests[0][1].body.image,undefined);value.dispose()});
 
-test('native check and grant are separate explicit requests without browser capture',async()=>{
- const requests=[],host={id:'fixture-host',label:'Fixture host'};let voice={...target};
- const value=new VoiceVisualClient({getVoice:()=>voice,media:{getDisplayMedia(){throw Error('must not capture browser')}},request:async(path,options)=>{requests.push([path,options]);if(path.endsWith('/status'))return {available:true,host,hostInstanceId:'instance'};if(path.endsWith('/grant'))return {id:'native',callId:target.id,sessionId:target.sessionId,expiresAt:Date.now()/1000+60,source:{kind:'native-foreground',label:host.label}};return {}}});
- await assert.rejects(value.chooseNative(),/Check the desktop host/);assert.equal(requests.length,0);
- await value.checkNative();assert.equal(value.grant,null);assert.equal(requests.length,1);
- await value.chooseNative();assert.equal(value.stream,null);assert.equal(value.grant.id,'native');assert.deepEqual(requests[1][1].body.source,{kind:'native-foreground',hostId:'fixture-host',hostInstanceId:'instance'});
- value.sync(voice,false,{available:true,id:'native'});assert.equal(value.grant,null);assert.match(requests.at(-1)[0],/revoke/);value.dispose();
-});
 
 function captureFixture(t,{grab,legacy=false}={}) {
  const {value,requests}=client(),draws=[],cancelled=[];let closed=0,callbacks=0;
@@ -62,15 +54,18 @@ test('the video fallback cancels its callback when a frame times out',async t=>{
 });
 
 import {ComputerVisualClient} from '../src/voice-visual.js';
-test('text chat native consent is distinct, session scoped and cleared on switch and disconnect',async()=>{
- let session='chat-one';const requests=[];
- const value=new ComputerVisualClient({getSession:()=>session,request:async(path,{body})=>{requests.push([path,body]);return path.endsWith('/status')?{available:true,host:{id:'host',label:'Synthetic'},hostInstanceId:'host-instance'}:{id:'grant',sessionId:session,callId:null,expiresAt:Date.now()/1000+60,source:{kind:'native-foreground'}}}});
- value.sync(null,true,{});await value.checkNative();assert.equal(value.grant,null);
- await value.chooseNative();assert.equal(requests[1][0],'/api/computer/visual/grant');assert.equal(requests[1][1].callId,null);
- assert.equal(value.grant.id,'grant');session='chat-two';value.sync(null,true,{});
- assert.equal(value.grant,null);assert.equal(value.value.native,null);
- session='chat-one';value.sync(null,true,{id:'grant',available:true});assert.equal(value.grant,null);
- await value.capture({id:'old',grantId:'grant',sessionId:session,callId:null});assert.ok(requests.every(([,body])=>!body.image));value.dispose();
+test('text screen sharing has no renewal timer and still ends on chat change',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ let session='chat-one',stopped=0;const requests=[];
+ const previous=globalThis.document;
+ globalThis.document={createElement:()=>({play:async()=>{},pause(){}})};
+ t.after(()=>{globalThis.document=previous});
+ const track={addEventListener(){},getSettings:()=>({displaySurface:'window'}),stop(){stopped++}};
+ const value=new ComputerVisualClient({getSession:()=>session,media:{getDisplayMedia:async()=>({getTracks:()=>[track],getVideoTracks:()=>[track]})},request:async(path,{body})=>{requests.push([path,body]);return {id:'grant',sessionId:session,callId:null,source:body.source}}});
+ value.sync(null,true,{});await value.choose();t.mock.timers.tick(60*60*1000);
+ assert.equal(value.grant.id,'grant');assert.equal(stopped,0);
+ session='chat-two';value.sync(null,true,{});assert.equal(stopped,1);assert.equal(value.grant,null);
+ session='chat-one';value.sync(null,true,{id:'grant',available:true});assert.equal(value.grant,null);value.dispose();
 });
 test('changing text chats while the picker is pending discards its late track',async()=>{
  let session='chat-one',finish,stopped=0;const requests=[];
@@ -78,4 +73,11 @@ test('changing text chats while the picker is pending discards its late track',a
  value.sync(null,true,{});const choosing=value.choose();session='chat-two';value.sync(null,true,{});session='chat-one';value.sync(null,true,{});
  finish({getTracks:()=>[{stop(){stopped++}}]});await assert.rejects(choosing,/changed/);
  assert.equal(stopped,1);assert.equal(requests.length,0);value.dispose();
+});
+
+test('an ended callback from a replaced source cannot stop the new source',async t=>{
+ const callbacks=[];let stops=0;
+ const previous=globalThis.document;globalThis.document={createElement:()=>({play:async()=>{},pause(){}})};t.after(()=>{globalThis.document=previous});
+ const value=new ComputerVisualClient({getSession:()=>'chat',media:{getDisplayMedia:async()=>{const track={addEventListener:(_,cb)=>callbacks.push(cb),getSettings:()=>({displaySurface:'window'}),stop(){stops++}};return {getTracks:()=>[track],getVideoTracks:()=>[track]}}},request:async(_,args)=>({id:'grant',sessionId:'chat',callId:null,source:args.body.source})});
+ await value.choose();await value.choose();assert.equal(stops,1);callbacks[0]();assert.equal(stops,1);assert.equal(value.value.status,'ready');callbacks[1]();assert.equal(stops,2);assert.equal(value.value.status,'idle');value.dispose();
 });

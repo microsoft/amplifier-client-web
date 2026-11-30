@@ -39,33 +39,19 @@ export class VoiceVisualClient {
    if(generation!==this.generation||!this.active(voice.id)){stream.getTracks().forEach(t=>t.stop());throw Error('The chat or call changed while choosing a source.');}
    this.stream=stream;const track=stream.getVideoTracks()[0];
    if(!track)throw Error('The selected source has no video track.');
-   track.addEventListener('ended',()=>this.stop());
+   track.addEventListener('ended',()=>{if(generation===this.generation)this.stop()});
    const video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;this.video=video;
    await video.play();
    if(generation!==this.generation||!this.active(voice.id))throw Error('The chat or call ended while preparing the source.');
    const kind=track.getSettings().displaySurface||'unknown',source={kind:['browser','window','monitor'].includes(kind)?kind:'unknown',label:(track.label||'User-selected source').slice(0,200)};
    const grant=await this.request(this.url('grant'),{method:'POST',body:{...this.target(voice),source}});
    if(generation!==this.generation||!this.active(voice.id)){await this.request(this.url('revoke'),{method:'POST',body:{grantId:grant.id}}).catch(()=>{});throw Error('The chat or call changed; source permission was discarded.');}
-   this.grant=grant;this.expiry=setTimeout(()=>this.stop(),Math.max(0,grant.expiresAt*1000-Date.now()));this.state({status:'ready',source,grantId:grant.id});
+   this.grant=grant;this.state({status:'ready',source,grantId:grant.id});
   } catch(error){if(generation===this.generation){this.stop();this.state({status:'error',error:error.name==='NotAllowedError'?'Screen permission was not granted.':error.message})}throw error}
- }
- async checkNative() {
-  const voice=this.getVoice();
-  const native=await this.request(this.url('native/status'),{method:'POST',body:this.target(voice)});
-  if(!this.active(voice.id))throw Error('The chat or call ended while checking the desktop host.');
-  this.state({native});return native;
- }
- async chooseNative() {
-  const voice=this.getVoice(),native=this.value?.native;
-  if(!native?.available||!this.active(voice.id))throw Error('Check the desktop host before granting access.');
-  this.stop();const generation=this.generation;
-  const grant=await this.request(this.url('grant'),{method:'POST',body:{...this.target(voice),source:{kind:'native-foreground',hostId:native.host.id,hostInstanceId:native.hostInstanceId}}});
-  if(generation!==this.generation||!this.active(voice.id)){await this.request(this.url('revoke'),{method:'POST',body:{grantId:grant.id}}).catch(()=>{});throw Error('The chat or call changed; source permission was discarded.');}
-  this.grant=grant;this.expiry=setTimeout(()=>this.stop(),Math.max(0,grant.expiresAt*1000-Date.now()));this.state({status:'ready',source:grant.source,grantId:grant.id});
  }
  sync(voice,connected,serverVisual) {
   const identity=this.getVoice()?.id;
-  if(this.scope==='computer'&&this.lastIdentity!==undefined&&this.lastIdentity!==identity){this.stop();this.state({native:null,capturedAt:null})}
+  if(this.scope==='computer'&&this.lastIdentity!==undefined&&this.lastIdentity!==identity){this.stop();this.state({capturedAt:null})}
   this.lastIdentity=identity;
   if(this.grant&&(!connected||!this.active(this.grant?.callId||this.grant?.sessionId||voice?.id)||this.grant&&(serverVisual?.available===false||serverVisual?.id&&serverVisual.id!==this.grant.id)))this.stop();
   if(this.grant&&serverVisual?.lastCapture?.grantId===this.grant.id&&serverVisual.lastCapture.capturedAt!==this.value?.capturedAt)this.state({capturedAt:serverVisual.lastCapture.capturedAt});
@@ -87,10 +73,10 @@ export class VoiceVisualClient {
    const capturedAt=Date.now()/1000;
    await this.request(this.url('complete'),{method:'POST',body:{...target,image,capturedAt}});
    if(generation===this.generation&&this.grant?.id===grant.id)this.state({status:'ready',capturedAt,error:null});
-  } catch(error){this.state({error:error.message});await this.request(this.url('complete'),{method:'POST',body:{...target,error:error.message}}).catch(()=>{});}
+  } catch(error){if(generation===this.generation)this.state({error:error.message});await this.request(this.url('complete'),{method:'POST',body:{...target,error:error.message}}).catch(()=>{});}
  }
  stop(){
-  ++this.generation;clearTimeout(this.expiry);const grant=this.grant;this.grant=null;
+  ++this.generation;const grant=this.grant;this.grant=null;
   this.stream?.getTracks().forEach(t=>t.stop());this.stream=null;
   if(this.video){this.video.pause();this.video.srcObject=null;this.video=null}
   this.state({status:'idle',source:null,grantId:null,capturedAt:null});

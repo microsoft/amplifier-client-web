@@ -27,7 +27,8 @@
     "test:delivery-recovery-browser": "node tests/delivery-reconciliation-browser.mjs && node tests/delivery-new-chat-browser.mjs",
     "test:navigation": "node --test tests/adaptive-work.test.mjs tests/chat-navigation.test.mjs tests/navigation-demand.test.mjs tests/navigation-snapshot.test.mjs tests/shell-navigation-demand.test.mjs tests/shell-panels.test.mjs tests/shell-resources.test.mjs tests/work-shell.test.mjs tests/chat-row.test.mjs",
     "test:updates": "node --test tests/update-overview.test.mjs tests/updates.test.mjs",
-    "test:artifact-assets": "node --test tests/artifact/*.test.mjs"
+    "test:artifact-assets": "node --test tests/artifact/*.test.mjs",
+    "test:computers-browser": "node tests/computers-browser.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

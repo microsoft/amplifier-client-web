@@ -12,7 +12,7 @@ import {createPortal} from 'react-dom';
 import {SetupJourney,AssistedSettingsButton} from './setup-journey';
 import {ShellSlot,useShellContext} from './shell/runtime';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {SlidersHorizontal,Palette,AudioLines,Bell,Network,Layers,Plug,Download,Activity,Archive,Settings,ArrowLeft,X,Link2} from 'lucide-react';
+import {SlidersHorizontal,Palette,AudioLines,Bell,Network,Layers,Plug,Download,Activity,Archive,Settings,ArrowLeft,X,Link2,Monitor} from 'lucide-react';
 import {settingsSections,settingsLocation,settingsUnread,settingsTitle,settingsParent} from './settings-navigation';
 import {AIConnections} from './ai-connections';
 import {PrivacySettings,AdvancedSettings} from './settings-everyday';
@@ -28,7 +28,7 @@ import {SmartToolsSettings} from './smart-tools';
 import {MaintenanceSettings} from './maintenance';
 import {UpdateSettings} from './updates';
 import {WorkerRetentionSettings} from './worker-retention';
-import {DesktopReadiness} from './desktop-readiness';
+import {ComputersSettings} from './computers';
 import {WorkspaceSettings} from './workspace-setup';
 import {StarterSettings} from './workspace-starters';
 import {VoiceSettings,InstallAppSettings} from './settings-personal';
@@ -37,7 +37,7 @@ import {settingsTrail,settingsBaseNavigation,mergeSettingsNavigation} from './se
 import {SettingsDraftProvider,useSettingsDrafts} from './settings-drafts';
 import {InstanceBrandingSettings} from './instance-branding.jsx';
 
-const icons={ai:Network,'external-agents':Plug,'linked-instances':Link2,privacy:Archive,workspaces:Layers,overview:SlidersHorizontal,appearance:Palette,voice:AudioLines,notifications:Bell,models:Network,bundles:Layers,'smart-tools':Plug,updates:Download,diagnostics:Activity,history:Archive,advanced:Settings};
+const icons={computers:Monitor,ai:Network,'external-agents':Plug,'linked-instances':Link2,privacy:Archive,workspaces:Layers,overview:SlidersHorizontal,appearance:Palette,voice:AudioLines,notifications:Bell,models:Network,bundles:Layers,'smart-tools':Plug,updates:Download,diagnostics:Activity,history:Archive,advanced:Settings};
 export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent}){
  useEffect(()=>{const legacy=state.view?.settingsExpanded?.find(page=>['conversation','runtime','outputs','publishing','loaded-modules','share-bundle','recall'].includes(page));if(legacy)act('view.update',{patch:{panel:'settings',settingsExpanded:[legacy]}})},[]);
  const shell=useShellContext();
@@ -115,7 +115,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  else if(page==='updates')content=<UpdateSettings {...props}/>;
  else if(page==='ready-conversations')content=state.runtime?.retention?<WorkerRetentionSettings {...props}/>:<p>This host does not expose conversation readiness settings.</p>;
  else if(page==='install-app')content=<InstallAppSettings/>;
- else if(page==='desktop')content=<DesktopReadiness {...props} globalOnly/>;
+ else if(page==='computers'||page==='desktop')content=<ComputersSettings {...props}/>;
  else content=<MaintenanceSettings {...props}/>;
  return content;
  }

@@ -35,6 +35,48 @@ npm run dev
 Open the local address printed by Vite. API and WebSocket requests are proxied to
 the development host. This client does not install or start the agent backend.
 
+## Computers and screen sharing
+
+Choose **Computer** beside the message box to select a computer connected through
+[Amplifier Reach](https://github.com/bkrabach/amplifier-smart-tool-reach). Selecting
+a particular window or browser tab is optional. Computer work shows a compact
+activity row with **Interrupt** and an optional **View** snapshot. Opening the
+picker or listing computers does not capture a screen or run a model.
+
+**Settings → Computers** reuses existing connections. **Open Amplifier Reach**
+hands unfinished setup and connection management to Reach's own interface;
+Unified does not maintain a second browser-profile, permissions or model setup
+screen. Hosts must expose the session-bound `computers.*` actions and projection.
+A loopback-only setup address on another computer must not be offered as the
+viewing browser's localhost.
+
+**Share screen — view only** remains available without installing a helper.
+The browser asks the user to choose a source. Sharing permits explicit snapshots,
+not keyboard or mouse control, and has no application renewal timer. It ends on
+Stop sharing, a source ending, switching chats or disconnecting. Voice and text
+can use the same live source; saved snapshots remain in the conversation.
+
+Run `node tests/computers-browser.mjs` for real browser interactions against the
+synthetic Computers host fixture. It covers setup handoff, exact optional targets,
+preview, interruption during a pending preview, draft preservation and browser
+user activation for sharing. This is separate from installed Unified/Reach and
+physical-device qualification. For the paired boundary, run
+`node tests/computers-host-browser.mjs /path/to/amplifier-unified` using that host's
+locked Python environment (`AMPLIFIER_TEST_PYTHON` can select it). This starts an
+owned production App/Unified HTTP/action path and actual stdio MCP connection with
+synthetic device/runtime/media; it makes no provider call or personal-device action.
+The fixture also supports `--serve` and `--attach http://127.0.0.1:PORT` for an
+isolated host with a separately running test browser. Keep such a proxy loopback-only
+and remove it after the test.
+For an authorized real-device qualification, set
+`AMPLIFIER_TEST_COMPUTER_CONFIG` to a private mode-0600 JSON file containing the
+released caller's absolute `command`, string `args`, optional `id`/`name`, and
+optional `expectedDeviceId`, then use `--serve`. This replaces the synthetic MCP
+server with the actual public caller; no pairing or credentials are fabricated.
+Synthetic work/media/aging scenarios are disabled in that mode. Use a separate
+explicit owned-target driver for real actions, and preserve existing device state.
+
+
 ## Switching between chats
 
 The browser can keep one previously displayed message page in memory on its live
