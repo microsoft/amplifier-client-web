@@ -14,10 +14,10 @@ const state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true}
 // chat picker and request its unrelated catalog instead of testing navigation.
 state.sessions.push({id:'other',title:'Notification target',sessionKind:'root',workspace:'/fixture',workspaceId:'project',
  status:'idle',historyManaged:true,historyLoaded:true,messages:[],workers:[]});
-const shell=createShellHttpFixture(()=>state),calls=[],errors=[];let vite,browser,page;
+const shell=createShellHttpFixture(()=>state),calls=[],errors=[];let vite,browser,page,retryResult='refused',releaseRetry;
 const emit=async()=>{const revision=++state.revision;await page.evaluate(s=>window.emitState(s),shell.state());await expect.poll(()=>page.evaluate(()=>window.amplifier.getState().revision)).toBeGreaterThanOrEqual(revision)};
 try{
- vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});await vite.listen();
+ vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),cacheDir:artifact+'/vite-cache',server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});await vite.listen();
  browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1280,height:900},hasTouch:true,isMobile:true});page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(installFixtureEvents);
  await page.addInitScript(()=>{
@@ -35,6 +35,14 @@ try{
   if(path==='/api/actions'&&route.request().method()==='GET')return route.fulfill({json:[]});
   if(path!=='/api/actions')return route.fulfill({json:{ok:true}});
   const body=route.request().postDataJSON();calls.push(body);
+  if(body.action==='message.edit'){
+   assert.deepEqual(body.args,{sessionId:'chat',messageId:'input',text:input.text,mode:'current'});
+   assert.equal(Object.hasOwn(body,'expectedRevision'),false);assert.ok(body.id&&body.id!==input.inputId);
+   if(retryResult==='refused')return route.fulfill({status:409,json:{accepted:false,error:'The conversation changed. Review it before trying again.'}});
+   if(retryResult==='delayed')await new Promise(resolve=>releaseRetry=resolve);
+   state.sessions[0].status='working';
+   state.sessions[0].messages=[{...input,id:'retried-input',inputId:body.id,inputStatus:{version:1,inputId:body.id,phase:'working',basis:'generation_started',generationId:'new-attempt'}}];
+  }
   if(body.action==='view.update')state.view={...state.view,...body.args.patch};
   if(body.action==='session.select'){
    assert.ok(state.sessions.some(row=>row.id===body.args.id),'Notification target is a real fixture conversation');
@@ -45,6 +53,7 @@ try{
  await page.goto(vite.resolvedUrls.local[0]);
  const row=page.locator('[data-message-id="input"]'),status=row.locator('.a-input-status');
  await expect(row).toBeVisible();await expect(status).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Cancel response',exact:true})).toBeVisible();
  const composer=page.getByRole('textbox',{name:'Message Amplifier'});await composer.fill('Another thought while working');
  input.inputStatus={version:1,inputId:'one',phase:'working',basis:'execution',startedAt:now-42,updatedAt:now};
  await emit();await expect(status).toHaveCount(0);
@@ -64,6 +73,41 @@ try{
  }
  input.inputStatus={...input.inputStatus,phase:'failed',reason:'Synthetic request failure.'};
  await emit();await expect(status).toHaveAttribute('data-input-phase','failed');
+ state.sessions[0].status='error';await emit();
+ const retry=row.getByRole('button',{name:'Retry',exact:true});
+ await expect(retry).toBeVisible();await expect(retry).toBeEnabled();
+ await expect(retry).toHaveAccessibleDescription('Run this message again');
+ await expect(status).toHaveJSProperty('open',false);
+ assert.ok((await retry.boundingBox()).height>=44);
+ await page.screenshot({path:artifact+'/retry-mobile-320.png'});
+ await retry.focus();await retry.press('Enter');
+ const confirm=row.getByRole('button',{name:'Retry message',exact:true});
+ await expect(confirm).toBeVisible();assert.equal(calls.filter(call=>call.action==='message.edit').length,0);
+ await emit();await expect(confirm).toBeVisible(); // Unrelated publication does not dismiss confirmation.
+ await confirm.focus();await confirm.press('Escape');await expect(confirm).toHaveCount(0);await expect(retry).toBeFocused();
+ await retry.press('Enter');await confirm.focus();await confirm.press('Enter');
+ await expect(row).toContainText('The conversation changed');
+ await expect(retry).toBeEnabled();assert.equal(calls.filter(call=>call.action==='message.edit').length,1);
+ await expect(composer).toHaveDraft('Another thought while working');
+ retryResult='accepted';await confirm.focus();await confirm.press('Enter');
+ await expect(page.locator('[data-message-id="retried-input"]')).toBeVisible();
+ await expect(page.locator('.a-input-status')).toHaveCount(0);await expect(page.locator('.a-input-retry-confirm')).toHaveCount(0);
+ await expect(composer).toBeFocused();await expect(composer).toHaveDraft('Another thought while working');
+ await composer.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement===document.body),false);
+ assert.equal(calls.filter(call=>call.action==='message.edit').length,2);
+ // A newer keyboard choice wins over a late successful Retry response.
+ state.sessions[0].messages=[input];state.sessions[0].status='error';await emit();
+ retryResult='delayed';await retry.focus();await retry.press('Enter');await confirm.focus();await confirm.press('Enter');
+ await expect.poll(()=>typeof releaseRetry).toBe('function');
+ await composer.focus();await composer.press('Tab');
+ await page.evaluate(()=>window.retryNewerFocus=document.activeElement);
+ assert.equal(await page.evaluate(()=>window.retryNewerFocus===document.body),false);
+ releaseRetry();
+ await expect(page.locator('[data-message-id="retried-input"]')).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>document.activeElement===window.retryNewerFocus)).toBe(true);
+ await expect(composer).not.toBeFocused();await expect(composer).toHaveDraft('Another thought while working');
+ assert.equal(calls.filter(call=>call.action==='message.edit').length,3);
+ state.sessions[0].messages=[input];state.sessions[0].status='working';
  // Correction survives reload; no synthetic session-idle/ambient busy inference.
  input.inputStatus={...input.inputStatus,phase:'done'};await emit();await page.reload();
  await expect(page.locator('[data-message-id="input"] .a-input-status')).toHaveCount(0);
@@ -143,13 +187,14 @@ try{
  await expect.poll(()=>calls.filter(c=>c.action==='session.select').map(c=>c.args.id)).toEqual(['other']);
  await expect.poll(()=>calls.slice(clickStart).some(c=>c.action==='view.update'&&c.args.patch.mode==='text')).toBe(true);
   await expect(messages).toHaveAttribute('data-session-id','other');
-  assert.ok(calls.slice(clickStart).every(c=>['session.select','view.update'].includes(c.action)),JSON.stringify(calls.slice(clickStart)));
+  assert.ok(calls.slice(clickStart).every(c=>['session.select','view.update'].includes(c.action)||
+   c.action==='computers.list'&&c.args.sessionId==='other'),JSON.stringify(calls.slice(clickStart)));
  assert.deepEqual(calls.filter(c=>['conversation.send','conversation.retry','approval.respond','question.answer','question.cancel','question.supersede','message.react'].includes(c.action)),[]);
  await page.reload();await expect(page.locator('[data-part="app"]')).toBeVisible();
  assert.equal(await page.evaluate(()=>window.fixtureNotifications.length),0); // Existing attention is not replayed on opening.
  assert.deepEqual(errors,[]);
- await writeFile(artifact+'/input-status-browser.json',JSON.stringify({passed:true,widths:[1280,390,320],cases:['quiet-host-receipt','quiet-execution-observations','quiet-included-done-unknown','actionable-failure','keyboard-enter-space-failure-disclosure','failure-explanation-expanded-only','disclosure-focus-retained','draft-while-working','status-corrections','reload','touch-targets','native-saved-exact-failure','native-saved-no-timer','native-saved-quiet-terminal','native-saved-no-fallback','native-saved-unbound-ambiguous-conflict','native-saved-malformed-evidence','native-saved-observation-peer-excluded','native-saved-copy-only','native-saved-reload','opt-in-decision-notice','no-replay-on-opt-in','visible-selected-chat-suppressed','no-replay-on-hiding','hidden-selected-chat-notice-before-render','generic-decision-body-with-preview','dedup','no-replay-on-foreground-or-reload','click-is-navigation-only','no-execution-or-approval'],actionNames:calls.map(call=>call.action),pageErrorCount:errors.length},null,2));
- console.log('Input status browser passed (synthetic peer, no provider or push).');
+ await writeFile(artifact+'/input-status-browser.json',JSON.stringify({passed:true,widths:[1280,390,320],cases:['quiet-host-receipt','quiet-execution-observations','quiet-included-done-unknown','actionable-failure','visible-retry','retry-confirmation-before-effect','retry-confirmation-survives-unrelated-publication','retry-escape','retry-refusal-no-auto-resend','retry-exact-edit-envelope','retry-preserves-draft','retry-keyboard-focus-and-next-tab','retry-delayed-result-keeps-newer-focus','retry-clean-replacement','cancel-response-label','keyboard-enter-space-failure-disclosure','failure-explanation-expanded-only','disclosure-focus-retained','draft-while-working','status-corrections','reload','touch-targets','native-saved-exact-failure','native-saved-no-timer','native-saved-quiet-terminal','native-saved-no-fallback','native-saved-unbound-ambiguous-conflict','native-saved-malformed-evidence','native-saved-observation-peer-excluded','native-saved-copy-only','native-saved-reload','opt-in-decision-notice','no-replay-on-opt-in','visible-selected-chat-suppressed','no-replay-on-hiding','hidden-selected-chat-notice-before-render','generic-decision-body-with-preview','dedup','no-replay-on-foreground-or-reload','click-is-navigation-only','only-explicit-restart'],actionNames:calls.map(call=>call.action),pageErrorCount:errors.length},null,2));
+ console.log('Input status browser passed, including explicit confirmed Retry, clean replacement and Cancel response (synthetic peer, no provider or push).');
 }catch(error){
  await writeFile(artifact+'/input-status-failure.json',JSON.stringify({error:String(error.stack||error),calls,errors,
   selectedSessionId:state.selectedSessionId,sessionIds:state.sessions.map(row=>row.id)},null,2));

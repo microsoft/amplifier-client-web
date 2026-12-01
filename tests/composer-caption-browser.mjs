@@ -37,7 +37,7 @@ const geometry=async(withStop=false)=>{
   attachment:page.getByRole('button',{name:'Add attachments',exact:true}),
   providerModel:page.getByRole('button',{name:'Model and reasoning settings',exact:true}),
   providerModelLabel:page.getByRole('button',{name:'Model and reasoning settings',exact:true}).locator('span')};
- if(withStop)elements.stop=page.getByRole('button',{name:'Stop response',exact:true});
+ if(withStop)elements.stop=page.getByRole('button',{name:'Cancel response',exact:true});
  const result={};
  for(const [name,element] of Object.entries(elements)){
   await expect(element).toBeVisible();const box=await element.boundingBox();
@@ -189,7 +189,7 @@ async function run(){
   state.sessions[0].status='working';await emit();
   await expect(page.locator('.a-live-activity')).toBeVisible();
   row.working=await geometry(true);aligned(row.idle,row.working,'working '+width,{withStop:true});
-  for(const name of ['Stop response','Model and reasoning settings']){
+  for(const name of ['Cancel response','Model and reasoning settings']){
    const hit=await page.getByRole('button',{name,exact:true}).evaluate(node=>{const r=node.getBoundingClientRect();return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))});
    assert.equal(hit,true,name+' stays hit-testable');
   }

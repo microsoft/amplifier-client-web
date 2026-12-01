@@ -196,7 +196,7 @@ export function composerPrimaryAction({draft='',attachments=[],uploading=false,w
  const content=!!draft.trim()||attachments.length>0;
  if(content||uploading)return {action:'conversation.send',label:'Send message',icon:'send',disabled:!content||busy||newChatPending||uploading||historyPending||executionUnavailable};
  if(!['idle','ended','error'].includes(voiceStatus))return {action:'call.end',label:'End voice call',icon:'cancel',disabled:voiceStatus==='ending'};
- if(responseActive)return {action:'conversation.stop',label:'Stop response',icon:'cancel',disabled:stopping||executionUnavailable};
+ if(responseActive)return {action:'conversation.stop',label:stopping?'Cancelling response…':'Cancel response',icon:'cancel',disabled:stopping||executionUnavailable};
  if(newChatPending||sending||!voiceAvailable)return {action:'conversation.send',label:'Send message',icon:'send',disabled:true};
  return {action:'call.start',label:'Start voice call',icon:'voice',disabled:busy||voiceStarting||historyPending||executionUnavailable};
 }

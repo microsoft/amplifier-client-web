@@ -386,7 +386,7 @@ assert.equal(fork.body.action,'message.edit');assert.equal(fork.body.args.mode,'
  chat().status='working';chat().collaborationGeneration={id:'stopping-run',terminal:false};await emit();
  const beforeStop=await send('Held before Stop must not restart work');
  assert.equal(beforeStop.body.args.expectedInterruptionRevision,3);
- await page.getByRole('button',{name:'Stop response',exact:true}).click();
+ await page.getByRole('button',{name:'Cancel response',exact:true}).click();
  await until(()=>chat().interruptionRevision===4,'Synthetic Stop advances only the existing epoch');
  const stoppedBubble=page.locator(`[data-input-id="${beforeStop.body.id}"]`);
  assert.equal((await outbox()).find(row=>row.commandId===beforeStop.body.id).expectedInterruptionRevision,3);

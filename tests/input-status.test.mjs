@@ -111,3 +111,17 @@ test('historical report cannot replace a pending submission or run without an ex
   await act(async()=>root.unmount());
  }
 });
+
+test('a retried turn leaves no old failure in the ordinary view; a later real failure appears',async()=>{
+ const failed={...message,inputStatus:{version:1,inputId:'one',phase:'failed',basis:'generation_failed',generationId:'old',
+  failure:{summary:'Old failure',guidance:'Old guidance',category:'provider'}}};let root;
+ await act(async()=>{root=create(React.createElement(InputStatus,{message:failed,onRetry:()=>{},retryConfirmation:true}))});
+ assert.match(JSON.stringify(root.toJSON()),/Old failure/);
+ for(const phase of ['working','done']){
+  await act(async()=>root.update(React.createElement(InputStatus,{message:{...message,inputStatus:{version:1,inputId:'one',phase,basis:'observed',generationId:'new'}}})));
+  assert.equal(root.toJSON(),null);
+ }
+ await act(async()=>root.update(React.createElement(InputStatus,{message:{...failed,inputStatus:{...failed.inputStatus,generationId:'new',failure:{summary:'New failure',category:'provider'}}},onRetry:()=>{}})));
+ assert.match(JSON.stringify(root.toJSON()),/New failure/);assert.doesNotMatch(JSON.stringify(root.toJSON()),/Old failure|Old guidance|Completed actions/);
+ await act(async()=>root.unmount());
+});
