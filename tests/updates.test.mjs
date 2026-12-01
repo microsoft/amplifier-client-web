@@ -1105,3 +1105,57 @@ test('the exact host-reviewed failure stays only in diagnostics across later cur
  assert.match(renderToStaticMarkup(React.createElement(UpdateDiagnostics,{state:state(later),act:()=>{}})),/Last update issue/);
  assert.match(renderToStaticMarkup(React.createElement(UpdateIssueSummary,{state:state(later)})),/Last update did not finish/);
 });
+
+
+test('one channel choice preserves saved preference and uses ordinary settings action',async()=>{
+ const calls=[];let root;
+ await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state(),act:(...args)=>calls.push(args)}))});
+ const select=root.root.findByProps({id:'update-channel'});
+ assert.equal(select.props.value,'recommended');
+ assert.deepEqual(select.findAllByType('option').map(o=>o.props.value),['recommended','preview','experimental']);
+ assert.deepEqual(calls,[]);
+ await renderAct(async()=>select.props.onChange({target:{value:'preview'}}));
+ assert.deepEqual(calls,[['settings.update',{patch:{updates:{channel:'preview'}}}]]);
+ await renderAct(async()=>root.update(React.createElement(UpdateSettings,{state:{...state(),settings:{updates:{channel:'experimental'}}},act:()=>{}})));
+ assert.equal(root.root.findByProps({id:'update-channel'}).props.value,'experimental');
+ await renderAct(async()=>root.unmount());
+});
+
+test('channel selector waits for a prepared application to finish',()=>{
+ const html=render({phase:'app-staged',pendingApp:{revision:'a'.repeat(40),version:'1.2.3'}});
+ assert.match(html,/<select id="update-channel"[^>]*disabled=""/);
+});
+
+test('current channel lag uses server detail and never pretends to downgrade',()=>{
+ const detail='This installation is newer than this channel. Updates will resume when it catches up.';
+ const checked={...application,channel:'recommended',releaseBehind:true,detail};
+ const html=render({application:checked,sequence:{stage:'complete'}});
+ assert.match(html,/data-part="update-channel-status"[^>]*>This installation is newer than this channel/);
+ assert.ok(html.indexOf('data-part="update-channel-status"')<html.indexOf('data-part="ecosystem-update-details"'));
+ const changed=renderToStaticMarkup(React.createElement(UpdateSettings,{state:{...state({application:checked}),settings:{updates:{channel:'preview'}}},act:()=>{}}));
+ assert.doesNotMatch(changed,/data-part="update-channel-status"/);
+ assert.match(changed,/<option value="preview" selected="">Preview<\/option>/);
+});
+
+test('ordinary launcher settlement is shown as pending setup instead of a development preview',()=>{
+ const detail='Amplifier is finishing the previous update. The next update will wait.';
+ const checked={...application,channel:'recommended',status:'update',canInstall:false,waitingForSettlement:true,detail};
+ const html=render({application:checked});
+ assert.match(html,/data-part="update-channel-status"[^>]*>Amplifier is finishing the previous update/);
+ assert.doesNotMatch(html,/This is a development preview/);
+ assert.match(html,/<button class="a-primary" disabled=""[^>]*data-action="updates.install"/);
+ assert.doesNotMatch(render({application:{...checked,canInstall:true}}),/data-part="update-channel-status"/);
+});
+
+test('repair stays an external installer guide and never sends an update action',async()=>{
+ const calls=[];let root;
+ await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state({phase:'error',error:'Update failed'}),act:(...args)=>calls.push(args)}))});
+ const links=root.root.findAllByType('a').filter(link=>link.props.children==='Repair Amplifier');
+ assert.equal(links.length,1);
+ assert.equal(links[0].props.href,'https://github.com/microsoft/amplifier-unified/blob/main/docs/RESET.md');
+ assert.equal(links[0].props.target,'_blank');
+ assert.equal(links[0].props.onClick,undefined);
+ assert.equal(links[0].props['data-action'],undefined);
+ assert.deepEqual(calls,[]);
+ await renderAct(async()=>root.unmount());
+});

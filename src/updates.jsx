@@ -66,6 +66,8 @@ export function UpdateSettings({state,act}){
  const retryInstallation=overview.current?.action==='install';
  const intervalHours=options.intervalHours??4,legacyInterval=![1,4,8,24].includes(intervalHours);
  const application=updates.application||(updates.items||[]).find(item=>item.kind==='app')||{};
+ const channel=options.channel||'recommended',settlementPending=application.canInstall===false&&application.waitingForSettlement;
+ const channelDetail=application.channel===channel&&(application.releaseBehind||settlementPending)?application.detail:null;
  const items=(updates.items||[]).filter(item=>item.kind!=='app'&&item.id!=='application');
  const results=componentResults(updates);
  const available=items.filter(item=>item.status==='update').sort(alphabetical),issues=items.filter(item=>['check_failed','local_changes'].includes(item.status));
@@ -96,7 +98,7 @@ export function UpdateSettings({state,act}){
      .catch(()=>setDetailsNotice('Details are open, but the view preference could not be saved.'));
    }catch{setDetailsNotice('Details are open, but the view preference could not be saved.')}
   }
- const controlsBusy=busy||overview.busy,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?'App updates for this development preview are managed by its owner.':'';
+ const controlsBusy=busy||overview.busy,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(settlementPending?application.detail:'App updates for this development preview are managed by its owner.'):'';
  const canRefreshQueued=!!updates.pendingApp&&!updates.pendingApp.featureSelection&&!updates.pendingRelease&&overview.toolResultsIndependent&&!updates.pendingRestart&&!replacement&&!busy;
  const canRefreshRunner=overview.runnerOnlyPending&&!replacement&&!busy;
  const checkDisabled=!!updates.applicationCheckPending||(!canRefreshQueued&&!canRefreshRunner&&(controlsBusy||!!pending));
@@ -124,12 +126,21 @@ export function UpdateSettings({state,act}){
   <AppReloadNotice/>
   <SmartToolUpdateResults updates={updates} act={act} busy={busy||!!updates.pendingRestart||!!updates.pendingReplacement}/>
   <ComponentResults results={results}/>
-  {application.canInstall===false&&<p className="a-ai-hint" role="status">This is a development preview. App updates are deployed by its owner; this preview cannot replace the installed app.</p>}
+  {application.canInstall===false&&!settlementPending&&<p className="a-ai-hint" role="status">This is a development preview. App updates are deployed by its owner; this preview cannot replace the installed app.</p>}
   <div className="a-update-controls" data-part="update-controls">
   <div className="a-dialog-actions"><button className={overview.installable?'a-soft':'a-primary'} disabled={checkDisabled} aria-describedby={checkDisabled&&disabledReason?"update-action-status":undefined} data-action="updates.check" onClick={()=>act('updates.check')}><RefreshCw className={overview.processing||updates.applicationCheckPending?"a-progress-spinner":undefined}/><span>{updates.applicationCheckPending?'Checking…':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking…':'Finishing update…'):pending?'Waiting for update…':'Check for updates'}</span></button>{overview.installable&&!controlsBusy&&<button className="a-primary" disabled={overview.blocked} aria-describedby={disabledReason?"update-action-status":undefined} data-action="updates.install" onClick={()=>act('updates.install')}><Download/><span>{retryInstallation?'Retry installation':overview.tone==='error'?'Try update again':'Update Amplifier'}</span></button>}{controlsBusy&&<button className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:null}})}>Return to chat</button>}</div>
   {updates.applicationCheckWarning&&<p className="a-caption" role="status">{updates.applicationCheckWarning}</p>}
   {controlsBusy&&<p className="a-caption">{overview.waiting?'You can close Settings. The update stays queued.':updates.pendingRestart?'This page updates automatically as the restart completes.':'You can keep working; this page will update automatically.'}</p>}
+  <div className="a-update-simple-options">
+   <label htmlFor="update-channel">Update channel</label>
+   <select id="update-channel" data-action="settings.update" value={channel} disabled={controlsBusy||!!pending||!!updates.pendingReplacement||!!updates.pendingRestart} aria-describedby="update-channel-description" onChange={e=>change({channel:e.target.value})}>
+    <option value="recommended">Recommended</option><option value="preview">Preview</option><option value="experimental">Experimental</option>
+   </select>
+   <p id="update-channel-description" className="a-caption">{{recommended:'Our choice for everyday use.',preview:'New releases after validation.',experimental:'Newest changes. More likely to have issues.'}[channel]}</p>
+   {channelDetail&&<p className="a-caption" data-part="update-channel-status">{channelDetail}</p>}
+  </div>
   <div className="a-update-simple-options"><label><input type="checkbox" data-action="settings.update" checked={options.autoCheck!==false&&options.autoInstall!==false} onChange={e=>change(e.target.checked?{autoCheck:true,autoInstall:true}:{autoInstall:false})}/>Keep Amplifier up to date</label><p className="a-caption">Restarts wait until your work is finished.</p></div>
+  <p className="a-caption"><a href="https://github.com/microsoft/amplifier-unified/blob/main/docs/RESET.md" target="_blank" rel="noopener noreferrer">Repair Amplifier</a> with the installer if updates aren’t working.</p>
 
   </div>
   <details className="a-update-disclosure" data-part="important-release-changes"><summary>Important changes</summary><div className="a-update-disclosure-body"><AttentionReview state={state} act={act} page="updates" items={releaseUnread}/><ReleaseNotices application={application} state={state} act={act}/>{!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))&&<p className="a-caption">No high-impact notices to review. Earlier guidance remains in Changelog.</p>}</div></details>
