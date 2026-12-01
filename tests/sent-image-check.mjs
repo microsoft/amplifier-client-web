@@ -137,6 +137,9 @@ export async function checkSentImages({browser,base,out,appearanceCss,cases,sent
     await expect.poll(async()=>{
      measured=await measure();
      const [w,h]=measured.natural,[vw,vh]=measured.stage,scale=Math.min(1,(vw-32)/w,(vh-32)/h);
+     // Fit can take two layouts: the first may still have a scrollbar, which
+     // narrows the stage. Measure the layout that has settled without one.
+     if(measured.content.some((value,axis)=>value!==measured.stage[axis]))return Infinity;
      return Math.max(...measured.rendered.map((value,axis)=>Math.abs(value-measured.natural[axis]*scale)));
     },{message:`${label}: Fit matches the decoded original within 1 CSS px`}).toBeLessThanOrEqual(1);
     assert.deepEqual(measured.natural,dimensions[i]);
