@@ -10,7 +10,11 @@ const artifact=process.env.AMPLIFIER_TEST_ARTIFACTS||'/tmp/delivery-warning';awa
 const message={id:'saved',inputId:'original',role:'user',text:'Keep this historical request and its reference.',attachments:[{id:'a',name:'reference.txt',size:12}],delivery:{status:'unknown',error:'Transport interrupted. Delivery is uncertain.'}};
 const session=id=>({id,title:id,sessionKind:'root',workspace:'/fixture',workspaceId:'project',status:'idle',historyManaged:true,historyLoaded:true,messages:[structuredClone(message)],workers:[]});
 let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{navPinned:true},sessions:[session('chat'),session('other')],workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],selectedSessionId:'chat',selectedWorkspaceId:'project',setup:{providers:[{id:'fixture',module:'provider-fixture',config:{default_model:'fixture-model'}}],providersLoadedAt:1,providersWorkspace:'/fixture'},canvas:{open:false}};
-const shell=createShellHttpFixture(()=>state),calls=[],pending=[],restartPending=[],reminderPending=[],errors=[];let vite,browser,page,holdChecks=false;
+// A host sends the account's history scope with the client identity. The page
+// refuses question actions without it and keys saved delivery rows by it.
+const adapter=createShellHttpFixture(()=>state),historyScope='synthetic-host/account';
+const shell={response:adapter.response,state:()=>{const value=adapter.state();return {...value,client:{...value.client,historyScope}}}};
+const calls=[],pending=[],restartPending=[],reminderPending=[],errors=[];let vite,browser,page,holdChecks=false;
 const outbox=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('amplifier.messageOutbox.v1')||'[]'));
 const emit=async()=>{state.revision++;await page.evaluate(s=>window.emitState(s),shell.state())};
 const original=()=>page.locator('[data-input-id="original"]');
@@ -164,7 +168,7 @@ try{
  // A saved steering row can still carry the earlier local unknown overlay.
  // Seed only this synthetic tab, then exercise real close/reopen controls.
  held.delivery={status:'unknown'};held.steering={...steeringBefore.steering};
- const overlay={id:'local-steering',commandId:'original',sessionId:'chat',scope:JSON.stringify(['fixture-shell-host','/fixture','chat']),text:held.text,attachments:held.attachments,attachmentIds:['a'],status:'unknown',error:'Original uncertain transport'};
+ const overlay={id:'local-steering',commandId:'original',sessionId:'chat',scope:JSON.stringify([historyScope,'/fixture','chat']),text:held.text,attachments:held.attachments,attachmentIds:['a'],status:'unknown',error:'Original uncertain transport'};
  await page.evaluate(row=>sessionStorage.setItem('amplifier.messageOutbox.v1',JSON.stringify([row])),overlay);
  await page.reload();await expect(original().getByRole('button',{name:'Close delivery item',exact:true})).toBeVisible();
  const beforeCloseCalls=calls.length;
