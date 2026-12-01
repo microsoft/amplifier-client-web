@@ -178,8 +178,11 @@ try{
    assert.equal((await calls()).filter(c=>c.action==='approval.respond').length,0);
   }],
   ['plan-failed','chat.plan.failed-disclosure',[],async()=>{
-   await expect(audited()).toContainText('Failed · Check evidence');
-   await summary('Plan').click();await expect(audited()).toContainText('Steps reported by the agent');
+   // The Plan is the agent's last reported checklist: a failed chat does not
+   // relabel its items with a runtime status.
+   await expect(audited()).toContainText('Reported in progress · Check evidence');
+   await expect(audited()).not.toContainText('Failed');
+   await summary('Plan').click();await expect(audited()).toContainText('Last checklist reported by the agent');
    await summary('Plan').click();
   }],
   ['work-empty','workspace.work.empty-filters',['Show work','Find work'],async()=>{
