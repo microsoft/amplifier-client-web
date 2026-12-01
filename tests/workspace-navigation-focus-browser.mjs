@@ -266,7 +266,10 @@ async function journey(row,theme){
    assert.ok(visibleFocus(step.afterTab),JSON.stringify(step));
   };
   const projection=()=>page.evaluate(()=>window.amplifier.getState());
-  const seen=async()=>{await expect.poll(async()=>(await projection())?.revision).toBe(state.revision)};
+  // Read the fixture's revision at each poll: a request the page sends after
+  // this call started (a folder listing after a tab change) advances it.
+  const seen=async()=>{await expect.poll(async()=>(await projection())?.revision===state.revision,
+   {message:'The page shows the fixture\'s current state revision'}).toBe(true)};
   const before=preserved(state),tree=await inventory(sandbox);
   if(testResourceRecovery){
    const resources=page.getByRole('region',{name:'Workspace resources'});
