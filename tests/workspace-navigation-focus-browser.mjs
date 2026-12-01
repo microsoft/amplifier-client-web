@@ -124,7 +124,7 @@ const workRecord={id:'work:synthetic-north',workspaceId:'north',title:'North rec
 const json=(res,value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value))};
 function emit(){for(const res of streams)res.write(`event: state\ndata: ${JSON.stringify(shell.state())}\n\n`)}
 function update(patch){state={...state,...patch,revision:state.revision+1};emit()}
-const reads=new Set(['appearance.client.report','shell.report','attention.read','theme.list','configuration.defaults','providers.list','externalAgents.list']);
+const reads=new Set(['appearance.client.report','shell.report','attention.read','theme.list','configuration.defaults','providers.list','externalAgents.list','computers.list']);
 const navigationKeys=new Set(['navExpanded','navPinned','toolbarMenuOpen','workSurface','workWorkspaceId','workWorkspaceTab','workWorkspaceChats','workHomeView','workHomeFilter']);
 async function handle(req,res){
  const url=new URL(req.url,'http://127.0.0.1');
@@ -141,7 +141,9 @@ async function handle(req,res){
  else if(url.pathname==='/api/actions'&&req.method==='POST'){
   const {action,args={}}=body;
   current.actions.push({action,args});
-  if(reads.has(action)){json(res,{accepted:true,result:action==='theme.list'?{items:[],errors:[]}:{}});return true}
+  // The computer chooser reads its list for each chat: a host with no computer.
+  if(reads.has(action)){json(res,{accepted:true,result:action==='theme.list'?{items:[],errors:[]}:
+   action==='computers.list'?{sessionId:args.sessionId||null,devices:[]}:{}});return true}
   if(action==='bundles.list'&&!Object.keys(args).length){
    json(res,{accepted:true,result:{items:state.registeredBundles}});return true;
   }

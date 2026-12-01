@@ -62,7 +62,7 @@ const base=theme=>({
  diagnostics:{config:{streams:[],destinations:[]}},
 });
 const readActions=new Set(['shell.report','appearance.client.report','attention.read','theme.list','configuration.defaults','providers.list',
- 'providers.decisionModels','providers.suggestionModels','routing.list','modules.diagnostics','externalAgents.list','bundles.list']);
+ 'providers.decisionModels','providers.suggestionModels','routing.list','modules.diagnostics','externalAgents.list','bundles.list','computers.list']);
 const streams=new Set();
 let state,shell,current,fixture,browser;
 const json=(res,body,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(body))};
@@ -116,7 +116,9 @@ async function handle(req,res){
   state={...state,revision:state.revision+1,diagnostics:{...state.diagnostics,lastResult:result}};
   emit();json(res,{accepted:true,result});
  }else if(url.pathname==='/api/actions'&&req.method==='POST'&&readActions.has(body.action)){
-  json(res,{accepted:true,result:body.action==='theme.list'?{items:[],errors:[]}:{}});
+  // The computer chooser reads its list for each chat: a host with no computer.
+  json(res,{accepted:true,result:body.action==='theme.list'?{items:[],errors:[]}:
+   body.action==='computers.list'?{sessionId:body.args?.sessionId||null,devices:[]}:{}});
  }else{
   report.unexpected.push({method:req.method,path:url.pathname,action:body.action});
   json(res,{accepted:false,error:'Synthetic fixture refused unplanned request'},403);

@@ -35,7 +35,7 @@ const seed=(steering)=>({revision:1,runtime:{available:true},settings:{workspace
  workspaces:[workspace],selectedSessionId:sid,selectedWorkspaceId:workspace.id,
  canvas:{open:false},view:{setupJourney:'done',workSurface:'chat',draft,navExpanded:false,navPinned:false}});
 const passiveBackground=new Set(['appearance.client.report','attention.read','configuration.defaults','externalAgents.list',
- 'providers.list','shell.report','theme.list','canvas.views.status','canvas.views.command']);
+ 'providers.list','shell.report','theme.list','canvas.views.status','canvas.views.command','computers.list']);
 const frames=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 const active=page=>page.evaluate(()=>{
  const node=document.activeElement,rect=node.getBoundingClientRect();
@@ -106,7 +106,8 @@ async function journey(name,width,key='Enter'){
      update({view:{...state.view,...args.patch}});
      await route.fulfill({json:{accepted:true,state:shell.state()}});return;
     }
-    if(passiveBackground.has(action)){await route.fulfill({json:{accepted:true,result:{}}});return}
+    // The computer chooser reads its list for each chat: a host with no computer.
+    if(passiveBackground.has(action)){await route.fulfill({json:{accepted:true,result:action==='computers.list'?{sessionId:args?.sessionId||null,devices:[]}:{}}});return}
     report.unexpected.push({action,args});
    }else report.unexpected.push({method:request.method(),path:url.pathname});
    await route.fulfill({status:403,json:{accepted:false,error:'Outside the passive fixture'}});

@@ -46,7 +46,7 @@ const open=(overrides={})=>update({canvas:{...row,content,view:{},...overrides},
  canvasWorkspace:{views:[{...view,resourceId:overrides.id??id}]},canvasArtifacts:[{...row,tabOpen:true,...overrides}],
  view:{...state.view,canvasDraft:{...state.view.canvasDraft,open:false,library:false,browser:false,overview:false}}});
 const quiet=new Set(['appearance.client.report','shell.report','theme.list','attention.read',
- 'canvas.views.status','canvas.views.command','configuration.defaults','providers.list','externalAgents.list']);
+ 'canvas.views.status','canvas.views.command','configuration.defaults','providers.list','externalAgents.list','computers.list']);
 
 async function handle(req,res){
  const url=new URL(req.url,'http://127.0.0.1'),path=url.pathname;
@@ -78,7 +78,8 @@ async function handle(req,res){
    update({canvas:{...state.canvas,view:next},canvasWorkspace:{views:[{...view,view:next}]}});
    reply();return true;
   }
-  if(quiet.has(action)){json(res,{accepted:true,result:{}});return true}
+  // The computer chooser reads its list for each chat: a host with no computer.
+  if(quiet.has(action)){json(res,{accepted:true,result:action==='computers.list'?{sessionId:args?.sessionId||null,devices:[]}:{}});return true}
  }
  report.unexpected.push({path,method:req.method,action:body?.action});
  json(res,{accepted:false,error:'Outside the synthetic fixture scope'},403);return true;

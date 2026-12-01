@@ -40,7 +40,7 @@ const seed=()=>({revision:1,settings:{workspace:places[0].path,suggestedMessages
  registeredBundles:[{value:'fixture',label:'Fixture bundle'}],setup:{providers:[{id:'fixture',enabled:true,config:{}}],providersLoadedAt:1,providersWorkspace:places[0].path},
  workspaceDefaults:{root:fixtureRoot},canvas:{open:false}});
 const json=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data))};
-const readActions=new Set(['appearance.client.report','shell.report','attention.read','theme.list','configuration.defaults','providers.list','externalAgents.list','bundles.list']);
+const readActions=new Set(['appearance.client.report','shell.report','attention.read','theme.list','configuration.defaults','providers.list','externalAgents.list','bundles.list','computers.list']);
 const sample=page=>page.evaluate(()=>{
  const el=document.activeElement,rect=el.getBoundingClientRect(),css=getComputedStyle(el);
  return {tag:el.tagName,id:el.id,withinForm:!!el.closest('.a-workspace-setup'),focusVisible:el.matches(':focus-visible'),
@@ -68,7 +68,9 @@ try{
    else if(url.pathname==='/api/actions'&&req.method==='GET')json(res,[]);
    else if(url.pathname==='/api/actions'&&req.method==='POST'){
     const {action,args={}}=body;row.actions.push({action,args});
-    if(readActions.has(action))json(res,{accepted:true,result:action==='theme.list'?{items:[],errors:[]}:action==='bundles.list'?{items:state.registeredBundles}:{}});
+    // The computer chooser reads its list for each chat: a host with no computer.
+    if(readActions.has(action))json(res,{accepted:true,result:action==='theme.list'?{items:[],errors:[]}:action==='bundles.list'?{items:state.registeredBundles}:
+     action==='computers.list'?{sessionId:args.sessionId||null,devices:[]}:{}});
     else if(action==='workspace.list'&&args.query===''&&args.offset===0&&args.limit===40)json(res,{accepted:true,result:{items:places,total:places.length,nextOffset:null}});
     else if(action==='workspace.starters.list'&&!Object.keys(args).length)json(res,{accepted:true,result:{items:[{id:'blank',name:'Blank',description:'An empty folder. Use your existing defaults.',repositories:[]}]}});
     else if(action==='workspace.prepare'&&args.starterId==='blank'&&Object.keys(args).length===2){

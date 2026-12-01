@@ -111,6 +111,8 @@ try{
     }
     if(a==='theme.list')return json(res,{accepted:true,operationId:body.id,result:{items:[],errors:[]}});
     if(a==='externalAgents.list')return json(res,{accepted:true,operationId:body.id,result:{agents:[]}});
+    // The computer chooser reads its list for each chat: a host with no computer.
+    if(a==='computers.list')return json(res,{accepted:true,operationId:body.id,result:{sessionId:args.sessionId||null,devices:[]}});
     if(a==='modules.diagnostics'){assert.equal(args.scope,'global');state={...state,registry:{configurationTarget:{kind:'global'},diagnostics:{scope:'global',items:[]}}};emit();return json(res,{accepted:true,operationId:body.id,state:snapshot(clientKey)});}
     if(a==='configuration.defaults'){assert.ok(typeof args.workspace==='string');const key=JSON.stringify([args.workspace,args.bundle||'',...(args.location?.kind==='managed'?['managed']:[])]);state={...state,draftDefaults:{...state.draftDefaults,[key]:{phase:'ready',selection:{},bundle:args.bundle||''}}};emit();return json(res,{accepted:true,operationId:body.id,state:snapshot(clientKey)});}
     if(['providers.list','providers.decisionModels','routing.list','externalAgents.list','shell.report','appearance.preview.cancel'].includes(a))return json(res,{accepted:true,operationId:body.id,result:{},state:snapshot(clientKey)});
@@ -180,7 +182,7 @@ try{
   // An abort from a superseded attachment read must not be silently swallowed by
   // the still-live successor. Keep a visible, supported explicit recovery.
   await expect(page.getByRole('alert')).toContainText(/connection.*(interrupted|retry)|taking too long/i,{timeout:15000});await press(retry);await expect(page.locator('#amp-one')).toBeVisible();
-  assert.ok(report.http.slice(start).every(r=>!r.action||['view.update','providers.list','providers.decisionModels','routing.list','theme.list','modules.diagnostics','externalAgents.list','shell.report','configuration.defaults'].includes(r.action)));
+  assert.ok(report.http.slice(start).every(r=>!r.action||['view.update','providers.list','providers.decisionModels','routing.list','theme.list','modules.diagnostics','externalAgents.list','shell.report','configuration.defaults','computers.list'].includes(r.action)));
   return {nativeFrames:report.sseFrames,pendingDoubleRetryAttachAttempts:attempts,firstReadInvalidated:true,boundedTimeoutAndExplicitRetry:true,noEffectfulAction:true};
  });
  for(const variant of ['missing','failed'])await check('fullapp-appearance-'+variant,[ED('entry.boot.appearance-failure')],{variant,nativeSSE:true},'Missing/failedappearance retained unavailable withretry, noGlobalfallback; newauthoritativereadrecovers',async()=>{
