@@ -43,10 +43,10 @@ const remove=id=>window.stripActions.push({remove:id});
 createRoot(document.getElementById('amp-one')).render(React.createElement('div',{className:'a-composer a-compact-composer',style:{width:'min(760px,100%)',boxSizing:'border-box',padding:12}},
  ...[
   ['clipboard',{items:[{...text,preview:clipboardPreview}],remove,privateDraft:true}],
-  ['image',{items:[image],remove}],
-  ['text-preview',{items:[text],remove,act,sessionId:'chat'}],
+  ['image',{items:[image],remove,privateDraft:true}],
+  ['text-preview',{items:[text],remove,act,sessionId:'chat',privateDraft:true}],
   ['link',{items:[text],remove,privateDraft:true}],
-  ['short',{items:[{...text,name:'note.txt',source:null,preview:null}],remove}],
+  ['short',{items:[{...text,name:'note.txt',source:null,preview:null}],remove,privateDraft:true}],
  ].map(([kind,props])=>React.createElement('section',{'data-fixture-kind':kind,key:kind},React.createElement(AttachmentStrip,props)))));
 </script></body></html>`;
 let vite,browser,browserServer;
@@ -135,6 +135,9 @@ try{
   for(const width of [1280,390,320]){
    await stripPage.setViewportSize({width,height:900});
    const measurements=await stripPage.locator('[data-fixture-kind]').evaluateAll(sections=>sections.map(section=>{
+    // Draft rows take their natural height, so the rows together are taller
+    // than the viewport: hit-test each row where a person would scroll to it.
+    section.scrollIntoView({block:'start'});
     const chip=section.querySelector('.a-attachment'),label=chip.querySelector('.a-attachment-label'),control=label.parentElement,metadata=control.querySelector('small'),remove=chip.querySelector('[data-action="attachment.remove"]');
     const box=node=>{const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
     const r=box(remove),hit=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2),strip=chip.parentElement;
