@@ -16,10 +16,10 @@
 @media(pointer:coarse){#amp-one .a-message .a-message-actions .a-icon{width:44px;height:44px;min-height:44px}#amp-one .a-reaction-picker{grid-template-columns:repeat(4,44px)}#amp-one .a-reaction-picker button,#amp-one .a-reaction-chip{min-width:44px;min-height:44px}}
 
 #amp-one .a-input-status{font-size:var(--a-text-sm,13px);line-height:1.5;color:var(--a-muted);margin:.35rem 0;overflow-wrap:anywhere}
-#amp-one .a-input-status-row{display:flex;align-items:flex-start;gap:.65rem;flex-wrap:wrap}
+#amp-one .a-input-status-row{display:flex;align-items:baseline;gap:.65rem;flex-wrap:wrap}
 #amp-one .a-user .a-input-status-row{justify-content:flex-end}
-#amp-one .a-input-status-row .a-input-status{min-width:0;flex:0 1 auto}
-#amp-one .a-input-retry{margin:.35rem 0;min-height:1.5em}
+#amp-one .a-input-status-row .a-input-status{min-width:0;flex:1 1 0}
+#amp-one .a-input-retry{font-size:var(--a-text-sm,13px);line-height:1.5;margin:.35rem 0;min-height:1.5em}
 #amp-one .a-input-retry-confirm{flex-basis:100%;font-size:var(--a-text-sm,13px)}
 #amp-one .a-user .a-input-retry-confirm{text-align:right}
 #amp-one .a-input-retry-confirm p{margin:.35rem 0}

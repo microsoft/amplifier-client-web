@@ -32,9 +32,12 @@ Start with the outcome the person needs and trace the existing owner before
 adding a control or another path. Make the next useful action clear where the
 problem appears, and simplify that same path instead of adding parallel state
 or orchestration. Accepted input, running work and completed effects are distinct.
-Optional agent lifecycle controls follow the shared
-[Agent Instance contract](https://github.com/microsoft/amplifier-constellation/blob/main/contracts/agent-instance.md)
-and negotiated capabilities; a label or transport reconnect cannot invent them.
+The response control is Cancel; do not add user-facing Pause/Resume controls.
+The host retains its safe-update/shutdown pause/resume lifecycle behind the
+[Agent Instance contract](https://github.com/microsoft/amplifier-constellation/blob/main/contracts/agent-instance.md).
+Keep Cancel available for already-paused responses without silently resuming them.
+Stopped assignments and held queued messages retain their distinct explicit-send
+controls; they are not native response suspension.
 Keep current failure feedback concise with a useful next action. Once a retry
 replaces it or succeeds, remove the old problem from the ordinary view; retained
 diagnostics belong behind deliberate inspection, not persistent warning piles.

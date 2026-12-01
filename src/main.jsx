@@ -125,8 +125,7 @@ import {ModelChange} from './model-change';
 import {LiveActivity} from './live-activity';
 import {resizeComposer,composerPrimaryAction,composerExpanded} from './composer';
 import {ComposerOwnership} from './composer-ownership';
-import {ConversationExecution} from './conversation-execution.jsx';
-import {executionControl,retainedExecution} from './conversation-execution.js';
+import {retainedExecution} from './conversation-execution.js';
 import {Questions} from './questions';
 import {NewChatHandoffs} from './new-chat-handoffs.jsx';
 import {createActionFeedback} from './action-feedback';
@@ -514,7 +513,7 @@ function App(){
      // Exact annotation, preview, delivery and handoff receipts settle locally,
      // even when newer than the stream. Ordinary creation and navigation still
      // wait for their authoritative state.
-    else if(!action.startsWith('session.suggestion.')&&!['providers.suggestionModels','providers.configureSuggestions','message.reaction','peer.preview','context.inspect','conversation.delivery','conversation.pause','conversation.resume','session.handoff.read','session.handoff.confirm','session.handoff.cancel'].includes(action))await awaitState(result);
+    else if(!action.startsWith('session.suggestion.')&&!['providers.suggestionModels','providers.configureSuggestions','message.reaction','peer.preview','context.inspect','conversation.delivery','session.handoff.read','session.handoff.confirm','session.handoff.cancel'].includes(action))await awaitState(result);
     }catch(error){
      // An accepted reset is not a refusal when only its following read fails.
      // Keep the exact receipt; the Canvas owner offers a read, never a replay.
@@ -549,9 +548,7 @@ function App(){
   const after=permissionHistory?canvasVisibilityQueue.current:(catalogRead&&!choiceRead||appearanceRead)?commandQueue.current:null;
   // A read-only Canvas reveal must not hold a pending card's guarded read or
   // decision. Keep those individual calls ordered, independent of Canvas work.
-  // Pause/Resume have their own exact host epoch. A lost control response must
-  // never hold Cancel, steering, or navigation behind its HTTP request.
-  const queue=capabilityCard?capabilityCardQueue:usesNavigationQueue(action,args)?navigationQueue:action==='call.mute'?voiceControlQueue:['conversation.delivery','conversation.pause','conversation.resume'].includes(action)||localVoiceControl||action.startsWith('coordination.')||meta.presentation||defaultsRead||choiceRead||planRead||appearanceRead?{current:Promise.resolve()}:action==='canvas.visibility'?canvasVisibilityQueue:exactReview?reviewQueue:['conversation.send','message.edit','question.answer'].includes(action)?sendQueue:catalogRead?providerReadQueue:commandQueue;
+  const queue=capabilityCard?capabilityCardQueue:usesNavigationQueue(action,args)?navigationQueue:action==='call.mute'?voiceControlQueue:action==='conversation.delivery'||localVoiceControl||action.startsWith('coordination.')||meta.presentation||defaultsRead||choiceRead||planRead||appearanceRead?{current:Promise.resolve()}:action==='canvas.visibility'?canvasVisibilityQueue:exactReview?reviewQueue:['conversation.send','message.edit','question.answer'].includes(action)?sendQueue:catalogRead?providerReadQueue:commandQueue;
   const queuedAt=performance.now();
   const timedExecute=()=>{const startedAt=performance.now();return Promise.resolve().then(execute).finally(()=>recordActionTiming(action,queuedAt,startedAt))};
   const promise=enqueueSettings.current(queue,timedExecute,settingsDraftKey(action,args,meta),after).then(result=>{
@@ -1541,7 +1538,6 @@ function App(){
     {draftStorageError&&<p role="alert" className="a-upload-status">This browser could not keep a recovery copy of your draft. Keep this tab open until it is saved.</p>}
     {outbox.storageError&&outbox.entries.length>0&&<p role="alert" className="a-upload-status">This browser could not save the pending message. Keep this tab open until delivery is confirmed.</p>}
     <ComposerOwnership session={session} runtimeAvailable={state.runtime?.available!==false} dispatch={dispatch}>
-    {!externalConversation&&<ConversationExecution key={session?.id} session={session} act={act} disabled={!connected||executionUnavailable||historyPending||browsing} showCancel={responseActive&&!callActive&&primaryAction.action!=='conversation.stop'} cancelDisabled={session?.status==='stopping'||executionUnavailable} captureReturnFocus={captureRetryFocus}/>}
     {!session&&<><ComposerWorkspace state={state} act={act}/><ExternalAgentPicker state={state} act={dispatch} refreshKey={settingsRoute} disabled={newChatPending||busy}/></>}
     <div className="a-compose-surface" data-part="composer-surface" data-expanded={composerExpanded({draft,attachments:availableAttachments,quote:state.view?.messageReply||state.view?.draftDocument?.segments?.some(part=>part.type==='quote')})}>
     <div className="a-compose-writing">
@@ -1573,7 +1569,7 @@ function App(){
     {!externalConversation&&<ComposerAdd sessionId={session?.id} panel={settingsRoute||null} disabled={uploading||executionUnavailable||historyPending} accessDisabled={browsing} onFiles={kind=>{fileInput.current.accept=kind==='image'?'image/*':'';fileInput.current.click()}} onAccess={()=>open('chat-write-files')}><input ref={fileInput} type="file" multiple className="a-file-input" aria-label="Attach files" data-action="attachment.add" onChange={e=>{addFiles([...e.target.files]);e.target.value=''}}/></ComposerAdd>}
     <div className="a-compose-configuration">
      {!externalConversation&&<ComputerPicker/>}
-     {session&&responseActive&&!callActive&&primaryAction.action!=='conversation.stop'&&!executionControl(session)&&<button type="button" className="a-compose-stop" aria-label={session.status==='stopping'?'Cancelling response…':'Cancel response'} data-action="conversation.stop" disabled={session.status==='stopping'||executionUnavailable} onClick={()=>act('conversation.stop',{sessionId:session.id})}>{session.status==='stopping'?'Cancelling…':'Cancel'}</button>}
+     {session&&responseActive&&!callActive&&primaryAction.action!=='conversation.stop'&&<button type="button" className="a-compose-stop" aria-label={session.status==='stopping'?'Cancelling response…':'Cancel response'} data-action="conversation.stop" disabled={session.status==='stopping'||executionUnavailable} onClick={()=>act('conversation.stop',{sessionId:session.id})}>{session.status==='stopping'?'Cancelling…':'Cancel'}</button>}
      <ShellSlot name="composer.actions">{!(panel==='chat-models'&&session?.failure?.code==='transition_intent_required')&&<ComposerOptions state={state} session={session} act={act} working={working} detail={presentation.interfaceDetail||presentation.executionDetail} recipientAgentId={recipientAgentId} onRecipientChange={id=>setRecipientChoices(current=>({...current,[recipientKey]:id}))}/>}</ShellSlot>
     </div>
     <div className="a-compose-end"><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.invalidate();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onClick={primaryAction.action==='call.start'?startCall:primaryAction.action==='call.end'?()=>act('call.end'):primaryAction.action==='conversation.stop'?()=>act('conversation.stop',{sessionId:session.id}):undefined}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!externalConversation&&!granted&&primaryAction.action==='conversation.send'&&<SendTiming disabled={primaryAction.disabled||referencingDraft} onSend={send}/>}</div>
