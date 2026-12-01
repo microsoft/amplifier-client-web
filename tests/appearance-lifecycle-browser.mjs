@@ -90,14 +90,18 @@ async function canaries(page){
  ])),retained);
  assert.deepEqual(actual,retained,'Old browser records remain stored and unchanged');
 }
+// Reading and Chat layout are sections of the same page with the same class.
+// Preference feedback belongs to the block that owns the profile switch.
+const appearanceSettings=page=>page.locator('.a-appearance-settings')
+ .filter({has:page.getByRole('group',{name:'Appearance profile',exact:true})});
 async function quiet(page){
- const settings=page.locator('.a-appearance-settings');
+ const settings=appearanceSettings(page);
  await expect(settings.locator('.a-appearance-feedback,.a-appearance-profile-feedback')).toHaveCount(0);
  await expect(settings.getByRole('button',{name:/^Undo\b/})).toHaveCount(0);
  assert.deepEqual(await page.evaluate(()=>window.appearanceSuccessNoise||[]),[],'No transient Saved/Undo preference UI');
 }
 async function observeQuiet(page){
- await page.locator('.a-appearance-settings').evaluate(node=>{
+ await appearanceSettings(page).evaluate(node=>{
   window.appearanceSuccessNoise=[];
   const sample=()=>{
    const fields=[...node.querySelectorAll('[data-feedback-for],.a-appearance-profile-feedback')].map(n=>n.textContent.trim());
