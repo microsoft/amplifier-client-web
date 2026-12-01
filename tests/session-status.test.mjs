@@ -17,6 +17,14 @@ test('working, stopping, ready, and failure are distinct',()=>{
  assert.equal(new Set(statuses.map(s=>s.label)).size,5);
  assert.deepEqual(statuses.map(s=>s.busy),[true,true,true,false,false]);
 });
+test('confirmed pause phases stay distinct from cancellation and finished work',()=>{
+ assert.equal(sessionStatus({status:'pausing'}).busy,true);
+ assert.equal(sessionStatus({status:'resuming'}).busy,true);
+ const paused=sessionStatus({status:'paused'});
+ assert.equal(paused.busy,false);assert.equal(paused.label,'Response paused');
+ assert.match(paused.detail,/same response/);
+ assert.notEqual(paused.label,sessionStatus({status:'stopped'}).label);
+});
 test('progress uses reported text without fabricating percentages or completed stages',()=>{
  assert.equal(sessionStatus({status:'starting'}).detail,'');
  assert.equal(sessionStatus({status:'working',progress:'Preparing the requested tool'}).detail,'Preparing the requested tool');

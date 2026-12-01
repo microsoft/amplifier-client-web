@@ -85,6 +85,23 @@ still current and send only the changed surroundings. A changed page arrives
 normally. A fresh connection starts with a complete snapshot. This optimization
 stores no chat text in browser storage and does not change loading older messages.
 
+## Pause and continue a response
+
+An active native agent that supports saved execution offers **Pause** beside the
+message box. **Resume** continues that same response after the host confirms it is
+paused, including after reconnecting. A pending pause leaves the draft and steering
+available. **Cancel response** still ends the work; **Retry** remains a separate,
+explicit action for a failed message. Pausing a task's future automatic work is
+also a separate control.
+
+The host owns pause, runtime retention and resume. The browser neither stores a
+checkpoint nor resumes work on reload. If a command's reply is lost, **Check status**
+observes its original command ID without repeating native control. Unsupported
+agents and runtimes do not show Pause. Run `node tests/conversation-execution-browser.mjs`
+for the rendered synthetic HTTP/SSE journey, separate from actual host and provider
+qualification. Unified's integration owner must select and release this client with
+the matching `conversation.pause` / `conversation.resume` actions.
+
 ## Suggested messages
 
 On a host that supports app-level suggestions, Settings → Chat & input has one

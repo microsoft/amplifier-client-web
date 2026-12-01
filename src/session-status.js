@@ -15,6 +15,9 @@ export function sessionStatus(session) {
       busy:true,
     };
     case 'stopping': return {label:'Stopping the current work…',detail,busy:true};
+    case 'pausing': return {label:'Pausing the current response…',detail,busy:true};
+    case 'paused': return {label:'Response paused',detail:'Resume to continue the same response.',busy:false};
+    case 'resuming': return {label:'Resuming the current response…',detail,busy:true};
     case 'working': case 'running': case 'busy': return {label:`${agent||'Amplifier'} is working…`,detail,busy:true};
     case 'error': case 'failed': return {label:`${agent||'Amplifier'} needs your attention`,detail:'',busy:false};
     case 'stopped': return {label:'Work stopped. Ready for your next message.',detail:'',busy:false};
