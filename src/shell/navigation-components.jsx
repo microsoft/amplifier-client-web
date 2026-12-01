@@ -861,18 +861,21 @@ function QuietSidebar({host,workspaceHost,navigation}){
  const workspaceModel={...workspaceController,state:sidebarReadingSnapshot(workspaceController.state)},workspaceState=workspaceModel.state;
  const pins=model.state.pinnedNavigation||model.state.sidebarNavigation?.pinned||{items:[],total:0,pages:1};
  const status=navigation.sidebarView.navMode==='status';
+ // These disclosures belong to the shared sidebar, not a module instance's
+ // search/editor view. Use the same browser-local root view as Browse/Status.
+ const sectionModel={view:navigation.sidebarView,act:(name,args)=>name==='view.update'?navigation.updateSidebar(args.patch):model.act(name,args)};
  const editorActive=useSidebarEditor(model,'chats'),workspaceEditorActive=useSidebarEditor(workspaceModel,'workspaces');
  return <div className={'a-sidebar-navigation a-quiet-sidebar'+(status?' a-status-sidebar':'')}>
   <NavigationEditor model={model} active={editorActive}/>
   {!workspaceHost&&<NavigationEditor model={workspaceModel} active={workspaceEditorActive}/>}
   {status?Object.keys(workGroups).map(kind=><StatusGroup key={kind} kind={kind} model={model} navigation={navigation} now={now}/>):<>
-  {(!!pins.total||model.state.navigationResourcePending?.pinnedNavigation&&!model.state.navigationResourceRetained?.pinnedNavigation)&&<SidebarSection id="pinned" title="Pinned" model={model}><NavigationResourceStatus state={model.state} resource="pinnedNavigation" label="pinned chats and workspaces" refresh={model.refreshResources}/>{model.state.pinnedNavigation?<PinnedItems page={pins} model={model} workspaceModel={workspaceModel} canEdit={!!workspaceHost||!model.draft.mode} now={now} navigation={navigation}/>:<PinnedChats page={pins} model={model} now={now}/>}</SidebarSection>}
-  <SidebarSection id="workspaces" title="Workspaces" model={model} actions={<button type="button" className="a-icon" aria-label="New workspace" onClick={()=>navigation.create()}><Plus/></button>}>
+  {(!!pins.total||model.state.navigationResourcePending?.pinnedNavigation&&!model.state.navigationResourceRetained?.pinnedNavigation)&&<SidebarSection id="pinned" title="Pinned" model={sectionModel}><NavigationResourceStatus state={model.state} resource="pinnedNavigation" label="pinned chats and workspaces" refresh={model.refreshResources}/>{model.state.pinnedNavigation?<PinnedItems page={pins} model={model} workspaceModel={workspaceModel} canEdit={!!workspaceHost||!model.draft.mode} now={now} navigation={navigation}/>:<PinnedChats page={pins} model={model} now={now}/>}</SidebarSection>}
+  <SidebarSection id="workspaces" title="Workspaces" model={sectionModel} actions={<button type="button" className="a-icon" aria-label="New workspace" onClick={()=>navigation.create()}><Plus/></button>}>
    <NavigationResourceStatus state={workspaceState} resource="workspaceShortcuts" label="workspaces" refresh={workspaceModel.refreshResources}/>
    {(hasNavigationResource(workspaceState,'workspaceShortcuts')||workspaceState.navigationResourceRetained?.workspaceShortcuts)?<WorkspaceExplorer state={workspaceState} act={workspaceHost?.dispatch||model.act} compact heading={false} onSelect={row=>navigation.browse('workspace',row.workspaceId)}/>:!workspaceState.navigationResourcePending?.workspaceShortcuts&&<p role="status">Loading workspaces…</p>}
    <button type="button" className="a-sidebar-all a-link" data-action="view.update" onClick={()=>navigation.browse('workspaces')}>All workspaces<ChevronRight/></button>
   </SidebarSection>
-  <SidebarSection id="recent" title="Recent chats" model={model} actions={<>
+  <SidebarSection id="recent" title="Recent chats" model={sectionModel} actions={<>
    {model.history.error&&<span role="alert">{model.history.error}</span>}
    <button type="button" className="a-icon" aria-label="Refresh workspaces and chats" data-action="history.refresh" disabled={model.refreshing} onClick={()=>model.act('history.refresh',{})}><RefreshCw className={model.refreshing?'a-progress-spinner':undefined}/></button>
   </>}>

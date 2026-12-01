@@ -5,7 +5,9 @@ import {MediaReporter} from '../src/media-reporter.js';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {isNavigationAction} from '../src/conversation-navigation.js';
-import {captureReviewMutation} from '../src/api.js';
+import {captureReviewMutation,authenticationBoundary} from '../src/api.js';
+import {layoutCommand} from '../src/chat-layout-start.js';
+import {createSidebarPreferences} from '../src/sidebar-preferences.js';
 
 test('finite loops end without allocating another frame and never autoplay',async()=>{
  let callback,closed=0,calls=0;
@@ -397,7 +399,8 @@ test('actual App Settings-leaving guard cancels GIF admission visibly without a 
   useCallback:fn=>fn,acceptState(){},handleEffects(){},awaitState(){},
   // The extracted App dispatch closes over its real review classifier and
   // latest client snapshot before it reaches the Settings-leaving guard.
-  deliveryAuthentication:{current:0},captureReviewMutation,latest:{current:{client:{}}},
+  deliveryAuthentication:{current:0},captureReviewMutation,layoutCommand,authenticationBoundary,
+  sidebarPreferences:createSidebarPreferences({storage:()=>undefined}),latest:{current:{client:{}}},
   layoutStarts:{current:{resume(){},begin:()=>null}},serverState:{current:null},clientResume:()=>null,layoutChoice:{current:null},pendingView:{current:{apply:state=>state}},
   isNavigationAction,isCapabilityCardAction,archiveRevision:{current:0},canvasInputRevision:{current:0},canvasFileNavigation:{current:0},
   settingsNavigation:{current:{hasUnsaved:()=>true,confirmClose:async()=>{confirmations++;return false}}},

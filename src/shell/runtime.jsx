@@ -90,7 +90,7 @@ export function useShell(state,dispatch,clientId,displayState=state,connection={
  const [visible,setVisible]=useState(()=>!document.hidden);
  const navigationNarrow=useNarrowScreen(NAVIGATION_NARROW_QUERY);
  const supportsStatus=!data?.resolvedInstances||data.resolvedInstances.some(row=>row.package==='builtin.chats');
- const resources=visible?navigationResources(state,navigationExpanded(state?.view,navigationNarrow),supportsStatus):[],scope=shellScope(state),demandKey=JSON.stringify([readingEpoch,scope,resources]);
+ const resources=visible?navigationResources(state,navigationExpanded(state?.view,navigationNarrow)||connection.navigationPeek===true,supportsStatus):[],scope=shellScope(state),demandKey=JSON.stringify([readingEpoch,scope,resources]);
  if(demand.current.key!==demandKey)demand.current={id:demand.current.id+1,key:demandKey,scope,resources};
  latest.current={...latest.current,dispatch,state:displayState,authoritative:state,connection,visible,demand:demand.current,readingEpoch};
  const publish=useCallback(next=>{

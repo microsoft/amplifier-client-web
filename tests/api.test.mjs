@@ -3,6 +3,91 @@ import assert from 'node:assert/strict';
 import {request,visibleView} from '../src/api.js';
 import {createQuestionMedia} from '../src/question-compose.js';
 
+test('fresh PWA attachment after a host restart restores stable authenticated sidebar preferences',async()=>{
+ const previousFetch=globalThis.fetch,previousLocal=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),
+  previousSession=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+ const scope='sidebar-attach-account',host='sidebar-attach-host',calls=[],rows=new Map([
+  ['amplifier.sidebar.v1:'+scope,JSON.stringify({navPinned:false,navMode:'status',navAge:'14d',navSectionsCollapsed:['recent'],navExpanded:true,draft:'never restore',navFilter:'private'})],
+ ]);
+ try{
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:key=>rows.get(key)??null}});
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:()=>null,setItem:()=>{}}});
+  const api=await import('../src/api.js?sidebar-fresh-attach');
+  globalThis.fetch=async(path,options)=>{
+   const body=JSON.parse(options.body);calls.push({path,body});
+   return new Response(JSON.stringify(path==='/api/clients/attach'
+    ?{clientId:body.clientId,hostInstanceId:host,historyScope:scope}:{accepted:true}),{headers:{'X-Amplifier-History-Scope':scope}});
+  };
+  await api.attachClient();
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].body.resumeClientId,undefined);
+  assert.deepEqual(calls[1],{path:'/api/actions',body:{action:'view.update',args:{patch:{
+   navPinned:false,navMode:'status',navAge:'14d',navSectionsCollapsed:['recent'],navExpanded:false,
+  }}}});
+  await api.attachClient();assert.equal(calls.length,2,'successful attachment is not repeated');
+  const restarted=await import('../src/api.js?sidebar-after-runtime-restart');
+  globalThis.fetch=async(path,options)=>{
+   const body=JSON.parse(options.body);calls.push({path,body});
+   return new Response(JSON.stringify(path==='/api/clients/attach'
+    ?{clientId:body.clientId,hostInstanceId:'a-new-process-uuid',historyScope:scope}:{accepted:true}));
+  };
+  await restarted.attachClient();
+  assert.deepEqual(calls[3],calls[1],'new runtime UUID restores the identical saved preference');
+ }finally{
+  globalThis.fetch=previousFetch;
+  if(previousLocal)Object.defineProperty(globalThis,'localStorage',previousLocal);else delete globalThis.localStorage;
+  if(previousSession)Object.defineProperty(globalThis,'sessionStorage',previousSession);else delete globalThis.sessionStorage;
+ }
+});
+
+test('optional sidebar restore failure leaves attach usable and never replays its unknown mutation',async()=>{
+ const previousFetch=globalThis.fetch,previousLocal=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),
+  previousSession=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+ try{
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>JSON.stringify({navPinned:true})}});
+  Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:()=>null,setItem:()=>{}}});
+  for(const failure of ['unknown','rejected']){
+   const api=await import('../src/api.js?sidebar-restore-'+failure),calls=[];
+   globalThis.fetch=async(path,options)=>{
+    calls.push(path);
+    if(path==='/api/clients/attach')return new Response(JSON.stringify({clientId:JSON.parse(options.body).clientId,hostInstanceId:'optional-host-'+failure,historyScope:'optional-scope-'+failure}));
+    if(failure==='unknown')throw Error('response lost after possible application');
+    return new Response(JSON.stringify({accepted:false,error:'Fixture refusal'}),{status:409});
+   };
+   const result=await api.attachClient();
+   assert.equal(result.clientId,api.clientId);
+   assert.equal(result.sidebarRestore.status,'failed');
+   assert.equal(result.sidebarRestore.unconfirmed,failure==='unknown');
+   await api.attachClient();
+   assert.deepEqual(calls,['/api/clients/attach','/api/actions']);
+  }
+  const api=await import('../src/api.js?sidebar-real-attach-failure');
+  globalThis.fetch=async()=>{throw Error('attach offline')};
+  await assert.rejects(api.attachClient(),/interrupted/,'actual attachment failure still rejects');
+  const retry=await import('../src/api.js?sidebar-draft-recovery-retry');
+  retry.draftJournal.stage('chat','retained draft');
+  let attempts=0,restores=0,drafts=0;
+  globalThis.fetch=async(path,options)=>{
+   const body=JSON.parse(options.body);
+   if(path==='/api/clients/attach'){attempts++;return new Response(JSON.stringify({clientId:retry.clientId,hostInstanceId:'retry-host',historyScope:'retry-scope'}))}
+   if(Object.hasOwn(body.args.patch,'navPinned')){restores++;throw Error('unknown layout outcome')}
+   drafts++;
+   if(drafts===1)throw Error('draft transport failed');
+   return new Response(JSON.stringify({accepted:true}));
+  };
+  await assert.rejects(retry.attachClient(),/interrupted/,'a separate failed draft recovery still fails attachment');
+  const recovered=await retry.attachClient();
+  assert.equal(recovered.sidebarRestore.status,'failed');
+  assert.equal(attempts,2);
+  assert.equal(drafts,2,'existing draft recovery behavior is unchanged');
+  assert.equal(restores,1,'resetting the attachment promise cannot replay the unknown optional restore');
+ }finally{
+  globalThis.fetch=previousFetch;
+  if(previousLocal)Object.defineProperty(globalThis,'localStorage',previousLocal);else delete globalThis.localStorage;
+  if(previousSession)Object.defineProperty(globalThis,'sessionStorage',previousSession);else delete globalThis.sessionStorage;
+ }
+});
+
 test('successful attach exposes only its captured resume identity, without another request or mutable observation',async()=>{
  const originalFetch=globalThis.fetch,originalStorage=globalThis.sessionStorage;
  const rows=new Map([['amplifier.clientId','previous-browser']]);let posted=0,finish;

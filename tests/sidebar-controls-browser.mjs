@@ -146,7 +146,9 @@ async function menuRegression({page,scenario,readState,emit}){
   readState().sessions[0]=original;await emit();await expect(notice).toBeEmpty();
   readState().selectedSessionId=null;await emit();await expect(trigger).toHaveCount(0);
   await expect(page.getByRole('combobox',{name:'Agent for new chat',exact:true})).toBeEnabled();
+  await expect.poll(()=>proof.actionTrace.filter(row=>row.call.action==='computers.list').length).toBe(1);
   readState().selectedSessionId=original.id;await emit();await expect(trigger).toHaveCount(1);
+  await expect.poll(()=>proof.actionTrace.filter(row=>row.call.action==='computers.list').length).toBe(2);
   proof.syntheticClipboard=['pending','stale rejection','managed runtime ID','denied','failed','unavailable','new draft'];
  }
  assert.equal(readState().selectedSessionId,original.id);
@@ -174,7 +176,16 @@ async function menuRegression({page,scenario,readState,emit}){
  const catalogReads=proof.actionTrace.filter(row=>row.call.action==='externalAgents.list');
  assert.equal(catalogReads.length,['desktop-320','mobile-390'].includes(scenario.name)?1:0);
  for(const {phase,call} of catalogReads){assert.equal(phase,'clipboard-owner-reset');assert.deepEqual(call.args,{})}
- const interactive=rows=>rows.filter(call=>!['shell.report','externalAgents.list'].includes(call.action)).map(({action,args})=>({action,args}));
+ // ComputersProvider refreshes on sid changes (src/computers.jsx), independently
+ // of this menu: existing chat -> new draft -> original chat. The source is
+ // unchanged by sidebar work. Allow only these two passive owner-reset reads,
+ // never a broad computers.* exemption or list reads during disclosure/copy.
+ const computerReads=proof.actionTrace.filter(row=>row.call.action==='computers.list');
+ assert.deepEqual(computerReads.map(({phase,call})=>({phase,args:call.args})),
+  ['desktop-320','mobile-390'].includes(scenario.name)
+   ?[{phase:'clipboard-owner-reset',args:{}},{phase:'clipboard-owner-reset',args:{sessionId:original.id}}]:[]);
+ const passiveComputers=new Set(computerReads.map(row=>row.call));
+ const interactive=rows=>rows.filter(call=>!['shell.report','externalAgents.list'].includes(call.action)&&!passiveComputers.has(call)).map(({action,args})=>({action,args}));
  assert.deepEqual(interactive(calls.slice(copyStart)),[],
   'Chat menu disclosure/copy never dispatches an interactive action or changes selection/model/draft: '+actionEvidence);
  assert.deepEqual(interactive(calls.slice(start)),scenario.touch?[{action:'view.update',args:{patch:{navExpanded:false}}}]:[],

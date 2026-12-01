@@ -216,7 +216,7 @@
 @media(hover:none),(pointer:coarse){#amp-one.a-approachable-shell .a-pinned-chats .a-navigation-more{opacity:1;width:40px;height:44px}}
 #amp-one.a-approachable-shell :is(.a-nav-slot,.a-pinned-chats,.a-pinned-drag) :is(.a-nav-chat-select,.a-workspace-row>.a-workspace-select){padding-inline:8px;gap:8px}
 
-/* A collapsed sidebar consumes no width and cannot reopen on hover. */
+/* A collapsed sidebar consumes no width; a temporary peek uses the unpinned overlay. */
 #amp-one.a-approachable-shell .a-work-nav-toggle{order:-1;flex:none}
 /* The header control remains part of the narrow navigation's focus loop. */
 @media(max-width:640px){

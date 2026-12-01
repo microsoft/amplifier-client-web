@@ -42,6 +42,42 @@ export function useNarrowScreen(query='(max-width: 760px)'){
  useEffect(()=>{if(typeof matchMedia!=='function')return;const media=matchMedia(query),change=()=>setMatches(media.matches);change();media.addEventListener('change',change);return()=>media.removeEventListener('change',change)},[query]);
  return matches;
 }
+// A hover peek is document-local, not navExpanded/navPinned and never a command.
+// The ordinary rail owns its flyout portals, so contains() also covers those.
+export function useNavigationPeek(view={},narrow=false,scope=''){
+ const hover=useNarrowScreen('(hover: hover) and (pointer: fine)');
+ const [visit,setVisit]=useState(null),timer=useRef(null),inside=useRef(new Set());
+ const eligible=hover&&!narrow&&!view?.navPinned&&!view?.navExpanded&&!view?.panel&&!view?.settingsCanvas&&!view?.canvasFocused&&!view?.toolbarMenuOpen;
+ const active=eligible&&visit===scope;
+ const clear=()=>clearTimeout(timer.current);
+ const dismiss=()=>{clear();inside.current.clear();setVisit(null)};
+ const leave=()=>{
+  clear();timer.current=setTimeout(()=>{
+   if(!inside.current.size&&!document.getElementById('workspace-navigation')?.contains(document.activeElement))setVisit(null);
+  },200);
+ };
+ useEffect(()=>{dismiss();return clear},[eligible,scope]);
+ useEffect(()=>{
+  if(!active)return;
+  const escape=event=>{
+   if(event.key!=='Escape'||event.defaultPrevented||document.activeElement?.closest('dialog[open]'))return;
+   const panel=document.getElementById('workspace-navigation');
+   // Nested menus/details consume their own Escape first.
+   if(panel?.closest('[inert]'))return;
+   event.preventDefault();
+   if(panel?.contains(document.activeElement))document.getElementById('navigation-toggle')?.focus({preventScroll:true});
+   dismiss();
+  };
+  document.addEventListener('keydown',escape);
+  return()=>document.removeEventListener('keydown',escape);
+ },[active]);
+ const events=name=>({
+  onPointerEnter:event=>{if(event.pointerType!=='mouse'||!eligible)return;clear();inside.current.add(name);setVisit(scope)},
+  onPointerLeave:()=>{inside.current.delete(name);leave()},
+  onBlur:leave,
+ });
+ return {active,dismiss,trigger:events('trigger'),panel:events('panel')};
+}
 // Modal sheets and drawers retain their place in the app's DOM. Inert siblings
 // prevent both keyboard and assistive-technology navigation into the background.
 export function useModalFocus(ref,enabled,onClose,includeSelector=null){

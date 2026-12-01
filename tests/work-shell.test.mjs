@@ -77,13 +77,16 @@ test('chat details puts native ID before workspace and omits prose and visible p
  assert.match(html,/Unpin Saved/);
 });
 test('empty Pinned disappears; workspace-only and mixed pins share one section',async()=>{
- const calls=[];
+ const calls=[],moduleCalls=[];
  const folder={...row,pinned:true};
  const chat={...page.items[0],pinned:true};
  const workspacePin={id:'workspace:b',kind:'workspace',row:folder},chatPin={id:'session:b-chat',kind:'session',row:chat};
- let current={...snapshot,view:{navSectionsCollapsed:['pinned']},pinnedItemIds:[],pinnedNavigation:{items:[],total:0,pages:1,index:0}};
- const pinHost={...host,getSnapshot:()=>current,dispatch:async(...args)=>{calls.push(args);return {accepted:true}}};
- let root;const element=()=>render(React.createElement(ConversationList,{host:pinHost}));
+ let current={...snapshot,view:{navSectionsCollapsed:[]},pinnedItemIds:[],pinnedNavigation:{items:[],total:0,pages:1,index:0}};
+ const pinHost={...host,getSnapshot:()=>current,dispatch:async(...args)=>{moduleCalls.push(args);return {accepted:true}}};
+ const sidebar={...navigation,sidebarView:{navSectionsCollapsed:['pinned']},updateSidebar:async patch=>{
+  calls.push(['view.update',{patch}]);sidebar.sidebarView={...sidebar.sidebarView,...patch};return {accepted:true};
+ }};
+ let root;const element=()=>React.createElement(WorkNavigationContext.Provider,{value:{...sidebar}},React.createElement(ConversationList,{host:pinHost}));
  await act(async()=>{root=create(element())});
  assert.equal(root.root.findAllByProps({'data-sidebar-section':'pinned'}).length,0);
  for(const items of [[workspacePin],[chatPin],[chatPin,workspacePin]]){
@@ -93,11 +96,16 @@ test('empty Pinned disappears; workspace-only and mixed pins share one section',
   assert.equal(section.props['aria-label'],'Pinned items');
   assert.equal(section.findAllByType('button')[0].props['aria-expanded'],false);
   assert.equal(section.findAllByProps({className:'a-reorder-list a-pinned-chats'}).length,1);
+  await act(async()=>{await section.findAllByType('button')[0].props.onClick();root.update(element())});
+  assert.equal(root.root.findByProps({'data-sidebar-section':'pinned'}).findAllByType('button')[0].props['aria-expanded'],true);
+  await act(async()=>{await root.root.findByProps({'data-sidebar-section':'pinned'}).findAllByType('button')[0].props.onClick();root.update(element())});
+  assert.deepEqual(calls.slice(-2),[['view.update',{patch:{navSectionsCollapsed:[]}}],['view.update',{patch:{navSectionsCollapsed:['pinned']}}]]);
  }
  current={...current,pinnedNavigation:{items:[],total:0,pages:1,index:0}};
  await act(async()=>root.update(element()));
  assert.equal(root.root.findAllByProps({'data-sidebar-section':'pinned'}).length,0);
- assert.deepEqual(current.view.navSectionsCollapsed,['pinned']);assert.deepEqual(calls,[]);
+ assert.deepEqual(sidebar.sidebarView.navSectionsCollapsed,['pinned']);assert.deepEqual(current.view.navSectionsCollapsed,[]);
+ assert.equal(calls.length,6);assert.deepEqual(moduleCalls,[],'sidebar disclosure uses root view.update, not module search/editor state');
  await act(async()=>root.unmount());
 });
 test('pinned workspace stays navigable while mismatched age activity waits for its resource',()=>{
