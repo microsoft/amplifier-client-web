@@ -148,7 +148,7 @@ try{
  });
  await check('D-screen-sharing-route','Current Advanced destination is Screen sharing, not a retired native controller or Computers chooser.',async()=>{
   await mount({page:'chat-advanced'});
-  await button('Screen sharing Share a window for guidance without computer control').click();
+  await page.getByRole('button',{name:/^Screen sharing\s*Share a window for guidance without computer control$/}).press('Enter');
   assert.equal((await last('route')).args.page,'chat-computer');
   await expect(button('Check desktop and browser setup')).toHaveCount(0);
   await expect(page.getByRole('textbox',{name:'Website address'})).toHaveCount(0);

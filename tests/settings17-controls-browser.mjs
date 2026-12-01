@@ -95,7 +95,7 @@ try{
     await expect(button('Checking Amplifier Reach…')).toBeDisabled();
     await settle({accepted:true,result:{ready:false,url:'https://reach.invalid/setup'}});
    }
-   if(mode==='refused')await expect(page.getByRole('alert')).toContainText('Synthetic connection refusal');
+   if(mode==='refused')await expect(page.getByRole('dialog',{name:'Connect a computer'}).getByRole('alert')).toContainText('Synthetic connection refusal');
    else await expect(page.getByRole('link',{name:'Open Amplifier Reach'})).toHaveAttribute('href','https://reach.invalid/setup');
    await page.keyboard.press('Escape');await expect(button('Connect a computer')).toBeFocused();
    assert.equal(count('computers.connect'),1);assert.equal(count('updates.featureInstall'),0);

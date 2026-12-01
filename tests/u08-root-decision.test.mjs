@@ -10,7 +10,7 @@ const {ComputersSettings}=await vite.ssrLoadModule('/src/computers.jsx');
 const {ExternalAgentSettings}=await vite.ssrLoadModule('/src/external-agent-settings.jsx');
 const {SettingsDraftProvider}=await vite.ssrLoadModule('/src/settings-drafts.jsx');
 test.after(()=>vite.close());globalThis.IS_REACT_ACT_ENVIRONMENT=true;
-const text=node=>typeof node==='string'?node:(node.children||[]).map(text).join('');
+const text=node=>typeof node==='string'?node:Array.isArray(node)?node.map(text).join(''):(node?.children||[]).map(text).join('');
 const button=(root,label)=>root.root.findAllByType('button').find(node=>text(node).trim()===label);
 const control=(root,id)=>root.root.findAll(node=>['select','input'].includes(node.type)&&node.props.id===id)[0];
 for(const outcome of ['refused','ready','handoff'])test(`U08.computers.setup.${outcome}.explicit-no-local-permission-editor`,async()=>{

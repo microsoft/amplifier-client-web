@@ -8,7 +8,7 @@ import {createServer} from 'vite';
 const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ComputersProvider,ComputersSettings,ComputerPicker,ComputerDialogs,ComputerActivity}=await vite.ssrLoadModule('/src/computers.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;test.after(()=>vite.close());
-const text=n=>typeof n==='string'?n:(n?.children||[]).map(text).join('');
+const text=n=>typeof n==='string'?n:Array.isArray(n)?n.map(text).join(''):(n?.children||[]).map(text).join('');
 const button=(root,name)=>root.root.findAllByType('button').find(n=>text(n).trim()===name);
 const report=(patch={})=>({sessionId:'chat',devices:[{id:'device',name:'Computer',state:'ready',accessMode:'browser-only',canManage:true}],selected:{deviceId:'device',target:{id:'tab',title:'Draft',kind:'browser'}},activity:{state:'working',canInterrupt:true},...patch});
 const children=React.createElement(React.Fragment,null,React.createElement(ComputersSettings),React.createElement(ComputerPicker),React.createElement(ComputerDialogs),React.createElement(ComputerActivity));
