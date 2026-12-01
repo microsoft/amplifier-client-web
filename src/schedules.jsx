@@ -17,6 +17,36 @@ const startDate=spec=>spec.startAt?localFields(spec.startAt,spec.timezone).start
 // Remounting a panel restores details, never a previous confirmation.
 const retainedDrafts=new Map();
 const targetDrafts=new Map();
+// Schedule-create recovery only. A fresh preview is not a backend one-use token.
+// Keep the original private submission across panel remounts and tab reloads;
+// never use this record as permission to resend it.
+const pendingCreates=new Map();
+// sessionStorage is already origin/tab scoped. Mutable workspace/native fields
+// cannot supply an escape hatch from an unresolved request for this app chat.
+const createScope=session=>JSON.stringify([session.id]);
+const createStorageKey=scope=>'amplifier.schedule-create.v1:'+scope;
+function readCreate(scope){
+ try{
+  const raw=typeof sessionStorage==='undefined'?null:sessionStorage.getItem(createStorageKey(scope));
+  if(raw){
+   const value=JSON.parse(raw);
+   if(value.scope!==scope||typeof value.id!=='string'||!value.id||value.args?.sessionId!==JSON.parse(scope)[0])return {unavailable:true};
+   pendingCreates.set(scope,value);return value;
+  }
+  return pendingCreates.get(scope)||null;
+ }catch{return {unavailable:true}}
+}
+function retainCreate(scope,value){
+ if(typeof sessionStorage!=='undefined'){
+  if(value)sessionStorage.setItem(createStorageKey(scope),JSON.stringify(value));
+  else sessionStorage.removeItem(createStorageKey(scope));
+ }
+ if(value)pendingCreates.set(scope,value);else pendingCreates.delete(scope);
+}
+function settleCreate(scope,id){
+ if(readCreate(scope)?.id!==id)return false;
+ retainCreate(scope,null);return true;
+}
 function rememberDraft(owner,value){
  const drafts=targetDrafts.get(owner)||new Map();
  drafts.set(value.editing?.id||null,value);targetDrafts.set(owner,drafts);retainedDrafts.set(owner,value);
@@ -31,18 +61,25 @@ export const ScheduleVisibilityContext=createContext(true);
 
 export function ScheduleControls({session,act,focused=false}){
  const visible=useContext(ScheduleVisibilityContext);
- return session&&visible?<OwnerScheduleControls key={session.id} session={session} act={act} focused={focused}/>:null;
+ return session&&visible?<OwnerScheduleControls key={createScope(session)} session={session} act={act} focused={focused}/>:null;
 }
 
 function OwnerScheduleControls({session,act,focused}){
  const owner=session.id;
+ const scope=createScope(session);
+ const [unconfirmedCreate,setUnconfirmedCreate]=useState(()=>readCreate(scope));
+ const createRef=useRef(unconfirmedCreate);
+ const [confirmedCreate,setConfirmedCreate]=useState(null);
  const [editor,setEditor]=useState(()=>retainedDrafts.get(owner)||{draft:emptyDraft(),editing:null});
  const {draft,editing}=editor;
  const [open,setOpen]=useState(focused),[review,setReview]=useState(null),[busy,setBusy]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[evidence,setEvidence]=useState({}),[focusRevision,setFocusRevision]=useState(0);
+ const [pendingAction,setPendingAction]=useState('');
+ const [listStatus,setListStatus]=useState('idle');
  const mounted=useRef(true),pending=useRef(false),version=useRef(0),editorRef=useRef(editor),reviewRef=useRef(null),consumed=useRef(new Set());
  const promptRef=useRef(null),triggerRef=useRef(null),editorHeading=useRef(null),reviewHeading=useRef(null),latest=useRef(null);
- const records=session.schedules||[];
+ const published=session.schedules||[];
+ const records=confirmedCreate&&!published.some(row=>row.id===confirmedCreate.id)?[...published,confirmedCreate]:published;
  const selected=editing?records.find(record=>record.id===editing.id):null;
  const ownerIdentity=JSON.stringify([owner,session.executionRevision,session.interruptionRevision,session.workspace,session.workingDirectory,session.bundle,session.selection,session.task?.id,session.task?.revision,session.configurationBusy,session.fileAccessPending]);
  const context=JSON.stringify([ownerIdentity,editing?.id,selected?.revision,selected?.status,selected?.runs?.filter(run=>run.phase==='unknown').map(run=>[run.id,run.revision])]);
@@ -69,13 +106,13 @@ function OwnerScheduleControls({session,act,focused}){
 
  async function request(action,args={},onSuccess,ownerBound=true){
   if(!mounted.current||pending.current)return;
-  pending.current=true;setBusy(true);setError('');
+  pending.current=true;setBusy(true);setPendingAction(action);setError('');if(action==='schedule.list')setListStatus('loading');
   try{
-   const response=await act(action,ownerBound?{...args,sessionId:owner}:args);
+   const response=await act(action,ownerBound?{...args,sessionId:owner}:args,{propagateError:true});
    if(response?.accepted!==true)throw Error(response?.error?.message||response?.error||'The result could not be confirmed. Refresh schedules and inspect the result before trying again.');
-   if(mounted.current)onSuccess?.(response.result);
+   if(mounted.current){if(action==='schedule.list')setListStatus('ready');onSuccess?.(response.result)}
    return response;
-  }catch(cause){if(mounted.current)setError(cause.message||String(cause))}
+  }catch(cause){if(mounted.current){if(action==='schedule.list')setListStatus('error');setError(cause.message||String(cause))}}
   finally{pending.current=false;if(mounted.current)setBusy(false)}
  }
  // This read is passive: entering the editor never prepares or starts a runtime.
@@ -106,7 +143,7 @@ function OwnerScheduleControls({session,act,focused}){
   setOpen(true);setNotice('');setError('');setFocusRevision(value=>value+1);
  }
  async function preview(){
-  if(!mounted.current||pending.current||!open||blockedReason()||!editorRef.current.draft.prompt.trim())return;
+  if(!mounted.current||pending.current||createRef.current||!open||blockedReason()||!editorRef.current.draft.prompt.trim())return;
   clearReview();const current=version.current,identity=latest.current.context,value=editorRef.current;
   const config=configuration(value.draft);
   await request('schedule.preview',config,result=>{
@@ -118,14 +155,55 @@ function OwnerScheduleControls({session,act,focused}){
  }
  async function save(){
   const value=reviewRef.current;
-  if(!mounted.current||pending.current||!value||value.version!==version.current||value.context!==latest.current.context||blockedReason()||!value.occurrences?.length)return;
+  if(!mounted.current||pending.current||createRef.current||!value||value.version!==version.current||value.context!==latest.current.context||blockedReason()||!value.occurrences?.length)return;
   // One-use confirmation is consumed synchronously, even if the response is lost.
   // The ref gate also covers two clicks before React commits disabled state.
   clearReview();const current=version.current,identity=latest.current.ownerIdentity;
+  if(!value.editing){
+   const operation={scope,id:crypto.randomUUID(),source:{workspace:session.workspace||null,nativeIdentity:session.runtimeSessionId||session.nativeIdentity||null},
+    args:{...value.config,sessionId:owner,expectedRevision:0,previewHash:value.previewHash}};
+   try{
+    const existing=readCreate(scope);
+    if(existing){createRef.current=existing;setUnconfirmedCreate(existing);return}
+    retainCreate(scope,operation);
+   }catch{setError('This browser could not keep the schedule request for recovery. Nothing was submitted. Keep this tab open and try again when storage is available.');return}
+   createRef.current=operation;setUnconfirmedCreate(operation);
+   pending.current=true;setBusy(true);setPendingAction('schedule.create');setError('');
+   try{
+    const response=await act('schedule.create',operation.args,{id:operation.id,propagateError:true});
+    if(response?.accepted!==true)throw Object.assign(Error(response?.error||'The schedule save was not confirmed. Check saved schedules; nothing will be sent again.'),{accepted:response?.accepted,status:response?.status,unconfirmed:response?.unconfirmed,receipt:response?.receipt,requestPath:'/api/actions'});
+    const record=response.result?.schedule;
+    if(record?.sessionId!==owner||typeof record.id!=='string'||record.authorization?.commandId!==operation.id)throw Error('The schedule save was not confirmed for this request. Check saved schedules; nothing will be sent again.');
+    if(!settleCreate(scope,operation.id))return;
+    createRef.current=null;
+    if(!mounted.current)return;
+    setUnconfirmedCreate(null);setConfirmedCreate(record);
+    if(current!==version.current||identity!==latest.current.ownerIdentity)return;
+    targetDrafts.get(owner)?.delete(null);remember(prepareNewSchedule(owner));
+    setOpen(false);setNotice('Schedule saved. Check its current state below.');setFocusRevision(value=>value+1);
+   }catch(cause){
+    if(cause.requestPath==='/api/actions'&&cause.accepted===false&&!cause.unconfirmed&&cause.receipt==null&&[400,403,404,409].includes(cause.status)){
+     try{if(settleCreate(scope,operation.id)){createRef.current=null;if(mounted.current)setUnconfirmedCreate(null)}}catch{}
+    }
+    if(mounted.current)setError(cause.message||String(cause));
+   }finally{pending.current=false;if(mounted.current)setBusy(false)}
+   return;
+  }
   await request(value.editing?'schedule.update':'schedule.create',{...value.config,...(value.editing?{id:value.editing.id}:{}),expectedRevision:value.editing?.revision??0,previewHash:value.previewHash},()=>{
    if(current!==version.current||identity!==latest.current.ownerIdentity)return;
    targetDrafts.get(owner)?.delete(value.editing?.id||null);remember(prepareNewSchedule(owner));
    setOpen(false);setNotice('Schedule saved. Check its current state below.');setFocusRevision(value=>value+1);
+  });
+ }
+ async function checkCreate(){
+  const operation=createRef.current;
+  if(!operation||operation.unavailable)return;
+  await request('schedule.list',{},result=>{
+   const matches=Array.isArray(result?.items)?result.items.filter(row=>row.sessionId===owner&&typeof row.id==='string'&&row.authorization?.commandId===operation.id):[];
+   if(matches.length!==1){setNotice('The original schedule save is still unconfirmed. No exact saved request was found. Nothing was resent; do not create a replacement yet.');return}
+   if(!settleCreate(scope,operation.id))return;
+   createRef.current=null;setUnconfirmedCreate(null);setConfirmedCreate(matches[0]);
+   invalidate();setNotice('Schedule save confirmed. Check its current state below. No input was sent again.');
   });
  }
  const recordKey=record=>`schedule:${record.id}:${record.revision}`;
@@ -153,11 +231,17 @@ function OwnerScheduleControls({session,act,focused}){
   <div className="a-dialog-actions">
    <button type="button" ref={editing?undefined:triggerRef} className="a-primary" onClick={createSchedule} aria-expanded={!editing&&open} aria-controls="schedule-editor-form">Create schedule</button>
    {editing&&!open&&<button type="button" ref={triggerRef} className="a-soft" onClick={openEditor} aria-expanded={open} aria-controls="schedule-editor-form">Continue editing schedule</button>}
-   <button type="button" className="a-soft" data-action="schedule.list" disabled={busy} onClick={()=>request('schedule.list')}>Refresh schedules</button>
+   {/* Keep keyboard focus on this read trigger; request() guards re-entry. */}
+   <button type="button" className="a-soft" data-action="schedule.list" aria-disabled={busy||undefined} onClick={()=>request('schedule.list')}>{listStatus==='error'?'Retry loading schedules':'Refresh schedules'}</button>
   </div>
   {error&&<p role="alert">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
-  {busy&&<p role="status">Waiting for the schedule receipt…</p>}
+  {busy&&<p role="status">{pendingAction==='schedule.list'?'Loading schedules…':pendingAction==='schedule.preview'?'Preparing schedule preview…':'Waiting for the schedule receipt…'}</p>}
+  {unconfirmedCreate&&<div role="status" data-part="schedule-create-unconfirmed">
+   <p>{unconfirmedCreate.unavailable?'The saved schedule request could not be read. Keep this tab and its recovery data; do not create a replacement.':'The schedule save is not confirmed. Your draft is kept; creating another schedule is paused to avoid duplicates.'}</p>
+   {!unconfirmedCreate.unavailable&&<button type="button" className="a-soft" disabled={busy} onClick={checkCreate}>Check saved schedule</button>}
+   <p className="a-caption">Checking only reads saved schedules. No match does not prove the earlier save failed, and never resends it.</p>
+  </div>}
   {open&&<div id="schedule-editor-form" className="a-schedule-editor-form">
    <h4 ref={editorHeading} tabIndex={-1}>{editing?'Review this schedule':'New schedule'}</h4>
    {editing&&<p className="a-caption">Editing saved revision {editing.revision}. Saving activates future runs; it never replays past work.</p>}
@@ -191,7 +275,7 @@ function OwnerScheduleControls({session,act,focused}){
    <p className="a-caption">{draft.kind==='monitor'?'Monitor changes':'Work on the saved instructions'} · {missedLabel(draft.missedRunPolicy)} · Notifications: {notifyLabel(draft.notificationPolicy)}</p>
    </fieldset>
    <div className="a-dialog-actions">
-    <button type="button" className="a-soft" disabled={busy||!!blocked||!draft.prompt.trim()} data-action="schedule.preview" onClick={preview}>Preview schedule</button>
+    <button type="button" className="a-soft" disabled={busy||!!unconfirmedCreate||!!blocked||!draft.prompt.trim()} data-action="schedule.preview" onClick={preview}>Preview schedule</button>
     <button type="button" className="a-soft" onClick={cancel}>Cancel</button>
    </div>
    {visibleReview&&<div className="a-selection-card a-schedule-editor-review" data-part="schedule-preview">
@@ -221,7 +305,8 @@ function OwnerScheduleControls({session,act,focused}){
    </div>}
   </div>}
   <div className="a-schedule-editor-list">
-   {records.length===0&&<p>No saved schedules in this chat.</p>}
+   {listStatus==='error'&&<p role="status">Saved schedules are unavailable. Retry loading them to see the current list.</p>}
+   {records.length===0&&listStatus!=='error'&&listStatus!=='loading'&&<p>No saved schedules in this chat.</p>}
    {records.map(record=><article className="a-selection-card" key={record.id} data-schedule-id={record.id}>
     <p><strong>{record.prompt}</strong></p>
     <p>{record.destination==='new_task'?'Creates a new task for each run':'Continues this saved task'}</p>

@@ -81,6 +81,12 @@ try{
    await expect(turn.getByRole('button',{name:'Load earlier steps',exact:true})).toBeVisible();
    const earlier=await turn.getByRole('button',{name:'Load earlier steps',exact:true}).boundingBox(),parentLabel=await summary.locator('.a-execution-label').boundingBox();
    assert.ok(earlier.x>=parentLabel.x-1,label+' pagination starts under the parent text column');
+   const rail=turn.locator(':scope>.a-execution-turn-body>.a-disclosure-rail');
+   const railBox=await rail.boundingBox();
+   await rail.click({position:{x:6,y:Math.floor(railBox.height)-5}});
+   await expect(summary).toHaveAttribute('aria-expanded','false');
+   await expect(summary).toBeFocused();
+   await page.keyboard.press('Enter');await expect(tool).toBeVisible();
    await summary.focus();await page.keyboard.press('Enter');await expect(turn.locator('.a-execution-turn-body')).toHaveCount(0);
    await page.keyboard.press('Enter');await expect(tool).toBeVisible();
    await assertFocus(tool,label+' tool');
@@ -91,6 +97,7 @@ try{
    const questions=page.getByRole('region',{name:'Questions',exact:true});
    for(const selector of ['.a-question-alternative','.a-question-context']){
     const disclosure=questions.locator(selector);await disclosure.locator('summary').click();metrics.push({label,selector,geometry:await assertDisclosureBody(disclosure,'.a-question-disclosure-body',label+selector)});
+    if(selector==='.a-question-alternative')assert.equal(await disclosure.getByRole('textbox').count(),1);
    }
    const history=questions.locator('.a-question-history');if(await history.count())await history.locator(':scope>summary').click();
    await history.locator('.a-question-item>summary').click();
@@ -98,6 +105,10 @@ try{
    const file=page.getByRole('region',{name:'Canvas file',exact:true}).locator('details');await file.locator('summary').click();await expect(file).toContainText('Original source location');metrics.push({label,file:await assertDisclosureBody(file,'div',label+' file')});
    const review=page.getByRole('region',{name:'Workspace review',exact:true}),outer=review.locator('.a-workspace-review-disclosure').first();await outer.locator(':scope>summary').click();
    const inner=outer.locator('.a-workspace-review-disclosure');await inner.locator('summary').click();metrics.push({label,review:await assertDisclosureBody(outer,'.a-workspace-review-body',label+' review'),nested:await assertDisclosureBody(inner,'.a-workspace-review-body',label+' frontend')});
+   await inner.getByRole('button',{name:'Collapse this section',exact:true}).click();
+   assert.equal(await inner.evaluate(el=>el.open),false);
+   assert.equal(await outer.evaluate(el=>el.open),true);
+   await expect(inner.locator('summary')).toBeFocused();
    assert.ok((await page.evaluate(()=>window.calls)).every(call=>['coordination.review','canvas.versions.inspect'].includes(call.name)),label+' only explicit passive fixture reads; no retry/answer/approval/download/copy/provider/runtime effect');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,label+' horizontal overflow');
   }

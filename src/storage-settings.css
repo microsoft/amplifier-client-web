@@ -4,3 +4,6 @@
 
 #amp-one .a-storage-breadcrumbs{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem;margin:.5rem 0 1rem;font-size:.9rem}#amp-one .a-storage-breadcrumbs button,#amp-one .a-storage-breadcrumbs span{min-width:0;overflow-wrap:anywhere;text-align:left}#amp-one .a-storage-breadcrumbs svg{flex:none}#amp-one .a-storage-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,180px);align-items:end;gap:1rem;margin-bottom:1rem}#amp-one .a-storage-filters .a-field{min-width:0;margin:0}#amp-one .a-storage-filters input,#amp-one .a-storage-filters select{width:100%;min-width:0;box-sizing:border-box}
 #amp-one .a-storage-filters input,#amp-one .a-storage-filters select{height:42px;margin:0}
+
+/* Keep the shared outline inside the row when Tab scrolls it flush to an edge. */
+#amp-one .a-storage .a-storage-categories button:focus-visible{outline-offset:-4px}

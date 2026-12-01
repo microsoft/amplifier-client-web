@@ -20,6 +20,52 @@ const response=value=>({ok:true,status:200,text:async()=>JSON.stringify(value)})
 const available={source:'available',status:'ready',message:'Tool view connected',canReconnect:true,bindingRevision:'saved-binding'};
 test.beforeEach(()=>{globalThis.fetch=async path=>{assert.ok(path.endsWith('/status'));return response(available)}});
 
+test('late catalog notification failure is confined to its originating bridge',async()=>{
+ let component,fail;const pending=new Promise((_,reject)=>fail=reject),reports=[];
+ let status={...available,status:'reconnect_required'};
+ globalThis.fetch=async path=>{assert.ok(path.includes('/status'));return response(status)};
+ const render=(id,key)=>React.createElement(McpAppViewer,{canvas:{id,open:true},connectionKey:key,act:async(name,args)=>reports.push(args)});
+ await act(async()=>{component=create(render('old','initial'),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null})});
+ const bridge=mcpTestBridges.at(-1);
+ try{
+  await act(async()=>bridge.oninitialized());
+  bridge.sendToolListChanged=()=>pending;
+  status=available;await act(async()=>component.update(render('old','connected')));
+  await act(async()=>component.update(render('new','connected')));
+  const before=reports.length;
+  await act(async()=>{fail(Error('Old notification failed'));await Promise.resolve()});
+  assert.equal(reports.length,before);
+ }finally{await act(async()=>component.unmount())}
+});
+
+for(const destination of ['new-view','new-connection'])for(const stage of ['status','command'])for(const outcome of ['resolved','rejected'])test(`late ${outcome} reconnect ${stage} cannot report on or reconnect a ${destination}`,async()=>{
+ let finish,fail,component,hold=false;const held=new Promise((resolve,reject)=>{finish=resolve;fail=reject}),commands=[],reports=[];
+ globalThis.fetch=async(path,options)=>{
+  if(path==='/api/actions'){commands.push(JSON.parse(options.body));return stage==='command'?held:response(available)}
+  assert.ok(path.includes('/status'));
+  if(hold&&stage==='status'){hold=false;return held}
+  return response(path.includes('/new/')?{...available,status:'configuration_changed',canReconnect:false,message:'New view needs review'}:available);
+ };
+ let changed=false;
+ const render=id=>React.createElement(McpAppViewer,{canvas:{id,open:true},connectionKey:changed?'new':'old',act:async(name,args)=>reports.push(args)});
+ await act(async()=>{component=create(render('old'),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null})});
+ try{
+  hold=true;let reconnect;
+  await act(async()=>{reconnect=component.root.findByProps({'data-action':'smartTools.reconnectView'}).props.onClick()});
+  changed=true;
+  globalThis.fetch=async(path,options)=>{
+   if(path==='/api/actions'){commands.push(JSON.parse(options.body));return response(available)}
+   return response({...available,status:'contract_changed',canReconnect:false,message:'New view needs review'});
+  };
+  await act(async()=>component.update(render(destination==='new-view'?'new':'old')));
+  const before=reports.length;
+  await act(async()=>{outcome==='resolved'?finish(response(available)):fail(Error('Old view failed'));await reconnect});
+  assert.equal(reports.length,before,'Old result/error must not publish into the new render lifecycle');
+  assert.equal(commands.length,stage==='command'?1:0,'No reconnect may be admitted after its original view is replaced');
+  assert.equal(component.root.findByProps({'data-action':'smartTools.reconnectView'}).props.disabled,true,'Replacement view retains its own connection refusal');
+ }finally{await act(async()=>component.unmount())}
+});
+
 test('canvas, Library and document visibility update context without remounting an edited iframe',async()=>{
  const frame={contentWindow:{},draft:'unsaved'},canvas={id:'view',open:true};let component,visible=true;
  const render=()=>React.createElement(McpAppVisibilityProvider,{visible},React.createElement(McpAppViewer,{canvas,act:async()=>({})}));

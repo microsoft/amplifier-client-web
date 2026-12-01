@@ -5,6 +5,35 @@ export const NavigationOpen=createContext(true);
 // width. Keep separate from compact header/Canvas rules at 760/900px.
 export const NAVIGATION_NARROW_QUERY='(max-width: 640px)';
 const inertOwners=new WeakMap();
+function holdInert(node){
+ const held=inertOwners.get(node)||{count:0,original:node.inert};
+ held.count++;inertOwners.set(node,held);node.inert=true;
+ return ()=>{if(!--held.count){node.inert=held.original;inertOwners.delete(node)}};
+}
+
+export function useInertWhile(ref,enabled){
+ useLayoutEffect(()=>{
+  const node=ref.current;
+  if(enabled&&node)return holdInert(node);
+ },[enabled,ref]);
+}
+
+// A top-level Settings overlay covers the app without unmounting the draft
+// or the navigation that opened it. Keep peer modal ownership independent.
+export function inertModalSiblings(overlay,except){
+ const parent=overlay.parentElement,releases=new Map();
+ const sync=()=>{
+  for(const [node,release] of releases)if(node.parentElement!==parent){release();releases.delete(node)}
+  for(const sibling of parent.children){
+   if(sibling===overlay||sibling.tagName==='STYLE'||sibling.matches(except)||releases.has(sibling))continue;
+   releases.set(sibling,holdInert(sibling));
+  }
+ };
+ sync();
+ const observer=new MutationObserver(sync);
+ observer.observe(parent,{childList:true});
+ return ()=>{observer.disconnect();for(const release of releases.values())release()};
+}
 export const navigationExpanded=(view={},narrow=false)=>(!narrow&&!!view.navPinned||!!view.navExpanded)
  &&(!narrow||!view.canvasFocused&&!view.panel&&!view.toolbarMenuOpen);
 
@@ -28,7 +57,7 @@ export function useModalFocus(ref,enabled,onClose,includeSelector=null){
   const hide=sibling=>{
    if(included.includes(sibling))return;
    if(included.some(node=>sibling.contains(node))){for(const child of sibling.children)hide(child);return}
-   const held=inertOwners.get(sibling)||{count:0,original:sibling.inert};held.count++;inertOwners.set(sibling,held);hidden.push(sibling);sibling.inert=true;
+   hidden.push(holdInert(sibling));
   };
   let branch=panel;
   while(branch?.parentElement&&branch.id!=='amp-one'){
@@ -38,7 +67,7 @@ export function useModalFocus(ref,enabled,onClose,includeSelector=null){
   const candidates=()=>[...included,...panel.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,a[href],[tabindex="0"]')].filter(el=>el.tabIndex!==-1&&el.getClientRects().length&&!el.closest('[inert]'));
   candidates().find(node=>panel.contains(node))?.focus({preventScroll:true});
   const key=event=>{
-   if(event.defaultPrevented)return;
+   if(event.defaultPrevented||panel.closest('[inert]'))return;
    // A native top-layer dialog (open documents or a guard) owns its Escape/Tab.
    if(document.activeElement?.closest('dialog[open]'))return;
    const nested=document.activeElement?.closest('.a-navigation-flyout');
@@ -51,7 +80,7 @@ export function useModalFocus(ref,enabled,onClose,includeSelector=null){
    else if(!event.shiftKey&&(document.activeElement===last||!list.includes(document.activeElement))){event.preventDefault();first.focus()}
   };
   document.addEventListener('keydown',key);
-  return()=>{document.removeEventListener('keydown',key);for(const el of hidden){const held=inertOwners.get(el);if(held&&!--held.count){el.inert=held.original;inertOwners.delete(el)}}};
+  return()=>{document.removeEventListener('keydown',key);for(const release of hidden)release()};
  },[enabled,ref,includeSelector]);
  // React restores the pre-commit active element after layout cleanups. Return
  // focus in passive cleanup instead, without delaying the inert-state release.

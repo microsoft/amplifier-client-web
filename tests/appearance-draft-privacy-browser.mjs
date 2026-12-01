@@ -94,6 +94,8 @@ try{
  // The real reporter deduplicates identical payloads; rapid focus changes alone
  // can coalesce and are not evidence that a new observation was sent.
  phase='draft-filled';
+ await page.locator('#theme-description').focus();
+ await expect.poll(()=>posts.some(post=>post.body.controls?.some(control=>control.id==='theme-description'&&control.focused))).toBe(true);
  const beforeName=posts.length;await page.locator('#theme-name').focus();
  await expect.poll(()=>posts.slice(beforeName).filter(post=>post.body.controls?.some(control=>control.id==='theme-name'&&control.focused)).length).toBeGreaterThan(0);
  const afterFill=posts.length;await page.locator('#theme-css').focus();

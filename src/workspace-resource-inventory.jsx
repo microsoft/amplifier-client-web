@@ -2,6 +2,14 @@ import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react
 import {createPortal} from 'react-dom';
 import {ManagedResources} from './workspace-managed-resources';
 const unwrap=value=>value?.result?.accepted!==undefined?value.result:value;
+function resourceReadReason(message,status){
+ // The list producer can return filesystem and parser errors as message text.
+ // Show its known user-facing refusal, not arbitrary backend diagnostics.
+ if(message==='This workspace is no longer registered.')return message;
+ if(status===401)return 'Sign in to read these records.';
+ if(status===403)return 'Access to these records was denied.';
+ return '';
+}
 // Keep the existing editors at tab lifetime while the landing page remains keyed
 // by destination. Moving this stable portal node preserves edits and pending
 // receipts; it never serializes drafts or replays resource commands.
@@ -48,15 +56,35 @@ export function WorkspaceResources({state,act,workspaceId,unavailableId,readOnly
 }
 function ResourceEditor({workspace,act,readOnly}){
  const [inventory,setInventory]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[adding,setAdding]=useState(false),[draft,setDraft]=useState({kind:'',resourceId:'',owner:'',note:''}),[updating,setUpdating]=useState(null),[evidence,setEvidence]=useState(''),[status,setStatus]=useState('observed_absent');
+ const [reading,setReading]=useState(false),readVisit=useRef(null);
  const discard=()=>{setAdding(false);setUpdating(null);setDraft({kind:'',resourceId:'',owner:'',note:''});setEvidence('')};
  const dirty=Object.values(draft).some(Boolean)||!!evidence;
  useEffect(()=>{if(!dirty)return;const prevent=event=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent)},[dirty]);
  const run=async(action,args={})=>{const value=unwrap(await act(action,{workspaceId:workspace.id,...args}));if(!value||value.accepted===false)throw Error(value?.error||'Resource inventory unavailable.');return value.result};
- const refresh=async()=>setInventory(await run('workspace.resources.list'));
- useEffect(()=>{let active=true;run('workspace.resources.list').then(value=>{if(active)setInventory(value)}).catch(err=>{if(active)setError(err.message)});return()=>{active=false}},[workspace.id]);
+ const refresh=async()=>{
+  const visit={};readVisit.current=visit;setReading(true);setError('');
+  try{
+   const value=unwrap(await act('workspace.resources.list',{workspaceId:workspace.id},{propagateError:true}));
+   if(visit!==readVisit.current)return;
+   if(!value||value.accepted===false)setError({read:true,reason:resourceReadReason(value?.error,value?.status)});
+   else setInventory(value.result);
+  }catch(err){if(visit===readVisit.current)setError({read:true,reason:resourceReadReason(err?.message,err?.status)})}
+  finally{if(visit===readVisit.current){readVisit.current=null;setReading(false)}}
+ };
+ useEffect(()=>{void refresh();return()=>{readVisit.current=null}},[workspace.id]);
  const mutate=async(fn)=>{setBusy(true);setError('');try{await fn();await refresh()}catch(err){setError(err.message)}finally{setBusy(false)}};
+ // Keep keyboard focus on Refresh. The visit also blocks repeated activation
+ // before React commits the accessible disabled state.
+ const refreshFromButton=()=>{if(!busy&&!reading&&!readVisit.current)void refresh()};
  if(!workspace)return null;
- return <section className="a-workspace-setup" aria-label="Workspace resources"><h3>External resources · {workspace.name}</h3><p className="a-caption">An inventory, not automatic cleanup. Keep ownership and observed state distinct. Records survive removal of working files.</p>{dirty&&<p role="status">Unsaved resource changes stay with this workspace while the app remains open. Save or cancel before reloading.</p>}{error&&<p role="alert">{error}</p>}<ul>{inventory?.resources.map(row=><li key={row.id}><strong>{row.kind} · {row.resourceId}</strong><p>Owner: {row.owner} · {row.status.replace('_',' ')}{row.note&&' · '+row.note}</p>{row.evidence&&<p>{row.evidence}</p>}{!readOnly&&<button type="button" disabled={busy} onClick={()=>{setUpdating(row);setEvidence('')}}>Record observation</button>}</li>)}</ul>{inventory?.resources.length===0&&<p>No external resources recorded.</p>}{readOnly?<p>Manage resource records in this workspace’s Details tab.</p>:<button type="button" disabled={busy} onClick={()=>{if(adding)discard();else setAdding(true)}}>{adding?'Cancel resource':'Record resource'}</button>}
+ return <section className="a-workspace-setup" aria-label="Workspace resources"><h3>External resources · {workspace.name}</h3><p className="a-caption">An inventory, not automatic cleanup. Keep ownership and observed state distinct. Records survive removal of working files.</p><button type="button" aria-disabled={busy||reading} aria-busy={reading} onClick={refreshFromButton}>Refresh resource records</button>{reading&&<p role="status">Loading resource records…</p>}{dirty&&<p role="status">Unsaved resource changes stay with this workspace while the app remains open. Save or cancel before reloading.</p>}
+ {error&&<p role="alert">{error.read?<>
+  {inventory?'Could not refresh external resource records.':'Could not load external resource records.'}
+  {error.reason&&' '+error.reason}
+  {inventory&&(inventory.resources.length?' Showing the last loaded records.':' The last loaded list was empty.')}
+  {' Select “Refresh resource records” to try again.'}
+ </>:error}</p>}
+ <ul>{inventory?.resources.map(row=><li key={row.id}><strong>{row.kind} · {row.resourceId}</strong><p>Owner: {row.owner} · {row.status.replace('_',' ')}{row.note&&' · '+row.note}</p>{row.evidence&&<p>{row.evidence}</p>}{!readOnly&&<button type="button" disabled={busy||reading} onClick={()=>{setUpdating(row);setEvidence('')}}>Record observation</button>}</li>)}</ul>{!error?.read&&inventory?.resources.length===0&&<p>No external resources recorded.</p>}{readOnly?<p>Manage resource records in this workspace’s Details tab.</p>:<button type="button" disabled={busy||reading&&!adding} onClick={()=>{if(adding)discard();else setAdding(true)}}>{adding?'Cancel resource':'Record resource'}</button>}
  {adding&&<form onSubmit={event=>{event.preventDefault();mutate(async()=>{await run('workspace.resources.add',draft);setAdding(false);setDraft({kind:'',resourceId:'',owner:'',note:''})})}}>{[['kind','Resource type'],['resourceId','Resource identifier'],['owner','Resource owner'],['note','Resource note']].map(([key,label])=><label key={key}>{label}<input required={key!=='note'} value={draft[key]} maxLength={1000} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}<button type="submit" disabled={busy}>Save resource record</button></form>}
  {updating&&<form className="a-resource-observation" aria-label={'Record observation: '+updating.kind+' · '+updating.resourceId} onSubmit={event=>{event.preventDefault();mutate(async()=>{await run('workspace.resources.update',{id:updating.id,expectedRevision:updating.revision,status,evidence});setUpdating(null);setEvidence('')})}}><h4>Record observation: {updating.kind} · {updating.resourceId}</h4><label>Observed resource status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="observed_absent">Observed absent — not our teardown</option><option value="reaped">Reaped — our teardown confirmed</option><option value="active">Active</option></select></label><label>Observation evidence<textarea required value={evidence} maxLength={4000} onChange={e=>setEvidence(e.target.value)}/></label><div className="a-dialog-actions"><button type="submit" disabled={busy}>Save observation</button><button type="button" onClick={()=>{setUpdating(null);setEvidence('')}}>Cancel observation</button></div></form>}
  </section>;

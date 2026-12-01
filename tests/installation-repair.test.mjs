@@ -115,7 +115,7 @@ test('storage failure prevents confirm, explicit refusal permits fresh review, m
 
 test('backup/runtime controls remain distinct from installation and destructive reset',()=>{
  const html=renderToStaticMarkup(React.createElement(SettingsPageContext.Provider,{value:'repair'},React.createElement(MaintenanceSettings,{state:state(),act:()=>{}})));
- assert.match(html,/Repair runtime/);assert.match(html,/Create full backup/);assert.match(html,/Repair installation/);assert.match(html,/Data reset is separate/);
+ assert.match(html,/Repair runtime/);assert.match(html,/Create full backup/);assert.match(html,/Repair installation/);assert.match(html,/Reset app data is separate under Advanced/);
  assert.doesNotMatch(html,/data-action="maintenance.reset"/);
 });
 

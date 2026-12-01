@@ -1,4 +1,4 @@
-import React, {createContext,memo,useContext} from 'react';
+import React, {createContext,memo,useContext,useEffect,useRef,useState} from 'react';
 import ReactMarkdown, {defaultUrlTransform} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {sourceSpans} from './canvas-reference.js';
@@ -9,11 +9,30 @@ import {canvasReference,CanvasReferenceLink} from './canvas-links.js';
 import {localFilePath,LocalFileLink,remarkLocalFiles} from './local-file-links.js';
 import {BlockCopy,copySourceBlocks} from './block-copy.js';
 
+function MarkdownTable({node,children,...props}){
+ const ref=useRef(null),[overflow,setOverflow]=useState(false);
+ useEffect(()=>{
+  const element=ref.current,view=element?.ownerDocument?.defaultView;
+  if(!element)return;
+  const measure=()=>setOverflow(element.scrollWidth>element.clientWidth+1);
+  measure();
+  const observer=view?.ResizeObserver?new view.ResizeObserver(measure):null;
+  observer?.observe(element);
+  if(element.firstElementChild)observer?.observe(element.firstElementChild);
+  view?.addEventListener('resize',measure);
+  return()=>{observer?.disconnect();view?.removeEventListener('resize',measure)};
+ },[children]);
+ // Only an overflowing viewport joins the tab order. Native Arrow scrolling
+ // remains untouched; a fitting table must not gain an extra browser tab stop.
+ return React.createElement('div',{ref,className:'a-table-scroll',tabIndex:overflow?0:-1,role:overflow?'region':undefined,'aria-label':overflow?'Scrollable table':undefined},
+  React.createElement('table',props,children));
+}
 const components={
  a:({node,href,children,...props})=>React.createElement('a',{...props,href,target:href?.startsWith('#')?undefined:'_blank',rel:'noopener noreferrer'},children),
  // Loading remote images can disclose the reader's address. Offer an explicit link instead.
  img:({src,alt})=>React.createElement('a',{href:src,target:'_blank',rel:'noopener noreferrer'},alt?`Image: ${alt}`:'Open image'),
- table:({node,...props})=>React.createElement('div',{className:'a-table-scroll'},React.createElement('table',props)),
+ table:MarkdownTable,
+ th:({node,...props})=>React.createElement('th',{scope:'col',...props}),
 };
 const FileContext=createContext(null);
 const BlockContext=createContext(null);
@@ -41,7 +60,7 @@ export const Markdown=memo(function Markdown({text,className='',overrides={},wri
   return React.createElement(BlockContext.Provider,{value:{payloads,overrides}},React.createElement(ReactMarkdown,{remarkPlugins:[remarkGfm,copySourceBlocks(copySource,payloads),...(mapSource&&Number.isInteger(offset)?[sourceSpans(value,offset),quoteSourceSpans(value,offset,quoteMap)]:[]),...(fileActions?[remarkLocalFiles]:[])],skipHtml:!userContent,urlTransform:url=>canvasActions&&canvasReference(url)||fileActions&&localFilePath(url)?url:defaultUrlTransform(url),components:{...components,...(canvasActions?{a:FileAnchor}:{}),...overrides,pre:CopyPre,blockquote:CopyQuote,table:CopyTable}},value));
  };
  return React.createElement(FileContext.Provider,{value:canvasActions?fileContext:null},React.createElement('div',{className:`a-markdown ${userContent?'a-markdown-user-content ':''}${className}`.trim(),...(mapSource?{'data-message-quote-source':'',ref:node=>bindQuoteSource(node,quoteMap)}:{})},
-  ...(userContent?[{type:'text',text,sourceOffset:0}]:writingParts(text,{offsets:true})).map((part,index)=>{
+  ...(userContent?[{type:'text',text:original,sourceOffset:0}]:writingParts(original,{offsets:true})).map((part,index)=>{
    const renderPart=value=>{
     const unchanged=value===part.text,end=part.sourceOffset+part.text.length;
     const after=unchanged?/^(?:\r\n|\n|\r)/.exec(original.slice(end,end+2))?.[0]||'':'';

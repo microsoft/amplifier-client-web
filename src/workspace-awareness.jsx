@@ -1,16 +1,22 @@
-import React,{useEffect,useId,useState} from 'react';
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 
 const textFor=intent=>(intent?.paths||[]).map(row=>row.path+(row.kind==='directory'&&!row.path.endsWith('/')?'/':'')).join('\n');
 
-export function WorkspaceAwareness({dispatch,sessionId,context,refresh}){
+export function WorkspaceAwareness(props){
+ return <WorkspaceAwarenessView key={props.sessionId} {...props}/>;
+}
+
+function WorkspaceAwarenessView({dispatch,sessionId,context,refresh}){
  const key='amplifier-file-intent-draft:'+sessionId,fieldId=useId();
  const [draft,setDraft]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key)||'null')}catch{return null}});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[inspected,setInspected]=useState(null);
+ const [inspectError,setInspectError]=useState(null),inspectRequest=useRef(0);
  const [page,setPage]=useState(null),[offsets,setOffsets]=useState([0]),[paging,setPaging]=useState(false);
  const awareness=context.awareness,own=context.writeIntent;
  const shown=page||awareness;
  const displayPath=(row,peer)=>!peer.executionDirectoryTruncated&&row.path.startsWith(peer.executionDirectory+'/')?row.path.slice(peer.executionDirectory.length+1):row.path;
  useEffect(()=>{setPage(null);setOffsets([0])},[awareness]);
+ useLayoutEffect(()=>()=>{inspectRequest.current++},[]);
  const loaded=own?.sessionId===sessionId&&awareness?.own.sessionId===sessionId;
  const saveDraft=value=>{setDraft(value);try{if(value)sessionStorage.setItem(key,JSON.stringify(value));else sessionStorage.removeItem(key)}catch{setNotice('Your draft stays on this page, but this browser could not save it for reload.')}};
  useEffect(()=>{if(!draft)return;const prevent=event=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent)},[draft]);
@@ -25,7 +31,23 @@ export function WorkspaceAwareness({dispatch,sessionId,context,refresh}){
    saveDraft(null);await refresh();setNotice('File declaration saved. It does not lock or change files.');
   }catch(error){setError(error.message)}finally{setBusy(false)}
  };
- const inspect=async sid=>{try{const response=await dispatch('coordination.intent.read',{sessionId:sid},{feedback:false});setInspected(response.result)}catch(error){setError(error.message)}};
+ const inspect=async sid=>{
+  const request=++inspectRequest.current;
+  try{
+   const response=await dispatch('coordination.intent.read',{sessionId:sid},{feedback:false});
+   if(request!==inspectRequest.current)return;
+   const result=response?.result;
+   if(response?.accepted!==true||result?.sessionId!==sid||result.status==='unavailable'||!Array.isArray(result.paths)||
+     result.paths.some(row=>typeof row?.resolvedPath!=='string'||!['file','directory'].includes(row.kind))){
+    throw Error(response?.error||'The declaration could not be read. Try again.');
+   }
+   setInspected(result);
+   setInspectError(previous=>previous?.sid===sid?null:previous);
+  }catch(error){
+   if(request===inspectRequest.current)setInspectError({sid,message:error.message});
+  }
+ };
+ const closeInspection=()=>{inspectRequest.current++;setInspected(null)};
  const turnPage=async previous=>{if(paging)return;setPaging(true);try{
   const offset=previous?offsets.at(-2):shown.nextOffset;
   const response=await dispatch('coordination.awareness',{sessionId,offset},{feedback:false});
@@ -34,7 +56,7 @@ export function WorkspaceAwareness({dispatch,sessionId,context,refresh}){
  return <section aria-label="Working in this workspace" className="a-workspace-awareness">
   <h3>Working here</h3>
   <p className="a-caption">Active chats and declared file plans. Declarations help you coordinate; they do not lock files or prevent overwrites. Activity outside this app is unknown.</p>
-  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {error&&<p role="alert">{error}</p>}{inspectError&&<p role="alert">{inspectError.message}</p>}{notice&&<p role="status">{notice}</p>}
   {loaded&&<>
    <details><summary>Your execution folder</summary><code>{awareness.own.executionDirectory}</code>{awareness.own.executionDirectoryTruncated&&' (shortened)'}</details>
    {!shown.peers.length&&<p>No other active chats observed in this workspace.</p>}
@@ -50,7 +72,7 @@ export function WorkspaceAwareness({dispatch,sessionId,context,refresh}){
     {peer.intent.needsReview&&<p>Execution placement changed; this declaration needs review.</p>}
    </article>)}
    {(shown.truncated||offsets.length>1)&&<div className="a-dialog-actions"><span>{shown.totalActivePeers} active peers observed.</span>{offsets.length>1&&<button className="a-link" type="button" disabled={paging} onClick={()=>turnPage(true)}>Previous active chats</button>}{shown.nextOffset!=null&&<button className="a-link" type="button" disabled={paging} onClick={()=>turnPage(false)}>More active chats</button>}</div>}
-   {inspected&&<article aria-label="Shared file declaration"><strong>Shared file declaration</strong><ul>{inspected.paths.map((row,index)=><li key={index}><code>{row.resolvedPath}</code> · {row.kind}</li>)}</ul><button className="a-link" type="button" onClick={()=>setInspected(null)}>Close declaration</button></article>}
+   {inspected&&<article aria-label="Shared file declaration"><strong>Shared file declaration</strong><ul>{inspected.paths.map((row,index)=><li key={index}><code>{row.resolvedPath}</code> · {row.kind}</li>)}</ul><button className="a-link" type="button" onClick={closeInspection}>Close declaration</button></article>}
    <details><summary>Declare files for this chat</summary>
     <p className="a-caption">One path per line, relative to your execution folder or an absolute path in a known working copy. End folder paths with /. Up to 16 paths. An empty declaration clears the previous one.</p>
     {awareness.own.intent.needsReview&&<p role="status">Execution placement changed. Review these paths before saving.</p>}

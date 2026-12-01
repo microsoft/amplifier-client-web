@@ -79,3 +79,56 @@ test('custom table renderer retains exactly one raw-source control',()=>{
  assert.equal((html.match(/aria-label="Copy Markdown source"/g)||[]).length,1);
  assert.ok(html.includes('data-custom-table'));
 });
+
+test('native table headers, GFM alignment and safe inline content survive the scroll wrapper',()=>{
+ const html=render('| Left | Center | Right |\n|:---|:---:|---:|\n|a\\|b|`code`|[safe](https://example.test)|\n|[bad](javascript:alert)|**bold**|*emphasis*|');
+ assert.match(html,/<thead>/);assert.match(html,/<tbody>/);
+ for(const align of ['left','center','right'])assert.match(html,new RegExp(`<th scope="col" style="text-align:${align}">`));
+ assert.match(html,/a\|b/);assert.match(html,/<code>code<\/code>/);
+ assert.match(html,/<strong>bold<\/strong>/);assert.match(html,/<em>emphasis<\/em>/);
+ assert.doesNotMatch(html,/href="javascript:/);
+ assert.match(html,/class="a-table-scroll" tabindex="-1"/);
+ assert.doesNotMatch(html,/role="region"|aria-label="Scrollable table"/,'SSR does not invent overflow measurements');
+});
+
+test('empty GFM headers keep native column header cells',()=>{
+ const html=render('| | |\n|---|---|\n|a|b|');
+ assert.equal((html.match(/<th scope="col">/g)||[]).length,2);
+ assert.equal((html.match(/aria-label="Copy Markdown source"/g)||[]).length,1);
+});
+
+test('overflow focusability follows resize and replacement, cleans observers, and copies exact table bytes',async()=>{
+ const {default:Renderer,act}=await import('react-test-renderer');
+ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+ const original=Object.getOwnPropertyDescriptor(globalThis,'navigator'),writes=[],observers=[],listeners=new Set();
+ const element={scrollWidth:200,clientWidth:400,firstElementChild:{},ownerDocument:{defaultView:{
+  ResizeObserver:class{constructor(callback){this.callback=callback;this.targets=[];observers.push(this)}observe(node){this.targets.push(node)}disconnect(){this.disconnected=true}},
+  addEventListener:(type,fn)=>listeners.add(fn),removeEventListener:(type,fn)=>listeners.delete(fn),
+ }}};
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async value=>writes.push(value)}}});
+ const source='| Left | Right |\r\n| :--- | ---: |\r\n| a\\|b | **α😀** |\r\n';
+ let renderer;
+ try{
+  await act(async()=>{renderer=Renderer.create(React.createElement(Markdown,{text:source}),{createNodeMock:node=>node.props.className==='a-table-scroll'?element:null})});
+  const viewport=()=>renderer.root.findByProps({className:'a-table-scroll'});
+  assert.equal(viewport().props.tabIndex,-1);assert.equal(viewport().props.role,undefined);
+  assert.deepEqual(observers.at(-1).targets,[element,element.firstElementChild]);
+  element.scrollWidth=800;
+  await act(async()=>observers.at(-1).callback());
+  assert.equal(viewport().props.tabIndex,0);assert.equal(viewport().props['aria-label'],'Scrollable table');
+  element.clientWidth=1000;
+  await act(async()=>observers.at(-1).callback());
+  assert.equal(viewport().props.tabIndex,-1);
+  await act(async()=>renderer.root.findByProps({'aria-label':'Copy Markdown source'}).props.onClick());
+  assert.deepEqual(writes,[source]);
+  assert.equal(renderer.root.findByProps({role:'status'}).props.children,'Copied.');
+  element.scrollWidth=1500;
+  await act(async()=>renderer.update(React.createElement(Markdown,{text:source.replace('a\\|b','updated')})));
+  assert.equal(viewport().props.tabIndex,0,'content replacement is remeasured');
+  await act(async()=>renderer.unmount());renderer=null;
+  assert.ok(observers.every(row=>row.disconnected));assert.equal(listeners.size,0);
+ }finally{
+  if(renderer)await act(async()=>renderer.unmount());
+  if(original)Object.defineProperty(globalThis,'navigator',original);else delete globalThis.navigator;
+ }
+});

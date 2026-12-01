@@ -5,9 +5,13 @@ import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 import {navigationResources} from '../src/shell/navigation-demand.js';
 import {shellScope} from '../src/shell/resources.js';
+import {chatPage} from '../src/chat-navigation.js';
 
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {useShell}=await vite.ssrLoadModule('/src/shell/runtime.jsx');
+const {WorkSurface}=await vite.ssrLoadModule('/src/work-shell.jsx');
+const {WorkNavigationContext}=await vite.ssrLoadModule('/src/work-navigation.js');
+const {ChatSearch}=await vite.ssrLoadModule('/src/shell/navigation-components.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>vite.close());
 const instance={id:'chats',package:'builtin.chats',slot:'navigation'};
@@ -26,9 +30,13 @@ function envelope(demand,input,changes={}){
  }
  return {hostInstanceId:'host-1',clientId:'test-client',bootstrapKey:input.shellBootstrapKey,demandId:demand.demandId,scope:demand.scope,instances:{chats:{generation:1,stateRevision:1,pending:{},resources}},...changes};
 }
-async function fixture(run,{dispatch=async()=>({accepted:true})}={}){
+async function fixture(run,{dispatch=async()=>({accepted:true}),connection={},content=()=>null}={}){
  const prior={fetch:globalThis.fetch,document:globalThis.document,window:globalThis.window};
- const attributes={};globalThis.document=Object.assign(new EventTarget(),{hidden:false,documentElement:{setAttribute:(key,value)=>attributes[key]=value}});globalThis.window=new EventTarget();
+ const attributes={};globalThis.document=Object.assign(new EventTarget(),{hidden:false,documentElement:{setAttribute:(key,value)=>attributes[key]=value},
+  // WorkSurface creates an empty resource-editor portal even on All chats.
+  // This inert container is not a DOM/layout or native focus simulation.
+  createElement:tag=>{assert.equal(tag,'div');return {nodeType:1,children:[]}},
+  getElementById:()=>null});globalThis.window=new EventTarget();
  const calls=[];let root,current,input;
  globalThis.fetch=(path,options={})=>{
   if(path.startsWith('/api/actions'))return Promise.resolve(new Response('{}'));
@@ -37,7 +45,7 @@ async function fixture(run,{dispatch=async()=>({accepted:true})}={}){
    options.signal?.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});
   });
  };
- function Probe({input}){current=useShell(input,dispatch,'test-client',input);return null}
+ function Probe({input}){current=useShell(input,dispatch,'test-client',input,connection);return current.ready?content(current,input):null}
  const render=async next=>{input=next;await act(async()=>{if(root)root.update(React.createElement(Probe,{input}));else root=create(React.createElement(Probe,{input}))})};
  const reply=async(index,value,status=200)=>act(async()=>calls[index].resolve(new Response(JSON.stringify(value),{status})));
  const accept=async(index,next=input)=>{
@@ -45,9 +53,237 @@ async function fixture(run,{dispatch=async()=>({accepted:true})}={}){
   await reply(index,call.options.method==='POST'?resources:{...descriptors(next.shellBootstrapKey),shellResources:resources});
   return resources;
  };
- try{await run({calls,render,reply,accept,current:()=>current,input:()=>input,attributes})}
+ const unmount=async()=>{if(root){await act(async()=>root.unmount());root=null}};
+ try{await run({calls,render,reply,accept,unmount,current:()=>current,input:()=>input,tree:()=>root.root,attributes})}
  finally{if(root)await act(async()=>root.unmount());Object.assign(globalThis,prior)}
 }
+
+// Actual useShell hostFor dispatch adapter -> WorkSurface -> ChatSearch. Only
+// bootstrap/resources and terminal command replies are synthetic; unlike
+// shellFor, this cannot accidentally turn a local patch into a root update.
+const searchChoices={navFilter:'Old report',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navSort:'name',navGroup:'workspace',navShowAgentCreated:true};
+const renderedText=node=>typeof node==='string'?node:(node?.children||[]).map(renderedText).join('');
+async function searchRoutingFixture(run){
+ const commands=[];let localView={navRecentView:{...searchChoices}},revision=1;
+ await fixture(async f=>{
+  let rootState=state({workSurface:'chats',navAge:'7d',navChatScope:'workspace'},{client:{id:'test-client',hostInstanceId:'host-1'},workspaces:[{id:'workspace-a',path:'/synthetic',available:true}],sessions:[]});
+  await f.render(rootState);
+  const demand=demandFor(f.calls[0]),resources=envelope(demand,rootState),entry=resources.instances.chats;
+  entry.resources.context.value={...entry.resources.context.value,view:localView};
+  entry.resources.sidebarSearch.value={sidebarNavigation:{search:{...chatPage({...rootState,view:{...localView,...searchChoices,navAge:'7d',navChatScope:'all'},library:{bounded:true}},null,{section:'search'}),pending:false}}};
+  await f.reply(0,{...descriptors(),shellResources:resources});
+  const finish=async(index,outcome='accepted')=>{
+   const command=commands[index];assert.ok(command,`Missing command ${index}`);
+   await act(async()=>{
+    if(outcome==='throw'){command.reject(Error('Synthetic transport error'));return}
+    if(outcome==='refused'){command.resolve({accepted:false,error:'Synthetic refusal'});return}
+    if(command.action==='shell.view.update'){
+     localView={...localView,...command.args.patch};
+     command.resolve({accepted:true,result:{shellView:{instanceId:'chats',generation:1,viewRevision:++revision,view:localView}}});
+    }else if(command.meta?.layoutIsCurrent&&!command.meta.layoutIsCurrent()){
+     command.resolve({accepted:false,superseded:true});
+    }else{
+     rootState={...rootState,view:{...rootState.view,...command.args.patch}};command.resolve({accepted:true});
+    }
+   });
+   if(command.action==='view.update'&&outcome==='accepted')await f.render(rootState);
+  };
+  const click=async label=>act(async()=>{const button=f.tree().findAllByType('button').find(node=>node.props['aria-label']===label||node.children.includes(label));assert.ok(button,`Missing ${label}`);button.props.onClick()});
+  await run({...f,commands,finish,click,rootState:()=>rootState,
+   changeRoot:async patch=>{rootState={...rootState,view:{...rootState.view,...patch}};await f.render(rootState)}});
+ },{dispatch:(action,args)=>new Promise((resolve,reject)=>commands.push({action,args,resolve,reject})),
+  content:(shell,input)=>React.createElement(WorkNavigationContext.Provider,{value:{}},React.createElement(WorkSurface,{shell,state:input,act:(...args)=>shellDispatch(...args),dispatch:(...args)=>shellDispatch(...args)}))});
+ function shellDispatch(action,args,meta){return new Promise((resolve,reject)=>commands.push({action,args,meta,resolve,reject}))}
+}
+for(const label of ['Clear filters','Clear search and filters'])test(`search shell routing: ${label} sends local filters then root age only`,()=>searchRoutingFixture(async f=>{
+ await f.click(label);
+ assert.equal(f.commands.length,1);
+ const local=f.commands[0];assert.equal(local.action,'shell.view.update');
+ assert.deepEqual(local.args.patch,{navRecentView:{...searchChoices,...(label==='Clear search and filters'?{navFilter:''}:{})}});
+ assert.equal(f.rootState().view.navAge,'7d');
+ assert.match(f.tree().findAllByProps({role:'status'}).map(renderedText).join(' '),/Clearing search filters/);
+ await f.finish(0);assert.equal(f.commands.length,2);
+ assert.equal(f.commands[1].action,'view.update');assert.deepEqual(f.commands[1].args,{patch:{navAge:'all'}});
+ assert.equal(f.commands[1].meta.pendingViewToken,false);assert.equal(f.commands[1].meta.layoutIsCurrent(),true);
+ await f.finish(1);
+ assert.equal(f.rootState().view.navAge,'all');assert.equal(f.rootState().view.navChatScope,'workspace');
+ assert.equal(f.current().hostFor(instance).getSnapshot().view.navRecentView.navFilter,label==='Clear search and filters'?'':'Old report');
+ assert.equal(f.tree().findAllByProps({role:'alert'}).length,0);
+}));
+for(const gesture of ['Clear search','typing'])test(`search shell routing: text-only ${gesture} stays one local patch`,()=>searchRoutingFixture(async f=>{
+ if(gesture==='Clear search')await f.click(gesture);
+ else await act(async()=>{f.tree().findByProps({'aria-label':'Search chats'}).props.onChange({target:{value:'Other'}})});
+ assert.equal(f.commands.length,1);assert.equal(f.commands[0].action,'shell.view.update');
+ assert.deepEqual(f.commands[0].args.patch,{navRecentView:{...searchChoices,navFilter:gesture==='Clear search'?'':'Other'}});
+ await f.finish(0);assert.equal(f.commands.length,1);assert.equal(f.rootState().view.navAge,'7d');
+}));
+for(const stage of ['local','shared'])for(const outcome of ['refused','throw'])test(`search shell routing: ${stage} ${outcome} is honest and never unhandled`,()=>searchRoutingFixture(async f=>{
+ await f.click('Clear search and filters');
+ if(stage==='shared')await f.finish(0);
+ await f.finish(stage==='local'?0:1,outcome);
+ assert.equal(f.commands.length,stage==='local'?1:2);
+ assert.equal(f.rootState().view.navAge,'7d');
+ const alerts=f.tree().findAllByProps({role:'alert'});assert.equal(alerts.length,1);
+ assert.match(renderedText(alerts[0]),stage==='local'?/Activity date was not changed/:/filters were cleared.*activity date could not be confirmed/);
+}));
+for(const change of ['age','surface'])test(`search shell routing: late local completion after ${change} change cannot send root age`,()=>searchRoutingFixture(async f=>{
+ await f.click('Clear filters');
+ await f.changeRoot(change==='age'?{navAge:'24h'}:{workSurface:'chat'});
+ await f.finish(0);
+ assert.equal(f.commands.length,1);
+ assert.equal(f.rootState().view.navAge,change==='age'?'24h':'7d');
+}));
+test('search shell routing: duplicate clear while local pending sends no extra operation',()=>searchRoutingFixture(async f=>{
+ await f.click('Clear filters');await f.click('Clear filters');assert.equal(f.commands.length,1);
+ await f.finish(0);await f.finish(1);assert.equal(f.commands.length,2);
+}));
+test('search shell routing: typing during local clear is kept and prevents a late age reset',()=>searchRoutingFixture(async f=>{
+ await f.click('Clear filters');
+ await act(async()=>{f.tree().findByProps({'aria-label':'Search chats'}).props.onChange({target:{value:'New search'}})});
+ assert.equal(f.commands.length,1,'the real shell queues the newer text behind the local clear');
+ await f.finish(0);assert.equal(f.commands.length,2);
+ assert.equal(f.commands[1].action,'shell.view.update');
+ assert.deepEqual(f.commands[1].args.patch,{navRecentView:{...searchChoices,navFilter:'New search'}});
+ await f.finish(1);assert.equal(f.commands.length,2);assert.equal(f.rootState().view.navAge,'7d');
+ assert.equal(f.current().hostFor(instance).getSnapshot().view.navRecentView.navFilter,'New search');
+}));
+test('search shell routing: typing during root age save remains a local edit',()=>searchRoutingFixture(async f=>{
+ await f.click('Clear filters');await f.finish(0);
+ assert.equal(f.commands[1].action,'view.update');
+ await act(async()=>{f.tree().findByProps({'aria-label':'Search chats'}).props.onChange({target:{value:'New search'}})});
+ assert.equal(f.commands.length,3);
+ assert.equal(f.commands[2].action,'shell.view.update');
+ assert.deepEqual(f.commands[2].args.patch,{navRecentView:{...searchChoices,navFilter:'New search'}});
+ await f.finish(2);await f.finish(1);
+ assert.equal(f.commands.length,3);assert.equal(f.rootState().view.navAge,'7d','newer typing supersedes the queued shared clear');
+ assert.equal(f.current().hostFor(instance).getSnapshot().view.navRecentView.navFilter,'New search');
+}));
+// Caller-contract test only: finish() models the documented root pre-POST
+// predicate. Production main's actual commandQueue/HTTP boundary is qualified
+// by the installed-App journey, not by this synthetic terminal reply.
+for(const change of ['age','surface'])test(`search shell routing: queued root predicate rejects a later ${change} change`,()=>searchRoutingFixture(async f=>{
+ await f.click('Clear filters');await f.finish(0);
+ const queued=f.commands[1];assert.equal(queued.meta.layoutIsCurrent(),true);
+ await f.changeRoot(change==='age'?{navAge:'24h'}:{workSurface:'chat'});
+ assert.equal(queued.meta.layoutIsCurrent(),false);
+ await f.finish(1);assert.equal(f.commands.length,2);
+ assert.equal(f.rootState().view.navAge,change==='age'?'24h':'7d');
+ assert.equal(f.tree().findAllByProps({role:'alert'}).length,0,'superseded work is quiet, not a false partial failure');
+}));
+
+// I02 regressions retain the original characterization evidence separately.
+// A top-level budget error is distinct from ordinary pending/retry resources.
+test('I02 valid manual refresh returns true and delivers requested resources',()=>fixture(async f=>{
+ await f.render(state());await f.accept(0);let read;
+ await act(async()=>{read=f.current().refresh('manual')});
+ const demand=demandFor(f.calls[1]),next=envelope(demand,f.input()),name=demand.resources[0];
+ next.instances.chats.stateRevision++;
+ next.instances.chats.resources[name].revision++;
+ const value=next.instances.chats.resources[name].value;
+ const delivered=name.startsWith('sidebar')?value.sidebarNavigation[name.slice(7).toLowerCase()]:value[name];
+ delivered.items=[{id:'refreshed-row',title:'New manual response marker'}];
+ await f.reply(1,next);
+ assert.equal(await read,true);assert.equal(f.current().error,'');
+ assert.deepEqual(f.current().data.snapshots.chats.navigationResources,demandFor(f.calls[1]).resources);
+ assert.equal(f.current().data.snapshots.chats.selectedSessionId,'chat-a');
+ const snapshot=f.current().data.snapshots.chats,page=name.startsWith('sidebar')?snapshot.sidebarNavigation[name.slice(7).toLowerCase()]:snapshot[name];
+ assert.equal(page.items[0].id,'refreshed-row');
+}));
+test('I02 budget envelope displays error, returns false and rejects the host refresh',()=>fixture(async f=>{
+ await f.render(state());await f.accept(0);const host=f.current().hostFor(instance);let read,retry;
+ await act(async()=>{read=f.current().refresh('manual');retry=host.refreshResources().then(()=>({unexpected:true}),error=>({error}))});
+ assert.equal(f.calls.length,2);
+ const error={code:'shell_resource_limit',message:'Requested navigation exceeds the resource budget. Narrow the requested pages or close unused clients.'};
+ await f.reply(1,envelope(demandFor(f.calls[1]),f.input(),{instances:{},error}));
+ assert.equal(await read,false);assert.match((await retry).error.message,/could not be refreshed/);
+ assert.equal(f.current().error,error.message);assert.deepEqual(f.current().data.snapshots.chats.navigationResources,[]);
+ assert.equal(f.calls.length,2,'an error does not sustain an identical read loop');
+}));
+test('I02 per-resource retry is an accepted partial baseline, not a budget or transport error',()=>fixture(async f=>{
+ await f.render(state());await f.accept(0);let read;
+ await act(async()=>{read=f.current().refresh('manual')});
+ const demand=demandFor(f.calls[1]),name=demand.resources[0],next=envelope(demand,f.input());
+ assert.ok(name,'one concrete requested resource');
+ next.instances.chats.stateRevision++;
+ next.instances.chats.pending[name]={status:'retry',retryAfterMs:5000};
+ delete next.instances.chats.resources[name];
+ await f.reply(1,next);assert.equal(await read,true);assert.equal(f.current().error,'');
+ assert.equal(f.current().data.snapshots.chats.navigationResourcePending[name].status,'retry');
+ assert.equal(f.calls.length,2);
+}));
+test('I02 composition requester waits for descriptors after an earlier resource flight',()=>fixture(async f=>{
+ await f.render(state());await f.accept(0);let resources,composition,settled=false;
+ await act(async()=>{resources=f.current().refresh('manual');composition=f.current().refresh('composition');composition.then(()=>{settled=true})});
+ assert.notStrictEqual(composition,resources);assert.equal(f.calls.length,2);assert.equal(f.calls[1].path,'/api/shell/resources');
+ await f.accept(1);assert.equal(await resources,true);assert.equal(settled,false);
+ assert.equal(f.calls.length,3,'one explicit composition GET follows the completed resource POST');
+ const next={...descriptors(),revision:2,instanceGenerations:{chats:2},shellResources:envelope(demandFor(f.calls[2]),f.input())};
+ next.shellResources.instances.chats.generation=2;
+ await f.reply(2,next);assert.equal(await composition,true);
+ assert.equal(f.current().data.instanceGenerations.chats,2);assert.equal(f.current().data.snapshots.chats.generation,2);
+ assert.equal(f.calls.length,3);
+}));
+test('I02 composition requester awaits the changed descriptor followup, not the old resource response',()=>fixture(async f=>{
+ const original=state();await f.render(original);await f.accept(0);let resources,composition,settled=false;
+ await act(async()=>{resources=f.current().refresh('manual');composition=f.current().refresh('composition');composition.then(()=>{settled=true})});
+ await f.render(state(undefined,{shellBootstrapKey:'bootstrap-2'}));
+ await f.accept(1,original);assert.equal(f.calls.length,3);assert.equal(f.calls[2].options.method,undefined);
+ assert.equal(settled,false,'composition caller must still wait while descriptor GET is unresolved');
+ assert.equal(f.current().data.shellBootstrapKey,'bootstrap-1');
+ await f.accept(2);assert.equal(await composition,true);assert.equal(settled,true);
+ assert.equal(f.current().data.shellBootstrapKey,'bootstrap-2');assert.equal(f.calls.length,3);
+}));
+test('I02 duplicate composition requesters coalesce one required descriptor read after a resource failure',()=>fixture(async f=>{
+ await f.render(state());await f.accept(0);let read,one,two;
+ await act(async()=>{read=f.current().refresh('manual');one=f.current().refresh('composition');two=f.current().refresh('composition')});
+ assert.strictEqual(one,two);assert.notStrictEqual(one,read);
+ await f.reply(1,{error:'Old resource failure'},503);assert.equal(f.calls.length,3);
+ await f.accept(2);assert.equal(await one,true);assert.equal(await two,true);assert.equal(f.calls.length,3);
+}));
+test('I02 recovery sends its mutation once and rejects a failed required descriptor read',async()=>{
+ const actions=[];
+ await fixture(async f=>{
+  await f.render(state());await f.accept(0);let read,recovery,settled=false;
+  await act(async()=>{read=f.current().refresh('manual');recovery=f.current().recover('default').then(()=>({unexpected:true}),error=>({error}));recovery.then(()=>{settled=true})});
+  assert.equal(actions.length,1);await f.accept(1);assert.equal(f.calls.length,3);assert.equal(settled,false);
+  await f.reply(2,{error:'Descriptor read unavailable'},503);
+  assert.match((await recovery).error.message,/could not be refreshed/);assert.equal(settled,true);
+  assert.equal(f.current().error,'Descriptor read unavailable');assert.equal(actions.length,1);assert.equal(f.calls.length,3);
+ },{dispatch:async(action,args)=>{actions.push({action,args});return {accepted:true,result:{status:'awaiting-browser',revision:2}}}});
+ assert.deepEqual(actions,[{action:'shell.recover',args:{clientId:'test-client',target:'default',expectedRevision:1}}]);
+});
+test('I02 budget rejection does not announce connection recovery; a later valid read does',async()=>{
+ let recovered=0;
+ await fixture(async f=>{
+  await f.render(state());await f.accept(0);assert.equal(recovered,1);let read;
+  await act(async()=>{read=f.current().refresh('manual')});
+  await f.reply(1,envelope(demandFor(f.calls[1]),f.input(),{instances:{},error:{code:'shell_resource_limit',message:'Budget refused'}}));
+  assert.equal(await read,false);assert.equal(recovered,1);assert.equal(f.current().error,'Budget refused');
+  await act(async()=>{read=f.current().refresh('manual')});await f.accept(2);
+  assert.equal(await read,true);assert.equal(recovered,2);assert.equal(f.current().error,'');assert.equal(f.calls.length,3);
+ },{connection:{onRecovered:()=>{recovered++}}});
+});
+test('I02 recovery cannot settle from a descriptor read started before its mutation completed',async()=>{
+ const actions=[];
+ await fixture(async f=>{
+  await f.render(state());await f.accept(0);let oldRead,recovery,settled=false;
+  await act(async()=>{oldRead=f.current().refresh('composition');recovery=f.current().recover('default');recovery.then(()=>{settled=true})});
+  assert.equal(f.calls.length,2);assert.equal(actions.length,1);
+  await f.accept(1);assert.equal(await oldRead,true);assert.equal(settled,false);
+  assert.equal(f.calls.length,3,'a post-mutation descriptor read is required even before shared state publishes a new key');
+  const next={...descriptors(),revision:2,instanceGenerations:{chats:2},shellResources:envelope(demandFor(f.calls[2]),f.input())};
+  next.shellResources.instances.chats.generation=2;
+  await f.reply(2,next);await recovery;assert.equal(settled,true);assert.equal(actions.length,1);
+  assert.equal(f.current().data.revision,2);assert.equal(f.current().data.snapshots.chats.generation,2);
+ },{dispatch:async(action,args)=>{actions.push({action,args});return {accepted:true,result:{status:'awaiting-browser',revision:2}}}});
+});
+test('I02 queued composition does not start another read after unmount aborts its predecessor',()=>fixture(async f=>{
+ await f.render(state());await f.accept(0);let resource,composition;
+ await act(async()=>{resource=f.current().refresh('manual');composition=f.current().refresh('composition')});
+ assert.equal(f.calls.length,2);await f.unmount();
+ assert.equal(f.calls[1].options.signal.aborted,true);
+ assert.equal(await composition,false);await resource;assert.equal(f.calls.length,2);
+}));
 
 for(const outcome of ['success','error'])test(`late bootstrap ${outcome} cannot settle a replaced navigation demand`,()=>fixture(async f=>{
  const chat=state(),search=state({workSurface:'chats'});
@@ -355,4 +591,43 @@ test('old selection receipt cannot publish after its drawer-close continuation c
   calls.push({action,args,meta});
   return action==='view.update'?new Promise(resolve=>{closeDrawer=resolve}):Promise.resolve({accepted:true,result:{shellView:{instanceId:'chats',generation:1,viewRevision:99,view:{navFilter:'private prior drawer'}}}});
  }});
+});
+
+for(const replacement of ['none','host','pending-host','generation','context','browse','unmount'])test(`C39 failed row selection reports once only to current ${replacement} owner`,async()=>{
+ let fail;const reported=[],commands=[];
+ await fixture(async f=>{
+  await f.render(state(undefined,{client:{hostInstanceId:'host-1'}}));await f.accept(0);
+  const host=f.current().hostFor(instance);let result;
+  await act(async()=>{result=host.dispatch('session.select',{id:'literal-target'}).catch(error=>({error}))});
+  if(replacement==='host'||replacement==='pending-host'){
+   const next=state(undefined,{client:{hostInstanceId:'host-2'},shellBootstrapKey:'bootstrap-2'});
+   await f.render(next);const resources=envelope(demandFor(f.calls[1]),next,{hostInstanceId:'host-2'});
+   if(replacement==='host')await f.reply(1,{...descriptors('bootstrap-2'),hostInstanceId:'host-2',shellResources:resources});
+  }else if(replacement==='generation'){
+   await act(async()=>{void f.current().refresh('composition')});
+   const resources=envelope(demandFor(f.calls[1]),f.input());resources.instances.chats.generation=2;
+   await f.reply(1,{...descriptors(),revision:2,instanceGenerations:{chats:2},shellResources:resources});
+  }else if(replacement==='context'){
+   const next=state(undefined,{client:{hostInstanceId:'host-1'},selectedSessionId:'another-context'});
+   await f.render(next);if(f.calls.length>1)await f.accept(1,next);
+  }else if(replacement==='browse'){
+   const next=state({workSurface:'workspaces'},{client:{hostInstanceId:'host-1'}});
+   await f.render(next);if(f.calls.length>1)await f.accept(1,next);
+  }else if(replacement==='unmount'){
+   await f.unmount();
+  }
+  await act(async()=>{fail(Error('Literal selection refused'));assert.equal((await result).error.message,'Literal selection refused')});
+  assert.equal(reported.length,replacement==='none'?1:0);
+  assert.equal(commands.length,1,'rejection is not retried or followed by close-navigation write');
+ },{dispatch:(action,args)=>{commands.push([action,args]);return new Promise((resolve,reject)=>fail=reject)},connection:{onError:error=>reported.push(error.message)}});
+});
+
+test('C39 a newer same-host selection owns error reporting while both rejected caller promises remain rejected',async()=>{
+ const failures=[],reports=[];
+ await fixture(async f=>{
+  await f.render(state());await f.accept(0);const host=f.current().hostFor(instance);let first,second;
+  await act(async()=>{first=host.dispatch('session.select',{id:'first-target'}).catch(e=>e);second=host.dispatch('session.select',{id:'second-target'}).catch(e=>e)});
+  await act(async()=>{failures[0](Error('Old selection'));assert.equal((await first).message,'Old selection')});assert.deepEqual(reports,[]);
+  await act(async()=>{failures[1](Error('Current selection'));assert.equal((await second).message,'Current selection')});assert.deepEqual(reports,['Current selection']);
+ },{dispatch:()=>new Promise((resolve,reject)=>failures.push(reject)),connection:{onError:e=>reports.push(e.message)}});
 });

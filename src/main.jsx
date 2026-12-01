@@ -1,5 +1,6 @@
-import {ApprovalPanel,isCapabilityCardAction,createCapabilityStopFence,stopFailureOutcome} from './approval-card';
+import {ApprovalPanel,approvalGroups,isCapabilityCardAction,createCapabilityStopFence,stopFailureOutcome} from './approval-card';
 import {AutomationHub} from './automation-hub';
+import {AgentActionForm} from './agent-action-form';
 import {createArchiveAction} from './archive-action.js';
 import {quoteNotice as makeQuoteNotice,quoteNoticeAfterRemoval,quoteNoticeAfterSend,visibleQuoteNotice} from './quote-notice.js';
 import {ArchiveContext,ArchiveNotice} from './archive-feedback.jsx';
@@ -24,6 +25,12 @@ import {suggestionScope,suggestionOutboxPending,supportsTranscriptSuggestions,su
 import {clearSuggestionModels} from './suggestion-model-settings.jsx';
 import {ComposerReturnHelp} from './composer-return-preference.jsx';
 import {automaticReturnMode} from './composer-return.js';
+import {ReadingSettings,useReadingPreference} from './chat-reading-preference.jsx';
+import {LayoutSettings,useLayoutPreference,useChatColumn} from './chat-layout-preference.jsx';
+import {createLayoutStarts,applyStartingLayout} from './chat-layout-start.js';
+import {readingResponses,transcriptVisible} from './chat-reading.js';
+import {TranscriptViewport} from './transcript-viewport.jsx';
+import {noticeRowId,interleaveNotices,stableNoticeAnchor} from './transcript-notices.js';
 import {ComposerAdd} from './composer-add.jsx';
 import {QueuedMessages,SendTiming} from './queued-messages.jsx';
 import {ButtonTooltips} from './tooltips';
@@ -54,8 +61,9 @@ import {useGuardedSettingsPanel,useGuardedSettingsSession} from './settings-draf
 import {allowanceScope} from './recovery-allowance';
 import {usePausedChat,resumeForMessage,stoppedDelivery} from './paused-chat';
 import {useMessageOutbox,outboxMessages,outboxMatches,ClosedDeliveryItems} from './message-outbox';
+import {observePendingMessageEdits} from './pending-message-edits';
 import {checkedDelivery,deliveryRecovery,deliveryScope,deliverySourceScope,deliveryTargetMatches,nativeDeliverySource,retainedDeliveryTarget,freshRetrySource} from './pending-delivery-checks';
-import {clientId,clientUrl,attachClient,draftJournal} from './api';
+import {clientId,clientUrl,attachClient,draftJournal,clientResume} from './api';
 import {checkpointSurfaces} from './surface-checkpoint';
 import {useConversationDetail} from './conversation-detail';
 import {readDetail} from './detail-read.js';
@@ -76,7 +84,7 @@ import {usePeerPreview,PeerPreviewCanvas} from './peer-preview';
 import {useStepInspector,StepInspector,StepInspectionContext} from './step-inspector';
 import {WorkspaceRail,AgentCanvas,SessionHistoryControls} from './shell-panels';
 import './app-toolbar.css';
-import {useNarrowScreen} from './responsive-navigation';
+import {inertModalSiblings,useNarrowScreen,NAVIGATION_NARROW_QUERY} from './responsive-navigation';
 import {NewChatSetup,newChatSetup} from './new-chat';
 import {ExternalAgentPicker} from './external-agent-picker';
 import {WorkspaceLayout} from './panel-layout';
@@ -95,10 +103,11 @@ import {createPendingView} from './pending-view';
 import {createPanelFocus,panelFocusScope} from './panel-focus';
 import {createSettingsActionQueue,settingsDraftKey,isProviderCatalogRead,isDraftDefaultsRead,isConversationChoiceRead,isAppearanceRead} from './settings-action-queue';
 import {createStreamStateReader,onlyStateRevisionChanged} from './state-transport';
+import {createProviderEditorRevisions} from './configuration-scope';
 import {createViewReporter} from './view-reporter';
 import {createConversationNavigation,isNavigationAction,usesNavigationQueue} from './conversation-navigation';
 import {createDestinationHistory,destinationCommand,destinationKey} from './destination-history.js';
-import {onAuthenticationChange} from './api';
+import {onAuthenticationChange,authenticationBoundary,confirmAuthenticationBaseline,captureReviewMutation,assertReviewMutationCurrent} from './api';
 import {messageTextForCopy} from './message-copy';
 import {deliverConversationExport} from './conversation-export.js';
 import {VoiceClient} from './voice';
@@ -115,7 +124,7 @@ import {ModelChange} from './model-change';
 import {LiveActivity} from './live-activity';
 import {resizeComposer,composerPrimaryAction,composerExpanded} from './composer';
 import {ComposerOwnership} from './composer-ownership';
-import {Questions,QuestionNotice} from './questions';
+import {Questions} from './questions';
 import {NewChatHandoffs} from './new-chat-handoffs.jsx';
 import {createActionFeedback} from './action-feedback';
 import './action-feedback.css';
@@ -135,10 +144,11 @@ import './settings-mobile.css';
 const icons={call:Phone,text:Bell,chat:MessageCircle};
 const pretty=v=>JSON.stringify(v,null,2);
 const nowLabel=value=>{try{return new Date(typeof value==='number'&&value<1e12?value*1000:value).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}catch{return ''}};
+const canvasFocusScope=state=>JSON.stringify([state?.client?.hostInstanceId,state?.client?.id,state?.client?.historyScope,state?.selectedWorkspaceId,state?.selectedSessionId]);
 function App(){
  const composerReturnHelpId=useId();
  const archiveRevision=useRef(0),archiveAction=useRef(null),[archiveFeedback,setArchiveFeedback]=useState({notice:null,pending:[]});
- const canvasInputRevision=useRef(0),permissionHistoryFocus=useRef(null);
+ const canvasInputRevision=useRef(0),permissionHistoryFocus=useRef(null),canvasFileNavigation=useRef(0);
  const capabilityCardQueue=useRef(Promise.resolve());
  const capabilityStopFence=useRef(null);
  if(!capabilityStopFence.current)capabilityStopFence.current=createCapabilityStopFence({request,clientId});
@@ -147,7 +157,7 @@ function App(){
   for(const name of ['pointerdown','keydown','input'])document.addEventListener(name,supersede,true);
   return()=>{for(const name of ['pointerdown','keydown','input'])document.removeEventListener(name,supersede,true)};
  },[]);
- const narrow=useNarrowScreen();
+ const narrow=useNarrowScreen(),navigationNarrow=useNarrowScreen(NAVIGATION_NARROW_QUERY);
  const [creatingWorkspace,setCreatingWorkspace]=useState(false);
  const actionFeedback=useRef(createActionFeedback()),outsidePointer=useRef(false),panelFocus=useRef(createPanelFocus()),settingsNavigation=useRef(null),workspaceSettingsNavigation=useRef(null);
  const dictationControl=useRef(null);
@@ -158,7 +168,9 @@ function App(){
  const [destinationTrail,setDestinationTrail]=useState(null),destinationHistory=useRef(null);
  if(!destinationHistory.current)destinationHistory.current=createDestinationHistory({changed:setDestinationTrail});
  const deliveryAuthentication=useRef(0);
- useEffect(()=>onAuthenticationChange(scope=>{suggestionFence.current?.reset();clearSuggestionModels();actionCatalog.clear();deliveryAuthentication.current++;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();setBootAttempt(value=>value+1)}),[]);
+ const setupRequest=useRef(null);
+ const agentOperation=useRef({});
+ useEffect(()=>onAuthenticationChange(scope=>{suggestionFence.current?.reset();clearSuggestionModels();actionCatalog.clear();deliveryAuthentication.current++;layoutStarts.current?.invalidate();setupRequest.current=null;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();setBootAttempt(value=>value+1)}),[]);
  const [state,setState]=useState(null),[hostCatalog,setHostCatalog]=useState(null),[error,setError]=useState(''),[connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[bootAttempt,setBootAttempt]=useState(0),[draft,setDraft]=useState(''),[workerDraft,setWorkerDraft]=useState(''),[agentAction,setAgentAction]=useState('view.update'),[agentArgs,setAgentArgs]=useState('{"patch":{"mode":"chat"}}'),[voice,setVoice]=useState({status:'idle'}),[uploading,setUploading]=useState(false);
  const [appearancePreferenceStatus,setAppearancePreferenceStatus]=useState({status:'idle'});
  // One client-document owner survives modal/Canvas Settings mount changes.
@@ -173,16 +185,26 @@ function App(){
  const quoteApi=useRef(null),addingQuote=useRef(false),[quoteNotice,setQuoteNotice]=useState(null),[quoteReturn,setQuoteReturn]=useState(null);
  const workerSubmission=useRef({busy:false,revision:0}),[workerSending,setWorkerSending]=useState(false);
  const [awayFromBottom,setAwayFromBottom]=useState(false);
+ const conversationElement=useRef(null),layoutPreference=useLayoutPreference();
+ const layoutStarts=useRef(null),layoutChoice=useRef(layoutPreference.value);
+ if(!layoutStarts.current)layoutStarts.current=createLayoutStarts({authentication:authenticationBoundary});
+ layoutChoice.current=layoutPreference.value;
  const questionReviewState=useState({});
+ const contextDismissalState=useState(()=>new Map());
+ const decisionPlacements=useRef({scope:null,rows:new Map()});
  const creatingSession=useRef(null),uploadQueue=useRef(Promise.resolve()),uploadCount=useRef(0),fileInput=useRef(null),messagesPane=useRef(null),stickToBottom=useRef(true),chatScroll=useRef(null),historyScrollAnchor=useRef(null),composerRef=useRef(null),root=useRef(null),latest=useRef(null),voiceClient=useRef(null),messagesEnd=useRef(null),draftTimer=useRef(),stagedDraft=useRef(null),stagedDraftPayload=useRef(null),lastNotify=useRef(new Set()),lastDraft=useRef(''),canvasVisibilityQueue=useRef(Promise.resolve()),commandQueue=useRef(Promise.resolve()),voiceControlQueue=useRef(Promise.resolve()),navigationQueue=useRef(Promise.resolve()),canvasDirtyBarrier=useRef(null),reviewQueue=useRef(Promise.resolve()),stateListeners=useRef(new Set()),seenEffects=useRef(new Set()),effectHandler=useRef(()=>{}),pendingView=useRef(createPendingView()),serverState=useRef(null),conversationNavigation=useRef(createConversationNavigation());
  const focusInteraction=useRef({touch:false});
+ const workspaceEntryFocus=useRef(null);
+ const answerFocus=useRef(null),composerForm=useRef(null),[,commitAnswerFocus]=useState(0);
  const [referenceFocus,setReferenceFocus]=useState(null);
  useEffect(()=>{
   const supersede=event=>{focusInteraction.current={touch:event.type==='pointerdown'?event.pointerType!=='mouse':event.type==='keydown'?false:focusInteraction.current.touch}};
   for(const name of ['pointerdown','keydown','input','focusin','compositionstart'])document.addEventListener(name,supersede,true);
-  const leave=()=>{conversationNavigation.current.cancelFocus()};
+  const leave=()=>{canvasFileNavigation.current++;conversationNavigation.current.cancelFocus();workspaceEntryFocus.current=null;answerFocus.current=null};
   window.addEventListener('blur',leave);
-  return()=>{for(const name of ['pointerdown','keydown','input','focusin','compositionstart'])document.removeEventListener(name,supersede,true);window.removeEventListener('blur',leave)};
+  const hide=()=>{if(document.hidden){canvasFileNavigation.current++;conversationNavigation.current.cancelFocus()}};
+  document.addEventListener('visibilitychange',hide);
+  return()=>{for(const name of ['pointerdown','keydown','input','focusin','compositionstart'])document.removeEventListener(name,supersede,true);window.removeEventListener('blur',leave);document.removeEventListener('visibilitychange',hide)};
  },[]);
  const [connectionFailure,setConnectionFailure]=useState(null);
  const chatLinkReceiver=useRef(null),[chatLink,setChatLink]=useState(null);
@@ -226,9 +248,13 @@ function App(){
  effectHandler.current=handleEffects;
  const stateWaiters=useRef(new Set()),stateRecovery=useRef(null),notifySnapshot=useRef(()=>{});
  const enqueueSettings=useRef(createSettingsActionQueue()),providerReadQueue=useRef(Promise.resolve()),handledActionResults=useRef(new WeakSet());
+ const providerEditorRevisions=useRef(createProviderEditorRevisions());
  const acceptState=useCallback((next,historyOptions={})=>{
-  if(!next||typeof next!=='object')return;
-  if(serverState.current && next.client?.hostInstanceId===serverState.current.client?.hostInstanceId && next.revision<serverState.current.revision)return;
+  if(!next||typeof next!=='object')return false;
+  if(serverState.current && next.client?.hostInstanceId===serverState.current.client?.hostInstanceId && next.revision<serverState.current.revision)return false;
+  observePendingMessageEdits(next,reportError);
+  providerEditorRevisions.current.observe(next,{delta:historyOptions.providerDelta});
+  if(canvasFocusScope(next)!==canvasFocusScope(serverState.current))canvasFileNavigation.current++;
   const unchangedPresentation=!historyOptions.baseline&&next.view?.panel!=='agent'&&onlyStateRevisionChanged(serverState.current,next);
   if(!latest.current){for(const effect of next.deviceCommands||[])if(effect.id)seenEffects.current.add(effect.id);for(const m of notificationEvents(next))lastNotify.current.add(m.id)}
   else effectHandler.current(next.deviceCommands);
@@ -241,8 +267,9 @@ function App(){
   serverState.current=next;conversationNavigation.current.remember(next);
   destinationHistory.current.observe(next,historyOptions);
   for(const wake of stateWaiters.current)wake(next);
-  latest.current=conversationNavigation.current.apply(next);if(!document.hidden&&!unchangedPresentation)setState(pendingView.current.apply(latest.current));stateListeners.current.forEach(fn=>fn(pendingView.current.apply(latest.current)));
- },[]);
+  latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(next));if(!document.hidden&&!unchangedPresentation)setState(pendingView.current.apply(latest.current));stateListeners.current.forEach(fn=>fn(pendingView.current.apply(latest.current)));
+  return true;
+ },[reportError]);
  useEffect(()=>{const resume=()=>{if(!document.hidden&&latest.current)setState(pendingView.current.apply(latest.current))};document.addEventListener('visibilitychange',resume);return()=>document.removeEventListener('visibilitychange',resume)},[]);
  const awaitState=useCallback(result=>{
   if(result.stateRevision===undefined)return Promise.resolve(); // Older hosts and test fixtures.
@@ -261,10 +288,18 @@ function App(){
   });
  },[acceptState]);
  const dispatch=useCallback((action,args={},meta={})=>{
-  if(isNavigationAction(action,args)||['session.create','call.start'].includes(action)||action==='view.update'&&['panel','settingsCanvas','messageEdit'].some(key=>Object.hasOwn(args.patch||{},key)))conversationNavigation.current.cancelFocus();
+  if(isNavigationAction(action,args)||
+     ['session.create','peer.preview','canvas.show','canvas.select','canvas.visibility','canvas.tabClose','canvas.openFile','canvas.openAttachment','canvas.openGif','canvas.reopen','canvas.close','canvas.views.loadVersion'].includes(action)||
+     action==='view.update'&&['panel','settingsCanvas','canvasFocused','canvasControlsExpanded','canvasDraft'].some(key=>Object.hasOwn(args.patch||{},key)))canvasFileNavigation.current++;
+  if(isNavigationAction(action,args)||['session.create','call.start'].includes(action)||action==='view.update'&&['panel','settingsCanvas','messageEdit'].some(key=>Object.hasOwn(args.patch||{},key))){
+   conversationNavigation.current.cancelFocus();answerFocus.current=null;
+  }
   if(action==='session.archive')suggestionFence.current?.forgetSession(args.id??latest.current?.selectedSessionId);
   if(['session.select','session.draft','session.create'].includes(action))suggestionFence.current?.suspend();
   else if(['conversation.send','conversation.stop','conversation.queue.sendNow','conversation.queue.edit','conversation.queue.resume','message.edit','message.reply','attachment.add','providers.configureSuggestions'].includes(action))suggestionFence.current?.invalidate();
+  layoutStarts.current.resume(serverState.current,clientResume());
+  const layoutIntent=layoutStarts.current.begin(action,args,pendingView.current.apply(latest.current),layoutChoice.current,{automatic:meta.layoutAutomatic});
+  const reviewMutation=captureReviewMutation(action,latest.current?.client);
   if(action==='conversation.send'){
    args={sessionId:latest.current?.selectedSessionId,...args};
    if(!meta.preservePayload&&args.expectedSource===undefined){
@@ -379,9 +414,11 @@ function App(){
   // the transition; rejection must not destroy the control that shows it.
   const navigationToken=openingDraft?conversationNavigation.current.beginDraft():selectedId&&!meta.chatLink&&!chatReference&&!handoffNavigation&&!canvasDirtyBarrier.current?conversationNavigation.current.begin(pendingView.current.apply(latest.current),selectedId,meta.navigationSession):null;
   const referenceInteraction=chatReference?focusInteraction.current:null;
+  const draftFocus=openingDraft&&meta.draftFocus?.interaction===focusInteraction.current?meta.draftFocus:null;
   const focusToken=selectedId&&!meta.chatLink&&!chatReference&&!handoffNavigation
-   ?conversationNavigation.current.beginFocus(latest.current,selectedId,{interaction:focusInteraction.current,desktop:automaticReturnMode(window)==='desktop-send'&&!focusInteraction.current.touch}):null;
-  if(navigationToken&&serverState.current){latest.current=conversationNavigation.current.apply(serverState.current);setState(pendingView.current.apply(latest.current))}
+   ?conversationNavigation.current.beginFocus(latest.current,selectedId,{interaction:focusInteraction.current,desktop:automaticReturnMode(window)==='desktop-send'&&!focusInteraction.current.touch})
+   :draftFocus?conversationNavigation.current.beginFocus(latest.current,null,draftFocus):null;
+  if(navigationToken&&serverState.current){latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));setState(pendingView.current.apply(latest.current))}
   if(action==='canvas.visibility')args={sessionId:latest.current?.selectedSessionId??null,canvasId:latest.current?.canvas?.id??null,...args};
   const pending=action==='canvas.visibility'?pendingView.current.addCanvas(latest.current,args.open):action==='view.update'?(meta.pendingViewToken??pendingView.current.add(args.patch||{},args.sessionId)):null;
   if(pending&&latest.current)setState(pendingView.current.apply(latest.current));
@@ -390,6 +427,7 @@ function App(){
   const settleTracking=trackAction(),settleFeedback=meta.feedback===false||localVoiceControl?()=>{}:actionFeedback.current.begin(action==='shell.command'?args.action:action);
   const dirtyBarrier=canvasDirtyBarrier.current;
   const execute=async()=>{
+   if(meta.layoutIsCurrent&&!meta.layoutIsCurrent())return {accepted:false,superseded:true};
    if(meta.before)await meta.before;
    if(meta.suggestionIsCurrent&&!meta.suggestionIsCurrent())return {accepted:false};
    if(deliveryTarget&&!sameDeliveryTarget())throw Object.assign(Error('The delivery target changed. The original submission remains saved.'),{accepted:false,beforePost:true});
@@ -427,6 +465,8 @@ function App(){
     let result;
     try{
      if(stop)stopPostStarted=true;
+     if(meta.layoutIsCurrent&&!meta.layoutIsCurrent())return {accepted:false,superseded:true};
+     assertReviewMutationCurrent(reviewMutation,latest.current?.client);
      result=await request('/api/actions',{signal:meta.signal,method:'POST',body:{action,args,id:meta.id||crypto.randomUUID(),...(meta.expectedRevision!==undefined?{expectedRevision:meta.expectedRevision}:{})}});
     }catch(error){
      if(stop){
@@ -507,8 +547,10 @@ function App(){
    if(pending)pendingView.current.settle(pending);
    if(navigationToken){
     conversationNavigation.current.settle(navigationToken);
-    conversationNavigation.current.settleFocus(focusToken,result.accepted===true);
-    latest.current=conversationNavigation.current.apply(serverState.current);
+    const frame=result.state??serverState.current;
+    const confirmed=result.stateRevision===undefined||frame?.revision>=result.stateRevision&&frame?.client?.hostInstanceId===result.hostInstanceId;
+    conversationNavigation.current.settleFocus(focusToken,result.accepted===true&&(!draftFocus||confirmed),frame);
+    latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));
     setState(pendingView.current.apply(latest.current));
    }
    else if(focusToken){conversationNavigation.current.settleFocus(focusToken,result.accepted===true);if(latest.current)setState(pendingView.current.apply(latest.current))}
@@ -517,8 +559,9 @@ function App(){
     setReferenceFocus({id:args.id,heading:!!args.chatReference,revision:meta.chatReferenceIntent,interaction:referenceInteraction});
    }
    if(!handledActionResults.current.has(result)){handledActionResults.current.add(result);handleEffects(result.effects)}
+   layoutStarts.current.manual(layoutIntent,serverState.current,result.accepted===true);
    return result;
-  }).catch(error=>{conversationNavigation.current.settleFocus(focusToken,false);if(stop&&!stopPostStarted)capabilityStopFence.current.settleStop(stop,'not-applied');if(navigationToken){conversationNavigation.current.settle(navigationToken);if(serverState.current){latest.current=conversationNavigation.current.apply(serverState.current);setState(pendingView.current.apply(latest.current))}}if(error.state&&validDeliveryState(error.state))acceptState(error.state);if(pending){pendingView.current.settle(pending);if(latest.current)setState(pendingView.current.apply(latest.current))}if(chatReference&&meta.chatReferenceIntent!==archiveRevision.current)error.navigationSuperseded=true;throw error}).finally(()=>{settleTracking();settleFeedback()});
+  }).catch(error=>{conversationNavigation.current.settleFocus(focusToken,false);if(stop&&!stopPostStarted)capabilityStopFence.current.settleStop(stop,'not-applied');if(navigationToken){conversationNavigation.current.settle(navigationToken);if(serverState.current){latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));setState(pendingView.current.apply(latest.current))}}if(error.state&&validDeliveryState(error.state))acceptState(error.state);if(pending){pendingView.current.settle(pending);if(latest.current)setState(pendingView.current.apply(latest.current))}if(chatReference&&meta.chatReferenceIntent!==archiveRevision.current)error.navigationSuperseded=true;throw error}).finally(()=>{settleTracking();settleFeedback()});
   queue.current=promise.catch(()=>{});
   if(permissionHistory)canvasVisibilityQueue.current=queue.current;
   if(action==='canvas.views.dirty'){
@@ -526,7 +569,21 @@ function App(){
    const settled=()=>{if(canvasDirtyBarrier.current===promise)canvasDirtyBarrier.current=null};
    promise.then(settled,settled);
   }
-  return promise;
+  // Release the source queue before an optional follow-up joins it. Awaiting
+  // a navPinned update inside a session.draft queue tail would deadlock itself.
+  return promise.then(async result=>{
+   if(result.accepted===true&&layoutIntent&&['session.create','session.draft','session.select'].includes(layoutIntent.action)){
+    try{await applyStartingLayout(layoutStarts.current,layoutIntent,{
+     getState:()=>serverState.current,dispatch,receipt:result,
+     environment:()=>({
+      available:root.current?.querySelector('.a-layout')?.clientWidth||0,
+      dirty:document.hidden||!!settingsNavigation.current?.hasUnsaved()||!!workspaceSettingsNavigation.current?.hasUnsaved()||
+       !!canvasDirtyBarrier.current||!!latest.current?.canvasWorkspace?.views?.some(row=>row.dirty),
+     }),
+    })}catch{/* Optional one-shot layout defaults never fail or replay creation. */}
+   }
+   return result;
+  });
  },[acceptState,handleEffects,awaitState]);
  const appearancePreferenceClient=useRef(null);
  if(!appearancePreferenceClient.current)appearancePreferenceClient.current=createAppearancePreferenceClient({dispatch,onStatus:setAppearancePreferenceStatus});
@@ -655,6 +712,8 @@ function App(){
  // Shell snapshots are server-scoped. An optimistic browse patch can arrive
  // before its queued action; refresh only after the server accepts that scope.
  const shell=useShell(serverState.current,dispatch,clientId,state,{onError:reportError,onRecovered:()=>setConnectionFailure(afterReconnect),updatePresentation});
+ useChatColumn(conversationElement,layoutPreference.value,!!state&&shell.ready);
+ useEffect(()=>{if(streamClient)layoutStarts.current.resume(serverState.current,clientResume())},[streamClient,state?.client?.historyScope,state?.client?.hostInstanceId]);
  useEffect(()=>root.current?actionFeedback.current.attach(root.current):undefined,[!!state,shell.ready]);
  const act=useCallback((name,args={},meta={})=>dispatch(name,args,meta).catch(e=>{if(meta.propagateError)throw e;return reportError(e)}),[dispatch,reportError]);
  // Warm only the small catalog after attachment, without blocking chat startup
@@ -700,20 +759,68 @@ function App(){
    // The stream supplies the authoritative baseline. A separate state GET would
    // duplicate it and race it; explicit recovery still uses /api/state.
    const bindCatalog=frame=>actionCatalog.select(frame.client?.id===clientId?suggestionScope(frame):null);
-   const stream=createStreamStateReader();let historyBaseline=true;
-   setFeedbackEventStream('connecting');source=createStateStream(clientUrl('/api/events?transport=delta-v1&reuse=message-page'),attachment.transports);source.addEventListener('state',e=>{if(!alive)return;try{if(e.decodeError)throw e.decodeError;const initial=!latest.current,streamState=stream.baseline(e.data);bindCatalog(streamState);acceptState(streamState,{baseline:historyBaseline});historyBaseline=false;setStreamClient(streamState.client?.id===clientId?streamState.client:null);streamRecovery.current.delay=2000;reconnected();if(initial)setError('');clearTimeout(timer)}catch{}});
-   source.addEventListener('state-delta',e=>{if(!alive)return;try{if(e.decodeError)throw e.decodeError;const streamState=stream.advance(e.data);bindCatalog(streamState);acceptState(streamState);setStreamClient(streamState.client?.id===clientId?streamState.client:null);reconnected()}catch{source.close();setFeedbackEventStream('closed');setConnected(false);setStreamClient(null);setBootAttempt(value=>value+1)}});
+   const stream=createStreamStateReader(),streamAuthentication=authenticationBoundary().generation;
+   let historyBaseline=true,authenticationBaselineNeeded=true,reviewRecoveryAttempted=false,streamConnection=0,reviewBaselineRecovery;
+   const recoverReviewBaseline=expected=>{
+    if(!authenticationBaselineNeeded||reviewRecoveryAttempted||expected?.id!==clientId||!expected.historyScope||!expected.hostInstanceId)return;
+    const client={...expected},connection=streamConnection;
+    const current=()=>alive&&!restarting&&connection===streamConnection&&authenticationBoundary().generation===streamAuthentication&&
+     latest.current?.client?.id===client.id&&latest.current.client.historyScope===client.historyScope&&latest.current.client.hostInstanceId===client.hostInstanceId;
+    if(!current())return;
+    const baseline=authenticationBoundary().baseline;
+    if(baseline?.generation===streamAuthentication&&baseline.scope===client.historyScope&&baseline.host===client.hostInstanceId){authenticationBaselineNeeded=false;return}
+    reviewRecoveryAttempted=true;
+    // One explicit full read per connection; healthy deltas remain based on
+    // the stream reader. HTTP/action presentation may have overtaken the first frame.
+    reviewBaselineRecovery=(async()=>{
+     const next=await request('/api/state',{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(1500)])});
+     if(!current()||!authenticationBaselineNeeded)return;
+     if(!next||!Array.isArray(next.sessions)||!Number.isSafeInteger(next.revision)||!next.view||typeof next.view!=='object'||
+        next.client?.id!==client.id||next.client.historyScope!==client.historyScope||next.client.hostInstanceId!==client.hostInstanceId||
+        acceptState(next,{baseline:historyBaseline})===false||!current()||!confirmAuthenticationBaseline(next.client,streamAuthentication))
+      throw Error('The full review baseline was not confirmed.');
+     authenticationBaselineNeeded=false;historyBaseline=false;clearTimeout(timer);clearTimeout(retryTimer);retryTimer=null;
+    })().catch(()=>{
+     if(!current()||!authenticationBaselineNeeded||retryTimer)return;
+     // Reuse the existing bounded transport recovery if this read was also
+     // superseded or unavailable. Never poll or replay a mutation.
+     retryTimer=setTimeout(()=>{retryTimer=null;if(current()&&authenticationBaselineNeeded)restart()},streamRecovery.current.delay);
+     streamRecovery.current.delay=Math.min(streamRecovery.current.delay*2,30000);
+    });
+   };
+   setFeedbackEventStream('connecting');source=createStateStream(clientUrl('/api/events?transport=delta-v1&reuse=message-page'),attachment.transports);source.addEventListener('state',e=>{
+    if(!alive||restarting||authenticationBoundary().generation!==streamAuthentication)return;
+    try{
+     if(e.decodeError)throw e.decodeError;
+     const next=e.data,initial=!latest.current;
+     if(!next||!Array.isArray(next.sessions)||!Number.isSafeInteger(next.revision)||!next.view||typeof next.view!=='object')throw Error('Invalid state baseline');
+     stream.baseline(next);
+     bindCatalog(next);
+     if(acceptState(next,{baseline:historyBaseline})===false){recoverReviewBaseline(next.client);return}
+     historyBaseline=false;
+     if(authenticationBaselineNeeded&&next.client?.id===clientId&&confirmAuthenticationBaseline(next.client,streamAuthentication)){authenticationBaselineNeeded=false;clearTimeout(retryTimer);retryTimer=null}
+     setStreamClient(next.client?.id===clientId?next.client:null);streamRecovery.current.delay=2000;reconnected();if(initial)setError('');clearTimeout(timer);
+    }catch{}
+   });
+   source.addEventListener('state-delta',e=>{if(!alive||restarting||authenticationBoundary().generation!==streamAuthentication)return;try{if(e.decodeError)throw e.decodeError;const streamState=stream.advance(e.data);bindCatalog(streamState);acceptState(streamState,{providerDelta:e.data});if(authenticationBaselineNeeded)recoverReviewBaseline(streamState.client);setStreamClient(streamState.client?.id===clientId?streamState.client:null);reconnected()}catch{actionCatalog.clear();source.close();setFeedbackEventStream('closed');setConnected(false);setStreamClient(null);setBootAttempt(value=>value+1)}});
    source.addEventListener('shell',e=>{try{if(e.decodeError)throw e.decodeError;window.dispatchEvent(new CustomEvent('amplifier-shell',{detail:e.data}))}catch{}});
-   source.onopen=()=>{actionCatalog.clear();historyBaseline=true;stream.baseline(undefined);setStreamClient(null);setFeedbackEventStream('open');reconnected();void capabilityStopFence.current.reconcile();viewReporter.current.invalidate();publishView();window.dispatchEvent(new Event('amplifier-reconnected'))};source.onerror=()=>{
+   source.onopen=()=>{actionCatalog.clear();clearTimeout(retryTimer);retryTimer=null;historyBaseline=true;authenticationBaselineNeeded=true;reviewRecoveryAttempted=false;reviewBaselineRecovery=undefined;streamConnection++;stream.baseline(undefined);setStreamClient(null);setFeedbackEventStream('open');reconnected();void capabilityStopFence.current.reconcile();viewReporter.current.invalidate();publishView();window.dispatchEvent(new Event('amplifier-reconnected'))};source.onerror=()=>{
     if(!alive||restarting)return;
-    actionCatalog.clear();setFeedbackEventStream(source.readyState===2?'closed':'reconnecting');setConnected(false);setStreamClient(null);
+    actionCatalog.clear();
+    clearTimeout(retryTimer);retryTimer=null;
+    streamConnection++;
+    setFeedbackEventStream(source.readyState===2?'closed':'reconnecting');setConnected(false);setStreamClient(null);
     // CONNECTING is owned by EventSource's native retry. CLOSED cannot recover
     // by itself; retry at a bounded rate after a previously loaded chat.
     if(source.readyState===2&&latest.current&&!document.hidden&&!retryTimer){
      retryTimer=setTimeout(restart,streamRecovery.current.delay);streamRecovery.current.delay=Math.min(streamRecovery.current.delay*2,30000);
     }
    };
-  }).catch(e=>{clearTimeout(timer);if(alive&&e.name!=='AbortError')reportError(e)});
+  }).catch(e=>{
+   clearTimeout(timer);
+   if(!alive||controller.signal.aborted)return;
+   reportError(e.name==='AbortError'?Error('The connection was interrupted. Retry the connection to continue.'):e);
+  });
   return()=>{alive=false;actionCatalog.clear();clearTimeout(timer);clearTimeout(retryTimer);controller.abort();source?.close();window.removeEventListener('online',wake);window.removeEventListener('pageshow',restored);document.removeEventListener('visibilitychange',visible);setFeedbackEventStream('closed')};
  },[acceptState,actionCatalog,bootAttempt,reconnected,reportError]);
  useEffect(()=>{window.amplifier=Object.freeze({shellClientId:clientId,getShellState:()=>shell.data,getState:()=>({...pendingView.current.apply(latest.current),renderedView:visibleView(root.current,clientId)}),getActions:()=>catalog,dispatch,subscribe:fn=>{stateListeners.current.add(fn);return()=>stateListeners.current.delete(fn)}});return()=>{delete window.amplifier}},[catalog,dispatch,shell.data]);
@@ -770,7 +877,12 @@ function App(){
  const canvasSettingsVisible=settingsRoute==='settings-canvas',panel=canvasSettingsVisible?null:settingsRoute;
  // Commit the guarded display, not the acknowledged view or an unapproved
  // pending close. Panel-to-panel transitions retain the same outer invoker.
- useLayoutEffect(()=>{panelFocus.current.commit({panel,requestedPanel:view.panel,scope:panelFocusScope(state),ready:shell.ready,root:root.current})});
+ const modalScope=panelFocusScope(state,authenticationBoundary().generation);
+ const modalInput=useRef(null);
+ useLayoutEffect(()=>{
+  modalInput.current={panel,scope:modalScope,act};
+  panelFocus.current.commit({panel,requestedPanel:view.panel,scope:modalScope,ready:shell.ready,root:root.current});
+ });
  useEffect(()=>{
   const focus=event=>panelFocus.current.observeFocus(event.target);
   document.addEventListener('focusin',focus,true);
@@ -820,8 +932,10 @@ function App(){
   setRecordingTarget({sessionId:session?.id,group});
  };
 
- const readingWindowLoader=useRef(null),readingReference=useRef(null),revealLoadedMessage=useRef(null);
+ const readingWindowLoader=useRef(null),readingReference=useRef(null),revealLoadedMessage=useRef(null),readingContext=useRef(null);
  revealLoadedMessage.current=ensureMessageVisible;
+ const readingPreference=useReadingPreference();
+ readingContext.current={session,preference:readingPreference.value,state,navigationNarrow,compactCanvas:narrow,peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active};
  readingReference.current=(id,messageId)=>session?.id===id?messages.find(row=>row.id===messageId)?.sourceReference:null;
  readingWindowLoader.current=async(id,messageId,isCurrent,reference)=>{
   if(session?.id!==id)return false;
@@ -834,7 +948,16 @@ function App(){
   if(!visibleMessage(messagesPane.current,messageId))await revealLoadedMessage.current(messageId);
   return true;
  };
- useLayoutEffect(()=>{if(!messagesPane.current)return;const scroll=createChatScroll(messagesPane.current,stickToBottom,setAwayFromBottom,{loadAnchor:(...args)=>readingWindowLoader.current?.(...args),readingReference:(...args)=>readingReference.current?.(...args)});chatScroll.current=scroll;return()=>{scroll.dispose();chatScroll.current=null}},[!!state,shell.ready]);
+ useLayoutEffect(()=>{if(!messagesPane.current)return;const scroll=createChatScroll(messagesPane.current,stickToBottom,setAwayFromBottom,{
+  loadAnchor:(...args)=>readingWindowLoader.current?.(...args),
+  readingReference:(...args)=>readingReference.current?.(...args),
+  readingResponses:id=>readingContext.current?.session?.id===id?readingResponses(readingContext.current.session):[],
+  returnPreference:()=>readingContext.current?.preference,
+  isVisible:()=>transcriptVisible(readingContext.current?.state,{
+   ...readingContext.current,canvasOverlay:messagesPane.current?.closest('.a-layout')?.dataset.canvasOverlay==='true',
+  }),
+ });chatScroll.current=scroll;return()=>{scroll.dispose();chatScroll.current=null}},[!!state,shell.ready]);
+ useLayoutEffect(()=>{chatScroll.current?.update()},[session?.messages,session?.streaming,session?.streamingId,state?.view?.workSurface,state?.view?.panel,state?.view?.settingsCanvas,state?.view?.canvasFocused,state?.view?.navExpanded,state?.view?.toolbarMenuOpen,state?.canvas?.open,navigationNarrow,narrow,peerPreview.active,stepInspector.active]);
  useLayoutEffect(()=>{chatScroll.current?.select(session?.id??null,!historyPending&&!state?.navigationPending)},[session?.id,historyPending,state?.navigationPending,shell.ready]);
  useLayoutEffect(()=>{
   const owned=voice.status==='connected'&&state?.voice?.status==='connected'&&voice.id&&voice.id===state?.voice?.id;
@@ -881,19 +1004,53 @@ function App(){
  },[act]);
  const dismissPanel=()=>act('view.update',{patch:{panel:null}});
  const close=()=>settingsNavigation.current?settingsNavigation.current.close():dismissPanel();
+ const settingsModal=panel==='settings'||panel==='appearance';
+ useLayoutEffect(()=>{
+  if(!settingsModal||!shell.ready)return;
+  const overlay=root.current?.querySelector(':scope > .a-settings-overlay');
+  if(overlay)return inertModalSiblings(overlay,'.a-settings-draft-overlay');
+ },[settingsModal,shell.ready]);
  useEffect(()=>{
   if(!panel||!shell.ready)return;
-  const dialog=root.current?.querySelector('.a-overlay [role=dialog]');
+  const dialog=root.current?.querySelector(settingsModal?'.a-settings-overlay > [role=dialog]':'.a-overlay [role=dialog]');
   if(!dialog)return;
-  const controls=()=>[...dialog.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary')].filter(el=>el.getClientRects().length);
+  const selector='button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex="0"]';
+  const controls=()=>[...dialog.querySelectorAll(selector+(settingsModal?',iframe,[contenteditable],[tabindex]':''))].filter(el=>{
+   if(!el.getClientRects().length||el.closest('[inert]'))return false;
+   if(settingsModal&&(el.matches(':disabled,[contenteditable="false"]:not([tabindex])')||el.hasAttribute('tabindex')&&el.tabIndex<0||getComputedStyle(el).visibility!=='visible'))return false;
+   if(settingsModal||panel==='chat-share'){
+    // Chromium still reports rects for content in closed disclosures, even
+    // though only the first summary participates in native tab order.
+    for(let parent=el.parentElement;parent&&parent!==dialog;parent=parent.parentElement){
+     if(parent.matches('details:not([open])')&&!parent.querySelector(':scope > summary')?.contains(el))return false;
+    }
+   }
+   return true;
+  });
   if(!dialog.contains(document.activeElement)||!document.activeElement?.getClientRects().length)controls()[0]?.focus();
   const handler=e=>{
-   if(e.key==='Escape'){if(settingsNavigation.current)settingsNavigation.current.close();else act('view.update',{patch:{panel:null}})}
-   if(e.key==='Tab'){const items=controls(),first=items[0],last=items.at(-1);if(!items.includes(document.activeElement)){e.preventDefault();(e.shiftKey?last:first)?.focus()}else if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}}
+   if(e.defaultPrevented||!dialog.isConnected||modalInput.current.panel!==panel||modalInput.current.scope!==modalScope)return;
+   const modal=document.activeElement?.closest('dialog[open],[aria-modal="true"]');
+   if(modal&&modal!==dialog)return;
+   if(e.key==='Escape'){if(settingsNavigation.current)settingsNavigation.current.close();else modalInput.current.act('view.update',{patch:{panel:null}})}
+   if(e.key==='Tab'){
+    const items=controls(),first=items[0],last=items.at(-1),focused=document.activeElement;
+    if(!first){e.preventDefault();return}
+    // Browsers can focus scrollable content without an explicit tab stop.
+    // Let that inside focus continue natively instead of restarting the loop.
+    if(!dialog.contains(focused)||!focused?.getClientRects().length||focused.closest('[inert]')){e.preventDefault();(e.shiftKey?last:first).focus();return}
+    // Back focuses the compact Settings index heading for orientation. Unlike
+    // a subpage heading, it has no Back button before it, so it can be the reverse edge.
+    const indexHeadingAtStart=e.shiftKey&&(panel==='settings'||panel==='appearance')&&
+     focused.matches('.a-settings-experience[data-settings-index="true"] > .a-settings-mobile-head > h3')&&
+     (focused.compareDocumentPosition(first)&Node.DOCUMENT_POSITION_FOLLOWING);
+    if(e.shiftKey&&(focused===first||indexHeadingAtStart)){e.preventDefault();last.focus()}
+    else if(!e.shiftKey&&focused===last){e.preventDefault();first.focus()}
+   }
   };
   window.addEventListener('keydown',handler);
   return()=>window.removeEventListener('keydown',handler);
- },[panel,act,shell.ready]);
+ },[panel,modalScope,shell.ready,settingsModal]);
  function preserveOtherDraft(sessionId){
   const payload=stagedDraftPayload.current;
   if(!stagedDraft.current||payload?.sessionId===sessionId)return;
@@ -932,7 +1089,17 @@ function App(){
   documentValue??=null;
   const sessionId=latest.current?.selectedSessionId??null;preserveOtherDraft(sessionId);setDraft(value);lastDraft.current=value;pendingView.current.settle(stagedDraft.current);const patch={draft:value,draftDocument:documentValue},token=pendingView.current.add(patch,sessionId),payload={patch,sessionId};const journalEntry=draftJournal.stage(sessionId,value,documentValue);draftJournalEntries.current.set(payload,journalEntry);setDraftStorageError(!journalEntry.persisted);stagedDraft.current=token;stagedDraftPayload.current=payload;if(latest.current)setState(pendingView.current.apply(latest.current));clearTimeout(draftTimer.current);draftTimer.current=setTimeout(()=>{saveDraft(payload,token).catch(e=>reportError(e))},220)
  }
- async function newChat(workspace){preserveOtherDraft(null);stickToBottom.current=true;await act('session.draft',workspace&&typeof workspace==='object'?workspace:workspace?{workspace}:{})}
+ async function newChat(workspace,event){
+  const click=event?.nativeEvent;
+  // Native keyboard/AT activation has no pointer click count or pointer type.
+  // Carry this local presentation intent, never the event, across the receipt.
+  const draftFocus=click?.isTrusted&&click.detail===0&&!click.pointerType?{
+   interaction:focusInteraction.current,authentication:authenticationBoundary().generation,
+   draftTarget:automaticReturnMode(window)==='desktop-send'&&!focusInteraction.current.touch?'editor':'heading',
+  }:null;
+  preserveOtherDraft(null);stickToBottom.current=true;
+  await act('session.draft',workspace&&typeof workspace==='object'?workspace:workspace?{workspace}:{},{draftFocus});
+ }
  function creationSetup(){return {...newChatSetup(pendingView.current.apply(latest.current)),expectedDraftId:latest.current?.attachmentDraftId}}
  async function ensureSession(creation){
   const current=!creation&&latest.current?.sessions?.find(row=>row.id===latest.current?.selectedSessionId);
@@ -1136,8 +1303,47 @@ function App(){
  const settingsAct=(name,args={},meta={})=>act(name,name==='view.update'&&canvasSettingsVisible&&args.patch?.panel==='settings'?{...args,patch:{...args.patch,panel:null,settingsCanvas:true}}:args,meta);
  const suggestionOwner=suggestionScope(state);
  const suggestionsSupported=useMemo(()=>suggestionOwner&&suggestionOwner===hostCatalog?.scope?supportsTranscriptSuggestions(hostCatalog.rows):null,[hostCatalog,suggestionOwner]);
- const settingsSurface=<SettingsExperience suggestionsSupported={suggestionsSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/>}/>;
+ const settingsSurface=<SettingsExperience suggestionsSupported={suggestionsSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><ReadingSettings/><LayoutSettings/></>}/>;
  const browsing=workSurface(state)!=='chat';
+ const beginAnswerFocus=(form,args,scope)=>{
+  const pane=messagesPane.current,origin=document.activeElement,section=form?.closest('[data-part="questions"]');
+  if(!section||!pane?.contains(section)||!form.contains(origin))return;
+  // Record the forward order before React removes the active card. The request
+  // settles independently of the stream and may outlive the submitting card.
+  const following=[...pane.querySelectorAll('[data-part="questions"]')].filter(node=>
+   section.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING);
+  const intent={scope,revision:args.expectedRevision,origin,following,interaction:focusInteraction.current};
+  answerFocus.current=intent;
+  return accepted=>{
+   if(answerFocus.current!==intent)return;
+   if(!accepted){answerFocus.current=null;return}
+   intent.accepted=true;commitAnswerFocus(revision=>revision+1);
+  };
+ };
+ useLayoutEffect(()=>{
+  const intent=answerFocus.current;if(!intent)return;
+  const {scope,origin}=intent,client=state?.client,pane=messagesPane.current;
+  const question=session?.questions?.find(q=>q.id===scope.questionId);
+  if(intent.interaction!==focusInteraction.current||scope.sessionId!==session?.id||scope.sessionId!==latest.current?.selectedSessionId||
+   scope.client!==client?.id||scope.host!==client.hostInstanceId||scope.historyScope!==client.historyScope||
+   scope.authGeneration!==authenticationBoundary().generation||browsing||historyDisplayPending||settingsRoute||view.canvasFocused||
+   !question||(question.contentRevision||1)!==scope.contentRevision||
+   !document.hasFocus()||document.hidden||[...document.querySelectorAll('[role="dialog"],dialog[open]')].some(node=>node.getClientRects().length)){
+   answerFocus.current=null;return;
+  }
+  if(question.status==='pending')return;
+  if(question.status!=='answered'||question.answer?.questionRevision!==intent.revision||question.answer.provenance?.clientId!==scope.client||
+   !['accepted','sending'].includes(question.delivery?.status)){answerFocus.current=null;return}
+  if(!intent.accepted||question.delivery.status!=='accepted')return;
+  answerFocus.current=null;
+  // A disabled button may already have dropped focus to BODY. The unchanged
+  // interaction above distinguishes that from the user moving elsewhere.
+  if(origin.isConnected||document.activeElement!==document.body)return;
+  const visible=node=>node?.getClientRects().length&&!node.closest('[hidden],[inert]')&&getComputedStyle(node).visibility==='visible';
+  const next=intent.following.find(node=>pane?.contains(node)&&node.dataset.pending==='true'&&visible(node));
+  const target=next||composerForm.current;
+  if(visible(target))target.focus();
+ });
  // Navigation/work-surface departure is handled by the suggestion owner so it
  // may retain READY privately. Actual history loading and safety blockers clear it.
  const suggestionBlocked=!!(!shell.ready||!hasAppearanceIdentity(state?.appearance)||state?.appearance?.availability==='failed'||busy||uploading||availableAttachments.length||referencingDraft||dictating||callActive||voiceStarting||conversationHistoryPending(session,false,messages)||executionUnavailable||detail.focused||!connected||
@@ -1147,10 +1353,15 @@ function App(){
  suggestionFence.current=suggestion.owner;
  useLayoutEffect(()=>{
   const editor=composerRef.current;
-  const editable=!!editor?.isConnected&&!!editor.getClientRects().length&&editor.isContentEditable&&editor.getAttribute('aria-readonly')!=='true'&&editor.getAttribute('aria-disabled')!=='true'&&
-   !!state&&state.selectedSessionId===latest.current?.selectedSessionId&&shell.ready&&connected&&!historyPending&&!executionUnavailable&&!referencingDraft&&!suggestionComposing&&!dictating&&!callActive&&!voiceStarting&&!detail.focused&&
-   !document.hidden&&document.hasFocus()&&![...document.querySelectorAll('[role="dialog"]')].some(node=>node.getClientRects().length);
-  if(conversationNavigation.current.claimFocus(pendingView.current.apply(latest.current),{interaction:focusInteraction.current,editable}))editor.focus({preventScroll:true});
+  const current=pendingView.current.apply(latest.current);
+  const safe=!!state&&state.selectedSessionId===current?.selectedSessionId&&shell.ready&&connected&&!historyPending&&!executionUnavailable&&!referencingDraft&&!suggestionComposing&&!dictating&&!callActive&&!voiceStarting&&!detail.focused&&
+   !document.hidden&&document.hasFocus()&&![...document.querySelectorAll('[role="dialog"],dialog[open]')].some(node=>node.getClientRects().length);
+  const visible=node=>!!node?.isConnected&&!!node.getClientRects().length&&!node.closest('[hidden],[inert]')&&getComputedStyle(node).visibility==='visible';
+  const editable=safe&&visible(editor)&&editor.isContentEditable&&editor.getAttribute('aria-readonly')!=='true'&&editor.getAttribute('aria-disabled')!=='true';
+  const heading=root.current?.querySelector('[data-part="new-draft-heading"]');
+  const target=conversationNavigation.current.claimFocus(current,{interaction:focusInteraction.current,editable,
+   heading:safe&&visible(heading),authentication:authenticationBoundary().generation});
+  if(target)(target==='heading'?heading:editor).focus({preventScroll:true});
  });
  // A positive receipt can arrive before React commits the destination chat.
  useLayoutEffect(()=>{
@@ -1167,7 +1378,32 @@ function App(){
   target.focus({preventScroll:true});
   setReferenceFocus(null);
  });
- const browse=(surface,id=null)=>act('view.update',{patch:{...browsePatch(surface,id),navExpanded:false}});
+ const browse=(surface,id=null,{orient=false}={})=>{
+  const result=act('view.update',{patch:{...browsePatch(surface,id),navExpanded:false}});
+  if(orient){
+   const intent={id,interaction:focusInteraction.current,source:state.client?.hostInstanceId,revision:archiveRevision.current};
+   workspaceEntryFocus.current=intent;
+   result.then(receipt=>{if(!receipt?.accepted&&workspaceEntryFocus.current===intent)workspaceEntryFocus.current=null});
+  }
+  return result;
+ };
+ const currentWorkspaceEntry=intent=>intent.revision===archiveRevision.current&&intent.interaction===focusInteraction.current&&
+  intent.source===state.client?.hostInstanceId&&!state.view?.panel;
+ useLayoutEffect(()=>{
+  const intent=workspaceEntryFocus.current;
+  if(!intent)return;
+  const surface=workSurface(state),atEntry=surface==='workspace'&&state.view.workWorkspaceId===intent.id&&state.view.workWorkspaceTab==='chats';
+  if(!currentWorkspaceEntry(intent)||!atEntry&&(intent.entered||surface!=='workspaces'))workspaceEntryFocus.current=null;
+  else if(atEntry)intent.entered=true;
+ });
+ const focusWorkspaceHeading=(id,heading)=>{
+  const intent=workspaceEntryFocus.current;
+  if(!intent||!currentWorkspaceEntry(intent)||id!==intent.id||state.view.workWorkspaceTab!=='chats')return;
+  // Consume once, without waiting on background requests or turning the heading
+  // into a new Tab stop. A dialog/drawer or newer interaction owns its own focus.
+  workspaceEntryFocus.current=null;
+  if(document.hasFocus()&&heading?.getClientRects().length&&!heading.closest('[hidden],[inert]'))heading.focus();
+ };
  const visitHistory=async key=>{
   const entry=destinationHistory.current.snapshot().entries.find(row=>row.key===key);
   if(!entry||destinationHistory.current.snapshot().pending)return;
@@ -1200,7 +1436,11 @@ function App(){
  });
  const archiveValue={...archiveFeedback,run:archiveAction.current.run,dismiss:archiveAction.current.dismiss,keep:archiveAction.current.keep,expire:archiveAction.current.expire};
  const stepInspection={selectedId:stepInspector.active?.id,open:inspectStep,update:stepInspector.update,close:stepInspector.close};
- const workNavigation={browse,create:()=>setCreatingWorkspace(true),newChat,openRecordings,history:destinationTrail,visitHistory,visitRecent,
+ const captureFocusInteraction=()=>{
+  const interaction=focusInteraction.current,auth=authenticationBoundary().generation;
+  return ()=>interaction===focusInteraction.current&&auth===authenticationBoundary().generation;
+ };
+ const workNavigation={browse,focusWorkspaceHeading,captureFocusInteraction,create:()=>setCreatingWorkspace(true),newChat,openRecordings,history:destinationTrail,visitHistory,visitRecent,
   sidebarView:view,updateSidebar:patch=>act('view.update',{patch}),
   home:(extra={})=>act('view.update',{patch:homePatch(presentation,extra,view)}),
   setPresentation:patch=>updatePresentation(patch).catch(reportError)};
@@ -1208,37 +1448,71 @@ function App(){
  const layoutState=browsing?{...settingsState,canvas:{...state?.canvas,open:false}}:previewVisible||inspectorVisible?{...settingsState,peerPreview:previewVisible,stepInspector:inspectorVisible,canvas:{...state?.canvas,open:true}}:settingsState;
  const renderMessage=(row,options={})=><MessageEntry key={row.id} message={row.message} session={session||{id:null}} state={state} connected={connected} statusCurrent={!detail.focused} act={act} stamp={nowLabel} working={working} forkTurn={turnEnds.get(row.id)} newest={newest.has(row.id)} pausedChat={pausedChat} retry={retryMessage} discard={discardMessage} dispatch={dispatch} {...options}/>;
  const renderRow=row=>row.kind==='activity'?<ActivityGroup key={row.id} row={row} turns={groupedTurns} state={state} act={act} renderRow={renderRow}/>:row.kind==='model-change'?<ModelChange key={row.id} change={row.change}/>:row.kind==='artifacts'?<ArtifactLinks key={row.id} state={state} message={row.message} act={act} dispatch={dispatch}/>:row.kind==='work'?<ConversationWork key={row.id} row={row} data={execution} state={state} act={act} dispatch={dispatch} session={session} working={working} renderMessage={renderMessage}/>:row.kind==='peers'?<PeerRun key={row.id} row={row} session={session} state={state} renderMessage={renderMessage}/>:renderMessage(row);
- if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><div className="boot"><AppReloadNotice/><img src={logo}/><h1>Amplifier</h1><p>{error||shell.error||'Connecting to your workspace…'}</p>{(error||shell.error)&&<><button onClick={()=>{setBootAttempt(value=>value+1);shell.refresh()}}>Retry connection</button><p><a href="?shell=recovery">Open recovery mode</a></p></>}</div></AppReloadContext.Provider>;
+ const failureRow=historyDisplayPending?null:noticeRowId(conversationRows,session?.failure,execution.turns);
+ const contextRow=historyDisplayPending?null:noticeRowId(conversationRows,selectedSession?.contextDegradation,execution.turns);
+ const planRow=historyDisplayPending?null:noticeRowId(conversationRows,selectedSession?.execution?.plan,execution.turns);
+ const liveSession=state?.sessions?.find(row=>row.id===session?.id)||session;
+ const liveRow=historyDisplayPending?null:noticeRowId(conversationRows,liveSession?.activity||{turnId:liveSession?.execution?.currentTurnId},execution.turns);
+ const noticeRows=historyDisplayPending?[]:conversationRows;
+ const decisionScope=JSON.stringify([state?.client?.hostInstanceId,state?.client?.id,session?.id]);
+ if(decisionPlacements.current.scope!==decisionScope)decisionPlacements.current={scope:decisionScope,rows:new Map()};
+ const decisionAnchor=(kind,row)=>stableNoticeAnchor(decisionPlacements.current.rows,JSON.stringify([kind,row.id,kind==='question'?row.contentRevision:row.requestHash]),noticeRowId(noticeRows,row,execution.turns));
+ const permissions=approvalGroups(session);
+ const notice=(id,after,content)=>({kind:'notice',id:'notice:'+id,after,content});
+ const timelineEntries=interleaveNotices([
+  ...noticeRows,
+  ...(!historyDisplayPending&&!voiceStream?[notice('streaming',null,<StreamingMessage session={session} state={state}/>)]:[]),
+ ],[
+  notice('live',liveRow,<LiveActivity session={liveSession}/>),
+  notice('plan',planRow,!historyDisplayPending&&presentation.planPlacement!=='overview'&&<ChatPlan session={selectedSession} state={state} act={act} placement="inline"/>),
+  ...[...permissions.pending,...permissions.retired].map(approval=>notice(`approval:${session.id}:${approval.id}`,decisionAnchor('approval',approval),<ApprovalPanel session={{...session,approvals:[approval]}} act={act} dispatch={dispatch} canvasDraft={state.view?.canvasDraft} freshnessKey={`${connected}:${session?.interruptionRevision}:${session?.executionRevision}`}/>)),
+  notice('permission-history',null,permissions.history.length>0&&<ApprovalPanel key={session?.id} session={{...session,approvals:permissions.history}} act={act} dispatch={dispatch} canvasDraft={state.view?.canvasDraft}/>),
+  ...(!historyDisplayPending?session?.questions||[]:[]).map(question=>notice(`question:${session.id}:${question.id}`,decisionAnchor('question',question),<Questions session={{...session,questions:[question]}} state={state} dispatch={dispatch} reviewState={questionReviewState} onAnswerStart={beginAnswerFocus}/>)),
+  notice('failure',failureRow,!browsing&&<ConversationError state={state} session={session} act={act} onWriteMessage={()=>composerRef.current?.focus()}/>),
+  notice('context',contextRow,<ContextDegradationNotice session={browsing?null:selectedSession} dismissalState={contextDismissalState}/>),
+ ]);
+ if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><main className="boot" aria-label="Connect to Amplifier"><AppReloadNotice/><img src={logo} alt=""/><h1>Amplifier</h1><p role={error||shell.error?'alert':'status'}>{error||shell.error||'Connecting to your workspace…'}</p>{(error||shell.error)&&<><button type="button" onClick={()=>{setBootAttempt(value=>value+1);shell.refresh()}}>Retry connection</button><p><a href="?shell=recovery">Open recovery mode</a></p></>}</main></AppReloadContext.Provider>;
  if(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed')return <div className="boot" role="alert"><h1>Appearance unavailable</h1><p>{state.appearance?.error||'Appearance preferences could not be loaded. Your saved data was not replaced.'}</p><button type="button" onClick={()=>setBootAttempt(value=>value+1)}>Retry connection</button></div>;
  return <ComputersProvider state={state} session={session} act={dispatch} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={root} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...(presentation.accent?{'--a-accent':presentation.accent}:{})}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
   {activeCss&&<style>{activeCss}</style>}<ButtonTooltips rootRef={root}/>
   <style>{responsiveNavigation}</style><style>{workShellCss}</style><style>{windowControlsOverlayCss}</style><style>{chatPresentationCss}</style><style>{mainRefreshCss}</style><style>{canvasExperienceCss}</style><style>{compactComposerCss}</style>
   <div className="a-window-chrome-blend" aria-hidden="true"/>
 
-  <WorkHeader state={state} session={session} act={act} open={open} narrow={narrow} presentation={presentation} instanceAccent={instanceAccent.rendered} fileDropHandlers={browsing?undefined:chatDrop.handlers}/>
+  <WorkHeader state={state} session={session} act={act} open={open} narrow={narrow} presentation={presentation} instanceAccent={instanceAccent.rendered} panelOpen={!!panel} fileDropHandlers={browsing?undefined:chatDrop.handlers}/>
   <AppReloadNotice/><ComputerDialogs/>
   {!panel&&<ArchiveNotice value={archiveValue}/>}
   {chatLink?.status==='failed'&&<div className="a-alert" role="alert" data-chat-link-failure><span>Couldn’t open chat: {actionErrorMessage(chatLink.error)}</span><button type="button" onClick={()=>chatLinkReceiver.current.retry()}>Retry opening chat</button><button type="button" aria-label="Dismiss chat link" onClick={()=>chatLinkReceiver.current.dismiss()}><X/></button></div>}
   <ConnectionNotice connected={connected} updates={state.updates} failure={connectionFailure} onRetry={()=>setBootAttempt(value=>value+1)} onDismiss={()=>setConnectionFailure(null)}/>
   {error&&<div className="a-alert" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={()=>{setError('');act('view.update',{patch:{notice:null}})}} data-action="view.update"><X/></button></div>}
-  {!browsing&&<ConversationStatus session={session} act={act}/>} {!externalConversation&&!state.runtime?.available&&<div className="a-alert a-runtime"><span><strong>Connect Amplifier to get started.</strong> {state.runtime?.error||'The Amplifier runtime is not installed. Install this app with its runtime dependencies, then relaunch.'}</span><button className="a-link" onClick={()=>open('settings')} data-action="view.update">Setup details <ChevronRight/></button></div>}
+  {!externalConversation&&!state.runtime?.available&&<div className="a-alert a-runtime"><span><strong>Connect Amplifier to get started.</strong> {state.runtime?.error||'The Amplifier runtime is not installed. Install this app with its runtime dependencies, then relaunch.'}</span><button className="a-link" onClick={()=>open('settings')} data-action="view.update">Setup details <ChevronRight/></button></div>}
   <LiveChatActivity voice={voice} callSession={state.sessions.find(row=>row.id===state.voice?.sessionId)} callActive={callActive} act={act}><SharingIndicator sessionId={session?.id} visual={computerVisual} client={computerClient} dispatch={dispatch} onError={reportError}/></LiveChatActivity>
-  <WorkspaceLayout appearanceScheme={themeScheme} appearanceCss={activeCss} state={layoutState} act={act} presentation={presentation}><WorkspaceRail footer={<AppFooter state={state} act={act} connected={connected} open={open}/>} shell={shell} state={state} session={session} act={act} selectSession={id=>act('session.select',{id})} newSession={newChat}/><section className={`a-conversation ${messages.length||historyDisplayPending||session?.historyError||executionUnavailable?'has-messages':'is-empty'}`} data-part="conversation" aria-label="Shared conversation" {...chatDrop.handlers}>{chatDrop.active&&<div className="a-chat-file-overlay" data-part="chat-file-drop" role="status"><div><strong>Drop to attach to {session?.title||'this draft'}</strong><p>Files join this draft. Nothing is sent.</p></div></div>}<WorkSurface shell={shell} state={state} act={act} dispatch={dispatch} navigationRef={workspaceSettingsNavigation}/>
-   <MessageFocus session={session} scope={state.client?.historyScope||state.client?.hostInstanceId} focus={state.view?.messageFocus} detail={detail} ensureVisible={ensureMessageVisible}/><div className="a-messages" ref={messagesPane} data-part="messages" data-view-source={session?"conversation":undefined} data-session-id={session?.id??undefined} data-host-instance-id={state.client?.hostInstanceId} data-work-projection={workProjectionReceipt(session,state.client?.hostInstanceId)} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={historyDisplayPending||!!detail.busy}><StepInspectionContext.Provider value={stepInspection}>{historyDisplayPending?<SessionHistoryControls session={{...session,historyLoading:!session?.historyError, messages:[],sharedHistoryOffset:0,historyActivity:null}} act={act}/>:<><div className="a-session-history">{detail.controls}</div><WorkProjectionStatus session={session} messages={messages}/><SessionHistoryControls session={session?.messageWindow?.offset>0?{...session,sharedHistoryOffset:0}:session} messages={messages} act={act} hideEarlier/>{session?.parentId&&<div className="a-chat-origin"><GitBranch/><span>{!isTopLevelChat(session)?'Subagent conversation':session.editOrigin?'Continued from an edited message':'Forked conversation'}</span><button type="button" className="a-link" data-action="session.select" disabled={!state.sessions.some(s=>s.id===session.parentId)} onClick={()=>act('session.select',{id:session.parentId})}>{!isTopLevelChat(session)?'Open parent chat':'Open original chat'}</button></div>}{!session&&conversationRows.length===0&&<NewChatSetup draft={draft} onChoose={value=>{if(lastDraft.current.trim())return;editDraft(value);composerRef.current?.focus()}}/>} {conversationRows.length===0&&!historyDisplayPending&&!session?.historyError&&!executionUnavailable?session&&<div className="a-empty"><img src={logo} alt=""/><h2>What shall we work on?</h2><p>{session.externalAgent?'Send a message to '+(session.externalAgent.label||session.externalAgent.id)+'.':'Bring an idea, a question, or a file.'}</p></div>:conversationRows.map(renderRow)}{!voiceStream&&<StreamingMessage session={session} state={state}/>}{presentation.planPlacement==='inline'&&<ChatPlan session={selectedSession} state={state} act={act} placement="inline"/>}<Questions key={`questions:${session?.id}`} session={session} state={state} dispatch={dispatch} reviewState={questionReviewState}/><NewChatHandoffs key={`handoffs:${session?.id}`} state={state} dispatch={dispatch}/></>}{!historyDisplayPending&&!detail.focused&&session&&<QueuedMessages key={session.id} session={selectedSession} state={state} dispatch={dispatch} onEdit={editQueuedMessage} onDraftFocus={()=>composerRef.current?.focus()} disabled={executionUnavailable||browsing||referencingDraft}/>}<div ref={messagesEnd}/></StepInspectionContext.Provider></div>
-   {session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={messages} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}
-   {(awayFromBottom||detail.focused)&&<div className="a-chat-jump"><button type="button" className="a-soft" aria-label="Jump to latest messages" onClick={()=>detail.focused?detail.latest():chatScroll.current?.reveal()}>↓ Latest messages</button></div>}
-   <LiveActivity session={state.sessions.find(row=>row.id===session?.id)||session}/>
-   {!historyDisplayPending&&<DependencyWaiting key={'waiting:'+session?.id} sessionId={session?.id} activity={state.selectedActivity} act={act}/>}
-   <ApprovalPanel key={session?.id} session={session} act={act} dispatch={dispatch} canvasDraft={state.view?.canvasDraft} freshnessKey={`${connected}:${session?.interruptionRevision}:${session?.executionRevision}`}/>
-   {/* The checklist belongs to the selected chat, not the frozen reading window. */}
-   {(!presentation.planPlacement||presentation.planPlacement==='composer'||presentation.planPlacement==='active'&&responseActive)&&!historyDisplayPending&&<ChatPlan session={selectedSession} state={state} act={act}/> }
-   <QuestionNotice session={session} paneRef={messagesPane}/>
-   {!browsing&&<ConversationError state={state} session={session} act={act} onWriteMessage={()=>composerRef.current?.focus()}/>}
-   <ContextDegradationNotice session={browsing?null:selectedSession}/>
-   {granted&&<p role="status">Your next message can use up to {granted.additionalCalls} additional preparation {granted.additionalCalls===1?'call':'calls'}. <button type="button" className="a-link" onClick={()=>setPreparation(null)}>Cancel allowance</button></p>}
-   {!session&&<ClosedDeliveryItems entries={outbox.entries} sessionId={null} scope={outboxSource} reopen={id=>outbox.update(id,{closed:false})}/>}
+  <WorkspaceLayout appearanceScheme={themeScheme} appearanceCss={activeCss} state={layoutState} act={act} presentation={presentation}><WorkspaceRail footer={<AppFooter state={state} act={act} connected={connected} open={open}/>} shell={shell} state={state} session={session} act={act} selectSession={id=>act('session.select',{id})} newSession={newChat}/><section ref={conversationElement} data-chat-width={layoutPreference.value.widthMode} className={`a-conversation ${messages.length||historyDisplayPending||session?.historyError||executionUnavailable?'has-messages':'is-empty'}`} data-part="conversation" aria-label="Shared conversation" {...chatDrop.handlers}>{chatDrop.active&&<div className="a-chat-file-overlay" data-part="chat-file-drop" role="status"><div><strong>Drop to attach to {session?.title||'this draft'}</strong><p>Files join this draft. Nothing is sent.</p></div></div>}<WorkSurface shell={shell} state={state} act={act} dispatch={dispatch} navigationRef={workspaceSettingsNavigation}/>
+   <MessageFocus session={session} scope={state.client?.historyScope||state.client?.hostInstanceId} focus={state.view?.messageFocus} detail={detail} ensureVisible={ensureMessageVisible}/>
+   <TranscriptViewport away={awayFromBottom} focused={detail.focused} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()}
+    navigation={session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={messages} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}>
+    <div className="a-messages" ref={messagesPane} data-part="messages" data-view-source={session?"conversation":undefined} data-session-id={session?.id??undefined} data-host-instance-id={state.client?.hostInstanceId} data-work-projection={workProjectionReceipt(session,state.client?.hostInstanceId)} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={historyDisplayPending||!!detail.busy}>
+     {historyDisplayPending?<SessionHistoryControls session={{...session,historyLoading:!session?.historyError,messages:[],sharedHistoryOffset:0,historyActivity:null}} act={act}/>:<>
+      <div className="a-session-history">{detail.controls}</div>
+      <WorkProjectionStatus session={session} messages={messages}/>
+      <SessionHistoryControls session={session?.messageWindow?.offset>0?{...session,sharedHistoryOffset:0}:session} messages={messages} act={act} hideEarlier/>
+      {session?.parentId&&<div className="a-chat-origin"><GitBranch/><span>{!isTopLevelChat(session)?'Subagent conversation':session.editOrigin?'Continued from an edited message':'Forked conversation'}</span><button type="button" className="a-link" data-action="session.select" disabled={!state.sessions.some(s=>s.id===session.parentId)} onClick={()=>act('session.select',{id:session.parentId})}>{!isTopLevelChat(session)?'Open parent chat':'Open original chat'}</button></div>}
+      {!session&&conversationRows.length===0&&<NewChatSetup draft={draft} onChoose={value=>{if(lastDraft.current.trim())return;editDraft(value);composerRef.current?.focus()}}/>}
+      {conversationRows.length===0&&!session?.historyError&&!executionUnavailable&&session&&<div className="a-empty"><img src={logo} alt=""/><h2>What shall we work on?</h2><p>{session.externalAgent?'Send a message to '+(session.externalAgent.label||session.externalAgent.id)+'.':'Bring an idea, a question, or a file.'}</p></div>}
+      <NewChatHandoffs key={`handoffs:${session?.id}`} state={state} dispatch={dispatch}/>
+     </>}
+     <StepInspectionContext.Provider value={stepInspection}>{timelineEntries.map(row=><React.Fragment key={row.id}>{row.kind==='notice'?row.content:renderRow(row)}</React.Fragment>)}</StepInspectionContext.Provider>
+     <div className="a-timeline-notices" data-part="conversation-notices">
+      {!browsing&&<ConversationStatus session={session} act={act}/>}
+      {!historyDisplayPending&&<DependencyWaiting key={'waiting:'+session?.id} sessionId={session?.id} activity={state.selectedActivity} act={act}/>}
+      {granted&&<p role="status">Your next message can use up to {granted.additionalCalls} additional preparation {granted.additionalCalls===1?'call':'calls'}. <button type="button" className="a-link" onClick={()=>setPreparation(null)}>Cancel allowance</button></p>}
+      {!session&&<ClosedDeliveryItems entries={outbox.entries} sessionId={null} scope={outboxSource} reopen={id=>outbox.update(id,{closed:false})}/>}
+     </div>
+     {!historyDisplayPending&&!detail.focused&&session&&<QueuedMessages key={session.id} session={selectedSession} state={state} dispatch={dispatch} onEdit={editQueuedMessage} onDraftFocus={()=>composerRef.current?.focus()} disabled={executionUnavailable||browsing||referencingDraft}/>}
+     <div ref={messagesEnd}/>
+    </div>
+   </TranscriptViewport>
    {!externalConversation&&!browsing&&<ComputerActivity/>}
-   <form className="a-composer a-compact-composer" data-part="composer" data-action="conversation.send" onSubmit={send}>
+   <form ref={composerForm} tabIndex={-1} aria-label="Message composer" className="a-composer a-compact-composer" data-part="composer" data-action="conversation.send" onSubmit={send}>
     {draftStorageError&&<p role="alert" className="a-upload-status">This browser could not keep a recovery copy of your draft. Keep this tab open until it is saved.</p>}
     {outbox.storageError&&outbox.entries.length>0&&<p role="alert" className="a-upload-status">This browser could not save the pending message. Keep this tab open until delivery is confirmed.</p>}
     <ComposerOwnership session={session} runtimeAvailable={state.runtime?.available!==false} dispatch={dispatch}>
@@ -1281,7 +1555,10 @@ function App(){
     <ComposerReturnHelp id={composerReturnHelpId}/>
     </ComposerOwnership>
    </form>
-  </section><McpAppThemeProvider scheme={requestedScheme}><AgentCanvas suppressed={browsing||previewVisible||inspectorVisible} state={settingsState} act={act} dispatch={dispatch} settingsSurface={settingsSurface} permissionHistoryCurrent={key=>{
+  </section><McpAppThemeProvider scheme={requestedScheme}><AgentCanvas suppressed={browsing||previewVisible||inspectorVisible} state={settingsState} act={act} dispatch={dispatch} settingsSurface={settingsSurface} captureFileFocus={()=>{
+   const revision=canvasFileNavigation.current,interaction=focusInteraction.current,auth=authenticationBoundary().generation;
+   return ()=>revision===canvasFileNavigation.current&&interaction===focusInteraction.current&&auth===authenticationBoundary().generation;
+  }} permissionHistoryCurrent={key=>{
    const intent=permissionHistoryFocus.current,current=latest.current;
    return intent?.key===key&&intent.revision===canvasInputRevision.current&&intent.sessionId===current?.selectedSessionId&&current?.canvas?.open&&current?.view?.canvasDraft?.library&&!current?.view?.settingsCanvas;
   }}/></McpAppThemeProvider>
@@ -1310,7 +1587,11 @@ function App(){
 
    {panel==='worker'&&<form data-action="worker.spawn" onSubmit={submitWorker}><p>Tell the worker what to investigate or build. Results return to this conversation.</p><label htmlFor="worker-instruction">Work to delegate</label><textarea id="worker-instruction" value={workerDraft} data-action="view.update" onChange={e=>{workerSubmission.current.revision++;setWorkerDraft(e.target.value);act('view.update',{patch:{workerDraft:e.target.value}})}} placeholder="Review the project and propose a focused implementation plan…"/><div className="a-dialog-actions"><button className="a-primary" disabled={workerSending||!workerDraft.trim()}><GitBranch/>{workerSending?'Starting…':'Start worker'}</button></div></form>}
 
-   {panel==='agent'&&<><p>Every app control uses the same action interface. The agent can read the selected conversation, worker lanes, open panels, and nonprivate controls. Unsent messages, message edits and attachments are excluded from ordinary readback. When you ask for help with a draft, the agent can inspect that draft in this chat by explicitly selecting its browser.</p><div className="a-form-grid"><div><label>Local browser state (includes private input)</label><pre data-private="true" className="a-state-view">{pretty({...state,devices:Object.fromEntries(Object.entries(state.devices||{}).map(([id,device])=>[id,{clientId:device.clientId,viewport:device.viewport,controls:device.controls?.length,visibleTextLength:device.visibleText?.length,voice:device.voice,notificationPermission:device.notificationPermission}])),deviceCommands:(state.deviceCommands||[]).map(({id,type,origin,createdAt})=>({id,type,origin,createdAt})),theme:{name:state.theme?.name,css:`${state.theme?.css?.length||0} characters`},view:{...view,themeDraft:view.themeDraft?`${view.themeDraft.length} characters`:undefined}})}</pre></div><div><label>Visible controls</label><pre data-private="true" className="a-state-view">{pretty(visibleView(root.current,clientId).controls?.map(c=>({label:c.label,action:c.action,disabled:c.disabled})))}</pre></div></div><label htmlFor="agent-action">Run an app action</label><select id="agent-action" value={agentAction} data-action="view.update" onChange={e=>{setAgentAction(e.target.value);act('view.update',{patch:{agentAction:e.target.value}})}}>{catalog.map(a=><option key={a.name||a.action} value={a.name||a.action}>{a.name||a.action}</option>)}</select><label htmlFor="agent-args">Arguments (JSON)</label><textarea id="agent-args" className="a-css-editor" style={{minHeight:100}} value={agentArgs} data-action="view.update" onChange={e=>{setAgentArgs(e.target.value);act('view.update',{patch:{agentArgs:e.target.value}})}}/><div className="a-dialog-actions"><button className="a-primary" data-action={agentAction} onClick={()=>{try{act(agentAction,JSON.parse(agentArgs))}catch(e){reportError(e)}}}>Run action</button><button className="a-soft" data-action="state.export" onClick={()=>act('state.export')}><Download/>Export app state</button></div><p className="a-caption">Also available to integrations as window.amplifier.getState(), getActions(), and dispatch().</p></>}
+   {panel==='agent'&&<><p>Every app control uses the same action interface. The agent can read the selected conversation, worker lanes, open panels, and nonprivate controls. Unsent messages, message edits and attachments are excluded from ordinary readback. When you ask for help with a draft, the agent can inspect that draft in this chat by explicitly selecting its browser.</p><div className="a-form-grid"><div><label>Local browser state (includes private input)</label><pre data-private="true" className="a-state-view" tabIndex={0} aria-label="Local browser state (includes private input)">{pretty({...state,devices:Object.fromEntries(Object.entries(state.devices||{}).map(([id,device])=>[id,{clientId:device.clientId,viewport:device.viewport,controls:device.controls?.length,visibleTextLength:device.visibleText?.length,voice:device.voice,notificationPermission:device.notificationPermission}])),deviceCommands:(state.deviceCommands||[]).map(({id,type,origin,createdAt})=>({id,type,origin,createdAt})),theme:{name:state.theme?.name,css:`${state.theme?.css?.length||0} characters`},view:{...view,themeDraft:view.themeDraft?`${view.themeDraft.length} characters`:undefined}})}</pre></div><div><label>Visible controls</label><pre data-private="true" className="a-state-view" tabIndex={0} aria-label="Visible controls">{pretty(visibleView(root.current,clientId).controls?.map(c=>({label:c.label,action:c.action,disabled:c.disabled})))}</pre></div></div>
+   <AgentActionForm key={JSON.stringify([state.client?.hostInstanceId,state.client?.historyScope,session?.id])}
+    operation={agentOperation.current} scope={JSON.stringify([state.client?.hostInstanceId,state.client?.historyScope,session?.id])}
+    catalog={catalog} action={agentAction} args={agentArgs} act={dispatch} onAction={value=>{setAgentAction(value);act('view.update',{patch:{agentAction:value}})}} onArgs={value=>{setAgentArgs(value);act('view.update',{patch:{agentArgs:value}})}}/>
+   <button type="button" className="a-soft" data-action="state.export" onClick={()=>act('state.export')}><Download/>Export app state</button><p className="a-caption">Also available to integrations as window.amplifier.getState(), getActions(), and dispatch().</p></>}
    {panel==='delete-session'&&<ChatDelete key={session?.id} id={session?.id} act={dispatch} cancel={close}/>}{(panel==='settings'||panel==='appearance')&&settingsSurface }
   </section></div>}
  </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider>;

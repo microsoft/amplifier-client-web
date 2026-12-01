@@ -13,6 +13,20 @@ function fixture(){
  const register=(body=demand())=>shell.response(request('/api/shell/resources',body));
  return {state,shell,request,attach,demand,register};
 }
+test('explicit per-resource/context producers retain original demand and cannot silently broaden requested coverage',()=>{
+ const state={revision:4,view:{navFilter:'literal'},selectedSessionId:'a',selectedWorkspaceId:'w',sessions:[]},seen=[];
+ const shell=createShellHttpFixture(()=>state,{
+  contextValue:(context,input,instance)=>({...context,producerMarker:instance.id+':'+input.revision}),
+  resourceValue:(name,value,input,instance)=>{seen.push([name,input.revision,instance.id]);return {...value,literalProducer:true}},
+ });
+ const request=(path,body)=>({url:()=>`http://fixture${path}`,postDataJSON:()=>body});shell.response(request('/api/clients/attach',{clientId:'one'}));
+ const demand={clientId:'one',demandId:1,scope:shellScope(state),resources:['workspaceExplorer']},result=shell.response(request('/api/shell/resources',demand));
+ assert.deepEqual(Object.keys(result.instances.chats.resources),['context','workspaceExplorer']);
+ assert.equal(result.instances.chats.resources.context.value.producerMarker,'chats:4');
+ assert.equal(result.instances.chats.resources.workspaceExplorer.value.literalProducer,true);
+ assert.ok(seen.every(([name,revision])=>name==='workspaceExplorer'&&revision===4));
+ state.selectedSessionId='changed';assert.equal(shell.state().shellResources,undefined,'old registration not rewritten to new scope');
+});
 test('mock bootstrap binds identity and only requested resource coverage',()=>{
  const f=fixture();f.attach('one');
  const demand=f.demand(),params=new URLSearchParams({bundled:'1',clientId:'one',demandId:'1',scope:JSON.stringify(demand.scope),navigationResources:JSON.stringify(demand.resources)});

@@ -7,7 +7,11 @@ export function NavigationResourceStatus({state,resource,label,refresh}){
  const pending=state.navigationResourcePending?.[resource];
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const query=Object.fromEntries(Object.entries(state.view||{}).filter(([key])=>key.startsWith('nav')));
- const key=JSON.stringify([state.navigationResourceScope,resource,state.selectedSessionId,state.selectedWorkspaceId,query,pending?.status]);
+ // Home query/page changes keep the same shell demand. They still start a new
+ // visible read owner: a late retry must not attach its error to newer work.
+ const homeQuery=resource==='workHome'?[state.view?.workHomeScope,state.workHomePinnedScope,
+  state.view?.workHomeQuery,state.view?.workHomePages,state.view?.workWorkspaceChats]:null;
+ const key=JSON.stringify([state.navigationResourceScope,resource,state.selectedSessionId,state.selectedWorkspaceId,query,homeQuery,pending?.status]);
  const current=useRef(null),mounted=useRef(true),flight=useRef(null);
  current.current=key;
  useEffect(()=>{setError('');setBusy(false);flight.current=null},[key]);
@@ -17,11 +21,11 @@ export function NavigationResourceStatus({state,resource,label,refresh}){
  // A routine refresh must not insert a row or announce itself over useful work.
  if(retained&&pending.status!=='retry')return null;
  const retry=async()=>{
-  if(flight.current===key)return;
-  const requested=key;flight.current=requested;setBusy(true);setError('');
+  if(flight.current?.key===key)return;
+  const requested={key};flight.current=requested;setBusy(true);setError('');
   try{await refresh()}
-  catch(failure){if(mounted.current&&current.current===requested)setError(failure.message||'Could not refresh. Please try again.')}
-  finally{if(mounted.current&&current.current===requested){flight.current=null;setBusy(false)}}
+  catch(failure){if(mounted.current&&current.current===key&&flight.current===requested)setError(failure.message||'Could not refresh. Please try again.')}
+  finally{if(mounted.current&&current.current===key&&flight.current===requested){flight.current=null;setBusy(false)}}
  };
  return <p className="a-caption" role={pending.status==='retry'?'alert':'status'}>
   {pending.status==='retry'?`Could not update ${label}.`:`Loading ${label}…`}

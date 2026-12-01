@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {beginRegionActivity} from '../src/activity-feedback.js';
 import {createActionFeedback} from '../src/action-feedback.js';
 
@@ -44,4 +45,37 @@ test('component-owned pending ARIA state survives the action request finishing f
 test('optimistic navigation remains usable while its save is pending',()=>{
  const root=element(),button=element('view.update'),feedback=createActionFeedback();feedback.attach(root);root.fire('click',button);
  feedback.begin('view.update');assert.equal(button.getAttribute('aria-busy'),null);assert.equal(root.fire('click',button),false);
+});
+
+test('persistent feedback status reserves layout space instead of covering the composer',async()=>{
+ const css=await readFile(new URL('../src/feedback.css',import.meta.url),'utf8');
+ const notice=css.match(/#amp-one \.a-feedback-notice\{([^}]+)\}/)?.[1];
+ assert.ok(notice);
+ for(const rule of ['position:relative','flex:0 0 auto','max-height:30dvh','overflow:auto','overflow-wrap:anywhere']){
+  assert.ok(notice.includes(rule),rule);
+ }
+ assert.doesNotMatch(notice,/(?:position:(?:fixed|absolute)|z-index:|bottom:)/);
+ const main=await readFile(new URL('../src/main.jsx',import.meta.url),'utf8');
+ assert.ok(main.indexOf('<FeedbackNotice state={state} act={act}/>')>main.indexOf('</WorkspaceLayout>'));
+ const reference=await readFile(new URL('../src/reference.css',import.meta.url),'utf8');
+ assert.match(reference,/#amp-one\.a-chat-shell\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/);
+ // Structural regression only: native geometry/hit checks own visible acceptance.
+});
+
+test('short conversation areas can shrink the transcript below its decorative block spacing',async()=>{
+ const css=await readFile(new URL('../src/main-refresh.css',import.meta.url),'utf8');
+ const messages=css.match(/#amp-one\.a-chat-shell\.a-approachable-shell \.a-messages\{([^}]+)\}/)?.[1];
+ assert.ok(messages,'Host-owned transcript geometry must override saved skins and empty-chat padding');
+ assert.match(messages,/padding-block:0/,'Flex min-height:0 alone cannot shrink physical padding');
+ assert.match(css,/\.a-messages::before,\s*#amp-one\.a-approachable-shell \.a-messages::after\{[^}]*content:"";[^}]*flex:0 0 var\(--_a-message-pad-block\)/);
+ assert.match(css,/\.a-messages::before\{margin-bottom:calc\(-1 \* var\(--_a-message-gap\)\)/);
+ assert.match(css,/\.a-messages::after\{margin-top:calc\(-1 \* var\(--_a-message-gap\)\)/);
+ const conversation=css.match(/#amp-one\.a-approachable-shell \.a-conversation\{([^}]+)\}/)?.[1];
+ assert.match(conversation,/overflow-y:auto/,'Oversized non-transcript controls retain a local scroll path');
+ const controls=await readFile(new URL('../src/compact-composer.css',import.meta.url),'utf8');
+ assert.match(controls,/\.a-compose-configuration\{[^}]*min-height:32px/);
+ // The configuration container is not itself a target; the trigger keeps
+ // the 44px minimum except in the explicit fine-pointer compact layout.
+ assert.match(controls,/\.a-model-trigger\{[^}]*min-height:44px/);
+ // Source structure only, not a browser flex-layout or native reachability proof.
 });

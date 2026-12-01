@@ -15,20 +15,14 @@ export function metricState(metric){
  if(metric?.value==null)return metric?.incompleteCalls>0?'Incomplete':metric?.status==='pending'?'Pending':metric?.status==='empty'?'No recorded calls':'Unavailable';
  return [metric.incompleteCalls>0?'Incomplete':metric.status==='partial'?'Partial':null,metric.status==='pending'||metric.pendingCalls>0?'Live':null,metric.estimatedCalls>0?'Includes estimates':null].filter(Boolean).join(' · ');
 }
-export function metricExport({metrics={},presentation={},scope,record={},observedAt=null,coverage='Observed receipts only'}){
- const selected=selectedMetrics(presentation),data={};
- for(const key of selected){
-  let row=metrics[key];
-  if(key==='elapsedSeconds'&&Number.isFinite(record.startedAt)){
-   const live=!Number.isFinite(record.endedAt)&&['running','working','starting','queued','pending','retrying','idle'].includes(record.status||record.phase);
-   const end=record.endedAt??(live?observedAt:null);
-   if(Number.isFinite(end))row={value:Math.max(0,end-record.startedAt),status:live?'pending':'known',unit:'seconds'};
-  }
-  if(key==='elapsedSeconds'&&Number.isFinite(record.elapsedSeconds))row={value:record.elapsedSeconds,status:record.phase==='running'?'pending':'known',unit:'seconds'};
-  if(key==='calls'&&Number.isFinite(record.calls))row={value:record.calls,status:'known',unit:'calls'};
-  // Explicit allowlist excludes payloads, request options, reasoning text and credentials.
-  data[key]=Object.fromEntries(Object.entries(row||{value:null,status:'unknown'}).filter(([key])=>['value','status','unit','knownCalls','pendingCalls','incompleteCalls','unknownCalls','estimatedCalls','estimatedValue','source'].includes(key)));
- }
- const identity=Object.fromEntries(['id','sessionId','rootSessionId','turnId','workerId','provider','model','status','phase','startedAt','endedAt'].filter(key=>record[key]!=null).map(key=>[key,record[key]]));
- return {schema:'execution-metrics-v1',scope,observedAt,identity,metrics:data,coverage};
+export function timingMetrics(record,observedAt){
+ const live=!Number.isFinite(record.endedAt)&&['running','working','starting','queued','pending','retrying','idle'].includes(record.status||record.phase);
+ const end=record.endedAt??(live?observedAt:null);
+ const measured=Number.isFinite(record.elapsedSeconds);
+ const elapsed=measured?record.elapsedSeconds:
+  Number.isFinite(end)&&Number.isFinite(record.startedAt)?Math.max(0,end-record.startedAt):null;
+ return {
+  elapsedSeconds:elapsed==null?null:{value:elapsed,status:(measured?record.phase==='running':live)?'pending':'known'},
+  calls:Number.isFinite(record.calls)?{value:record.calls,status:'known'}:null,
+ };
 }

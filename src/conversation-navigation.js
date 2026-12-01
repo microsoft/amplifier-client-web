@@ -16,17 +16,28 @@ export function usesNavigationQueue(action,args={}){
 export function createConversationNavigation(limit=32){
  const cache=new Map(),pending=new Map();let epoch,focusIntent=null;
  const focusScope=state=>JSON.stringify([state?.client?.hostInstanceId,state?.client?.historyScope]);
- function beginFocus(state,id,{interaction,desktop=false}={}){
-  focusIntent=desktop&&id?{id,scope:focusScope(state),interaction,committed:false}:null;
+ function beginFocus(state,id,{interaction,desktop=false,draftTarget,authentication}={}){
+  const target=id&&desktop?'editor':id===null?draftTarget:null;
+  focusIntent=target?{id,target,scope:focusScope(state),interaction,authentication,committed:false}:null;
   return focusIntent;
  }
- function settleFocus(token,accepted){if(token&&focusIntent===token){if(accepted)token.committed=true;else focusIntent=null}}
- function claimFocus(state,{interaction,editable=false}={}){
+ function settleFocus(token,accepted,frame){
+  if(!token||focusIntent!==token)return;
+  if(token.id===null){
+   if(frame?.selectedSessionId!==null||!frame.attachmentDraftId||token.scope!==focusScope(frame))accepted=false;
+   else token.draftId=frame.attachmentDraftId;
+  }
+  if(accepted)token.committed=true;else focusIntent=null;
+ }
+ function claimFocus(state,{interaction,editable=false,heading=false,authentication}={}){
   const intent=focusIntent;if(!intent?.committed)return false;
   focusIntent=null; // Commit consumes the intent even when the surface is unsafe.
   const view=state?.view||{};
-  return editable&&intent.interaction===interaction&&intent.scope===focusScope(state)&&intent.id===state?.selectedSessionId&&
-   !state.navigationPending&&!state.draftNavigationPending&&(!view.workSurface||view.workSurface==='chat')&&!view.panel&&!view.settingsCanvas&&!view.messageEdit;
+  const targetReady=intent.target==='heading'?heading:editable;
+  const exactDraft=intent.id!==null||intent.draftId===state?.attachmentDraftId&&intent.authentication===authentication&&!view.canvasFocused;
+  return targetReady&&exactDraft&&intent.interaction===interaction&&intent.scope===focusScope(state)&&intent.id===state?.selectedSessionId&&
+   !state.navigationPending&&!state.draftNavigationPending&&(!view.workSurface||view.workSurface==='chat')&&!view.panel&&!view.settingsCanvas&&!view.messageEdit
+   ?intent.target:false;
  }
  const selected=state=>state?.sessions?.find(row=>row.id===state.selectedSessionId);
  function remember(state){

@@ -10,9 +10,9 @@ import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 
 const require=createRequire(import.meta.url);
-const voice={id:'voice-fixture',name:'Fixture voice',description:'Model help',source:'https://example.invalid',voices:[{id:'marin',name:'Marin',description:'Voice help'}]};
+const voice={id:'voice-fixture',name:'Fixture voice',description:'Model help',source:'https://example.invalid',voices:[{id:'marin',name:'Marin',description:'Voice help'},{id:'cedar',name:'Cedar',description:'Another voice'}]};
 const compiled=await build({
- stdin:{contents:`export {VoiceSettings} from './settings-personal.jsx';export {MachineResources} from './testing-settings.jsx';export {TestRunnerBackendLimits} from './test-runner-backend-limits.jsx';export {WorktreeControls} from './worktrees.jsx';`,resolveDir:fileURLToPath(new URL('../src/',import.meta.url))},
+ stdin:{contents:`export {VoiceSettings} from './settings-personal.jsx';export {StorageSettings} from './storage-settings.jsx';export {MachineResources} from './testing-settings.jsx';export {TestRunnerBackendLimits} from './test-runner-backend-limits.jsx';export {WorktreeControls} from './worktrees.jsx';`,resolveDir:fileURLToPath(new URL('../src/',import.meta.url))},
  bundle:true,write:false,platform:'node',format:'cjs',external:['react','react-dom'],loader:{'.css':'empty'},
  plugins:[{name:'isolated-settings-inputs',setup(bundler){
   bundler.onResolve({filter:/voice_options\.json$/},()=>({path:'voice',namespace:'fixture'}));
@@ -23,7 +23,7 @@ const compiled=await build({
 });
 const module={exports:{}};
 new Function('require','module','exports',compiled.outputFiles[0].text)(require,module,module.exports);
-const {VoiceSettings,MachineResources,TestRunnerBackendLimits,WorktreeControls}=module.exports;
+const {VoiceSettings,StorageSettings,MachineResources,TestRunnerBackendLimits,WorktreeControls}=module.exports;
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 const text=node=>typeof node==='string'?node:(node.children||[]).map(text).join('');
 const button=(root,label)=>root.root.findAllByType('button').find(node=>text(node)===label);
@@ -49,6 +49,43 @@ test('voice connection choices have one semantic group and field help remains as
   assert.equal(root.root.findByProps({id:'voice-api-key'}).props.type,'password');
   assert.deepEqual(calls,[['voice.configuration',undefined]],'grouping and choosing a key source cannot save credentials or play a paid preview');
  }finally{if(root)await act(async()=>root.unmount())}
+});
+
+for(const result of [undefined,{accepted:false,error:'Fixture save rejected'},{accepted:true}])test('voice picker closes only after confirmed selection: '+JSON.stringify(result),async()=>{
+ let root;const calls=[];let focused=0;
+ try{
+  await act(async()=>root=create(React.createElement(VoiceSettings,{
+   state:{settings:{preferredVoice:voice.id,voiceName:'marin'},voiceConfiguration:{available:true,source:'environment'}},
+   act:async(name,args)=>{calls.push([name,args]);return name==='settings.update'?result:{accepted:true}},
+  }),{createNodeMock:element=>element.type==='button'?{focus:()=>focused++}:null}));
+  await act(async()=>button(root,'Choose a voice').props.onClick());
+  assert.equal(button(root,'Close voice list').props['aria-expanded'],true);
+  await act(async()=>root.root.findAllByProps({name:'speaking-voice'})[1].props.onChange());
+  assert.deepEqual(calls,[['voice.configuration',undefined],['settings.update',{patch:{voiceName:'cedar'}}]]);
+  if(result?.accepted){
+   assert.equal(root.root.findAllByProps({name:'speaking-voice'}).length,0);
+   assert.equal(focused,1,'return focus to the surviving picker trigger');
+  }else{
+   assert.equal(root.root.findAllByProps({name:'speaking-voice'}).length,2);
+   assert.equal(button(root,'Close voice list').props['aria-expanded'],true);
+   assert.equal(root.root.findAllByProps({role:'alert'}).length,1);
+  }
+ }finally{await act(async()=>root?.unmount())}
+});
+
+for(const [total,incomplete] of [[0,false],[1024,false],[1024,true]])test(`storage total stays accessible: ${total}/${incomplete}`,async()=>{
+ let root;
+ try{
+  await act(async()=>root=create(React.createElement(StorageSettings,{act:async name=>{
+   if(name==='storage.inspect')return {accepted:true,result:{bytes:total,incomplete,rows:[]}};
+   return {accepted:false,error:'Fixture supplementary read not configured'};
+  }})));
+  const totalText=root.root.findAllByType('p').find(node=>text(node).startsWith('Total:'));
+  assert.ok(totalText);
+  assert.match(text(totalText),incomplete?/measured so far/:/of file content/);
+  let parent=totalText;
+  while(parent){assert.notEqual(parent.props['aria-hidden'],true);parent=parent.parent}
+ }finally{await act(async()=>root?.unmount())}
 });
 
 for(const kind of ['machine','backend'])test(`${kind} save/refresh actions share a wrapping group and retain distinct behavior`,async()=>{

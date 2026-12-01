@@ -53,27 +53,36 @@ export function CompletionBadgePreference({state,act}){
 }
 export function FailureDisposition({item,act}){
  const [review,setReview]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
- const sending=React.useRef(false),trigger=React.useRef(null),confirm=React.useRef(null);
- React.useEffect(()=>{if(review)confirm.current?.focus()},[review]);
+ const sending=React.useRef(false),trigger=React.useRef(null),confirm=React.useRef(null),cancelButton=React.useRef(null),region=React.useRef(null),returnFocus=React.useRef(false),focusedReview=React.useRef(null);
+ const current=React.useRef({item,review});current.current={item,review};
+ const ownsFocus=()=>typeof document==='undefined'||document.activeElement===document.body||region.current?.contains(document.activeElement);
+ React.useEffect(()=>{
+  if(busy)return;
+  if(review){
+   const opened=focusedReview.current!==review;focusedReview.current=review;
+   if(opened||ownsFocus())(review.occurrence===item.dispositionOccurrence?confirm:cancelButton).current?.focus();
+  }else{focusedReview.current=null;if(returnFocus.current){returnFocus.current=false;trigger.current?.focus()}}
+ },[review,item.dispositionOccurrence,busy]);
  if(!item.dispositionOccurrence)return null;
  const component=item.id.startsWith('updates:failure:ecosystem:');
  function cancel(){if(sending.current)return;setReview(null);setError('');trigger.current?.focus()}
  async function close(){
-  if(sending.current)return;sending.current=true;setBusy(true);setError('');
+  if(sending.current||!review||current.current.review!==review||review.id!==current.current.item.id||review.occurrence!==current.current.item.dispositionOccurrence)return;sending.current=true;setBusy(true);setError('');
   try{
    const response=await act('updates.failureDisposition',{id:review.id,expectedOccurrence:review.occurrence,disposition:'acknowledged-uncertainty'});
    if(response?.result?.status!=='acknowledged-uncertainty'||response.result.recoveryVerified!==false)throw Error('Closure was not confirmed. Inspect the current notice before trying again.');
+   returnFocus.current=review.id===current.current.item.id&&ownsFocus();
    setReview(null);
   }catch(e){setError(e.message||'Closure was not confirmed. Inspect the current notice before trying again.')}
   finally{sending.current=false;setBusy(false)}
  }
  return <><button ref={trigger} type="button" className="a-soft" aria-expanded={!!review} disabled={busy} onClick={()=>{setError('');setReview({id:item.id,occurrence:item.dispositionOccurrence,title:item.title,detail:item.detail,occurrences:item.occurrences,component})}}>{component?'Mark as reviewed':'Close unresolved notice'}</button>
- {review&&<section className="a-failure-disposition" aria-label="Confirm uncertainty disposition" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();cancel()}}}>
+ {review&&<section ref={region} className="a-failure-disposition" aria-label="Confirm uncertainty disposition" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();cancel()}}}>
   <strong>{review.component?'Mark this component issue as reviewed?':'Close with recovery unverified?'}</strong><p>{review.title} · {review.occurrences} {review.occurrences===1?'occurrence':'occurrences'}</p><p className="a-caption">{review.detail}</p>
   <p>{review.component?'This removes the warning for this occurrence. The failed attempt stays in update details, and recovery remains unverified. It does not retry an update or dismiss current errors, safety checks, or new failures.':'This closes only this reviewed occurrence in Needs action. It does not verify recovery, retry an update, or remove diagnostic history. Current errors, safety gates, and new failures still need attention.'}</p>
   {review.occurrence!==item.dispositionOccurrence&&<p role="status">A newer occurrence arrived. Cancel and review the current notice.</p>}
   {error&&<p role="alert">{error}</p>}
-  <div className="a-inbox-group-head"><button ref={confirm} type="button" className="a-soft" disabled={busy} data-action="updates.failureDisposition" onClick={close}>{review.component?(busy?'Saving…':'Mark as reviewed'):(busy?'Closing…':'Close with recovery unverified')}</button><button type="button" className="a-link" disabled={busy} onClick={cancel}>Cancel</button></div>
+  <div className="a-inbox-group-head"><button ref={confirm} type="button" className="a-soft" disabled={busy||review.occurrence!==item.dispositionOccurrence} data-action="updates.failureDisposition" onClick={close}>{review.component?(busy?'Saving…':'Mark as reviewed'):(busy?'Closing…':'Close with recovery unverified')}</button><button ref={cancelButton} type="button" className="a-link" disabled={busy} onClick={cancel}>Cancel</button></div>
  </section>}</>;
 }
 export function FailureDispositions({state,componentOnly=false}){

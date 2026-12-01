@@ -168,11 +168,11 @@ test('every draft edit clears review, and same-frame duplicate or lost saves can
 });
 
 test('late confirmed save releases the gate without erasing newer draft edits',async()=>{
- const calls=[];let finish;const session=owner('newer-edit-owner');
- const dispatch=(action,args)=>{calls.push({action,args});return action==='schedule.create'?new Promise(resolve=>finish=resolve):Promise.resolve({accepted:true,result:action==='schedule.preview'?preview(args):{items:[]}})};
+ const calls=[];let finish,commandId;const session=owner('newer-edit-owner');
+ const dispatch=(action,args,meta)=>{calls.push({action,args});if(action==='schedule.create'){commandId=meta.id;return new Promise(resolve=>finish=resolve)}return Promise.resolve({accepted:true,result:action==='schedule.preview'?preview(args):{items:[]}})};
  await act(async()=>{root=create(view(session,dispatch))});await change('schedule-prompt','Reviewed instructions');await click('Preview schedule');
  await act(async()=>{button('Save and activate schedule').props.onClick()});await change('schedule-prompt','Keep this newer draft');
- await act(async()=>finish({accepted:true,result:{schedule:record(session.id)}}));
+ await act(async()=>finish({accepted:true,result:{schedule:record(session.id,{authorization:{commandId}})}}));
  assert.equal(field('schedule-prompt').props.value,'Keep this newer draft');assert.equal(button('Preview schedule').props.disabled,false);assert.equal(button('Save and activate schedule'),undefined);
  await click('Cancel');await click('Create schedule');assert.equal(field('schedule-prompt').props.value,'Keep this newer draft');
 });

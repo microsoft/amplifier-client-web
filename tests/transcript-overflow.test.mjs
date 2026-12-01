@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {createChatScroll} from '../src/chat-scroll.js';
+import {transcriptVisible,readingResponses} from '../src/chat-reading.js';
+const {createChatScroll}=await import(process.env.AMPLIFIER_CHAT_SCROLL_MODULE||'../src/chat-scroll.js');
 
 const LEFT_GUTTER='--_a-transcript-gutter-left';
 const RIGHT_GUTTER='--_a-transcript-gutter-right';
@@ -95,7 +96,7 @@ function harness(options={}){
  });
  for(const row of rows){row.pane=pane;row.children=[];append(pane,row)}
  const following=options.following||{current:true};
- const controller=createChatScroll(pane,following,value=>away.push(value),{loadAnchor:options.loadAnchor,readingReference:options.readingReference});
+ const controller=createChatScroll(pane,following,value=>away.push(value),{loadAnchor:options.loadAnchor,readingReference:options.readingReference,...options.controllerOptions});
  return {pane,rows,geometry,following,controller,away,resizeObservers,mutationObservers,frames,view,document,storage,timers,effects,datasetWrites,
   settle(){controller.settleLayout()},
   flushFrames(){for(const [id,callback] of [...frames])if(frames.delete(id))callback()},
@@ -267,6 +268,7 @@ test('short transcripts stay unmasked and existing updates refresh bottom overfl
  h.controller.select('short');h.settle();
  assert.equal(h.pane.dataset.overflowAbove,'false');
  assert.equal(h.pane.dataset.overflowBelow,'false');
+ h.controller.jump('not-mounted'); // explicit reading pauses the new tail-follow default
 
  h.pane.scrollHeight=302;h.controller.update();h.settle();
  assert.equal(h.pane.dataset.overflowBelow,'true','2px of remaining content enables the bottom edge');
@@ -277,6 +279,247 @@ test('short transcripts stay unmasked and existing updates refresh bottom overfl
  assert.equal(h.resizeObservers.length,1,'no additional resize observer is installed');
  assert.equal(h.mutationObservers.length,1,'no additional mutation observer is installed');
  h.controller.dispose();
+});
+
+const readingHarness=(choice='unseen')=>{
+ const responses=[],rows=[message('old',0,1000)],h=harness({messages:rows,controllerOptions:{readingResponses:()=>responses,returnPreference:()=>choice}});
+ h.controller.select('alpha');h.settle();
+ const reply=(id,top=1000,height=800,size=100)=>{
+  const row=message(id,top,height);row.pane=h.pane;h.rows.push(row);h.pane.scrollHeight=top+height;
+  responses.push({id,messageId:id,size});return row;
+ };
+ const hidden=value=>{h.document.hidden=value;h.document.dispatchEvent(new Event('visibilitychange'));h.settle()};
+ return {...h,responses,reply,hidden};
+};
+
+test('End & follow follows streams, appended rows and image/viewport growth until deliberate upward reading',()=>{
+ const h=readingHarness();h.controller.reveal();assert.equal(h.following.current,true);
+ h.reply('new');h.settle();assert.equal(h.pane.scrollTop,1500);
+ h.pane.scrollHeight=2100;h.settle();assert.equal(h.pane.scrollTop,1800);
+ const event=new Event('wheel');Object.assign(event,{deltaY:-1});h.pane.dispatchEvent(event);
+ h.scrollTo(1770);h.pane.scrollHeight=2400;h.settle();
+ assert.equal(h.following.current,false);assert.equal(h.pane.scrollTop,1770);
+ h.controller.dispose();
+});
+
+test('near-bottom threshold is coherent, forgiving downward resume never fights upward intent',()=>{
+ const h=readingHarness();h.scrollTo(500);
+ const down=new Event('wheel');Object.assign(down,{deltaY:120});h.pane.dispatchEvent(down);
+ h.scrollTo(620);h.settle();assert.equal(h.following.current,true);assert.equal(h.pane.scrollTop,700);
+ const up=new Event('wheel');Object.assign(up,{deltaY:-1});h.pane.dispatchEvent(up);h.scrollTo(690);
+ h.pane.scrollHeight+=5;h.settle();assert.equal(h.pane.scrollTop,690);assert.equal(h.following.current,false);
+ h.controller.dispose();
+});
+
+test('hidden streaming does not scroll or mark seen and return chooses first unseen response head',()=>{
+ const h=readingHarness();h.hidden(true);const row=h.reply('first');h.settle();h.reply('second',1800,900);h.settle();
+ assert.equal(h.pane.scrollTop,700);h.hidden(false);
+ assert.equal(row.getBoundingClientRect().top,16);assert.equal(h.following.current,false);
+ const top=h.pane.scrollTop;row.height+=300;h.responses[0].size+=100;h.settle();assert.equal(h.pane.scrollTop,top);
+ h.controller.dispose();const stored=JSON.parse(h.storage.get('amplifier.chat-reading.v1')).alpha;
+ assert.equal(stored.responses.first,undefined,'the long tail was never in view');
+});
+
+test('return while waiting anchors the later response rather than following its long tail',()=>{
+ const h=readingHarness();h.hidden(true);h.hidden(false);
+ const row=h.reply('later');h.settle();assert.equal(row.getBoundingClientRect().top,16);
+ row.height+=500;h.pane.scrollHeight+=500;h.responses[0].size++;h.settle();
+ assert.equal(row.getBoundingClientRect().top,16);h.controller.dispose();
+});
+
+test('latest response returns to its head; End & follow preference follows instead',()=>{
+ for(const choice of ['latest','follow']){
+  const h=readingHarness(choice);h.hidden(true);h.reply('first');const last=h.reply('last',1800,900);h.hidden(false);
+  if(choice==='latest'){assert.equal(last.getBoundingClientRect().top,16);assert.equal(h.following.current,false)}
+  else{assert.equal(h.pane.scrollTop,2400);assert.equal(h.following.current,true)}
+  h.controller.dispose();
+ }
+});
+
+test('manual scrollback always wins over every return preference and unseen arrivals',()=>{
+ for(const choice of ['unseen','latest','follow']){
+  const h=readingHarness(choice);h.scrollTo(200);h.hidden(true);h.reply('new');h.hidden(false);
+  assert.equal(h.pane.scrollTop,200);assert.equal(h.following.current,false);h.controller.dispose();
+ }
+});
+
+test('session switch retains first unseen knowledge; a cold new tab starts naturally at end',()=>{
+ const h=readingHarness();h.controller.select('beta',false);const row=h.reply('away');
+ h.controller.select('alpha');h.settle();assert.equal(row.getBoundingClientRect().top,16);h.controller.dispose();
+ const cold=harness({messages:[message('long',0,1800)],scrollHeight:1800,controllerOptions:{readingResponses:()=>[{id:'known',messageId:'long',size:200}]}});
+ cold.controller.select('new-tab');cold.settle();assert.equal(cold.pane.scrollTop,1500);cold.controller.dispose();
+});
+
+test('a short returned response naturally clamps at end without invented whitespace',()=>{
+ const h=readingHarness();h.hidden(true);h.reply('short',1000,80);h.hidden(false);
+ assert.equal(h.pane.scrollTop,780);h.controller.dispose();
+});
+
+test('late manual history restoration waits for the loader DOM commit and cancels on switch',async()=>{
+ let resolve,loads=0;
+ const h=harness({messages:[message('tail',0,1800)],scrollHeight:1800,controllerOptions:{loadAnchor:()=>{loads++;return new Promise(done=>resolve=done)}}});
+ h.controller.select('alpha');h.settle();h.scrollTo(300);h.controller.select('beta',false);
+ h.rows[0].dataset.messageId='different';h.controller.select('alpha');h.settle();await Promise.resolve();
+ assert.equal(loads,1);resolve(true);await new Promise(done=>setImmediate(done));h.settle();
+ assert.equal(h.pane.scrollTop,300);
+ h.rows[0].dataset.messageId='tail';h.rows[0].contentTop=100;h.settle();assert.equal(h.pane.scrollTop,400);
+ h.controller.dispose();
+});
+
+test('End & follow survives native clamp scroll before its resize frame',()=>{
+ const h=readingHarness();h.controller.reveal();
+ h.pane.clientHeight=400;h.pane.dispatchEvent(new Event('scroll'));
+ assert.equal(h.following.current,true);h.pane.scrollHeight=1500;h.settle();
+ assert.equal(h.pane.scrollTop,1100);assert.equal(h.following.current,true);h.controller.dispose();
+});
+
+test('folded unseen heads load once, wait for DOM commit and cancel on manual reading',async()=>{
+ for(const cancel of [false,true]){
+  let calls=0,finish,current;
+  const responses=[],h=harness({messages:[message('old',0,1000)],controllerOptions:{readingResponses:()=>responses,loadAnchor:(_sid,_id,isCurrent)=>{calls++;current=isCurrent;return new Promise(resolve=>finish=resolve)}}});
+  h.controller.select('alpha');h.settle();h.document.hidden=true;h.document.dispatchEvent(new Event('visibilitychange'));
+  responses.push({id:'input',messageId:'folded',tailMessageId:'final',size:500});
+  h.document.hidden=false;h.document.dispatchEvent(new Event('visibilitychange'));h.settle();await Promise.resolve();
+  assert.equal(calls,1);
+  if(cancel){h.scrollTo(200);assert.equal(current(),false)}
+  finish(true);await new Promise(resolve=>setImmediate(resolve));h.settle();
+  const row=message('folded',1000,800);row.pane=h.pane;h.rows.push(row);h.pane.scrollHeight=1800;h.settle();
+  assert.equal(calls,1);
+  if(cancel)assert.equal(h.pane.scrollTop,200);else assert.equal(row.getBoundingClientRect().top,16);
+  h.controller.dispose();
+ }
+});
+
+test('Latest return while waiting does not anchor a previous seen response',()=>{
+ const h=readingHarness('latest');h.reply('previous',1000,80);h.settle();h.controller.reveal();
+ h.controller.submitted('pending-input');h.hidden(true);h.hidden(false);
+ const row=h.reply('pending-input',1080,900);h.settle();
+ assert.equal(row.getBoundingClientRect().top,16);h.controller.dispose();
+});
+
+test('bounded detail previews are not locally seen until their full body is rendered',()=>{
+ const h=readingHarness();h.hidden(true);const row=h.reply('preview',1000,80,7);
+ h.responses[0].detailMessageIds=['preview'];let complete=false;
+ row.querySelector=selector=>selector==='[data-reading-complete="true"]'&&complete?{}:null;
+ h.hidden(false);h.controller.select('beta',false);
+ assert.equal(JSON.parse(h.storage.get('amplifier.chat-reading.v1')).alpha.responses.preview,undefined);
+ h.controller.select('alpha');h.settle();complete=true;h.settle();h.controller.dispose();
+ assert.equal(JSON.parse(h.storage.get('amplifier.chat-reading.v1')).alpha.responses.preview.size,7);
+});
+
+test('a cold tab first mounted hidden uses natural end rather than inventing an unseen target',()=>{
+ const h=harness({messages:[message('old',0,1800)],scrollHeight:1800,controllerOptions:{readingResponses:()=>[{id:'old',messageId:'old',size:500}]}});
+ h.document.hidden=true;h.controller.select('alpha');h.settle();assert.equal(h.pane.scrollTop,0);
+ h.document.hidden=false;h.document.dispatchEvent(new Event('visibilitychange'));h.settle();
+ assert.equal(h.pane.scrollTop,1500);h.controller.dispose();
+});
+
+test('keyboard and touch pause upward reading while ordinary selection has no follow side effect',()=>{
+ const h=readingHarness();h.pane.closest=()=>null;
+ h.pane.dispatchEvent(new Event('pointerdown'));assert.equal(h.following.current,true);
+ const key=new Event('keydown');Object.assign(key,{key:'PageUp'});h.pane.dispatchEvent(key);
+ h.scrollTo(300);h.pane.scrollHeight+=50;h.settle();assert.equal(h.pane.scrollTop,300);assert.equal(h.following.current,false);
+ h.controller.reveal();
+ const touch=(type,y)=>{const event=new Event(type);Object.assign(event,{touches:[{clientY:y}]});h.pane.dispatchEvent(event)};
+ touch('touchstart',100);touch('touchmove',150);h.scrollTo(400);h.pane.scrollHeight+=50;h.settle();
+ assert.equal(h.following.current,false);assert.equal(h.pane.scrollTop,400);h.controller.dispose();
+});
+
+test('stream sealing to a detail preview invalidates the old seen signature',()=>{
+ const h=readingHarness();const row=h.reply('response',1000,80,100);
+ h.responses[0].signature='stream';h.settle();h.hidden(true);
+ h.responses[0].size=100;h.responses[0].signature='sealed-detail';h.responses[0].detailMessageIds=['response'];
+ row.height=900;h.pane.scrollHeight=1900;row.querySelector=()=>null;h.hidden(false);
+ assert.equal(row.getBoundingClientRect().top,16);h.controller.dispose();
+});
+test('CSS-hidden or inert occluded chat never scrolls or marks a short response seen',()=>{
+ for(const cover of ['hidden','inert']){
+  const responses=[],h=harness({messages:[message('old',0,1000)],controllerOptions:{readingResponses:()=>responses}});
+  h.controller.select('alpha');h.settle();let covered=true;
+  const style=h.view.getComputedStyle;
+  h.view.getComputedStyle=()=>({...style(),visibility:covered&&cover==='hidden'?'hidden':'visible'});
+  h.pane.closest=selector=>selector==='[inert]'&&covered&&cover==='inert'?{}:null;
+  const before=h.pane.scrollTop;
+  const row=message('covered',1000,80);row.pane=h.pane;h.rows.push(row);h.pane.scrollHeight=1080;
+  responses.push({id:'covered',messageId:'covered',size:20});h.settle();
+  assert.equal(h.pane.scrollTop,before,cover+' must not follow behind cover');
+  for(const callback of h.timers.values())callback();
+  const saved=JSON.parse(h.storage.get('amplifier.chat-reading.v1')||'{}').alpha;
+  assert.equal(saved?.responses?.covered,undefined,cover+' content is not locally seen');
+  covered=false;h.settle();assert.equal(h.pane.scrollTop,780);h.controller.dispose();
+ }
+});
+test('covered modal/Canvas/drawer arrivals remain unseen and return to response head when uncovered',()=>{
+ for(const cover of ['modal','canvas','drawer']){
+  const state={selectedSessionId:'alpha',view:{},canvas:{open:false}},options={navigationNarrow:true,compactCanvas:true},responses=[];
+  const h=harness({messages:[message('old',0,1000)],controllerOptions:{readingResponses:()=>responses,isVisible:()=>transcriptVisible(state,options)}});
+  h.controller.select('alpha');h.settle();const before=h.pane.scrollTop;
+  if(cover==='modal')state.view.panel='settings';if(cover==='canvas')state.canvas.open=true;if(cover==='drawer')state.view.navExpanded=true;
+  h.settle();
+  const row=message('covered',1000,800);row.pane=h.pane;h.rows.push(row);h.pane.scrollHeight=1800;
+  responses.push({id:'covered',messageId:'covered',size:20});h.settle();
+  assert.equal(h.pane.scrollTop,before,cover);
+  state.view={};state.canvas.open=false;h.settle();
+  assert.equal(row.getBoundingClientRect().top,16,cover+' closes at first unseen head');
+  assert.equal(h.following.current,false);h.controller.dispose();
+ }
+});
+test('closing Canvas with retained focus/settings returns to unseen head and End & follow resumes',()=>{
+ for(const flag of ['canvasFocused','settingsCanvas']){
+  const state={selectedSessionId:'alpha',view:{},canvas:{open:false}},responses=[];
+  const h=harness({messages:[message('old',0,1000)],controllerOptions:{readingResponses:()=>responses,isVisible:()=>transcriptVisible(state)}});
+  h.controller.select('alpha');h.settle();
+  state.view[flag]=true;state.canvas.open=true;h.controller.update();h.flushFrames();
+  const row=message('covered',1000,800);row.pane=h.pane;h.rows.push(row);h.pane.scrollHeight=1800;
+  responses.push({id:'covered',messageId:'covered',size:20});h.settle();
+  assert.equal(h.pane.scrollTop,700,'actual Canvas cover cannot follow');
+  // The owner keeps its saved focus flag, but closing is an existing main
+  // layout-effect dependency and must immediately re-evaluate reading.
+  state.canvas.open=false;h.controller.update();h.flushFrames();
+  assert.equal(row.getBoundingClientRect().top,16,flag+' must not keep a closed Canvas in charge');
+  h.controller.reveal();assert.equal(h.pane.scrollTop,1500);assert.equal(h.following.current,true);
+  h.pane.scrollHeight=2100;h.settle();assert.equal(h.pane.scrollTop,1800,'End & follow keeps working');
+  h.controller.dispose();
+ }
+});
+test('retained closed-Canvas flags do not bypass a hidden document or a separate native modal',()=>{
+ for(const cover of ['hidden','modal']){
+  const state={selectedSessionId:'alpha',view:{canvasFocused:true,settingsCanvas:true},canvas:{open:false}},responses=[];
+  const h=harness({messages:[message('old',0,1000)],controllerOptions:{readingResponses:()=>responses,isVisible:()=>transcriptVisible(state)}});
+  let modal=false;h.document.querySelector=selector=>selector==='dialog:modal'&&modal?{}:null;
+  h.controller.select('alpha');h.settle();
+  if(cover==='hidden')h.document.hidden=true;else modal=true;
+  h.settle();
+  const row=message('covered',1000,80);row.pane=h.pane;h.rows.push(row);h.pane.scrollHeight=1080;
+  responses.push({id:'covered',messageId:'covered',size:20});h.settle();
+  assert.equal(h.pane.scrollTop,700,cover+' must not follow behind its own cover');
+  for(const callback of h.timers.values())callback();
+  const saved=JSON.parse(h.storage.get('amplifier.chat-reading.v1')||'{}').alpha;
+  assert.equal(saved?.responses?.covered,undefined,cover+' must not mark the reply seen');
+  h.document.hidden=false;modal=false;h.controller.update();h.flushFrames();
+  assert.equal(h.pane.scrollTop,780);h.controller.dispose();
+ }
+});
+test('native showModal implicit inertness blocks follow/seen and close schedules restoration',()=>{
+ const responses=[],h=harness({messages:[message('old',0,1000)],controllerOptions:{readingResponses:()=>responses}});
+ let modal=false;h.document.querySelector=selector=>selector==='dialog:modal'&&modal?{}:null;
+ h.controller.select('alpha');h.settle();modal=true;h.document.dispatchEvent(new Event('toggle'));h.settle();
+ const row=message('covered',1000,800);row.pane=h.pane;h.rows.push(row);h.pane.scrollHeight=1800;
+ responses.push({id:'covered',messageId:'covered',size:20});h.settle();
+ assert.equal(h.pane.scrollTop,700);
+ modal=false;h.document.dispatchEvent(new Event('close'));h.flushFrames();
+ assert.equal(row.getBoundingClientRect().top,16);h.controller.dispose();
+});
+test('canonical same-preview detail replacement invalidates locally seen body tail',()=>{
+ const detail=digest=>({id:'answer',sessionId:'alpha',part:'messages',field:'text',digest,length:100});
+ const session={messages:[{role:'user',id:'input'},{role:'assistant',id:'answer',text:'preview',textDetail:detail('first')}]};
+ const row=message('answer',1000,80);let complete=true;row.querySelector=()=>complete?{}:null;
+ const h=harness({messages:[message('old',0,1000),row],scrollHeight:1080,controllerOptions:{readingResponses:()=>readingResponses(session)}});
+ h.controller.select('alpha');h.settle();
+ h.document.hidden=true;h.document.dispatchEvent(new Event('visibilitychange'));
+ session.messages[1].textDetail=detail('second');complete=false;row.height=800;h.pane.scrollHeight=1800;h.settle();
+ h.document.hidden=false;h.document.dispatchEvent(new Event('visibilitychange'));h.settle();
+ assert.equal(row.getBoundingClientRect().top,16);assert.equal(h.following.current,false);h.controller.dispose();
 });
 
 test('session changes, unready state and disposal clear overflow flags and restore inline styles',()=>{

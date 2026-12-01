@@ -78,13 +78,13 @@ async function controlledTabs(Component,run,{compact=false}={}){
  const listeners=new Map(),stripListeners=new Map(),frames=[],calls=[],events=[];
  let focused=null,root,pending,model={...state,canvas:{open:true,id:'a',selectedVersion:2},canvasArtifacts:['a','b'].map(id=>({id,title:'Document '+id,kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'}))};
  const nodes=new Map();
- const node=id=>{if(!nodes.has(id))nodes.set(id,{dataset:id==='overview'?{}:{artifactId:id},focus(){focused=this;events.push('focus:'+id)},closest(){return this},getBoundingClientRect(){return {left:0,right:100}}});return nodes.get(id)};
+ const node=id=>{if(!nodes.has(id))nodes.set(id,{dataset:id==='overview'?{}:{artifactId:id},focus(){focused=this;events.push('focus:'+id)},closest:selector=>['.a-canvas-document-entry','[role=tab]'].includes(selector)?node(id):null,getClientRects:()=>[{}],getBoundingClientRect(){return {left:0,right:100}}});return nodes.get(id)};
  const tabNodes=()=>['overview',...model.canvasArtifacts.filter(row=>row.tabOpen).map(row=>row.id)].map(node);
  const strip={scrollLeft:0,clientWidth:300,scrollWidth:900,querySelectorAll:()=>tabNodes().slice(1),getBoundingClientRect:()=>({left:0,right:300}),addEventListener(name,fn){stripListeners.set(name,fn)},removeEventListener(name){stripListeners.delete(name)}};
  const tabs={querySelectorAll:tabNodes,querySelector:selector=>selector==='[aria-selected=true]'?node(model.canvas.id||'overview'):selector.includes(':focus')&&tabNodes().includes(focused)?focused:null};
  const search={focus(){focused=this;events.push('focus:search')}};
  const dialog={open:false,showModal(){this.open=true;events.push('open')},close(){this.open=false;events.push('close')},querySelector:()=>search};
- const trigger={focus(){focused=this;events.push('focus:trigger')}};
+ const trigger={focus(){focused=this;events.push('focus:trigger')},getClientRects:()=>[{}],closest:()=>null};
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;
  globalThis.window={addEventListener(){},removeEventListener(){}};
  globalThis.document={get activeElement(){return focused},addEventListener(type,fn){listeners.set(type,fn)},removeEventListener(type){listeners.delete(type)}};

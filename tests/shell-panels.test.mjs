@@ -34,21 +34,21 @@ test('document Refresh reads saved state only and ignores an obsolete response',
  await renderAct(async()=>{await button().props.onClick()});
  assert.deepEqual(calls,[['canvas.views.inspect',{}]],'No duplicate, reload, selection or source-file action');
  view={...view,resourceId:'two',selectedVersion:null,latestVersion:1};await renderAct(async()=>root.update(render()));
- await renderAct(async()=>{resolve({result:{views:[{...view,resourceId:'one',selectedVersion:1}]}});await completion});
+ await renderAct(async()=>{resolve({accepted:true,result:{views:[{...view,resourceId:'one',selectedVersion:1}]}});await completion});
  assert.doesNotMatch(text(),/Checked|Could not refresh/);
  await renderAct(async()=>{completion=button().props.onClick()});
  await renderAct(async()=>{reject(Error('Offline'));await completion});
  assert.match(text(),/Could not refresh: Offline/);assert.equal(button().props['aria-disabled'],false);
  await renderAct(async()=>{completion=button().props.onClick()});
- await renderAct(async()=>{resolve({result:{views:[view]}});await completion});
+ await renderAct(async()=>{resolve({accepted:true,result:{views:[view]}});await completion});
  assert.match(text(),/Checked · Latest · Version 1 · Current saved content/);
  await renderAct(async()=>{completion=button().props.onClick()});
  view={...view,resourceRevision:'body-two',latestVersion:2};await renderAct(async()=>root.update(render()));
- assert.equal(button().props['aria-disabled'],true);assert.match(text(),/Checking saved content/);
+ assert.equal(button().props['aria-disabled'],false);assert.doesNotMatch(text(),/Checking saved content/);assert.match(text(),/Latest · Version 2 · Current saved content/);
  await renderAct(async()=>{reject(Error('Disconnected after update'));await completion});
- assert.match(text(),/Disconnected after update/);assert.equal(button().props['aria-disabled'],false);
+ assert.doesNotMatch(text(),/Disconnected after update|Could not refresh/);assert.equal(button().props['aria-disabled'],false);assert.match(text(),/Latest · Version 2 · Current saved content/);
  await renderAct(async()=>{completion=button().props.onClick()});
- await renderAct(async()=>{resolve({result:{views:[view]}});await completion});
+ await renderAct(async()=>{resolve({accepted:true,result:{views:[view]}});await completion});
  assert.match(text(),/Checked · Latest · Version 2/);
  await renderAct(async()=>root.unmount());
 });
@@ -295,9 +295,9 @@ test('bounded workspace registrations use the full catalog count for removal ava
  const state=initial();state.workspaces=state.workspaces.slice(0,1);state.library={bounded:true,workspaceCount:3000};let root;
  const render=()=>React.createElement(WorkspaceManager,{host:shellFor(state,async()=>({accepted:true})).hostFor({id:'workspaces'})});
  await renderAct(async()=>{root=create(render())});
- assert.equal(root.root.findByProps({'aria-label':'Remove workspace registration'}).props.disabled,false);
+ assert.equal(root.root.findByProps({'aria-label':'Remove workspace'}).props.disabled,false);
  state.library.workspaceCount=1;await renderAct(async()=>root.update(render()));
- assert.equal(root.root.findByProps({'aria-label':'Remove workspace registration'}).props.disabled,true);
+ assert.equal(root.root.findByProps({'aria-label':'Remove workspace'}).props.disabled,true);
  await renderAct(async()=>root.unmount());
 });
 
@@ -448,7 +448,7 @@ test('unresolved folders are hidden but the launcher lets users choose a valid w
  const rows=root.root.findAll(node=>node.props.className==='a-nav-chat-select');
  assert.equal(rows.length,0);
  assert.equal(root.root.findAllByProps({'data-action':'workspace.select'}).length,0);
- assert.match(JSON.stringify(root.toJSON()),/Create a workspace to start a chat/);
+ assert.match(JSON.stringify(root.toJSON()),/No workspaces yet\. You can still start a chat/);
  assert.ok(!root.root.findByProps({'aria-label':'New chat'}).props.disabled);
  await renderAct(async()=>root.unmount());
 });

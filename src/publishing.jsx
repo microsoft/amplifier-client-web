@@ -19,7 +19,14 @@ export function PublishingSettings({session,act}){
  const [targetId,setTargetId]=useState(initialTarget),[registry,setRegistry]=useState(null),[targetDraft,setTargetDraft]=useState({...emptyTarget}),[targetDraftRevision,setTargetDraftRevision]=useState(0);
  const [data,setData]=useState(null),[siteId,setSiteId]=useState(record.pending?.args.siteId||''),[sourcePath,setSourcePath]=useState(''),[releaseId,setReleaseId]=useState(record.pending?.args.releaseId||''),[note,setNote]=useState('');
  const [reading,setReading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[inspection,setInspection]=useState(null);
- const mounted=useRef(true),readFlight=useRef(false);
+ const mounted=useRef(true),readFlight=useRef(false),readFocus=useRef(null);
+ useEffect(()=>{
+  if(reading)return;
+  const trigger=readFocus.current;readFocus.current=null;
+  // A disabled native button can drop focus to body. Return it after the read,
+  // but never take focus back from a control the reader deliberately reached.
+  if(trigger?.isConnected&&!trigger.disabled&&trigger.ownerDocument.activeElement===trigger.ownerDocument.body)trigger.focus();
+ },[reading]);
  useEffect(()=>{mounted.current=true;record.listeners.add(render);return()=>{mounted.current=false;record.listeners.delete(render)}},[record]);
  const update=fn=>{if(mounted.current)fn()};
  const sites=data?.sites||[],releases=data?.releases||[],selected=sites.find(row=>row.id===siteId),release=releases.find(row=>row.id===releaseId&&row.siteId===siteId);
@@ -27,7 +34,7 @@ export function PublishingSettings({session,act}){
  const availability=data?.availability||registry?.availability,unavailable=availability?.available===false;
  const busy=record.busy||reading,locked=busy||!!record.pending,siteReleases=releases.filter(row=>row.siteId===siteId);
  useCanvasSectionStatus(error?'Needs attention':record.pending?'Outcome pending':busy?'Inspecting…':data?`${sites.length} sites`:'');
- const targetReady=registry?.selectedTargetId===targetId&&(currentTarget?.kind==='loopback'||currentTarget?.inspection?.revision===currentTarget?.revision&&registry.selectedTargetRevision===currentTarget.revision&&registry.selectedServiceId===currentTarget.inspection?.serviceId);
+ const targetReady=!!currentTarget&&registry?.selectedTargetId===targetId&&(currentTarget.kind==='loopback'||currentTarget.inspection?.revision===currentTarget.revision&&registry.selectedTargetRevision===currentTarget.revision&&registry.selectedServiceId===currentTarget.inspection?.serviceId);
  const lifecycleLocked=locked||!targetReady,accessPolicy=data?.target?.accessPolicy||currentTarget?.inspection?.capabilities?.accessPolicy;
  function displayTarget(value){if(targetRef.current!==value){targetRef.current=value;update(()=>{setTargetId(value);setData(null);setSiteId('');setReleaseId('');setNote('');setInspection(null)})}}
  async function read(action,args={},target=targetRef.current){
@@ -54,9 +61,9 @@ export function PublishingSettings({session,act}){
   }
   return value;
  }
- async function inspect(action='publishing.list',reconcile=true){
+ async function inspect(action='publishing.list',reconcile=true,trigger=null){
   if(record.busy||readFlight.current)return;
-  readFlight.current=true;setReading(true);setError('');
+  readFlight.current=true;readFocus.current=trigger;setReading(true);setError('');
   try{if(action==='publishing.list')await refresh({reconcile,followSelection:true});else{setInspection({action,value:await read(action,{siteId})});if(action==='publishing.status')await refresh()}}
   catch(e){setError(e.message)}finally{readFlight.current=false;setReading(false)}
  }
@@ -115,7 +122,7 @@ export function PublishingSettings({session,act}){
  if(unavailable)return <section className="a-publishing" aria-label="Managed publishing">
   <h3>Publishing</h3><p role="status">{availability.reason}</p>
   <p>Retained receipts are unchanged historical evidence. Saved URLs and running states do not prove current listeners or progress.</p>
-  <button type="button" className="a-soft" disabled={busy} data-action="publishing.list" onClick={()=>inspect()}>Read retained publishing</button>
+  <button type="button" className="a-soft" disabled={busy} data-action="publishing.list" onClick={event=>inspect('publishing.list',true,event?.currentTarget)}>Read retained publishing</button>
   {targets.map(target=><button type="button" className="a-soft" disabled={busy} key={target.id} onClick={()=>refresh({target:target.id}).catch(e=>setError(e.message))}>Read retained {target.label}</button>)}
   {record.pending&&<p>Request outcome remains unconfirmed: {record.pending.action} · <code>{record.pending.args.requestId}</code>. Nothing is retried.</p>}
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
@@ -131,7 +138,7 @@ export function PublishingSettings({session,act}){
    <h4>Save a target configuration</h4><p>Use an existing SSH account and running publishing service. Saving these paths does not connect or install anything. Only unused configurations can be removed; configurations with publishing records remain available for control and audit. Removing a configuration does not stop sites on that service.</p>
    <form onSubmit={saveTarget}>{[['targetId','Target ID'],['label','Target label'],['hostname','SSH hostname'],['username','SSH username (optional)'],['python','Remote Python path'],['socketPath','Remote service socket'],['expectedBind','Expected bind address']].map(([key,label])=><React.Fragment key={key}><label htmlFor={'publishing-target-'+key}>{label}</label><input id={'publishing-target-'+key} value={targetDraft[key]} required={key!=='username'} disabled={locked} onChange={event=>{if(key==='targetId')setTargetDraftRevision(0);setTargetDraft(old=>({...old,[key]:event.target.value}))}}/></React.Fragment>)}<button className="a-primary" disabled={locked} data-action="publishing.target.save">Save target configuration</button><button type="button" className="a-soft" disabled={locked} onClick={()=>{setTargetDraft({...emptyTarget});setTargetDraftRevision(0)}}>Clear target form</button></form>
   </div></details>
-  <button type="button" className="a-soft" data-action="publishing.list" disabled={busy} onClick={()=>inspect()}>Inspect publishing</button>
+  <button type="button" className="a-soft" data-action="publishing.list" disabled={busy} onClick={event=>inspect('publishing.list',true,event?.currentTarget)}>Inspect publishing</button>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {record.pending&&<div className="a-selection-card" aria-label="Unconfirmed publishing request"><strong>{record.busy?'Request in progress':record.pending.receipt?.state==='unknown'?'Recorded unknown outcome':'Request outcome unconfirmed'}</strong><p>{record.pending.action} · target <code>{record.pending.args.targetId}</code> · {record.pending.args.siteId||record.pending.args.releaseId}</p>{record.pending.args.requestId&&<code>{record.pending.args.requestId}</code>}<p>The exact submitted arguments are retained while this browser page stays open. Inspect publishing to check the saved receipt, or retry this same request. Nothing is retried automatically.</p>{record.pending.receipt?.state==='unknown'?<><p>{description(record.pending.receipt.error)}</p><button type="button" className="a-soft" disabled={busy} onClick={acknowledgeUnknown}>Acknowledge unknown outcome</button><p>Acknowledgement dismisses this pending request only. It does not repeat or resolve the operation; any site marked unknown requires an explicit stop or remove action.</p></>:<button type="button" className="a-soft" disabled={busy} data-action={record.pending.action} onClick={()=>submit(null,null,true)}>Retry exact request</button>}</div>}
   <h4>Sites</h4>{data&&!sites.length&&<p>No sites yet. Capture a release below to get started.</p>}
@@ -150,7 +157,7 @@ export function PublishingSettings({session,act}){
    <p>Deploy release <code>{release.id}</code> to <strong>{siteId}</strong> on target <strong>{targetId}</strong> with <strong>{data?.target?.accessPolicy||currentTarget?.inspection?.capabilities?.accessPolicy||'unverified'}</strong> access.</p><button type="button" className="a-primary" disabled={lifecycleLocked||!release.review||selected?.status==='unknown'||!accessPolicy} data-action="publishing.deploy" onClick={()=>submit('publishing.deploy',{siteId,releaseId:release.id,expectedRevision:selected?.revision??0})}>Deploy reviewed release</button>
   </div>}
   {selected&&<div className="a-selection-card" aria-label="Site status"><h4>{selected.id}</h4><dl><dt>Status</dt><dd>{selected.status}</dd><dt>Revision</dt><dd>{selected.revision}</dd><dt>Access policy</dt><dd>{selected.accessPolicy}</dd><dt>Deployed release</dt><dd>{selected.releaseId||'None'}</dd><dt>Previous release</dt><dd>{selected.previousReleaseId||'None'}</dd></dl>{safeLink(selected.url)&&<p><a href={safeLink(selected.url)} target="_blank" rel="noopener noreferrer">Open deployed site</a><br/><code>{selected.url}</code></p>}
-   <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={busy} data-action="publishing.status" onClick={()=>inspect('publishing.status')}>Check site status</button><button type="button" className="a-soft" disabled={busy} data-action="publishing.logs" onClick={()=>inspect('publishing.logs')}>Read site logs</button></div>
+   <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={busy} data-action="publishing.status" onClick={event=>inspect('publishing.status',true,event?.currentTarget)}>Check site status</button><button type="button" className="a-soft" disabled={busy} data-action="publishing.logs" onClick={event=>inspect('publishing.logs',true,event?.currentTarget)}>Read site logs</button></div>
    {selected.previousReleaseId&&<><p>Rollback restores release <code>{selected.previousReleaseId}</code>.</p><button type="button" className="a-soft" disabled={lifecycleLocked} data-action="publishing.rollback" onClick={()=>submit('publishing.rollback',{siteId,releaseId:selected.previousReleaseId,expectedRevision:selected.revision})}>Roll back to previous release</button></>}
    <p>Stopping or removing this site preserves its saved releases and receipts.</p><div className="a-dialog-actions"><button type="button" className="a-soft" disabled={lifecycleLocked||['stopped','removed'].includes(selected.status)} data-action="publishing.stop" onClick={()=>submit('publishing.stop',{siteId,expectedRevision:selected.revision})}>Stop site</button><button type="button" className="a-soft a-danger" disabled={lifecycleLocked||selected.status==='removed'} data-action="publishing.remove" onClick={()=>submit('publishing.remove',{siteId,expectedRevision:selected.revision})}>Remove site</button></div>
   </div>}

@@ -367,15 +367,20 @@ async function appearanceRegression({page,scenario,readState,emit,stopGuard}){
  const form=await page.locator('.a-composer').evaluate(rect),stripBox=await strip.evaluate(rect);
  const chip=await attachment.evaluate(rect),labelBox=await link.evaluate(rect),removeBox=await usable(remove,{button:true});
  const label=link.locator('.a-attachment-label'),textBox=await label.evaluate(rect),metadataBox=await link.locator('small').evaluate(rect);
- const clip=await label.evaluate(node=>({width:node.clientWidth,scroll:node.scrollWidth,
-  overflow:getComputedStyle(node).overflowX,ellipsis:getComputedStyle(node).textOverflow}));
+ const clip=await label.evaluate(node=>{
+  const range=document.createRange();range.selectNodeContents(node);
+  const style=getComputedStyle(node);
+  return {width:node.clientWidth,scroll:node.scrollWidth,whiteSpace:style.whiteSpace,wrap:style.overflowWrap,
+   lines:[...range.getClientRects()].map(({left,right})=>({left,right}))};
+ });
  proof.attachment={form,strip:stripBox,chip,label:labelBox,text:textBox,metadata:metadataBox,remove:removeBox,clip};
- assert.ok(clip.width>20&&clip.scroll>clip.width,'The long text actually requires clipping');
- assert.equal(clip.overflow,'hidden');assert.equal(clip.ellipsis,'ellipsis');
+ assert.ok(clip.width>20&&clip.scroll<=clip.width+1,'The full label fits horizontally');
+ assert.equal(clip.whiteSpace,'normal');assert.equal(clip.wrap,'anywhere');
+ assert.ok(clip.lines.length>1&&clip.lines.every(line=>line.left>=textBox.left-1&&line.right<=textBox.right+1),'Every wrapped line stays inside its label');
  for(const box of [labelBox,textBox,metadataBox])assert.ok(box.top>=chip.top&&box.bottom<=chip.bottom&&box.left>=chip.left&&box.right<=chip.right,'Label and metadata stay inside their compact chip');
- assert.ok(chip.top>=stripBox.top&&chip.bottom<=stripBox.bottom,'The chip remains inside its attachment strip');
+ assert.ok(chip.top>=stripBox.top&&removeBox.bottom<=stripBox.bottom+1,'Remove stays in reach when the chip needs vertical scroll');
  assert.ok(stripBox.left>=form.left&&stripBox.right<=form.right+1&&chip.right<=stripBox.right+1);
- assert.ok(labelBox.right<=removeBox.left-4&&removeBox.right<=chip.right+1,'Clipped text leaves Remove unobscured');
+ assert.ok(labelBox.right<=removeBox.left-4&&removeBox.right<=chip.right+1,'Wrapped text leaves Remove unobscured');
  proof.composer=await usable(page.locator('[data-part="composer-primary-action"]'),{button:true});
  await expect(page.locator('[data-part="composer-primary-action"]')).toHaveAttribute('data-action','conversation.send');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'No document horizontal overflow');
@@ -392,7 +397,7 @@ async function appearanceRegression({page,scenario,readState,emit,stopGuard}){
  await expect.poll(async()=> (await scroll(pane)).remaining).toBeGreaterThan(200);
  const reading=await scroll(pane);
  assert.ok(reading.top<bottom.top-200);
- const latest=page.getByRole('button',{name:'Jump to latest messages',exact:true});
+ const latest=page.getByRole('button',{name:'End & follow',exact:true});
  const stop=page.getByRole('button',{name:'Stop response',exact:true});
  proof.controls={progress:await usable(page.locator('.a-live-activity')),
   stop:await usable(stop,{button:true}),latest:await usable(latest,{button:true})};

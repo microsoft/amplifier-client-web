@@ -238,7 +238,7 @@ async function loseAcknowledgement(item){
 }
 async function runJourney(){
  vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),
-  cacheDir:fileURLToPath(new URL('../.vite-update-message-fixture',import.meta.url)),
+  cacheDir:fileURLToPath(new URL('../output/vite-update-message-fixture',import.meta.url)),
   server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});
  await vite.listen();browser=await chromium.launch({headless:true,args:process.env.CHROMIUM_SINGLE_PROCESS==='1'?['--single-process','--no-zygote']:[]});
  page=await browser.newPage({viewport:{width:1280,height:900}});page.on('pageerror',error=>errors.push(error.message));
@@ -340,7 +340,7 @@ async function runJourney(){
  await page.setViewportSize({width:390,height:844});
  for(const item of [acknowledged,stoppedWhileDisconnected]){
   await expect(bubble(item.body.id)).toHaveCount(1);
-  await expect(bubble(item.body.id).locator('.a-message-delivery[role="status"]')).toHaveText(held.delivery.reason);
+  await expect(bubble(item.body.id).locator('.a-message-delivery[role="status"]')).toHaveText(`Not sent. ${held.delivery.reason}`);
   await expect(bubble(item.body.id).getByRole('button',{name:/Retry|Send again|Check delivery/})).toHaveCount(0);
   assert.doesNotMatch(await bubble(item.body.id).innerText(),/Added to the active run|Received by the active run|waiting for the app update/);
  }

@@ -15,8 +15,17 @@ const fixture=browserSource.slice(fixtureStart,fixtureEnd);
 const scene=fixture.slice(0,fixture.lastIndexOf('\ncreateRoot('))+'\nexport {Scene};';
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},plugins:[{
  name:'work-hierarchy-scene-preflight',
- resolveId(id){if(id==='virtual:work-hierarchy-scene.jsx')return id},
- async load(id){if(id==='virtual:work-hierarchy-scene.jsx')return (await transformWithEsbuild(scene,'work-hierarchy-scene.jsx',{loader:'jsx',jsx:'automatic'})).code},
+ enforce:'pre',
+ resolveId(id,importer){
+  if(id==='virtual:work-hierarchy-scene.jsx')return id;
+  // ProseMirror requires a real DOM. Keep the question composition in this
+  // preflight and exercise the real editor in the matching browser scene.
+  if(id==='./markdown-composer.jsx'&&importer?.endsWith('/src/question-compose.jsx'))return '\0virtual:work-hierarchy-editor';
+ },
+ async load(id){
+  if(id==='virtual:work-hierarchy-scene.jsx')return (await transformWithEsbuild(scene,'work-hierarchy-scene.jsx',{loader:'jsx',jsx:'automatic'})).code;
+  if(id==='\0virtual:work-hierarchy-editor')return 'export function MarkdownComposer(){return null}';
+ },
 }]});
 const {TurnTimeline,WorkTimeline}=await server.ssrLoadModule('/src/timeline.jsx');
 const {ShellContext}=await server.ssrLoadModule('/src/shell/runtime.jsx');
@@ -29,7 +38,7 @@ const allText=node=>typeof node==='string'?node:(node.children||[]).map(allText)
 
 test('the exact browser scene commits every production surface before geometry or detail-level changes',async()=>{
  const previousWindow=globalThis.window;
- globalThis.window={};
+ globalThis.window=new EventTarget();
  let root;
  try{
   const {Scene}=await server.ssrLoadModule('virtual:work-hierarchy-scene.jsx');
@@ -41,7 +50,7 @@ test('the exact browser scene commits every production surface before geometry o
   for(const detail of ['minimal','standard','detailed']){
    await act(async()=>window.setDetail(detail));
    assert.equal(root.root.findByProps({'aria-label':'Single failed turn'}).findAllByProps({'data-part':'execution'}).length,1);
-   assert.equal(root.root.findByProps({'aria-label':'Questions'}).findAllByType('textarea').length,1);
+   assert.equal(root.root.findByProps({'aria-label':'Questions'}).findAll(node=>node.type?.name==='QuestionCompose').length,1);
   }
   assert.deepEqual(window.calls.map(call=>call.name),['coordination.review'],'only the production review component makes its expected passive initial read');
  }finally{await act(async()=>root?.unmount());assert.equal(window.fixtureMounted,false);globalThis.window=previousWindow}
@@ -54,7 +63,7 @@ for(const phase of ['error','completed'])test(`${phase} turn details are one con
   await act(async()=>{root=create(wrap(React.createElement(TurnTimeline,{data,turnId:'failed-turn',state:{view:{executionExpanded:['turn:failed-turn','root-tool','root-model','unlinked-record']}},act:(...args)=>calls.push(args)})))});
   const turn=root.root.findByProps({'data-part':'execution'}),summary=turn.findByProps({className:'a-execution-line a-execution-turn-line'});
   const body=turn.findByProps({id:summary.props['aria-controls']});
-  assert.equal(body.props.className,'a-execution-turn-body');
+  assert.match(body.props.className,/\ba-execution-turn-body\b/);
   assert.equal(hostParent(body),turn);
   assert.equal(turn.props['data-embedded'],false);
   const stream=body.findByProps({'data-part':'work-stream'});
@@ -82,7 +91,7 @@ test('grouped updates indent once and embedded turns do not gain another summary
   await act(async()=>{root=create(wrap(React.createElement(WorkTimeline,{data,items,row:{summaryId:'group'},state:{view:{executionExpanded:['group']}},act:(...args)=>calls.push(args),renderMessage:message=>React.createElement('p',{'data-fixture-message':message.id},message.text)})))});
   const group=root.root.findByProps({'data-part':'execution-group'}),summary=group.findAllByType('button').find(node=>node.props.className==='a-execution-line a-execution-turn-line');
   const body=group.findByProps({id:summary.props['aria-controls']});
-  assert.equal(body.props.className,'a-work-group-items a-work-group-body');
+  assert.match(body.props.className,/\ba-work-group-body\b/);
   const turns=body.findAllByProps({'data-part':'execution'});
   assert.equal(turns.length,2);
   for(const turn of turns){
@@ -103,7 +112,7 @@ test('load earlier steps remains inside the turn body and only reads the exact s
   await act(async()=>{root=create(wrap(React.createElement(TurnTimeline,{data,turnId:'failed-turn',state:{view:{executionExpanded:['turn:failed-turn']}},act:()=>assert.fail('no host mutation')})))});
   await act(async()=>new Promise(resolve=>setTimeout(resolve,150)));
   const earlier=root.root.findByProps({className:'a-link a-execution-earlier'});
-  assert.equal(hostParent(earlier).props.className,'a-execution-turn-body');
+  assert.match(hostParent(earlier).props.className,/\ba-execution-turn-body\b/);
   await act(async()=>earlier.props.onClick());
   assert.equal(calls.length,2);
   const query=new URL(calls[1].url,'http://fixture').searchParams;

@@ -9,6 +9,8 @@
     "test": "node --test tests/*.test.mjs",
     "test:attachment-preview-browser": "node tests/attachment-preview-browser.mjs",
     "test:history-browser": "node tests/native-history-browser.mjs",
+    "test:entry-recovery-browser": "node tests/entry-recovery-browser.mjs",
+    "test:entry65-safe-entry": "node tests/entry65-browser.mjs",
     "prebuild": "node scripts/sync-branding.mjs",
     "predev": "node scripts/sync-branding.mjs",
     "test:conversation-navigation-browser": "node tests/conversation-navigation-browser.mjs",

@@ -10,7 +10,7 @@ const MAX_QUEUED_MOVES=32;
 // Consumers own persistence; cancelled drags never call onChange.
 export function ReorderList({items,ids,onChange,busy=false,queueChanges=false,onQueueDiscard,onQueueFull,contextKey='',renderItem,className='',rowClassName='',floatingClassName='',action='view.update',savedHint='',onDraggingChange,orderKey=ids.join('\0')}){
  const root=useRef(null),drag=useRef(null),rects=useRef(new Map()),pending=useRef(false),alive=useRef(true);
- const queued=useRef([]),optimistic=useRef(null),latest=useRef(null);
+ const queued=useRef([]),optimistic=useRef(null),latest=useRef(null),cancelFocus=useRef(null);
  latest.current={onChange,onQueueDiscard,onQueueFull,contextKey};
  const [preview,setPreview]=useState(null),[floating,setFloating]=useState(null),[announcement,announce]=useState('');
  const rows=new Map(items.map(item=>[item.id,item]));
@@ -19,6 +19,13 @@ export function ReorderList({items,ids,onChange,busy=false,queueChanges=false,on
  const full=()=>queued.current.length>=MAX_QUEUED_MOVES;
  const reportFull=()=>{announce('Move queue is full. Wait for the saved order before moving another item.');latest.current.onQueueFull?.()};
  const focus=(id,owner=globalThis.document?.activeElement)=>globalThis.requestAnimationFrame?.(()=>{if(globalThis.document?.activeElement===owner)root.current?.querySelector(`[data-order-id="${CSS.escape(id)}"] .a-reorder-grip`)?.focus({preventScroll:true})});
+ useEffect(()=>{
+  if(floating||!cancelFocus.current)return;
+  const {id,owner}=cancelFocus.current;cancelFocus.current=null;
+  const document=root.current?.ownerDocument;
+  if(!document||document.activeElement!==owner||owner!==document.body&&!root.current?.contains(owner))return;
+  root.current?.querySelector(`[data-order-id="${CSS.escape(id)}"] .a-reorder-grip`)?.focus({preventScroll:true});
+ },[floating,preview]);
  const capture=()=>{if(root.current)rects.current=new Map([...root.current.querySelectorAll('[data-order-id]')].map(node=>[node.dataset.orderId,node.getBoundingClientRect()]));};
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;drag.current=null;queued.current=[]}},[]);
  useLayoutEffect(()=>{
@@ -57,13 +64,14 @@ export function ReorderList({items,ids,onChange,busy=false,queueChanges=false,on
  const finish=cancel=>{
   const current=drag.current;if(!current)return;capture();drag.current=null;setFloating(null);onDraggingChange?.(false);
   if(root.current?.hasPointerCapture(current.pointerId))root.current.releasePointerCapture(current.pointerId);
-  if(current.active&&!cancel&&current.valid)void commit(current.preview,current.id,current.original);else{setPreview(optimistic.current);announce('Reorder cancelled.');focus(current.id)}
+  if(current.active&&!cancel&&current.valid)void commit(current.preview,current.id,current.original);else{cancelFocus.current={id:current.id,owner:globalThis.document?.activeElement};setPreview(optimistic.current);announce('Reorder cancelled.')}
  };
  useEffect(()=>{if(typeof document==='undefined')return;const key=e=>{if(e.key==='Escape'&&drag.current){e.preventDefault();e.stopPropagation();finish(true)}};document.addEventListener('keydown',key,true);return()=>document.removeEventListener('keydown',key,true)});
  // A concurrent pin/unpin, stale page or external order change invalidates a held drag.
  useEffect(()=>{if(drag.current&&(drag.current.contextKey!==contextKey||!(queueChanges&&pending.current)&&(busy||drag.current.original.join('\0')!==ids.join('\0')||drag.current.orderKey!==orderKey)))finish(true)},[ids.join('\0'),orderKey,busy,contextKey]);
  const down=(event,id)=>{
   if(blocked()||event.button!==0)return;if(full()){reportFull();return;}event.preventDefault();
+  cancelFocus.current=null;
   document.dispatchEvent(new CustomEvent('amplifier-navigation-details',{detail:'reordering'}));
   const node=event.currentTarget.closest('[data-order-id]'),box=node.getBoundingClientRect(),bounds=root.current.getBoundingClientRect();
   let scroll=root.current.parentElement;while(scroll&&!(scroll.scrollHeight>scroll.clientHeight&&/(auto|scroll)/.test(getComputedStyle(scroll).overflowY)))scroll=scroll.parentElement;

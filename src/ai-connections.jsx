@@ -47,7 +47,7 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
  const requested=state.view?.[editorKey]||{};
  const identity=value=>configId('connection')+':'+(value.id||'')+':'+(value.module||'');
  const d=useGuardedSettingsDraft(requested,identity(requested),draft=>act('view.update',{patch:{[editorKey]:draft}}));
- const step=d.step==='images'?'list':d.step||'list',selected=providers.find(p=>p.id===d.id),service=serviceFor(d.module,selected?.config);
+ const step=d.step==='images'?'list':d.step||'list',selected=(setup.providers||[]).find(p=>p.id===d.id),service=serviceFor(d.module,selected?.config);
  const scope=useConfigurationScope(d.scope);
  const authMode=chatGPTMode(d.authMode||selected?.config?.auth_mode);
  const loginArgs={id:d.id,authMode,scope:scope};
@@ -66,7 +66,9 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
  const sending=useRef(false),context=useRef(session?.workspace),requestVersion=useRef(0),alive=useRef(true);
  const edit=patch=>act('view.update',{patch:{[editorKey]:{...d,...patch}}});
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;requestVersion.current++}},[]);
- useEffect(()=>{requestVersion.current++;setPrivateKey(null);setCompleted(false);setPending(null);setError('');setNotice('');sending.current=false;},[draftIdentity]);
+ // A completed removal returns to the empty list. Keep its result there;
+ // opening another editor still clears the previous connection's notice.
+ useEffect(()=>{requestVersion.current++;setPrivateKey(null);setCompleted(false);setPending(null);setError('');if(d.id||step!=='list')setNotice('');sending.current=false;},[draftIdentity]);
  useEffect(()=>{if(context.current!==session?.workspace){requestVersion.current++;context.current=session?.workspace;setCompleted(false);setKey('');setPending(null);sending.current=false;edit({step:'list',id:'',model:''});}act('providers.list',session?{sessionId:session.id}:{});act('providers.decisionModels',session?{sessionId:session.id}:{});act('routing.list');},[session?.workspace]);
  async function run(action,args={},next=''){
   if(sending.current)return;
@@ -181,7 +183,7 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
    <ConnectionPreference id={configId('preferred-chat-connection')} providers={providers} labels={labels} busy={busy} onChange={order=>run('providers.reorder',{...order,scope})}/>
    {completed&&onReturnToChat&&<div className="a-ai-welcome"><h4>Your connection is saved</h4><p>Return to chat to write a message or attach a file. Your unfinished message is kept.</p><button type="button" className="a-primary" disabled={busy} onClick={()=>{setCompleted(false);onReturnToChat()}}>Return to chat</button></div>}
    {!providersLoaded&&!providers.length?<div role="status">{listOperation?.phase==='error'?<><p>Could not load AI connections. {loadError}</p><button type="button" className="a-soft" onClick={()=>act('providers.list',{})}>Retry loading connections</button></>:'Loading AI connections…'}</div>:!providers.length?<div className="a-ai-welcome"><Sparkles aria-hidden="true"/><h4>Start with one connection</h4><p>Choose a service, connect your account, and choose a model. You can add more later.</p><button className="a-primary" data-action="settings.connection.start" disabled={busy} onClick={()=>changeConnection('settings.connection.start')}><Plus/>Connect AI</button></div>:<><div className="a-everyday-list">{providers.map(p=><SettingsLink key={p.id} disabled={busy} title={<>{labels.get(p.id)}{p.authenticationRequired&&<AttentionBadge count={1}/>}</>} description={(serviceFor(p.module,p.config||{}).decisionOnly?'Decision models':p.config?.default_model||p.config?.model||'Choose a model')+' · '+(p.authenticationRequired?'Sign-in needed':p.accountConnected?'Account connected':p.credentialsConfigured?'Credentials available':p.keySource==='provider-managed'?'Account sign-in':'Connection needs setup')+(p.credential?.preview?.masked?' · Key '+p.credential.preview.masked:'')} onClick={()=>{setError('');setNotice('');edit({step:'detail',id:p.id,module:p.module,authMode:chatGPTMode(p.config?.auth_mode),model:p.config?.default_model||p.config?.model||'',scope,baseUrl:p.config?.[serviceFor(p.module,p.config||{}).endpoint_config_key||'base_url']||'',previousLoginId:setup.login?.loginId,saved:true,initializeRouting:false})}}/>)}</div><button className="a-soft" data-action="settings.connection.start" disabled={busy} onClick={()=>changeConnection('settings.connection.start')}><Plus/>Connect another service</button></>}
-   <ConfigurationDiagnostics state={state} act={act} scope={scope} navigate={navigate}/>
+   <ConfigurationDiagnostics state={state} act={act} scope={scope} navigate={navigate} disclosure/>
    <div className="a-everyday-footer"><p className="a-caption">Connections are stored on the Amplifier host. Existing conversations keep their settings.</p><button className="a-link" data-action="view.update" onClick={advanced}>Advanced connection settings<ExternalLink/></button></div>
   </>:<>
    <button className="a-link" data-action="view.update" disabled={busy} onClick={back}><ArrowLeft/>Back</button>

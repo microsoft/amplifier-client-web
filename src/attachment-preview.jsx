@@ -1,4 +1,4 @@
-import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {X,Download,Minus,Plus,Maximize} from 'lucide-react';
 import {imageLayout,imageAttachment} from './attachment-view.js';
@@ -6,8 +6,9 @@ import {isFileDrag} from './chat-file-drop.js';
 import './attachment-preview.css';
 
 // Browser-local transient inspection. Never navigates Canvas or calls a model.
-export function AttachmentPreview({file,privateDraft,opener,onClose}){
+export function AttachmentPreview({file,privateDraft,opener,onClose,imagePosition}){
  const dialog=useRef(null),stage=useRef(null),close=useRef(null),pointer=useRef(null),previous=useRef(null),epoch=useRef(0);
+ const detailsId=useId();
  const [natural,setNatural]=useState(null),[viewport,setViewport]=useState([0,0]),[zoom,setZoom]=useState(null),[phase,setPhase]=useState('loading'),[attempt,setAttempt]=useState(0),[notice,setNotice]=useState('');
  const valid=imageAttachment(file),layout=natural&&imageLayout(natural,viewport,zoom);
  useLayoutEffect(()=>{
@@ -68,11 +69,11 @@ export function AttachmentPreview({file,privateDraft,opener,onClose}){
   if(['+','=','-','0','1'].includes(event.key)){event.preventDefault();change(event.key==='0'?null:event.key==='1'?1:Math.max(layout.fit,Math.min(8,layout.scale*(event.key==='-'?1/1.25:1.25))))}
  };
  const backdrop=useRef(false);
- return createPortal(<dialog ref={dialog} className="a-image-preview" data-part="attachment-preview" data-private={privateDraft||undefined} aria-label="Image preview" aria-describedby="attachment-preview-help" onKeyDown={e=>e.stopPropagation()} onCancel={e=>{e.preventDefault();onClose()}}
+ return createPortal(<dialog ref={dialog} className="a-image-preview" data-part="attachment-preview" data-private={privateDraft||undefined} aria-label="Image preview" aria-describedby={imagePosition?`${detailsId} attachment-preview-help`:'attachment-preview-help'} onKeyDown={e=>e.stopPropagation()} onCancel={e=>{e.preventDefault();onClose()}}
   onDragEnterCapture={blockFile} onDragOverCapture={blockFile} onDropCapture={blockFile}
   onPointerDown={e=>{backdrop.current=e.target===e.currentTarget}} onClick={e=>{if(backdrop.current&&e.target===e.currentTarget)onClose();backdrop.current=false}}>
   <div className="a-image-preview-card">
-   <header><div><strong title={file.name}>{file.name}</strong><small>{natural?`${natural[0]} × ${natural[1]} · original unchanged`:'Original attachment'}</small></div><button ref={close} type="button" className="a-icon" data-tooltip="off" aria-label="Close image preview" onClick={onClose}><X/></button></header>
+   <header><div><strong title={file.name}>{file.name}</strong><small id={detailsId}>{imagePosition&&`Image ${imagePosition} · `}{natural?`${natural[0]} × ${natural[1]} · original unchanged`:'Original attachment'}</small></div><button ref={close} type="button" className="a-icon" data-tooltip="off" aria-label="Close image preview" onClick={onClose}><X/></button></header>
    <div className="a-image-preview-tools" role="group" aria-label="Image zoom controls">
     <button type="button" disabled={!layout} aria-pressed={zoom===null} onClick={()=>change(null)}><Maximize size={16}/> Fit</button>
     <button type="button" disabled={!layout} onClick={()=>change(1)}>100%</button>

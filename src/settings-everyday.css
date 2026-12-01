@@ -269,6 +269,8 @@
 #amp-one :is(.a-suggestion-preferences,.a-suggestion-form,.a-writing-settings) h4{margin:0 0 8px}
 #amp-one :is(.a-suggestion-preferences,.a-suggestion-form,.a-writing-settings) p{margin:6px 0 12px;line-height:1.5;overflow-wrap:anywhere}
 #amp-one .a-suggestion-preferences>.a-settings-row{margin:0 0 8px;gap:24px}
+#amp-one .a-suggestion-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-block:12px}
+#amp-one .a-suggestion-actions>button{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start}
 #amp-one .a-suggestion-switch{display:flex;align-items:center;justify-content:center;flex:none;min-width:44px;min-height:44px;margin:0}
 #amp-one .a-suggestion-switch>input{flex:none;width:20px;height:20px;margin:0}
 #amp-one .a-writing-settings{margin-top:28px;padding-top:24px;border-top:1px solid var(--a-line)}

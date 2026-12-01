@@ -1,0 +1,17 @@
+{
+  "kind":"Captured nonsecret finite catalog fixture; not fresh provider qualification",
+  "source":{"server":"e8eef562cb9df701bd3758daa0063e43682d670a","client":"a24bd62b2e1c7cb807456821d4ad0a2e13d8b21d","capture":"runtime-expansion.json"},
+  "providers":[
+    {"id":"ux-openai","module":"provider-openai","models":["gpt-6-luna","gpt-6.1-terra","gpt-6.2-astra","gpt-6.2-sol"],"fields":[
+      {"id":"base_url","display_name":"API Base URL","field_type":"text","prompt":"API base URL","default":"https://api.openai.com/v1","requires_model":false},
+      {"id":"reasoning_effort","display_name":"Reasoning Effort","field_type":"choice","prompt":"Reasoning effort — higher is smarter, slower, costlier","choices":["none","low","medium","high","xhigh","max"],"default":"none","requires_model":true},
+      {"id":"enable_long_context","display_name":"Enable long context","field_type":"boolean","prompt":"Allow requests over 272K input tokens (≈2× cost)","default":"false","requires_model":true,"show_when":{"default_model":"matches:^(?:gpt\\-5\\.4|gpt\\-5\\.4\\-pro|gpt\\-5\\.5|gpt\\-5\\.5\\-pro|gpt\\-5\\.6|gpt\\-5\\.6\\-luna|gpt\\-5\\.6\\-sol|gpt\\-5\\.6\\-terra|gpt\\-6\\-astra|gpt\\-6\\-luna|gpt\\-6\\-sol|gpt\\-6\\.1\\-sol|gpt\\-6\\.1\\-terra|gpt\\-6\\.2\\-astra|gpt\\-6\\.2\\-sol)$"}}
+    ]},
+    {"id":"ux-anthropic","module":"provider-anthropic","models":["claude-fable-5-2","claude-haiku-5-5","claude-opus-5-5","claude-sonnet-5-5"],"fields":[
+      {"id":"base_url","display_name":"API Base URL","field_type":"text","prompt":"API base URL","default":"https://api.anthropic.com","requires_model":false},
+      {"id":"enable_1m_context","display_name":"1M Context Window","field_type":"boolean","prompt":"Use the full 1M-token context window (more context kept per request = higher cost)","default":"false","requires_model":true,"show_when":{"default_model":"not_contains:haiku"}},
+      {"id":"reasoning_effort","display_name":"Reasoning Effort","field_type":"choice","prompt":"Reasoning effort -- higher is smarter, slower, costlier","choices":["low","medium","high","xhigh","max"],"default":null,"requires_model":true,"show_when":{"default_model":"not_contains:haiku-3"}},
+      {"id":"cache_stable_region_ttl_1h","display_name":"1-Hour Cache TTL (Stable Regions)","field_type":"boolean","prompt":"1-hour cache TTL -- 2x write cost, fewer writes","default":null,"requires_model":false}
+    ]}
+  ]
+}

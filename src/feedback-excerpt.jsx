@@ -18,7 +18,14 @@ function Excerpt({session,act,frozen,onStage}){
    const snapshot=edited?review.snapshotId:(await act('session.export',{id:session.id,format:'markdown',destination:'none',scope:'range',minimal:true,fromMessageId:first,throughMessageId:last}))?.result?.snapshotId;
    if(!snapshot)throw Error('The selected excerpt could not be prepared.');
    const response=await act('feedback.excerpt.review',{id:session.id,snapshotId:snapshot,...(edited?{text}:{})});
-   if(!response?.result)throw Error('The excerpt or destination could not be checked. Nothing was sent.');
+   const value=response?.result;
+   if(response?.accepted===false||!value||typeof value.reviewId!=='string'||!value.reviewId||
+    typeof value.snapshotId!=='string'||!value.snapshotId||typeof value.text!=='string'||value.text.length>64000||
+    typeof value.filename!=='string'||typeof value.repository!=='string'||!['private','public'].includes(value.visibility)||
+    !Number.isInteger(value.bytes)||value.bytes<0||!Number.isInteger(value.summary?.messageCount)||value.summary.messageCount<1||
+    !Array.isArray(value.redactions)||!value.redactions.every(row=>typeof row?.kind==='string'&&Number.isInteger(row.count)&&row.count>=0)||
+    !Array.isArray(value.warnings)||!value.warnings.every(row=>typeof row==='string')||
+    typeof value.requiresExtraReview!=='boolean')throw Error('The excerpt or destination could not be checked. Nothing was sent.');
    if(current===ticket.current){setReview(response.result);setText(response.result.text);setStaged(false)}
   }catch(e){if(current===ticket.current)setError(e.message)}finally{if(current===ticket.current)setBusy(false)}
  }
@@ -34,7 +41,7 @@ function Excerpt({session,act,frozen,onStage}){
  return <section aria-label="Optional conversation excerpt">
   <button type="button" className="a-soft" disabled={locked} onClick={()=>setOpen(!open)}>{open?'Hide excerpt review':'Attach transcript excerpt'}</button>
   {open&&<>
-   <p className="a-caption">Optional. Starts with one message; choose only the context needed. Hidden instructions, tool payloads and file contents are excluded. Nothing uploads until you send feedback.</p>
+   <p className="a-caption">Optional. Starts with one message; choose only the context needed. Hidden instructions, tool payloads and file contents are excluded. Preview saves a copy of the selected messages on this Amplifier host and checks the report destination. It does not send a report or post conversation text.</p>
    <label>Excerpt start<select aria-label="Excerpt start" value={first} disabled={locked} onChange={e=>{reset();setFirst(e.target.value)}}>{options}</select></label>
    <label>Excerpt end<select aria-label="Excerpt end" value={last} disabled={locked} onChange={e=>{reset();setLast(e.target.value)}}>{options}</select></label>
    <button type="button" className="a-soft" disabled={locked||!first||!last} onClick={()=>prepare()}>Preview selected excerpt</button>

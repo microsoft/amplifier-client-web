@@ -17,7 +17,7 @@ import {WorkspaceResourcesOwner,WorkspaceResourcesSlot} from './workspace-resour
 import {WorkspaceBundleDefault} from './bundle-controls';
 import {newChatSetup} from './new-chat';
 import {useActivityClock,CopyDetail} from './navigation-details';
-import {useModalFocus,useNarrowScreen,navigationExpanded,NAVIGATION_NARROW_QUERY} from './responsive-navigation';
+import {useInertWhile,useModalFocus,useNarrowScreen,navigationExpanded,NAVIGATION_NARROW_QUERY} from './responsive-navigation';
 import {ShellSlot} from './shell/runtime';
 import {CanvasToggle} from './shell-panels';
 import {AttentionBadge} from './attention';
@@ -89,13 +89,15 @@ function SessionActionMenu({session,children}){
   <span className="a-session-copy-notice" role="status" aria-live="polite" aria-atomic="true">{notice}</span>
  </div>;
 }
-export function WorkHeader({state,session,act,open,narrow,presentation,fileDropHandlers,instanceAccent}){
+export function WorkHeader({state,session,act,open,narrow,presentation,fileDropHandlers,instanceAccent,panelOpen=!!state.view?.panel}){
  const nav=useContext(WorkNavigationContext),surface=workSurface(state),browsing=surface!=='chat';
  const displayTitle=useChatTitle(session,{eager:!browsing}).title;
- const setup=!session&&!browsing?newChatSetup(state):null;
- const workspace=state.workspaces?.find(row=>setup?setup.location?.kind!=='managed'&&row.path===setup.workspace:row.id===(browsing?state.view.workWorkspaceId:state.selectedWorkspaceId));
+ const workspace=surface==='workspace'?state.workspaces?.find(row=>row.id===state.view.workWorkspaceId):null;
  const navigationNarrow=useNarrowScreen(NAVIGATION_NARROW_QUERY);
  const navOpen=navigationExpanded(state.view,navigationNarrow),header=useRef(null);
+ // Share inert ownership with the modal helpers; restoring a captured JSX
+ // inert attribute after a panel closes would otherwise block the header.
+ useInertWhile(header,panelOpen);
  useLayoutEffect(()=>{
   const node=header.current;if(!node)return;
   const overlay=window.navigator?.windowControlsOverlay;let frame=null;
@@ -109,14 +111,14 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
   return()=>{observer.disconnect();window.removeEventListener('resize',schedule);overlay?.removeEventListener?.('geometrychange',schedule);if(frame!==null)window.cancelAnimationFrame(frame)};
  },[]);
  const title=surface==='home'?'Home':surface==='workspaces'?'All workspaces':surface==='chats'?'All chats':surface==='workspace'?workspace?.name||'Workspace':displayTitle;
- return <header ref={header} className="a-work-header" data-part="header" inert={!!state.view?.panel} {...fileDropHandlers}>
+ return <header ref={header} className="a-work-header" data-part="header" {...fileDropHandlers}>
   <button type="button" className="a-brand a-work-brand" data-instance-brand aria-label="Amplifier Home" title={state.instanceBranding?.name||'Amplifier Home'} onClick={()=>nav.home({navExpanded:false})}><img src={state.instanceBranding?instanceIcon(state.instanceBranding,192,instanceAccent):'/branding/icons/amplifier-icon-128.png'} alt=""/><span>{instanceLabel(state.instanceBranding)}</span></button>
   <button id="navigation-toggle" type="button" className="a-icon a-work-nav-toggle" aria-label={navOpen?'Close navigation':'Open navigation'} aria-expanded={navOpen} aria-controls="workspace-navigation" data-action="view.update" onClick={()=>act('view.update',{patch:{navExpanded:!navOpen,...(!navigationNarrow?{navPinned:!navOpen}:{}),toolbarMenuOpen:false}})}><PanelLeft/>{!navOpen&&<AttentionBadge state={state}/>}</button>
   <nav className="a-site-navigation" aria-label="Site navigation">
    <button type="button" className="a-icon a-work-home-nav" aria-label="Home" title="Home" aria-current={surface==='home'?'page':undefined} onClick={()=>nav.home({navExpanded:false})}><HomeIcon/></button>
    <DestinationHistory history={nav.history} onVisit={nav.visitHistory} onRecent={nav.visitRecent} disabled={!!state.navigationPending}/>
   </nav>
-  <ShellSlot name="conversation.header">{surface!=='home'&&<nav className="a-work-heading" aria-label="Breadcrumb">{surface==='chat'&&workspace&&session?.location?.kind!=='managed'&&<><button type="button" className="a-work-crumb" onClick={()=>nav.browse('workspace',workspace.id)}><Folder/>{workspace.name}</button><ChevronRight aria-hidden="true"/></>}<strong title={title} aria-current="page" {...(surface==='chat'&&session?{role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session.id,tabIndex:-1}:{})}>{title}</strong></nav>}</ShellSlot>
+  <ShellSlot name="conversation.header">{surface!=='home'&&<div className="a-work-heading"><strong title={title} aria-current="page" {...(surface==='chat'&&session?{role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session.id,tabIndex:0}:surface==='chat'?{role:'heading','aria-level':1,'data-part':'new-draft-heading',tabIndex:-1}:{})}>{title}</strong></div>}</ShellSlot>
   <div className="a-work-header-actions">
    {!browsing&&session&&<><SessionActionMenu key={JSON.stringify([session.id,sessionIdentity(session)])} session={session}>
     <button onClick={()=>open('chat-rename')}><Pencil/>Rename</button>
@@ -136,17 +138,31 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
 export function WorkspaceFiles({workspace,state,act}){
  const [path,setPath]=useState(workspace.path),[error,setError]=useState(''),[loading,setLoading]=useState(false),[copied,setCopied]=useState('');
  const [opening,setOpening]=useState(null),pending=useRef(false),navigation=useRef(null);
+ const folderFocus=useRef(null),pathLabel=useRef(null);
  // Ignore notices from an obsolete visit. File opening and destination
  // presentation are one host action, never a navigation after its receipt.
  useLayoutEffect(()=>{const visit={};navigation.current=visit;setError('');return()=>{navigation.current=null}},[state.selectedSessionId,state.selectedWorkspaceId,state.navigationPending,state.view?.workSurface,state.view?.workWorkspaceId,state.view?.workWorkspaceTab,state.view?.panel,workspace.id,path]);
- const controlId='workspace-files-'+workspace.id,listing=state.locationListing?.controlId===controlId?state.locationListing:null;
+ const controlId='workspace-files-'+workspace.id,listing=state.locationListing?.controlId===controlId&&state.locationListing.path===path?state.locationListing:null;
  const status=state.actionStatus?.['locations.list'],operation=status?.target?.controlId===controlId?status:null;
  const busy=loading||['queued','working'].includes(operation?.phase),failure=error||(operation?.phase==='error'?operation.error:'');
  useEffect(()=>{let live=true;setLoading(true);setError('');Promise.resolve(act('locations.list',{controlId,path,directoriesOnly:false})).then(result=>{if(result?.accepted===false&&live)setError(result.error||'Could not list files.')}).catch(e=>{if(live)setError(e.message)}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[path,workspace.id]);
  const selected=state.sessions?.find(row=>row.id===state.selectedSessionId),canOpen=selected?.workspace===workspace.path;
  const title=selected?.title||'Untitled chat',duplicate=canOpen&&state.sessions.some(row=>row.id!==selected.id&&row.workspace===workspace.path&&(row.title||'Untitled chat')===title);
  const destination=`Open in “${title}”${duplicate?' · '+selected.id:''}`;
- const browseFolder=next=>{if(!pending.current)setPath(next)};
+ const browseFolder=(next,opener)=>{
+  if(pending.current||next===path)return;
+  folderFocus.current=opener?{next,opener}:null;
+  setPath(next);
+ };
+ useLayoutEffect(()=>{
+  const intent=folderFocus.current;
+  folderFocus.current=null;
+  if(intent?.next!==path||state.view?.panel)return;
+  const {opener}=intent,active=document.activeElement;
+  // Leave the Parent button alone when it is still usable. Otherwise orient
+  // to the path as soon as it changes, independently of listing completion.
+  if((!opener.isConnected||opener.disabled)&&(active===opener||active===document.body)&&document.hasFocus()&&!pathLabel.current?.closest('[hidden],[inert]'))pathLabel.current?.focus();
+ },[path]);
  async function openFile(file){
   if(!canOpen||state.navigationPending||pending.current)return;
   const visit=navigation.current,target={sessionId:selected.id,workspace:workspace.path,path:file.path,showConversation:true};
@@ -158,7 +174,7 @@ export function WorkspaceFiles({workspace,state,act}){
   }catch(error){if(navigation.current===visit)setError(error.message||'This file could not be opened.')}
   finally{pending.current=false;if(navigation.current)setOpening(null)}
  }
- return <section className="a-work-files" aria-label="Workspace files"><p className="a-caption">Files on {state.workspaceDefaults?.hostLabel||'this host'}. Viewing this list does not add files to a message.</p><div className="a-work-file-path"><button className="a-icon" type="button" disabled={path===workspace.path||!!opening} aria-label="Parent folder" onClick={()=>browseFolder(listing?.parent||workspace.path)}><ArrowLeft/></button><code>{path}</code></div>{busy&&<p role="status">Loading files…</p>}{failure&&<p role="alert">{failure}</p>}{listing?.path===path&&listing.entries.map(row=><div className="a-work-file-row" key={row.path}>{row.directory?<Folder/>:<FileText/>}<button type="button" disabled={!!opening||!row.directory&&(!canOpen||state.navigationPending)} data-action={row.directory?undefined:'canvas.openFile'} aria-busy={opening===row.path||undefined} onClick={()=>row.directory?browseFolder(row.path):openFile(row)}><span>{row.name}</span>{!row.directory&&canOpen&&<small>{opening===row.path?'Opening…':destination}</small>}</button><button type="button" className="a-icon" aria-label={'Copy path for '+row.name} onClick={()=>navigator.clipboard.writeText(row.path).then(()=>setCopied(row.name),()=>setError('Clipboard unavailable.'))}><Copy/></button></div>)}{listing?.truncated&&<p>Showing the first 300 entries. Browse a subfolder to see more.</p>}{!canOpen&&<p className="a-caption">Open a chat in this workspace to preview a file beside it.</p>}{copied&&<p role="status">Path copied: {copied}</p>}</section>;
+ return <section className="a-work-files" aria-label="Workspace files"><p className="a-caption">Files on {state.workspaceDefaults?.hostLabel||'this host'}. Viewing this list does not add files to a message.</p><div className="a-work-file-path"><button className="a-icon" type="button" disabled={path===workspace.path||!!opening} aria-label="Parent folder" onClick={e=>browseFolder(listing?.parent||workspace.path,e?.currentTarget)}><ArrowLeft/></button><code ref={pathLabel} tabIndex={-1}>{path}</code></div>{busy&&<p role="status">Loading files…</p>}{failure&&<p role="alert">{failure}</p>}{listing?.path===path&&listing.entries.map(row=><div className="a-work-file-row" key={row.path}>{row.directory?<Folder/>:<FileText/>}<button type="button" disabled={!!opening||!row.directory&&(!canOpen||state.navigationPending)} data-action={row.directory?undefined:'canvas.openFile'} aria-busy={opening===row.path||undefined} onClick={e=>row.directory?browseFolder(row.path,e?.currentTarget):openFile(row)}><span>{row.name}</span>{!row.directory&&canOpen&&<small>{opening===row.path?'Opening…':destination}</small>}</button><button type="button" className="a-icon" aria-label={'Copy path for '+row.name} onClick={()=>navigator.clipboard.writeText(row.path).then(()=>setCopied(row.name),()=>setError('Clipboard unavailable.'))}><Copy/></button></div>)}{listing?.truncated&&<p>Showing the first 300 entries. Browse a subfolder to see more.</p>}{!canOpen&&<p className="a-caption">Open a chat in this workspace to preview a file beside it.</p>}{copied&&<p role="status">Path copied: {copied}</p>}</section>;
 }
 function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourceSlot}){
  const model=useNavigationController(host,'chats'),workspaceModel=useNavigationController(workspaceHost||host,'workspaces'),now=useActivityClock(),nav=useContext(WorkNavigationContext);
@@ -167,26 +183,122 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
  const [mode,setMode]=useLandingLayout(identity,presentation);
  const [workspaceView,setWorkspaceView]=useWorkspaceChatView(surface==='workspace'?state.view.workWorkspaceId:null,mode,setMode);
  const workspacePending=surface==='workspace'&&(workspaceModel.state.navigationWorkspacePending||model.state.navigationWorkspacePending);
- const setTab=tab=>act('view.update',{patch:{workWorkspaceTab:tab}});
+ const pane=useRef(null),detailsReveal=useRef(null);
+ useLayoutEffect(()=>{
+  if(surface==='workspace'&&!workspacePending)
+   nav?.focusWorkspaceHeading?.(state.view.workWorkspaceId,pane.current?.querySelector('[data-workspace-editor-fallback]'));
+ },[identity,workspacePending]);
+ useLayoutEffect(()=>{
+  const intent=detailsReveal.current;
+  if(!intent)return;
+  if(state.view.panel||workspace?.id!==state.view.workWorkspaceId||workspace?.path!==intent.path||
+     (intent.entered&&tab!=='details')){detailsReveal.current=null;return}
+  if(tab!=='details')return;
+  intent.entered=true;
+  if(workspacePending)return;
+  detailsReveal.current=null;
+  // Preserve the focused tab if it is clipped after the landing frame restores
+  // its reading position.
+  const {button,isCurrent}=intent;
+  const cancel=()=>cancelAnimationFrame(frame);
+  const frame=requestAnimationFrame(()=>{
+   pane.current?.removeEventListener('wheel',cancel);
+   if(!isCurrent()||!document.hasFocus()||document.activeElement!==button||!button.isConnected||
+     button.closest('[hidden],[inert]')||!pane.current)return;
+   const target=button.getBoundingClientRect(),bounds=pane.current.getBoundingClientRect();
+   if(target.top<Math.max(0,bounds.top)||target.bottom>Math.min(window.innerHeight,bounds.bottom))
+    button.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  });
+  const scroller=pane.current;
+  scroller?.addEventListener('wheel',cancel,{passive:true,once:true});
+  return ()=>{cancel();scroller?.removeEventListener('wheel',cancel)};
+ },[tab,workspacePending,workspace?.id,workspace?.path,state.view.workWorkspaceId,state.view.panel]);
+ const setTab=(next,event)=>{
+  const button=event.currentTarget;
+  const isCurrent=next==='details'&&tab!=='details'&&event.nativeEvent.isTrusted&&event.detail===0&&
+   document.activeElement===button&&button.matches(':focus-visible')&&nav?.captureFocusInteraction?.();
+  const intent=isCurrent?{button,isCurrent,path:workspace.path}:null;
+  detailsReveal.current=intent;
+  const result=act('view.update',{patch:{workWorkspaceTab:next}});
+  if(intent)result.then(receipt=>{if(!receipt?.accepted&&detailsReveal.current===intent)detailsReveal.current=null});
+  return result;
+ };
  const view=surface==='chats'?{...model.view,...model.state.sidebarNavigation?.recentView,...model.view.navRecentView,navAge:model.view.navAge||'all',navChatScope:'all'}:{...model.view,navChatScope:'workspace'};
  const page=surface==='chats'?chatPage({...model.state,view},model.workspace,{section:'search'}):null;
- const viewAct=(name,args)=>{if(name!=='view.update'||surface!=='chats')return model.act(name,args);const next={...model.state.sidebarNavigation?.recentView,...model.view.navRecentView,...args.patch};delete next.navAge;if(!Object.hasOwn(args.patch,'navChatPage'))delete next.navChatPage;return model.act(name,{patch:{navRecentView:next}})};
+ const searchOwner=useRef(null),[searchUpdate,setSearchUpdate]=useState(null);
+ const searchScope=JSON.stringify([model.state.generation,state.client?.id,state.client?.hostInstanceId,state.selectedSessionId,state.selectedWorkspaceId,surface]);
+ if(searchOwner.current?.host!==host||searchOwner.current?.scope!==searchScope)searchOwner.current={host,scope:searchScope,pending:false,edits:0};
+ const owner=searchOwner.current;
+ useLayoutEffect(()=>()=>{if(searchOwner.current===owner)searchOwner.current=null},[owner]);
+ const viewAct=(name,args)=>{
+  if(name!=='view.update'||surface!=='chats')return model.act(name,args);
+  if(owner.pending&&Object.hasOwn(args.patch,'navAge'))return Promise.resolve({accepted:false});
+  const snapshot=host.getSnapshot(),next={...snapshot.sidebarNavigation?.recentView,...snapshot.view?.navRecentView,...args.patch};
+  delete next.navAge;if(!Object.hasOwn(args.patch,'navChatPage'))delete next.navChatPage;
+  const local={patch:{navRecentView:next}};
+  if(!Object.hasOwn(args.patch,'navAge')){owner.edits++;return model.act(name,local)}
+  // Builtin module views cannot own the shared activity date. Commit local
+  // choices first; a refused/unknown local write must never widen shared age.
+  const age=snapshot.view?.navAge||'all',edits=owner.edits,current=()=>searchOwner.current===owner;
+  owner.pending=true;setSearchUpdate({owner,pending:true});
+  return (async()=>{
+   let localConfirmed=false;
+   try{
+    const saved=await model.act(name,local);
+    if(saved?.accepted!==true)throw Error(saved?.error||'The search filter update was not confirmed.');
+    localConfirmed=true;
+    const eligible=()=>current()&&owner.edits===edits&&(host.getSnapshot().view?.navAge||'all')===age;
+    if(!eligible())return {accepted:false,superseded:true};
+    // The root queue checks this again immediately before POST. Do not paint
+    // our own optimistic age over the value that this predicate must observe.
+    const shared=await dispatch(name,{patch:{navAge:args.patch.navAge}},{layoutIsCurrent:eligible,pendingViewToken:false});
+    if(shared?.superseded)return shared;
+    if(shared?.accepted!==true)throw Error(shared?.error||'The activity-date update was not confirmed.');
+    return shared;
+   }catch(error){
+    if(current())setSearchUpdate({owner,error:(localConfirmed
+     ?'Search filters were cleared, but the activity date could not be confirmed. Check Last activity before trying again. '
+     :'Could not confirm search filters. Activity date was not changed. Check the filters before trying again. ')+(error?.message||'')});
+    return {accepted:false};
+   }finally{
+    owner.pending=false;
+    if(current())setSearchUpdate(value=>value?.owner===owner&&value.pending?null:value);
+   }
+  })();
+ };
  const title=surface==='workspace'?workspacePending?'Loading workspace…':workspace?.name||'Workspace unavailable':surface==='workspaces'?'All workspaces':'All chats';
  const description=surface==='workspace'?'Your chats, files, and related work in one place.':surface==='workspaces'?'Find a workspace, browse its folders, or start something new.':'Find a conversation or see what needs your attention.';
  const readingKey=JSON.stringify([mode,tab,view.navFilter,view.navStatusFilter,view.navArchive,view.navSort,view.navGroup,view.navAge,view.navLocationFilter,view.navShowAgentCreated,page?.index,workspaceModel.state.workspaceExplorer?.page,workspaceModel.state.workspaceExplorer?.filter,workspaceModel.state.workspaceExplorer?.mode,workspaceModel.state.workspaceExplorer?.archive,workspaceModel.state.workspaceExplorer?.path]);
- return <WorkLandingFrame mode={mode} presentation={presentation} identity={identity} contentKind={surface==='workspace'&&tab!=='chats'?'material':'landing'} readingKey={readingKey} ready={!(surface==='workspace'&&tab==='chats')&&!page?.pending&&!workspacePending&&(surface!=='workspaces'||hasNavigationResource(workspaceModel.state,'workspaceExplorer'))} title={title} description={description}
-  toolbar={surface!=='workspace'&&<LandingToolbar mode={mode} onMode={setMode} presentation={presentation} actions={<button type="button" className="a-home-create a-soft" aria-label={surface==='workspaces'?'New workspace':'New chat'} onClick={()=>surface==='workspaces'?nav.create():nav.newChat()}><Plus/><span>{surface==='workspaces'?'New workspace':'New chat'}</span></button>}/>}
- ><NavigationEditor model={model} deleteOwner={active}/><NavigationEditor model={workspaceModel}/>
- <WorkspaceResourcesSlot connect={resourceSlot} workspace={surface==='workspace'&&tab==='details'&&!workspacePending&&workspace?.available!==false?workspace:undefined} unavailableId={surface==='workspace'&&tab==='details'&&!workspacePending&&(!workspace||workspace.available===false)?state.view.workWorkspaceId:undefined}/>{active&&<>
-  {surface==='workspace'&&workspace&&tab==='details'&&<WorkspaceBundleDefault key={workspace.id} workspace={workspace} state={state} act={act}/>}
-  {surface==='workspaces'?<><NavigationResourceStatus state={workspaceModel.state} resource="workspaceExplorer" label="workspaces" refresh={workspaceModel.refreshResources}/>{hasNavigationResource(workspaceModel.state,'workspaceExplorer')?<WorkspaceExplorer state={workspaceModel.state} act={workspaceModel.act} onEdit={workspaceModel.setDraft} heading={false} layout={mode} identity={identity} onSelect={row=>nav.browse('workspace',row.workspaceId)}/>:!workspaceModel.state.navigationResourcePending?.workspaceExplorer&&<p role="status">Loading workspaces…</p>}</>:<>
-   {surface==='workspace'&&workspace&&!workspacePending&&tab==='details'&&<WorkspaceWork key={workspace.id} workspace={workspace} session={state.sessions?.find(row=>row.id===state.selectedSessionId)} dispatch={dispatch} onOpenChat={id=>dispatch('session.select',{id})}/>}
-   {surface==='workspace'&&workspace&&tab==='details'&&<WorkspaceReadiness state={state} act={act} workspaceId={workspace.id}/>}
-   {surface==='workspace'&&workspace&&<><div className="a-work-tabs" role="group" aria-label="Workspace view">{['chats','work','files','details'].map(key=><button key={key} type="button" aria-pressed={tab===key} data-action="view.update" onClick={()=>setTab(key)}>{key[0].toUpperCase()+key.slice(1)}</button>)}</div>{tab==='details'&&<div className="a-work-details"><CopyDetail label="Folder" value={workspace.path}/><p>Chats are discovered from native Amplifier history for this folder. Files stay in place and are visible from your terminal.</p><button className="a-soft" onClick={()=>workspaceModel.setDraft({mode:'rename',id:workspace.id,name:workspace.name})}>Rename workspace</button><WorkspaceCleanup key={workspace.id} id={workspace.id} act={act}/><WorkspaceConfiguration key={workspace.id} workspace={workspace} state={state} act={act}/></div>}{tab==='files'&&<WorkspaceFiles key={workspace.id} workspace={workspace} state={state} act={act}/>}
-    {tab==='work'&&!workspacePending&&<SharedWorkBrowser workspace={workspace} clientId={state.client?.id} hostInstanceId={state.client?.hostInstanceId} dispatch={dispatch} onOpenChat={id=>dispatch('session.select',{id})}/>}</>}
+ return <WorkLandingFrame paneRef={pane} mode={mode} presentation={presentation} identity={identity} contentKind={surface==='workspace'&&tab!=='chats'?'material':'landing'} readingKey={readingKey} ready={!(surface==='workspace'&&tab==='chats')&&!page?.pending&&!workspacePending&&(surface!=='workspaces'||hasNavigationResource(workspaceModel.state,'workspaceExplorer'))} title={title} description={description}
+  toolbar={surface!=='workspace'&&<LandingToolbar mode={mode} onMode={setMode} presentation={presentation} actions={<button type="button" className="a-home-create a-soft" aria-label={surface==='workspaces'?'New workspace':'New chat'} onClick={event=>surface==='workspaces'?nav.create():nav.newChat(undefined,event)}><Plus/><span>{surface==='workspaces'?'New workspace':'New chat'}</span></button>}/>}
+ ><NavigationEditor model={model} active={active}/><NavigationEditor model={workspaceModel} active={active}/>
+ {active&&<>
+  {surface==='workspaces'?<><NavigationResourceStatus state={workspaceModel.state} resource="workspaceExplorer" label="workspaces" refresh={workspaceModel.refreshResources}/>{hasNavigationResource(workspaceModel.state,'workspaceExplorer')?<WorkspaceExplorer state={workspaceModel.state} act={workspaceModel.act} onEdit={workspaceModel.setDraft} heading={false} layout={mode} identity={identity} onSelect={row=>nav.browse('workspace',row.workspaceId,{orient:true})}/>:!workspaceModel.state.navigationResourcePending?.workspaceExplorer&&<p role="status">Loading workspaces…</p>}</>:<>
+   {surface==='workspace'&&<>
+    {workspace&&<div className="a-work-tabs" role="group" aria-label="Workspace view">{['chats','work','files','details'].map(key=><button key={key} type="button" aria-pressed={tab===key} data-action="view.update" onClick={event=>setTab(key,event)}>{key[0].toUpperCase()+key.slice(1)}</button>)}</div>}
+    {tab==='details'&&<section aria-label={workspace?'Workspace details':undefined}>
+     {workspace&&<div className="a-work-details">
+      <CopyDetail label="Folder" value={workspace.path}/>
+      <p>Chats are discovered from native Amplifier history for this folder. Files stay in place and are visible from your terminal.</p>
+      <button className="a-soft" onClick={()=>workspaceModel.setDraft({mode:'rename',id:workspace.id,name:workspace.name})}>Rename workspace</button>
+      <WorkspaceCleanup key={'cleanup:'+workspace.id} id={workspace.id} act={act}/>
+      <WorkspaceConfiguration key={'configuration:'+workspace.id} workspace={workspace} state={state} act={act}/>
+     </div>}
+     <WorkspaceResourcesSlot connect={resourceSlot} workspace={!workspacePending&&workspace?.available!==false?workspace:undefined} unavailableId={!workspacePending&&(!workspace||workspace.available===false)?state.view.workWorkspaceId:undefined}/>
+     {workspace&&<WorkspaceBundleDefault key={'bundle:'+workspace.id} workspace={workspace} state={state} act={act}/>}
+     {workspace&&!workspacePending&&<WorkspaceWork key={'work:'+workspace.id} workspace={workspace} session={state.sessions?.find(row=>row.id===state.selectedSessionId)} dispatch={dispatch} onOpenChat={id=>dispatch('session.select',{id})}/>}
+     {workspace&&<WorkspaceReadiness state={state} act={act} workspaceId={workspace.id}/>}
+    </section>}
+    {workspace&&tab==='files'&&<WorkspaceFiles key={workspace.id} workspace={workspace} state={state} act={act}/>}
+    {workspace&&tab==='work'&&!workspacePending&&<SharedWorkBrowser workspace={workspace} clientId={state.client?.id} hostInstanceId={state.client?.hostInstanceId} dispatch={dispatch} onOpenChat={id=>dispatch('session.select',{id})}/>}
+   </>}
 
    {page&&<NavigationResourceStatus state={model.state} resource="sidebarSearch" label="chat search" refresh={model.refreshResources}/>}
-   {surface==='workspace'&&workspacePending?<p role="status">Loading workspace…</p>:surface==='workspace'&&!workspace?<p>This workspace is no longer available. Choose another workspace from the sidebar.</p>:surface==='chats'?<ChatSearch page={page} model={model} view={view} viewAct={viewAct} now={now} layout={mode} identity={identity}/>:tab==='chats'&&<AdaptiveWorkChats model={model} state={state} act={act} presentation={presentation} workspaceId={state.view.workWorkspaceId} workspaceView={workspaceView} onWorkspaceView={setWorkspaceView}/>}
+   {surface==='workspace'&&workspacePending?<p role="status">Loading workspace…</p>:surface==='workspace'&&!workspace?<p>This workspace is no longer available. Choose another workspace from the sidebar.</p>:surface==='chats'?<div aria-busy={owner.pending||undefined}>
+    {searchUpdate?.owner===owner&&searchUpdate.pending&&<p role="status">Clearing search filters…</p>}
+    {searchUpdate?.owner===owner&&searchUpdate.error&&<p role="alert">{searchUpdate.error}</p>}
+    <ChatSearch page={page} model={model} view={view} viewAct={viewAct} now={now} layout={mode} identity={identity}/>
+   </div>:tab==='chats'&&<AdaptiveWorkChats model={model} state={state} act={act} presentation={presentation} workspaceId={state.view.workWorkspaceId} workspaceView={workspaceView} onWorkspaceView={setWorkspaceView}/>}
   </>}
  </>}</WorkLandingFrame>;
 }

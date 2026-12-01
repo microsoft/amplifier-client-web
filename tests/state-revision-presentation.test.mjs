@@ -7,15 +7,23 @@ import {createPendingView} from '../src/pending-view.js';
 import {createConversationNavigation} from '../src/conversation-navigation.js';
 import {createDestinationHistory} from '../src/destination-history.js';
 import {notificationEvents} from '../src/notifications.js';
+import {observePendingMessageEdits} from '../src/pending-message-edits.js';
+import {createServer} from 'vite';
+
+const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
+const {createProviderEditorRevisions}=await vite.ssrLoadModule('/src/configuration-scope.jsx');
+test.after(()=>vite.close());
 
 // Exercise the actual acceptance and command-fence boundary, without mounting
 // unrelated UI. The built-browser check separately measures DOM/render effects.
 const source=readFileSync(new URL('../src/main.jsx',import.meta.url),'utf8');
 const boundary=source.slice(source.indexOf(' const acceptState=useCallback('),source.indexOf(' const dispatch=useCallback('));
+const scope=source.split('\n').find(line=>line.startsWith('const canvasFocusScope='));
 function harness(){
  const painted=[],observed=[],notified=[],timers=new Map(),requests=[],effects=[],listeners=new Map();
- const context={useCallback:fn=>fn,useEffect:fn=>effects.push(fn),onlyStateRevisionChanged,document:{hidden:false,addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)},
-  serverState:{current:null},latest:{current:null},effectHandler:{current:()=>{}},
+ const context={useCallback:fn=>fn,useEffect:fn=>effects.push(fn),onlyStateRevisionChanged,reportError:assert.fail,observePendingMessageEdits,document:{hidden:false,addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)},
+  serverState:{current:null},latest:{current:null},effectHandler:{current:()=>{}},canvasFileNavigation:{current:0},
+  providerEditorRevisions:{current:createProviderEditorRevisions()},
   seenEffects:{current:new Set()},notificationEvents,lastNotify:{current:new Set()},
   notifySnapshot:{current:state=>notified.push(state)},
   messagesPane:{current:null},historyScrollAnchor:{current:null},stickToBottom:{current:true},
@@ -24,7 +32,7 @@ function harness(){
   stateWaiters:{current:new Set()},stateRecovery:{current:null},stateListeners:{current:new Set([state=>observed.push(state)])},
   setState:state=>painted.push(state),setTimeout:fn=>{const id=Symbol();timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id),
   request:path=>{requests.push(path);throw Error('Unexpected recovery request')}};
- const api=runInNewContext(`${boundary}\n({acceptState,awaitState})`,context);
+ const api=runInNewContext(`${scope}\n${boundary}\n({acceptState,awaitState})`,context);
  return {...context,...api,painted,observed,notified,timers,requests,effects,listeners};
 }
 function baseline(){return {revision:10,client:{hostInstanceId:'host-a',historyScope:'scope-a'},view:{workSurface:'chat',draft:''},selectedSessionId:'one',sessions:[{id:'one',title:'One',messages:[]}],workspaces:[]}}
@@ -106,4 +114,29 @@ test('hidden observations keep current readback and restore it on visibility wit
  assert.equal(h.painted.at(-1).revision,12);assert.equal(h.painted.at(-1).view.draft,'Kept while hidden');
  assert.equal(h.notified.length,3,'Foreground restoration does not replay the notification callback');
  h.pendingView.current.settle(pending);cleanup();assert.equal(h.listeners.size,0);assert.equal(h.requests.length,0);
+});
+
+test('actual acceptance observes provider branches before hidden or collapsed presentation and keeps raw waiters intact',async()=>{
+ const h=harness(),initial=baseline();initial.view.providerEditor={id:'one',config:'{}'};
+ h.acceptState(initial);
+ const waiting=h.awaitState({hostInstanceId:'host-a',stateRevision:11});
+ h.document.hidden=true;
+ const event={baseRevision:10,revision:11,changes:[{path:['revision'],value:11},{path:['view','providerEditor','config'],value:'{"reasoning_effort":"low"}'}]};
+ const accepted=applyStateDelta(initial,event);
+ h.acceptState(accepted,{providerDelta:event});await waiting;
+ const unrelated=advance(accepted,12);
+ h.acceptState(unrelated,{providerDelta:{baseRevision:11,revision:12,changes:[{path:['revision'],value:12}]}});
+ assert.equal(h.painted.length,1);
+ assert.deepEqual(h.latest.current.providerEditorRevisions.global,{from:11,to:11});
+ assert.equal(h.latest.current.revision,12);
+ assert.equal(h.latest.current.view.providerEditor,accepted.view.providerEditor);
+ assert.equal(h.serverState.current,unrelated);
+ assert.equal(Object.hasOwn(h.serverState.current,'providerEditorRevisions'),false);
+ assert.equal(h.notified.at(-1),unrelated);
+ assert.equal(h.stateWaiters.current.size,0);
+ const cleanup=h.effects[0]();
+ h.document.hidden=false;h.listeners.get('visibilitychange')();
+ assert.deepEqual(h.painted.at(-1).providerEditorRevisions.global,{from:11,to:11},'Restoring presentation does not restamp editor origin');
+ assert.equal(h.painted.at(-1).revision,12);
+ cleanup();
 });

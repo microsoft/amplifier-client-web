@@ -35,6 +35,12 @@ test('Privacy suggested-messages shortcut does not describe the synced choice as
  assert.doesNotMatch(shortcut[1],/\bbrowser\b/i);
  assert.equal(shortcut[1],'Review suggested messages, text sharing, and provider charges in Chat & input.');
 });
+test('destructive app reset is named explicitly without changing its route or scope',()=>{
+ assert.equal(settingsTitle('reset'),'Reset app data');
+ assert.equal(settingsLocation(settingsPatch('reset')).section.id,'advanced');
+ assert.equal(settingsParent('reset'),'advanced');
+ assert.deepEqual(settingsTrail(settingsPatch('reset')).map(row=>row.key),['index','advanced','reset']);
+});
 test('saved and agent navigation from the old hierarchy stays meaningful',()=>{
  assert.equal(settingsLocation({settingsSection:'maintenance',settingsExpanded:['notifications']}).section.id,'notifications');
  assert.equal(settingsPatch('loaded-modules').panel,'chat-models');

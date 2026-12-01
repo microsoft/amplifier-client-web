@@ -65,5 +65,7 @@
 }
 
 .a-settings-experience{position:relative}
-.a-settings-draft-overlay{position:fixed;inset:0;z-index:150;display:grid;place-items:center;padding:24px;background:rgba(0,0,0,.45);border-radius:inherit}
-.a-settings-draft-confirm{max-width:520px;padding:24px;background:var(--a-surface);color:var(--a-ink);border:1px solid var(--a-line);border-radius:16px;box-shadow:0 16px 48px rgba(0,0,0,.3)}
+/* A definite shrinkable track bounds the whole prompt, including its actions,
+   when public text/spacing grows. Native focus scrolls each choice into view. */
+.a-settings-draft-overlay{position:fixed;inset:0;z-index:150;display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);min-height:0;place-items:center;padding:24px;background:rgba(0,0,0,.45);border-radius:inherit}
+.a-settings-draft-confirm{box-sizing:border-box;min-width:0;min-height:0;max-width:min(520px,100%);max-height:100%;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;padding:24px;background:var(--a-surface);color:var(--a-ink);border:1px solid var(--a-line);border-radius:16px;box-shadow:0 16px 48px rgba(0,0,0,.3)}

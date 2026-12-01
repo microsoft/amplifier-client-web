@@ -4,7 +4,7 @@ import {MessageDelivery} from './message-delivery';
 import {InputStatus} from './input-status.jsx';
 import {deliveryRecovery} from './pending-delivery-checks';
 import {readDetail} from './conversation-detail';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {MessageText} from './message-text';
 import {Copy,Check,Pencil,GitBranch,ArrowUp,AlertCircle,RotateCcw,LoaderCircle} from 'lucide-react';
 import {AttachmentStrip} from './chat-controls';
@@ -56,13 +56,14 @@ export function StreamingMessage({session,state,embedded=false}){
  const message={id:session.streamingId||'streaming',role:'assistant',source:session.externalAgent?'external':'amplifier',inputId:session.streamingInputId,streaming:true};
  const body=<div className="a-message-body"><Markdown text={session.streaming}/></div>;
  return isVoiceWorkMessage(message)?<VoiceWorkMessage key={session.id+':'+message.id} message={message} session={session} state={state} embedded={embedded}>{body}</VoiceWorkMessage>:
-  <article className="a-message a-assistant">{session.externalAgent&&<p className="a-message-attribution">{externalAgentLabel(session,session.externalAgent.activeAgentId||session.externalAgent.id)}</p>}{body}</article>;
+  <article className="a-message a-assistant" data-stream-id={message.id}>{session.externalAgent&&<p className="a-message-attribution">{externalAgentLabel(session,session.externalAgent.activeAgentId||session.externalAgent.id)}</p>}{body}</article>;
 }
 
 export function MessageEntry({message:m,session,state,connected=true,statusCurrent=true,act,stamp,working,forkTurn,pausedChat,retry,discard,dispatch=act,expandedObservation=false,newest=false,omitMedia=false,workEmbedded=false}){
- const [loadingEdit,setSaving]=useState(false),[localCopied,setLocalCopied]=useState(false),[copying,setCopying]=useState(false),[detailError,setDetailError]=useState(''),edit=state.view?.messageEdit,editing=edit?.sessionId===session.id&&edit?.messageId===m.id;
- const pendingEdit=usePendingMessageEdit(JSON.stringify([state.client?.hostInstanceId,state.client?.id,session.id,m.inputId||m.commandId||m.id]),setDetailError),saving=loadingEdit||pendingEdit.pending;
- const [text,setText]=useState(editing?edit.text:''),pendingText=useRef(null),submitting=useRef(false);
+ const [loadingEdit,setSaving]=useState(false),[readingEdit,setReadingEdit]=useState(false),[localCopied,setLocalCopied]=useState(false),[copying,setCopying]=useState(false),[detailError,setDetailError]=useState(''),edit=state.view?.messageEdit,editing=edit?.sessionId===session.id&&edit?.messageId===m.id;
+ const pendingEdit=usePendingMessageEdit(JSON.stringify([state.client?.hostInstanceId,state.client?.id,session.id,m.inputId||m.commandId||m.id]),setDetailError),saving=loadingEdit||readingEdit||pendingEdit.pending&&!pendingEdit.unconfirmed;
+ const [text,setText]=useState(editing?edit.text:''),pendingText=useRef(null),submitting=useRef(false),copyGeneration=useRef(0);
+ useEffect(()=>{setLocalCopied(false);setCopying(false);return()=>{copyGeneration.current++}},[session.id,m.id]);
  useEffect(()=>{if(!editing){pendingText.current=null;return}if(pendingText.current===null||edit.text===pendingText.current){setText(edit.text||'');pendingText.current=null}},[editing,edit?.text]);
  const date=m.timestampKnown!==false&&Number.isFinite(m.createdAt)?messageTime(m.createdAt):null;
  const copy=state.view?.messageCopy,copied=copy?.sessionId===session.id&&copy?.messageId===m.id?copy:null;
@@ -70,15 +71,76 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  const patch=value=>act('view.update',{patch:{messageEdit:value}});
  const localDelivery=m.localDelivery,delivery=localDelivery||(m.delivery?.status&&m.delivery.status!=='accepted'?m.delivery:null);
  const quoted=m.replyTo?.version===2;
- const editLocked=saving||blocked||quoted||!!delivery&&delivery.status!=='failed';
+ const editLocked=saving||pendingEdit.pending||blocked||quoted||!!delivery&&delivery.status!=='failed';
  const external=m.role==='user'&&!!(m.attribution?.caption||['agent','peer','scheduler'].includes(m.inputOrigin)||m.via==='peer'||m.via==='schedule');
+ const editIdentity=JSON.stringify([state.client?.hostInstanceId,state.client?.id,state.client?.historyScope,state.selectedSessionId,session.id,m.id,m.inputId||m.commandId,m.textDetail||m.text]);
+ const editSource=JSON.stringify([editIdentity,blocked,quoted,delivery?.status,external,session.externalAgent,m.displayOnly,m.role,edit]);
+ const editOwner=useRef({key:editSource}),editRead=useRef(null),mounted=useRef(true),messageBody=useRef(null);
+ const editButton=useRef(null),cancelFocus=useRef(null);
+ const editorRef=useCallback(node=>{
+  const request=cancelFocus.current;
+  if(!node&&request){
+   // The form ref detaches before React removes the focused control.
+   if(request.trigger.ownerDocument.activeElement===request.trigger)request.detached=true;
+   else cancelFocus.current=null;
+  }
+ },[]);
+ useLayoutEffect(()=>{editOwner.current={key:editSource};editRead.current=null;setReadingEdit(false);return()=>{editRead.current=null}},[editSource]);
+ useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;editRead.current=null}},[]);
+ useLayoutEffect(()=>{
+  const request=cancelFocus.current;
+  if(!request)return;
+  if(request.identity!==editIdentity){cancelFocus.current=null;return}
+  if(editing)return;
+  cancelFocus.current=null;
+  const doc=request.trigger.ownerDocument;
+  if(edit||!request.detached||!doc.hasFocus()||doc.activeElement!==doc.body)return;
+  const visible=node=>node?.isConnected&&node.checkVisibility({visibilityProperty:true})&&!node.closest('[inert],[hidden]');
+  const button=editButton.current;
+  if(visible(button)&&!button.disabled){button.focus();return}
+  // The message may have become non-editable while the close was committing.
+  // Keep focus in this row without adding a permanent tab stop.
+  const body=messageBody.current;
+  if(!visible(body))return;
+  body.tabIndex=-1;
+  body.focus();
+  if(doc.activeElement===body)body.addEventListener('blur',()=>body.removeAttribute('tabindex'),{once:true});
+  else body.removeAttribute('tabindex');
+ },[editIdentity,edit,editing]);
+ useEffect(()=>{
+  if(typeof document==='undefined')return;
+  const cancel=event=>{
+   if(cancelFocus.current&&(event.type==='pointerdown'||event.target!==cancelFocus.current.trigger))cancelFocus.current=null;
+   const request=editRead.current;
+   if(!request||event.type==='focusin'&&event.target===request.trigger||event.type==='pointerdown'&&request.trigger.contains(event.target))return;
+   editRead.current=null;setReadingEdit(false);
+  };
+  document.addEventListener('focusin',cancel,true);document.addEventListener('pointerdown',cancel,true);
+  return()=>{document.removeEventListener('focusin',cancel,true);document.removeEventListener('pointerdown',cancel,true)};
+ },[]);
+ const beginEdit=async event=>{
+  if(editLocked||submitting.current||pendingEdit.isPending()||editRead.current)return;
+  const request={owner:editOwner.current,trigger:event.currentTarget};editRead.current=request;setReadingEdit(true);
+  const current=()=>mounted.current&&editRead.current===request&&editOwner.current===request.owner&&!submitting.current&&!pendingEdit.isPending();
+  try{
+   const original=m.textDetail?await readDetail(m.textDetail):m.text;
+   if(!current())return;
+   setText(original||'');patch({sessionId:session.id,messageId:m.id,text:original,fork:false});
+  }catch(error){if(current())setDetailError(error.message)}
+  finally{if(editRead.current===request){editRead.current=null;if(mounted.current)setReadingEdit(false)}}
+ };
+ const cancelEdit=(trigger,keyboard)=>{
+  if(editLocked||submitting.current||pendingEdit.isPending())return;
+  cancelFocus.current=keyboard&&trigger.ownerDocument.activeElement===trigger?{identity:editIdentity,trigger}:null;
+  patch(null);
+ };
  const attribution=m.attribution?.caption||(m.inputOrigin==='agent'?'Sent by Amplifier':m.inputOrigin==='scheduler'?'Scheduled message':null);
  const participantAttribution=externalMessageAttribution(m,session);
  const label=m.role==='user'?(attribution||(external||m.nativeInputId?'Message':'Your message')):session.externalAgent?`${participantAttribution} message`:'Amplifier message';
  const submit=async e=>{
   e.preventDefault();if(submitting.current||pendingEdit.isPending()||editLocked||!text.trim())return;
   submitting.current=true;setSaving(true);
-  try{setDetailError('');await pendingEdit.run(()=>localDelivery?retry(m,text):dispatch('message.edit',{sessionId:session.id,messageId:m.id,text,mode:edit?.fork?'fork':'current'}))}
+  try{setDetailError('');await pendingEdit.run(id=>localDelivery?retry(m,text):dispatch('message.edit',{sessionId:session.id,messageId:m.id,text,mode:edit?.fork?'fork':'current'},{id}),localDelivery?null:{host:state.client?.hostInstanceId,client:state.client?.id,historyScope:state.client?.historyScope||state.client?.hostInstanceId,sessionId:session.id,workspace:session.workspace||null,locationKind:session.location?.kind||'workspace',nativeIdentity:session.runtimeSessionId||session.nativeIdentity||session.id,messageId:m.id,mode:edit?.fork?'fork':'current',revision:state.revision})}
   catch(error){setDetailError(error.message)}
   finally{submitting.current=false;setSaving(false)}
  };
@@ -86,13 +148,13 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  if(isPeerMessage(m))return <PeerMessage message={m} session={session} state={state} act={act} dispatch={dispatch} date={date} label={label} attribution={attribution} newest={newest}/>;
  const voiceWork=isVoiceWorkMessage(m);
  const content=<>
-  <div className="a-message-body">
-  {m.replyTo?.version!==2&&<QuoteCard quote={m.replyTo} sessionId={session.id} dispatch={dispatch}/>}<AttachmentStrip items={m.attachments} act={act} sessionId={session.id}/>{detailError&&<p role="alert">{detailError}</p>}
-  {editing?<form className="a-message-editor" aria-busy={saving||undefined} onSubmit={submit}>
-   <textarea data-private="true" data-view-label="Edit message" autoFocus aria-label="Edit your message" value={text} readOnly={editLocked} aria-busy={saving||undefined} data-action="view.update" onChange={e=>{if(editLocked||submitting.current||pendingEdit.isPending())return;setText(e.target.value);pendingText.current=e.target.value;patch({...edit,text:e.target.value})}} onKeyDown={e=>{if(e.key==='Escape'||e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();if(editLocked||submitting.current||pendingEdit.isPending())return;if(e.key==='Escape')patch(null);else e.currentTarget.form.requestSubmit()}}}/>
+  <div className="a-message-body" ref={messageBody}>
+  {m.replyTo?.version!==2&&<QuoteCard quote={m.replyTo} sessionId={session.id} dispatch={dispatch}/>}<AttachmentStrip transcript items={m.attachments} act={act} sessionId={session.id}/>{detailError&&<p role="alert">{detailError}</p>}
+  {editing?<form ref={editorRef} className="a-message-editor" aria-busy={saving||undefined} onSubmit={submit}>
+   <textarea data-private="true" data-view-label="Edit message" autoFocus aria-label="Edit your message" value={text} readOnly={editLocked} aria-busy={saving||undefined} data-action="view.update" onChange={e=>{if(editLocked||submitting.current||pendingEdit.isPending())return;setText(e.target.value);pendingText.current=e.target.value;patch({...edit,text:e.target.value})}} onKeyDown={e=>{if(e.key==='Escape'||e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();if(e.key==='Escape')cancelEdit(e.currentTarget,true);else if(!editLocked&&!submitting.current&&!pendingEdit.isPending())e.currentTarget.form.requestSubmit()}}}/>
    <p className="a-caption">{localDelivery?'Update this unsent message and try again.':edit?.fork?'Create and open a separate edited chat. This original chat and its pin stay unchanged.':'Continue in this chat, keeping its name, workspace and pin. Later messages leave the active conversation; saved event history and earlier tool effects remain.'}</p>
    {!localDelivery&&<label className="a-inline-checkbox"><input type="checkbox" checked={!!edit?.fork} disabled={editLocked} aria-busy={saving||undefined} data-action="view.update" onChange={e=>{if(editLocked||submitting.current||pendingEdit.isPending())return;patch({...edit,text,fork:e.target.checked})}}/>Create a separate chat (fork)</label>}
-   <div className="a-message-edit-actions"><button className="a-soft" type="button" disabled={editLocked} data-action="view.update" onClick={()=>{if(editLocked||submitting.current||pendingEdit.isPending())return;patch(null)}}>Cancel</button><button className="a-primary" type="submit" disabled={editLocked||!text.trim()} data-action="message.edit" data-operation-pending={saving||undefined} aria-busy={saving||undefined}><ArrowUp/>{saving?'Starting…':!localDelivery&&edit?.fork?'Create edited chat':'Save & regenerate'}</button></div>
+   <div className="a-message-edit-actions"><button className="a-soft" type="button" disabled={editLocked} data-action="view.update" onClick={e=>cancelEdit(e.currentTarget,e.detail===0)}>Cancel</button><button className="a-primary" type="submit" disabled={editLocked||!text.trim()} data-action="message.edit" data-operation-pending={saving||undefined} aria-busy={saving||undefined}><ArrowUp/>{pendingEdit.unconfirmed?'Delivery unconfirmed':saving?'Starting…':!localDelivery&&edit?.fork?'Create edited chat':'Save & regenerate'}</button></div>
   </form>:m.replyTo?.version===2?<QuotedDocument document={m.replyTo} sessionId={session.id} dispatch={dispatch}/>:<MessageText text={m.text|| (working?'…':'')} reference={m.textDetail} role={m.role} sessionId={session.id} messageId={m.id} workspace={session.workspace} act={act} displayOnly={m.displayOnly}/>}
   {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!m.ephemeral&&!localDelivery&&!editing&&!!m.id&&<ChatReferences key={`${session.id}:${m.id}`} sessionId={session.id} messageId={m.id} revision={session.chatReferenceRevision||''} available={session.linkedChatReferencesAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
   {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!editing&&!omitMedia&&<InlineMedia sessionId={session.id} messageId={m.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
@@ -100,15 +162,16 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
   <AssistantReactions message={m}/>
   {participantAttribution&&<p className="a-message-attribution">{participantAttribution}</p>}
   {attribution&&<p className="a-message-attribution">{attribution}</p>}
-  {!editing&&<InputStatus message={m} connected={connected} current={statusCurrent} act={act} sessionId={session.id} state={state}/>}
+  {/* Execution failures stay actionable; MessageDelivery alone owns pending delivery. */}
+  {!editing&&<InputStatus message={m} act={act} sessionId={session.id} state={state}/>}
   {!editing&&<div className="a-message-actions" data-delivery-problem={!!delivery||undefined}>
-   <button type="button" className="a-icon" title="Copy as Markdown" aria-label="Copy message as Markdown" data-action="message.copy" disabled={copying} data-operation-pending={copying||undefined} aria-busy={copying||undefined} onClick={async()=>{if(!session.externalAgent&&!localDelivery&&!m.displayOnly){await act('message.copy',{sessionId:session.id,messageId:m.id});return}setCopying(true);try{await navigator.clipboard.writeText(m.textDetail?await readDetail(m.textDetail):m.text);setLocalCopied(true)}catch(error){setDetailError(error.message)}finally{setCopying(false)}}}>{copied?.status==='ready'||localCopied?<Check/>:<Copy/>}</button>
+   <button type="button" className="a-icon" title="Copy as Markdown" aria-label="Copy message as Markdown" data-action="message.copy" disabled={copying} data-operation-pending={copying||undefined} aria-busy={copying||undefined} onClick={async()=>{if(!session.externalAgent&&!localDelivery&&!m.displayOnly){await act('message.copy',{sessionId:session.id,messageId:m.id});return}const ticket=++copyGeneration.current;setCopying(true);setLocalCopied(false);setDetailError('');try{await navigator.clipboard.writeText(m.textDetail?await readDetail(m.textDetail):m.text);if(ticket===copyGeneration.current)setLocalCopied(true)}catch(error){if(ticket===copyGeneration.current)setDetailError(error.message)}finally{if(ticket===copyGeneration.current)setCopying(false)}}}>{copied?.status==='ready'||localCopied?<Check/>:<Copy/>}</button>
    {!session.externalAgent&&!localDelivery&&!m.displayOnly&&['user','assistant'].includes(m.role)&&<MessageInteractions message={m} sessionId={session.id} dispatch={dispatch}/>}
-   {m.role==='user'&&!external&&!session.externalAgent&&!m.displayOnly&&<button type="button" className="a-icon" title={quoted?'Quoted messages retain exact references. Send a correction instead.':session.historyReadOnlyReason|| (session.workspaceAvailable===false?'Workspace folder unavailable':blocked?'Wait for the current work to finish':'Edit message')} aria-label="Edit message" disabled={editLocked} data-operation-pending={saving||undefined} aria-busy={saving||undefined} data-action="view.update" onClick={async()=>{if(editLocked||submitting.current||pendingEdit.isPending())return;setSaving(true);try{patch({sessionId:session.id,messageId:m.id,text:m.textDetail?await readDetail(m.textDetail):m.text,fork:false})}catch(e){setDetailError(e.message)}finally{setSaving(false)}}}><Pencil/></button>}
+   {m.role==='user'&&!external&&!session.externalAgent&&!m.displayOnly&&<button ref={editButton} type="button" className="a-icon" title={quoted?'Quoted messages retain exact references. Send a correction instead.':session.historyReadOnlyReason|| (session.workspaceAvailable===false?'Workspace folder unavailable':blocked?'Wait for the current work to finish':'Edit message')} aria-label="Edit message" disabled={editLocked} data-operation-pending={saving||undefined} aria-busy={saving||undefined} data-action="view.update" onClick={beginEdit}><Pencil/></button>}
    {forkTurn&&!session.externalAgent&&!m.displayOnly&&<ForkTurn session={session} turn={forkTurn} act={act} working={working}/>}
-   <MessageDelivery message={m} session={session} delivery={delivery} localDelivery={localDelivery} pausedChat={pausedChat} dispatch={dispatch} retry={retry} discard={discard} recovery={deliveryRecovery(state,session)}/>
+   <MessageDelivery message={m} session={session} delivery={delivery} localDelivery={localDelivery} pausedChat={pausedChat} dispatch={dispatch} retry={retry} discard={discard} recovery={deliveryRecovery(state,session)} focusFallback={m.role==='user'&&state.selectedSessionId===session.id?messageBody:undefined}/>
 
-   {copied?.status==='ready'&&<span role="status" className="a-copy-result success">Copied Markdown</span>}
+   {(copied?.status==='ready'||localCopied)&&<span role="status" className="a-copy-result success">Copied Markdown</span>}
    {copied?.status==='error'&&<span role="alert" className="a-copy-result error"><AlertCircle/>{copied.message||'Could not copy'}</span>}
    {!voiceWork&&m.via&&!(m.via==='peer'&&attribution)&&<span className="a-message-channel">{m.via==='observation'?'Background follow-up':`via ${m.via}`}</span>}
    {!voiceWork&&date&&<time className="a-message-date" aria-label={date.full} dateTime={date.iso}>{date.text}</time>}

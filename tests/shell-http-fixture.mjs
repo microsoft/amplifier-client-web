@@ -5,7 +5,7 @@ import {shellFor} from './shell-host.mjs';
 import {shellScope,sameScope} from '../src/shell/resources.js';
 import {recentLimit} from '../src/chat-navigation.js';
 
-export function createShellHttpFixture(readState){
+export function createShellHttpFixture(readState,{resourceValue,contextValue}={}){
  const hostInstanceId='fixture-shell-host',bootstrapKey='fixture-shell-bootstrap';
  // Non-appearance journeys render a neutral synthetic shell, not a production
  // host's persisted defaults or a browser-storage ACK model. A disconnected
@@ -27,7 +27,7 @@ export function createShellHttpFixture(readState){
     selectedWorkspaceId:input.selectedWorkspaceId,workspaces:input.workspaces||[],settings:input.settings||{},
     library:{bounded:true},sidebarNavigation:{recentView:{}},attention:input.attention||{},
     locationListing:input.locationListing,actionStatus:input.actionStatus};
-   const resources={context:{revision:input.revision,value:context}};
+   const resources={context:{revision:input.revision,value:contextValue?contextValue(context,input,instance):context}};
    for(const name of registration.resources){
     let value;
     if(name==='workspaceShortcuts')value={workspaceShortcuts:[]};
@@ -44,6 +44,7 @@ export function createShellHttpFixture(readState){
     else if(name.startsWith('sidebar'))value={sidebarNavigation:{[name.slice(7).toLowerCase()]:page(input)}};
     else value={[name]:input[name]||page(input)};
     if(name==='recentNavigation')value={...value,recentShortcuts:value.recentNavigation.items};
+    if(resourceValue)value=resourceValue(name,value,input,instance);
     resources[name]={revision:input.revision,value};
    }
    instances[instance.id]={generation:0,stateRevision:input.revision,pending:{},resources};

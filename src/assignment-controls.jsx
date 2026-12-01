@@ -1,17 +1,22 @@
-import React,{useCallback,useRef,useState} from 'react';
+import React,{useCallback,useLayoutEffect,useRef,useState} from 'react';
 import {AssignmentTaskList} from './assignment-task-list.jsx';
 import {AssignmentAdoption} from './assignment-adoption.jsx';
 
-export function AssignmentControls({dispatch,sessionId,memberLabels={}}){
+// Private observations, drafts and pending-command controls belong to one visit.
+// Switching A -> B -> A restores only A's own tab draft, never B's live state.
+export function AssignmentControls(props){return <OwnerAssignmentControls key={props.sessionId} {...props}/>}
+function OwnerAssignmentControls({dispatch,sessionId,memberLabels={}}){
+ const alive=useRef(true),inflight=useRef(false);
+ useLayoutEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
  const [expanded,setExpanded]=useState(false);
  const label=id=>id===sessionId?'This conversation':memberLabels[id]||'Member chat · '+id;
  const metric=row=>row?.value==null?'Unknown':String(row.value)+(row.status==='known'?'':` (${row.status})`);
  const key='amplifier-assignment-draft:'+sessionId;
- const [value,setValue]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [value,setValue]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[reading,setReading]=useState(false);
  const valueRef=useRef(null),observationEpoch=useRef(0),[observationVersion,setObservationVersion]=useState(0);
  const invalidate=useCallback(()=>{const epoch=++observationEpoch.current;setObservationVersion(epoch)},[]);
  const applyAssignment=useCallback(assignment=>{
-  if(observationVersion!==observationEpoch.current)return false;
+  if(!alive.current||observationVersion!==observationEpoch.current)return false;
   const current=valueRef.current;if(!current)return false;
   if(current.assignment?.id===assignment?.id&&current.assignment?.revision>assignment?.revision)return false;
   const next={...current,assignment};valueRef.current=next;setValue(next);
@@ -21,42 +26,63 @@ export function AssignmentControls({dispatch,sessionId,memberLabels={}}){
  const [integrationOwner,setIntegrationOwner]=useState(null);
  const [retiringMember,setRetiringMember]=useState('');
  const [draft,setDraft]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key)||'null')}catch{return null}});
- const save=value=>{setDraft(value);try{value?sessionStorage.setItem(key,JSON.stringify(value)):sessionStorage.removeItem(key)}catch{}};
- const read=async()=>{const epoch=observationEpoch.current;try{
+ const draftRef=useRef(draft);
+ const save=value=>{
+  if(!alive.current)return false;
+  draftRef.current=value;setDraft(value);
+  try{value?sessionStorage.setItem(key,JSON.stringify(value)):sessionStorage.removeItem(key);return true}catch{return false}
+ };
+ const readSequence=useRef(0);
+ const read=async()=>{if(!alive.current)return;const epoch=observationEpoch.current,sequence=++readSequence.current;setReading(true);setError('');try{
   const response=await dispatch('assignment.read',{sessionId},{feedback:false});
-  if(epoch!==observationEpoch.current)return;
+  if(!alive.current||epoch!==observationEpoch.current)return;
   const current=valueRef.current?.assignment,next=response.result.assignment;
   if(current?.id===next?.id&&current?.revision>next?.revision)return;
   valueRef.current=response.result;setValue(response.result);invalidate();
- }catch(error){if(epoch===observationEpoch.current)setError(error.message)}};
+ }catch(error){if(alive.current&&epoch===observationEpoch.current)setError(error.message)}finally{if(alive.current&&sequence===readSequence.current)setReading(false)}};
  const assignment=value?.assignment,limits=draft?.limits||assignment?.limits;
  const change=(name,val)=>save({id:crypto.randomUUID(),revision:draft?.revision??assignment.revision,limits:{...limits,[name]:val}});
  const run=async(action,args,identity)=>{
-  if(busy)return;invalidate();setBusy(true);setError('');
+  if(!alive.current||inflight.current)return;inflight.current=true;invalidate();setBusy(true);setError('');
   // Retain the exact action and identity through an uncertain response/reload.
-  const pending=draft?.pending||{action,args,id:identity||crypto.randomUUID()};
-  save({...draft,pending});
+  const currentDraft=draftRef.current,pending=currentDraft?.pending||{action,args,id:identity||crypto.randomUUID()};
+  const submitted={...currentDraft,pending},persisted=save(submitted),serialized=JSON.stringify(submitted);
+  // A departed visit or another reader's replacement draft cannot be settled by
+  // this callback, even when a later visit uses the same chat and command ID.
+  const ownsPending=()=>{
+   if(!alive.current||draftRef.current!==submitted)return false;
+   if(!persisted)return true;
+   try{return sessionStorage.getItem(key)===serialized}catch{return false}
+  };
   try{
    const response=await dispatch(pending.action,pending.args,{id:pending.id,feedback:false});
-   if(response?.accepted!==true)throw Error('The change has no confirmed response. Check the same change before trying another.');
+   if(!ownsPending())return;
+   if(response?.accepted!==true)throw Object.assign(Error(response?.error?.message||response?.error||'The change has no confirmed response. Check the same change before trying another.'),{accepted:response?.accepted,status:response?.status,unconfirmed:response?.unconfirmed,receipt:response?.receipt,requestPath:'/api/actions'});
    save(null);await read();
   }catch(error){
-   // Membership changes reject before committing, or roll back together.
-   // A confirmed refusal needs a fresh review, not an "unknown" retry loop.
-   if(['assignment.adopt','assignment.retire'].includes(pending.action)&&[400,403,409].includes(error.status)){save(null);await read()}
-   setError(error.message);
-  }finally{setBusy(false)}
+   // An explicit, readable client refusal is not an uncertain result. Preserve
+   // private edits at their old revision, but release the refused command so
+   // fresh review is possible. Status alone (including unreadable 409) cannot
+   // settle an operation. A later state-read refusal is not the action's refusal,
+   // and a receipt may carry accepted/pending work; keep those identities.
+   if(!ownsPending())return;
+   if(error.requestPath==='/api/actions'&&error.accepted===false&&!error.unconfirmed&&error.receipt==null&&[400,403,404,409].includes(error.status)){
+    save({...currentDraft,pending:null});await read();
+   }
+   if(alive.current)setError(error.message);
+  }finally{inflight.current=false;if(alive.current)setBusy(false)}
  };
  return <details data-review-target="assignment" className="a-assignment" onToggle={event=>{if(event.target!==event.currentTarget)return;invalidate();setExpanded(event.currentTarget.open);if(event.currentTarget.open&&!value)read()}}>
   <summary>Shared tasks and assignment</summary>
   <p>Manage this chat and its helpers together. Existing chats stay independent until you explicitly add them.</p>
   {error&&<p role="alert">{error}</p>}
+  {reading&&<p role="status">Loading assignment…</p>}
   <button className="a-link" disabled={busy} onClick={read}>Refresh assignment</button>
   {draft?.pending&&<p role="status">A change has no confirmed response. <button className="a-link" disabled={busy} onClick={()=>run()}>Check the same change</button></p>}
   {value&&!assignment&&<><p>This chat has no assignment. Commissioning a helper starts one automatically.</p><button className="a-soft" disabled={busy||!!draft?.pending} onClick={()=>run('assignment.start',{sessionId})}>Start assignment</button></>}
   {assignment&&<>
-   <p role="status">Assignment {assignment.status} · {Object.values(assignment.members).filter(row=>['bound','reserved'].includes(row.status)).length} current members · {Object.keys(assignment.members).length} retained members · {value.usage?.calls??0} recorded calls</p>
-   <p>Total tokens: {metric(value.usage?.metrics.grossTotalTokens)} · Cost (USD): {metric(value.usage?.metrics.costUsd)} · {value.inFlightCalls??0} calls in progress</p>
+   <p role="status">Assignment {assignment.status} · {Object.values(assignment.members).filter(row=>['bound','reserved'].includes(row.status)).length} current members · {Object.keys(assignment.members).length} retained members · {value.usage?.calls??'Unknown'} recorded calls</p>
+   <p>Total tokens: {metric(value.usage?.metrics?.grossTotalTokens)} · Cost (USD): {metric(value.usage?.metrics?.costUsd)} · {value.inFlightCalls??'Unknown'} calls in progress</p>
    <p>Integration responsibility: {assignment.integration?.responsibleSessionId?label(assignment.integration.responsibleSessionId):'Not assigned'}</p>
    {!!value.independentWork?.requests.length&&<p role="status">{value.independentWork.detail}</p>}
    {assignment.status==='stopped'&&<><p>This assignment is stopped. Resuming keeps its chats, shared tasks and budgets, and allows new requests. Previous queued work stays stopped; nothing is sent automatically. Separately paused chat tasks and recorded budget pauses stay paused. Review those in chat controls.</p>{assignment.ownerSessionId===sessionId?<button className="a-primary" disabled={busy||!!draft?.pending} onClick={()=>run('assignment.resume',{sessionId,expectedRevision:assignment.revision})}>Resume assignment</button>:<p>Resume this assignment from its commissioning chat: {label(assignment.ownerSessionId)}.</p>}</>}
@@ -74,7 +100,7 @@ export function AssignmentControls({dispatch,sessionId,memberLabels={}}){
      <button className="a-soft" disabled={busy||!!draft?.pending||!draft?.limits||draft.revision!==assignment.revision} onClick={()=>run('assignment.set',{sessionId,expectedRevision:draft.revision,...draft.limits},draft.id)}>Save assignment limits</button>
     </details>
    </>}
-   {draft&&<button className="a-link" disabled={busy} onClick={()=>{save(null);setError('')}}>Discard draft and use latest</button>}
+   {draft&&!draft.pending&&<button className="a-link" disabled={busy} onClick={()=>{save(null);read()}}>Discard draft and use latest</button>}
    <AssignmentTaskList dispatch={dispatch} sessionId={sessionId} compact enabled={expanded&&!busy} onAssignmentChange={applyAssignment}/>
    <details><summary>Membership and accounting details</summary><p>Assignment: <code>{assignment.id}</code> · Revision: {assignment.revision}</p><p>Commissioning owner: {label(assignment.ownerSessionId)} · <code>{assignment.ownerSessionId}</code></p><p>{value.enforcement}</p><pre>{JSON.stringify(assignment.members,null,2)}</pre><p>{value.usage?.coverage}</p><button className="a-link" disabled={busy||!!draft?.pending} onClick={()=>run('assignment.detach',{sessionId,expectedRevision:assignment.revision})}>Detach this settled chat</button></details>
   </>}

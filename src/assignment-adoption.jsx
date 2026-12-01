@@ -4,15 +4,21 @@ export function AssignmentAdoption({dispatch,sessionId,assignment,busy,onAdopt})
  const [open,setOpen]=useState(false),[page,setPage]=useState({items:[],offset:0,next:null});
  const [target,setTarget]=useState(''),[review,setReview]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
  const epoch=useRef(0),workspace=useRef(null);
- useEffect(()=>{epoch.current++;setReview(null);setLoading(false);setTarget('');return()=>{epoch.current++}},[sessionId,assignment.revision]);
+ useEffect(()=>{epoch.current++;setPage({items:[],offset:0,next:null});setReview(null);setLoading(false);setTarget('');setError('');return()=>{epoch.current++}},[sessionId,assignment.revision]);
  useEffect(()=>{workspace.current=null},[sessionId]);
  const load=async(offset=0)=>{
   const visit=++epoch.current;setLoading(true);setError('');setReview(null);setTarget('');
   try{
-   if(!workspace.current){const context=await dispatch('coordination.context',{sessionId},{feedback:false});workspace.current=context.result.workspace}
+   if(!workspace.current){
+    const context=await dispatch('coordination.context',{sessionId},{feedback:false});
+    if(visit!==epoch.current)return;
+    if(context?.accepted===false||typeof context?.result?.workspace!=='string')throw Error('The workspace context is unavailable.');
+    workspace.current=context.result.workspace;
+   }
    if(visit!==epoch.current)return;
    const response=await dispatch('coordination.list',{workspace:workspace.current,offset,limit:20,includeWorkers:false},{feedback:false});
    if(visit!==epoch.current)return;
+   if(response?.accepted===false||!Array.isArray(response?.result?.items))throw Error('The chat list is unavailable.');
    setPage({items:response.result.items.filter(row=>row.target.sessionId!==sessionId&&assignment.members[row.target.sessionId]?.status!=='bound'),offset,next:response.result.nextOffset??null});
   }catch(error){if(visit===epoch.current)setError(error.message)}
   finally{if(visit===epoch.current)setLoading(false)}
@@ -21,7 +27,9 @@ export function AssignmentAdoption({dispatch,sessionId,assignment,busy,onAdopt})
   const visit=++epoch.current;setTarget(id);setReview(null);setError('');setLoading(true);
   try{
    const response=await dispatch('assignment.adoption',{sessionId,targetSessionId:id},{feedback:false});
-   if(visit===epoch.current)setReview(response.result);
+   if(visit!==epoch.current)return;
+   if(response?.accepted===false||response?.result?.sessionId!==id||response.result.assignmentRevision!==assignment.revision)throw Error('The chat review did not match this target and assignment. Refresh before adding it.');
+   setReview(response.result);
   }catch(error){if(visit===epoch.current)setError(error.message)}
   finally{if(visit===epoch.current)setLoading(false)}
  };

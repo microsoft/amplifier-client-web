@@ -33,6 +33,11 @@
    confines its content to native usable geometry. Bottom padding keeps the
    content centered in the actual OS strip, not the taller 48px paint band.
    This preserves the continuous background below a 38px native strip. */
+/* The brand is a second Home action. Omit it in the constrained native strip
+   instead of shrinking or clipping enlarged text; the Home icon remains. */
+#amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header .a-work-brand{
+  display:none!important;
+}
 #amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header .a-icon{
   height:32px!important;min-height:32px!important;padding:4px!important;box-sizing:border-box!important;
 }

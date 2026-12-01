@@ -6,6 +6,7 @@ import {QuoteCard,MessageInteractions} from './message-interactions';
 import {AttachmentStrip} from './chat-controls';
 import {peerAttention,peerSummary} from './peer-groups.js';
 import {useStepInspection} from './step-inspector';
+import {DisclosureRail} from './disclosure-rail.jsx';
 import './peer-message.css';
 
 export const PeerPresentation=createContext(null);
@@ -25,11 +26,11 @@ export function PeerRun({row,session,state,renderMessage}){
  useEffect(()=>{if(focus?.sessionId===session.id&&row.rows.some(r=>[r.message.id,r.message.nativeMessageId].includes(focus.messageId)))setOpen(true)},[focus?.revision]);
  const attention=peerAttention(row.rows.map(r=>r.message));
  return <section className="a-peer-run" data-peer-run={row.id}>
-  <button className="a-peer-run-summary" type="button" aria-expanded={open} aria-controls={bodyId} onClick={()=>setOpen(v=>!v)}><ChevronRight className={open?'open':''}/><GitBranch aria-hidden="true"/><span>{peerSummary(row.rows)}</span></button>
+  <button id={bodyId+'-summary'} className="a-peer-run-summary" type="button" aria-expanded={open} aria-controls={bodyId} onClick={()=>setOpen(v=>!v)}><ChevronRight className={open?'open':''}/><GitBranch aria-hidden="true"/><span>{peerSummary(row.rows)}</span></button>
   {(sources.size>0||unavailable>0)&&<p className="a-peer-sources">{[...sources.values()].slice(0,2).map(source=>[source.title,source.workspaceLabel].filter(Boolean).join(' — ')).join(' · ')}{sources.size>2?` · +${sources.size-2} more`:''}{sources.size===0?'Source chats unavailable':''}</p>}
   {unavailable>0&&sources.size>0&&<p className="a-peer-sources">{unavailable} {unavailable===1?'message has an unavailable source':'messages have unavailable sources'}</p>}
   {attention.length>0&&<p className="a-peer-attention" role="status">{attention.join(' · ')}</p>}
-  <div id={bodyId} hidden={!open}>{row.rows.map(r=>renderMessage(r))}</div>
+  <div id={bodyId} className="a-disclosure-with-rail" hidden={!open}><DisclosureRail triggerId={bodyId+'-summary'}/>{row.rows.map(r=>renderMessage(r))}</div>
  </section>;
 }
 export function PeerMessage({message,session,state,act,dispatch,date,label,attribution,newest,inspecting=false}){

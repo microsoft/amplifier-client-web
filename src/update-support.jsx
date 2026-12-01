@@ -4,13 +4,27 @@ import {updateClientDiagnostics} from './update-diagnostics.js';
 
 export function UpdateSupport({state,act}){
  const [report,setReport]=React.useState(null),[busy,setBusy]=React.useState(false),[notice,setNotice]=React.useState(''),[manual,setManual]=React.useState(false);
+ const returnFocus=React.useRef(null);
+ React.useLayoutEffect(()=>{
+  const intent=returnFocus.current;if(!intent)return;
+  const {target}=intent,doc=target.ownerDocument;
+  if(busy){
+   const moved=event=>{if(event.target!==target&&event.target!==doc.body)intent.cancelled=true};
+   const clicked=event=>{if(!target.contains(event.target))intent.cancelled=true};
+   doc.addEventListener('focusin',moved);doc.addEventListener('pointerdown',clicked);
+   return()=>{doc.removeEventListener('focusin',moved);doc.removeEventListener('pointerdown',clicked)};
+  }
+  returnFocus.current=null;
+  if(!intent.cancelled&&target.isConnected&&doc.activeElement===doc.body&&!target.closest('[hidden],[inert]')&&target.getClientRects().length)target.focus();
+ },[busy]);
  async function collect(){
   const client=updateClientDiagnostics(state);
   const reply=await act('updates.diagnostics');
   if(!reply?.accepted||!reply.result)throw Error('Diagnostics could not be collected. Try again.');
   const value={...reply.result,client};setReport(value);return value;
  }
- async function deliver(destination){
+ async function deliver(destination,invoker){
+  returnFocus.current=invoker&&invoker.ownerDocument.activeElement===invoker?{target:invoker,cancelled:false}:null;
   setBusy(true);setNotice('Collecting diagnostics…');setManual(false);
   try{
    const content=JSON.stringify(await collect(),null,2);
@@ -25,7 +39,7 @@ export function UpdateSupport({state,act}){
   }catch(error){setNotice(error.message)}finally{setBusy(false)}
  }
  return <div data-part="update-support">
-  <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={busy} data-action="updates.diagnostics" onClick={()=>deliver('copy')}><Copy/><span>Copy diagnostics</span></button><button type="button" className="a-soft" disabled={busy} data-action="updates.diagnostics" onClick={()=>deliver('save')}><Download/><span>Save diagnostics</span></button></div>
+  <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={busy} data-action="updates.diagnostics" onClick={event=>deliver('copy',event?.currentTarget)}><Copy/><span>Copy diagnostics</span></button><button type="button" className="a-soft" disabled={busy} data-action="updates.diagnostics" onClick={event=>deliver('save',event?.currentTarget)}><Download/><span>Save diagnostics</span></button></div>
   <p className="a-caption">Collect update errors, timings, versions and component source differences. Excludes credentials, chat content and private paths.</p>
   {notice&&<p role="status" className="a-caption">{notice}</p>}
   {manual&&report&&<textarea aria-label="Update diagnostic report" readOnly rows={6} value={JSON.stringify(report,null,2)}/>}

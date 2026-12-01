@@ -23,6 +23,7 @@ export function useCanvasNavigation(panel,visible){
    modeRef.current=next;setMode(next);
    if(next==='compact'&&(node.querySelector('.a-canvas-document-tabs')?.contains(document.activeElement)||node.querySelector('.a-canvas-tab-scroll')?.contains(document.activeElement)))node.querySelector('.a-open-documents')?.focus({preventScroll:true});
    if(next==='tabs'&&document.activeElement&&node.querySelector('.a-canvas-close-current')===document.activeElement)node.querySelector('.a-open-documents')?.focus({preventScroll:true});
+   return true;
   };
   measure.current=update;update();
   const observer=new ResizeObserver(()=>update());observer.observe(node);
@@ -41,5 +42,5 @@ export function useCanvasNavigation(panel,visible){
   setPreference(value);try{window.localStorage.setItem(canvasNavigationKey,value)}catch{/* Still usable for this visit. */}
  };
  const interaction=value=>{busy.current=value;if(!value)queueMicrotask(()=>measure.current())};
- return {preference,mode,choose,interaction};
+ return {preference,mode,choose,interaction,measure:()=>measure.current()};
 }

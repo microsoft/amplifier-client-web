@@ -33,6 +33,7 @@ function TaskContinuityView({state,session,act}){
  const missingRefs=(snapshot.detailRefs||[]).filter(ref=>!Object.hasOwn(loaded,ref.args?.field));
  const detailRequired=!!snapshot.detailRequired&&(!snapshot.detailRefs?.length||missingRefs.length>0);
  const [objective,setObjective]=useState(''),[constraints,setConstraints]=useState(''),[correction,setCorrection]=useState(''),[reason,setReason]=useState(''),[evidence,setEvidence]=useState(''),[pending,setPending]=useState(false),[error,setError]=useState('');
+ const [pendingLabel,setPendingLabel]=useState('');
  const alive=useRef(false),busy=useRef(false),latest=useRef(null);
  latest.current={snapshot,published,task,detailKey,detailRequired};
  useLayoutEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
@@ -42,7 +43,7 @@ function TaskContinuityView({state,session,act}){
   if(busy.current||action!=='task.get'&&readOnly)return;
   const start=latest.current;
   if(action==='task.complete'&&(start.detailRequired||typeof start.task?.objective!=='string'||!start.task.objective.trim()))return;
-  busy.current=true;setPending(true);setError('');
+  busy.current=true;setPending(true);setPendingLabel(action==='task.get'?'Loading saved task…':'Saving task change…');setError('');
   try{
    const response=await act(action,{sessionId:session.id,...(action==='task.get'?{}:{expectedRevision:start.snapshot.task?.revision??0}),...args});
    if(!alive.current)return;
@@ -70,7 +71,7 @@ function TaskContinuityView({state,session,act}){
  const loadDetails=async()=>{
   if(busy.current||unavailable)return;
   const start=latest.current,values={...loaded};
-  busy.current=true;setPending(true);setError('');
+  busy.current=true;setPending(true);setPendingLabel('Loading task details…');setError('');
   try{
    if(!missingRefs.length)throw Error('The missing task details are unavailable. Load the saved task again.');
    for(const ref of missingRefs){
@@ -109,7 +110,9 @@ function TaskContinuityView({state,session,act}){
  const linked=key=>task[key]===null?`Not loaded (${task[key+'Count']??'unknown'})`:task[key]?.join(', ')||'None';
  return <section className="a-settings-section" data-part="task-continuity" aria-label="Saved task">
   <h3>Saved task</h3><p>Keep the objective, corrections, and evidence across restarts and long conversations. Saving a task does not send a message.</p>
-  <button className="a-soft" disabled={pending} data-action="task.get" onClick={()=>run('task.get')}>Load saved task</button>
+  {/* Keep keyboard focus on this read trigger; run() guards re-entry. */}
+  <button className="a-soft" aria-disabled={pending||undefined} data-action="task.get" onClick={()=>run('task.get')}>Load saved task</button>
+  {pending&&<p role="status">{pendingLabel}</p>}
   {unavailable&&<p role="alert">{snapshot.committedUnavailable?'The task change was recorded, but its current state is unavailable.':'Saved task state is unavailable; this does not mean there is no task.'} Load again before making changes.</p>}
   {snapshot.status==='available'&&!task&&<p role="status">No saved task is recorded.</p>}
   {task&&<div className="a-selection-card"><p><strong>{task.objective??'Task objective not loaded'}</strong></p><p role="status">Task {task.status} · revision {task.revision}{task.appliedRevision!==task.revision?' · applies at the next request':''}</p>{task.constraints?.length>0&&<ul>{task.constraints.map((text,i)=><li key={i}>{text}</li>)}</ul>}{task.status==='blocked'&&task.blockedReason&&<p>Waiting because: {task.blockedReason}</p>}{task.corrections?.length>0&&<details><summary>Saved corrections ({task.corrections.length})</summary><ul>{task.corrections.map((row,i)=><li key={i}>{row.text}</li>)}</ul></details>}{task.completionEvidence?.length>0&&<ul>{task.completionEvidence.map((text,i)=><li key={i}>{text}</li>)}</ul>}<details><summary>Linked questions, operations, and artifacts</summary>{['questionIds','operationIds','artifactRefs'].map(key=><p key={key}>{key==='questionIds'?'Questions':key==='operationIds'?'Operations':'Artifacts'}: {linked(key)}</p>)}</details>{detailRequired&&<><p role="status">Some details are not loaded in this bounded view{missing.length?': '+missing.join(', '):'.'}{'. Completion requires the complete task details.'}</p><button className="a-soft" data-action="task.detail" disabled={pending||unavailable} onClick={loadDetails}>Load missing details</button></>}</div>}

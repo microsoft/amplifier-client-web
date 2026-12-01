@@ -1,0 +1,366 @@
+{
+  "descriptor": {
+    "clientId": "inert-v5",
+    "revision": 4,
+    "hostInstanceId": "synthetic-host",
+    "shellBootstrapKey": "synthetic-bootstrap",
+    "effectiveComposition": {
+      "instances": [
+        {
+          "id": "settings-one",
+          "slot": "settings.section",
+          "package": "b6dfd15c1f2bc888a9bd57e6f706423352eb3aad3b7f1aaea729d0b4883cce0c"
+        },
+        {
+          "id": "settings-two",
+          "slot": "settings.section",
+          "package": "7b967ac7aee3112dd4558f863d5eb241b61c5c27284d8f7a5626a082eee7724e"
+        }
+      ],
+      "presentation": {}
+    },
+    "resolvedInstances": [
+      {
+        "id": "settings-one",
+        "slot": "settings.section",
+        "package": "b6dfd15c1f2bc888a9bd57e6f706423352eb3aad3b7f1aaea729d0b4883cce0c"
+      },
+      {
+        "id": "settings-two",
+        "slot": "settings.section",
+        "package": "7b967ac7aee3112dd4558f863d5eb241b61c5c27284d8f7a5626a082eee7724e"
+      },
+      {
+        "id": "core.app.actions",
+        "slot": "app.actions",
+        "package": "builtin.app-actions"
+      },
+      {
+        "id": "core.app.status",
+        "slot": "app.status",
+        "package": "builtin.app-status"
+      },
+      {
+        "id": "core.conversation.header",
+        "slot": "conversation.header",
+        "package": "builtin.conversation-header"
+      },
+      {
+        "id": "core.composer.actions",
+        "slot": "composer.actions",
+        "package": "builtin.composer-actions"
+      },
+      {
+        "id": "core.canvas.toolbar",
+        "slot": "canvas.toolbar",
+        "package": "builtin.canvas-toolbar"
+      },
+      {
+        "id": "core.settings.appearance",
+        "slot": "settings.appearance",
+        "package": "builtin.settings-appearance"
+      }
+    ],
+    "slots": {
+      "app.actions": {
+        "label": "App actions",
+        "placement": "Built-ins first; additional controls use an overflow group on narrow screens",
+        "maximum": 8,
+        "default": "builtin.app-actions"
+      },
+      "app.status": {
+        "label": "App status",
+        "placement": "Built-ins first; additional status uses an overflow group on narrow screens",
+        "maximum": 8,
+        "default": "builtin.app-status"
+      },
+      "conversation.header": {
+        "label": "Conversation header",
+        "maximum": 1,
+        "default": "builtin.conversation-header"
+      },
+      "composer.actions": {
+        "label": "Composer actions",
+        "maximum": 8,
+        "default": "builtin.composer-actions"
+      },
+      "canvas.toolbar": {
+        "label": "Canvas toolbar",
+        "maximum": 8,
+        "default": "builtin.canvas-toolbar"
+      },
+      "settings.appearance": {
+        "label": "Appearance settings",
+        "maximum": 1,
+        "default": "builtin.settings-appearance"
+      },
+      "settings.section": {
+        "label": "Additional settings sections",
+        "maximum": 12,
+        "default": null
+      }
+    },
+    "instanceGenerations": {
+      "settings-one": 2,
+      "settings-two": 1
+    },
+    "packages": {
+      "b6dfd15c1f2bc888a9bd57e6f706423352eb3aad3b7f1aaea729d0b4883cce0c": {
+        "manifest": {
+          "id": "audit.extension",
+          "version": "1.0.0",
+          "apiVersion": "1.0",
+          "profile": "trusted-native-component-v1",
+          "stateSchema": "audit-state-v1",
+          "label": "Audit extension",
+          "slots": [
+            "settings.section"
+          ],
+          "capabilities": [
+            "shell.read"
+          ]
+        },
+        "url": "/module/b6dfd15c1f2bc888a9bd57e6f706423352eb3aad3b7f1aaea729d0b4883cce0c.js"
+      },
+      "7b967ac7aee3112dd4558f863d5eb241b61c5c27284d8f7a5626a082eee7724e": {
+        "manifest": {
+          "id": "audit.extension",
+          "version": "2.0.0",
+          "apiVersion": "1.0",
+          "profile": "trusted-native-component-v1",
+          "stateSchema": "audit-state-v1",
+          "label": "Audit extension v2",
+          "slots": [
+            "settings.section"
+          ],
+          "capabilities": [
+            "shell.read"
+          ]
+        },
+        "url": "/module/7b967ac7aee3112dd4558f863d5eb241b61c5c27284d8f7a5626a082eee7724e.js"
+      }
+    }
+  },
+  "changedComposition": {
+    "instances": [
+      {
+        "id": "settings-one",
+        "slot": "settings.section",
+        "package": "7b967ac7aee3112dd4558f863d5eb241b61c5c27284d8f7a5626a082eee7724e"
+      },
+      {
+        "id": "settings-two",
+        "slot": "settings.section",
+        "package": "7b967ac7aee3112dd4558f863d5eb241b61c5c27284d8f7a5626a082eee7724e"
+      }
+    ],
+    "presentation": {}
+  },
+  "sources": {
+    "b6dfd15c1f2bc888a9bd57e6f706423352eb3aad3b7f1aaea729d0b4883cce0c": "export default ({React})=>function Extension({host}){\n const [value,setValue]=React.useState(''),[error,setError]=React.useState('');\n return React.createElement('section',{'aria-label':'Instance '+host.instanceId},React.createElement('p',null,'Implementation v1'),\n React.createElement('label',null,'Private '+host.instanceId,React.createElement('input',{'aria-label':'Private '+host.instanceId,'data-private':'true',value,onChange:e=>setValue(e.target.value)})),\n React.createElement('button',{type:'button',onClick:async()=>{try{await host.dispatch('panel.open',{panel:'settings'})}catch(error){setError(error.message)}}},'Request panel '+host.instanceId),\n error&&React.createElement('p',{role:'alert'},error));\n}",
+    "7b967ac7aee3112dd4558f863d5eb241b61c5c27284d8f7a5626a082eee7724e": "export default ({React})=>function Extension({host}){\n const [value,setValue]=React.useState(''),[error,setError]=React.useState('');\n return React.createElement('section',{'aria-label':'Instance '+host.instanceId},React.createElement('p',null,'Implementation v2'),\n React.createElement('label',null,'Private '+host.instanceId,React.createElement('input',{'aria-label':'Private '+host.instanceId,'data-private':'true',value,onChange:e=>setValue(e.target.value)})),\n React.createElement('button',{type:'button',onClick:async()=>{try{await host.dispatch('panel.open',{panel:'settings'})}catch(error){setError(error.message)}}},'Request panel '+host.instanceId),\n error&&React.createElement('p',{role:'alert'},error));\n}"
+  },
+  "cases": [
+    {
+      "id": "I03.manifest.valid-component",
+      "status": "PASS"
+    },
+    {
+      "id": "I03.manifest.invalid-version",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "ValidationError",
+        "status": 400,
+        "message": "'1.0' does not match '^\\\\d+\\\\.\\\\d+\\\\.\\\\d+$'"
+      }
+    },
+    {
+      "id": "I03.manifest.invalid-api",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "ValidationError",
+        "status": 400,
+        "message": "'1.0' was expected"
+      }
+    },
+    {
+      "id": "I03.manifest.invalid-slot",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "ValidationError",
+        "status": 400,
+        "message": "'imaginary.slot' is not one of ['app.actions', 'app.status', 'conversation.header', 'composer.actions', 'canvas.toolbar', 'settings.appearance', 'settings.section']"
+      }
+    },
+    {
+      "id": "I03.manifest.invalid-capability",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "ValidationError",
+        "status": 400,
+        "message": "'raw.execute' is not one of ['shell.read', 'conversation.summary', 'canvas.summary', 'attention.summary', 'panels.open', 'presentation.update', 'conversation.manage']"
+      }
+    },
+    {
+      "id": "I03.manifest.invalid-duplicate-slots",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "ValidationError",
+        "status": 400,
+        "message": "['settings.section', 'settings.section'] has non-unique elements"
+      }
+    },
+    {
+      "id": "I03.manifest.invalid-missing-read",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "ValidationError",
+        "status": 400,
+        "message": "[] does not contain items matching the given schema"
+      }
+    },
+    {
+      "id": "I03.manifest.invalid-unexpected",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "ValidationError",
+        "status": 400,
+        "message": "Additional properties are not allowed ('unknown' was unexpected)"
+      }
+    },
+    {
+      "id": "I03.manifest.invalid-empty-label",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "ValidationError",
+        "status": 400,
+        "message": "'' should be non-empty"
+      }
+    },
+    {
+      "id": "I03.composition.two-versions",
+      "status": "PASS"
+    },
+    {
+      "id": "I03.composition.same-package-two-instances",
+      "status": "PASS"
+    },
+    {
+      "id": "I03.composition.duplicate-instance",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 400,
+        "message": "Module instance IDs must be unique, including inherited built-ins."
+      }
+    },
+    {
+      "id": "I03.composition.disabled-slot",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 400,
+        "message": "A disabled slot cannot also contain components."
+      }
+    },
+    {
+      "id": "I03.composition.over-limit",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 400,
+        "message": "Too many components in settings.section."
+      }
+    },
+    {
+      "id": "I03.composition.wrong-slot",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 400,
+        "message": "This package does not support the requested component slot."
+      }
+    },
+    {
+      "id": "I03.composition.navigation-binding-in-component",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 400,
+        "message": "Navigation bindings are only supported in navigation slots."
+      }
+    },
+    {
+      "id": "I03.package.validation-required",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 409,
+        "message": "Package requires current host validation."
+      }
+    },
+    {
+      "id": "I03.transition.dirty-deferred",
+      "status": "PASS",
+      "receipt": {
+        "status": "deferred",
+        "instanceId": "settings-one",
+        "reason": "Finish or cancel this module's edit first."
+      }
+    },
+    {
+      "id": "I03.transition.compatible-v2",
+      "status": "PASS"
+    },
+    {
+      "id": "I03.transition.schema-mismatch",
+      "status": "PASS",
+      "receipt": {
+        "status": "deferred",
+        "instanceId": "settings-one",
+        "reason": "State schema migration is not supported; use a new instance ID to keep the saved state intact."
+      }
+    },
+    {
+      "id": "I03.command.stale-generation",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 409,
+        "message": "This component was replaced. Read its current snapshot before acting."
+      }
+    },
+    {
+      "id": "I03.command.current-generation",
+      "status": "PASS"
+    },
+    {
+      "id": "I03.composition.stale-revision",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 409,
+        "message": "Shell composition changed. Inspect and prepare against its current revision."
+      }
+    },
+    {
+      "id": "I03.package.immutable-digest-mismatch",
+      "status": "PASS",
+      "observedRefusal": {
+        "type": "AppError",
+        "status": 409,
+        "message": "Package contents changed after staging; stage and validate a new artifact."
+      }
+    },
+    {
+      "id": "I03.command.undeclared-capability403",
+      "status": "PASS",
+      "clientUnchanged": true
+    }
+  ],
+  "limits": [
+    "Host validation receipt is an explicit synthetic test stamp, not real installed validator/browser acceptance.",
+    "Source MANIFEST/COMPOSITION,source/manifest/check_composition/transition/command_instance and capability refusal methods imported unchanged from exact guest files.",
+    "No AppService/live registration/staging/activation/provider/runtime/permission effect."
+  ]
+}

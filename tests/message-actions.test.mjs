@@ -8,15 +8,14 @@ const {newestMessageIds,completedTurnEnds,MessageEntry,ForkTurn}=await server.ss
 const {PeerPresentation}=await server.ssrLoadModule('/src/peer-message.jsx');
 const {InputStatus}=await server.ssrLoadModule('/src/input-status.jsx');
 test.after(()=>server.close());
-test('status disclosure exposes timing and freezes historical/disconnected observations',()=>{
+test('ordinary execution observations stay quiet in historical and disconnected presentation',()=>{
  const message={id:'u',role:'user',inputId:'one',inputStatus:{version:1,inputId:'one',phase:'working',basis:'execution_observed',startedAt:100,updatedAt:142}};
  for(const props of [{current:false},{connected:false}]){
   const html=renderToStaticMarkup(React.createElement(InputStatus,{message,...props}));
-  assert.match(html,/Working last observed/);assert.match(html,/0:42/);
-  assert.match(html,/Status observed/);assert.doesNotMatch(html,/<summary[^>]*aria-label=/);
+  assert.equal(html,'');
  }
  const queued=renderToStaticMarkup(React.createElement(InputStatus,{message:{...message,inputStatus:{version:1,inputId:'one',phase:'queued',basis:'steering_queued',updatedAt:142}}}));
- assert.match(queued,/Status observed/);assert.doesNotMatch(queued,/Execution observed/);
+ assert.equal(queued,'');
 });
 test('historical failure details never borrow the current conversation error or imply its diagnostics match',()=>{
  const message={role:'user',inputId:'old',text:'Saved request',inputStatus:{version:1,inputId:'old',phase:'failed',basis:'generation',failure:{category:'authentication',summary:'Original request failure',generationId:'old-generation',recordedAt:42}}};
@@ -27,37 +26,32 @@ test('historical failure details never borrow the current conversation error or 
  assert.doesNotMatch(html,/Include the recorded details above yourself/);
  assert.doesNotMatch(html,/data-action="conversation\.(send|retry)"|Create recovery copy/);
 });
-test('status summary keeps a plain live phase label alongside accessible timing',()=>{
- const message={role:'user',inputId:'one',inputStatus:{version:1,inputId:'one',phase:'working',basis:'execution_observed',startedAt:100,updatedAt:142}};
- for(const [props,label] of [[{},'Working'],[{current:false},'Working last observed · saved history'],[{connected:false},'Working last observed · connection lost']]){
-  const html=renderToStaticMarkup(React.createElement(InputStatus,{message,...props}));
-  const summary=html.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/)?.[1];
-  assert.ok(summary);
-  // Static structure guards the Chromium name-from-content regression; the
-  // browser journey owns the computed name and keyboard disclosure proof.
-  assert.ok(summary.startsWith(`<span aria-live="polite" aria-atomic="true">${label}</span>`));
-  assert.doesNotMatch(summary,/role="status"|aria-hidden="true"/);
-  assert.doesNotMatch(html,/<summary[^>]*aria-label(?:ledby)?=/);
-  assert.match(summary,/<span aria-live="off" class="a-input-duration" aria-label="Observed elapsed time \d+:\d{2}">/);
-  assert.match(summary,/<time dateTime="1970-01-01T00:01:40.000Z" aria-label="Status observed [^"]+">/);
-  assert.equal(html.split(label).length-1,1); // No duplicated hidden announcer.
+test('MessageEntry has exactly one pending delivery indicator even with execution observations',()=>{
+ for(const status of ['sending','queued','queued_for_update']){
+  for(const phase of ['working','included','queued','waiting','done','unknown']){
+   const message={id:'pending',role:'user',text:'Fixture request',inputId:'one',createdAt:100,delivery:{status},inputStatus:{version:1,inputId:'one',phase,basis:'observed',startedAt:100,updatedAt:142}};
+   const before=structuredClone(message);
+   const html=renderToStaticMarkup(React.createElement(MessageEntry,{message,session:{id:'chat'},state:{view:{}},act:()=>{}}));
+   const label=status==='queued_for_update'?/Saved · waiting for the app update/g:/Sending…/g;
+   assert.equal((html.match(label)||[]).length,1);
+   assert.doesNotMatch(html,/a-input-status|Added to context|Turn finished|Received|Status unknown|a-input-duration/);
+   assert.match(html,/Copy message as Markdown/);assert.match(html,/Edit message/);
+   assert.match(html,/a-message-date/);
+   assert.deepEqual(message,before);
+  }
  }
 });
-test('saved native status freezes at host observation even when connected and current',()=>{
+test('saved native successful observations stay quiet without acquiring command controls',()=>{
  const message={id:'native-window:status',role:'user',text:'Saved request',displayOnly:true,nativeInputId:'native',inputStatus:{version:1,inputId:'native',phase:'working',basis:'execution_observed',startedAt:100,updatedAt:142}};
  const render=(message,props={})=>renderToStaticMarkup(React.createElement(MessageEntry,{message,session:{id:'chat'},state:{view:{}},act:()=>{},working:false,forkTurn:{messageId:'user',turn:42},...props}));
  for(const connected of [true,false])for(const statusCurrent of [true,false]){
   const html=render(message,{connected,statusCurrent});
-  assert.match(html,/data-input-phase="working"/);
-  assert.match(html,/Working last observed · saved history/);assert.doesNotMatch(html,/connection lost/);
-  assert.match(html,/Observed elapsed time 0:42/);assert.match(html,/Status observed/);
-  assert.match(html,/Execution observed for this exact input, not proof/);
+  assert.doesNotMatch(html,/a-input-status|data-input-phase|Working last observed|Status observed|a-input-duration/);
   assert.match(html,/Copy message as Markdown/);
   assert.doesNotMatch(html,/Edit message|Fork conversation|Reply to|React to|a-inline-media/);
  }
  const done=render({...message,inputStatus:{...message.inputStatus,phase:'done',endedAt:150}});
- assert.match(done,/Turn finished/);assert.match(done,/Observed elapsed time 0:50/);
- assert.match(done,/not verification that every requested effect or task is complete/);
+ assert.doesNotMatch(done,/a-input-status|Turn finished|Observed elapsed time/);
  for(const patch of [
   {inputStatus:undefined,delivery:{status:'accepted'}},
   {inputStatus:undefined},

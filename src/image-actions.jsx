@@ -2,6 +2,12 @@ import React,{useState} from 'react';
 import {Download,MessageSquare} from 'lucide-react';
 
 export function ImageActions({canvas,dispatch,compact=false}){
+ // Inline previews can retain their mounted image while the lease generation
+ // changes. Feedback and pending controls belong to the exact captured target.
+ const identity=JSON.stringify([canvas.viewId,canvas.resourceId,canvas.resourceRevision,canvas.generation]);
+ return <ImageTargetActions key={identity} canvas={canvas} dispatch={dispatch} compact={compact}/>;
+}
+function ImageTargetActions({canvas,dispatch,compact}){
  const [busy,setBusy]=useState(false),[notice,setNotice]=useState('');
  const target=()=>Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(key=>[key,canvas[key]]));
  const run=async action=>{

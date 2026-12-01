@@ -1,0 +1,293 @@
+// Inert real-component fixture. Node22 + prepared locked inputs + installed
+// dependencies/browser required. Not actual-host, physical AT/OS keyboard/IME
+// or installed client/server pairing acceptance.
+import {createServer} from 'vite';
+import {chromium,expect} from '@playwright/test';
+import {fileURLToPath} from 'node:url';
+import {mkdir,writeFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+const output=process.env.AMPLIFIER_TEST_ARTIFACTS||'/tmp/reading-space-composer';
+const report={scope:'real MarkdownComposer/AttachmentStrip; synthetic props/panel/visualViewport only',cases:[],errors:[],blockedRequests:0};
+let vite,browser;
+const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
+const snapshot=page=>page.evaluate(()=>window.readingSpaceFixture.snapshot());
+const editor=page=>page.getByRole('textbox',{name:'Message Amplifier',exact:true});
+async function reachableEditingLines(page,lines){
+ // A tall editor box alone is not usable space: attachments/control rows can
+ // leave it clipped by the form. Exercise native scroll reachability, then
+ // intersect the editor's padded content area with EVERY clipping ancestor.
+ await editor(page).evaluate(node=>node.scrollIntoView({block:'nearest',inline:'nearest'}));
+ await settle(page);
+ const visible=await editor(page).evaluate(node=>{
+  const n=value=>parseFloat(value)||0,style=getComputedStyle(node),rect=node.getBoundingClientRect();
+  const content={left:rect.left+n(style.borderLeftWidth)+n(style.paddingLeft),right:rect.right-n(style.borderRightWidth)-n(style.paddingRight),
+   top:rect.top+n(style.borderTopWidth)+n(style.paddingTop),bottom:rect.bottom-n(style.borderBottomWidth)-n(style.paddingBottom)};
+  const clip={left:visualViewport.offsetLeft||0,top:visualViewport.offsetTop,right:(visualViewport.offsetLeft||0)+(visualViewport.width||innerWidth),bottom:visualViewport.offsetTop+visualViewport.height};
+  for(let ancestor=node.parentElement;ancestor;ancestor=ancestor.parentElement){
+   const s=getComputedStyle(ancestor),box=ancestor.getBoundingClientRect();
+   if(/auto|scroll|hidden|clip/.test(s.overflowX)){clip.left=Math.max(clip.left,box.left+ancestor.clientLeft);clip.right=Math.min(clip.right,box.left+ancestor.clientLeft+ancestor.clientWidth);}
+   if(/auto|scroll|hidden|clip/.test(s.overflowY)){clip.top=Math.max(clip.top,box.top+ancestor.clientTop);clip.bottom=Math.min(clip.bottom,box.top+ancestor.clientTop+ancestor.clientHeight);}
+  }
+  return {height:Math.max(0,Math.min(content.bottom,clip.bottom)-Math.max(content.top,clip.top)),
+   width:Math.max(0,Math.min(content.right,clip.right)-Math.max(content.left,clip.left)),line:n(style.lineHeight)};
+ });
+ assert.ok(visible.height>=lines*visible.line-1,`${lines} editing lines reachable through ancestor scrollports: ${JSON.stringify(visible)}`);
+ assert.ok(visible.width>=24,'A usable editing width is visible through ancestor scrollports');
+ return visible;
+}
+const geometry=page=>page.evaluate(()=>{
+ const panel=document.querySelector('.a-conversation'),form=panel.querySelector('form'),messages=panel.querySelector('.a-messages'),field=form.querySelector('[role=textbox]');
+ const style=getComputedStyle(field),box=field.getBoundingClientRect(),formBox=form.getBoundingClientRect(),panelBox=panel.getBoundingClientRect();
+ const host=field.closest('.a-markdown-composer-host'),ps=getComputedStyle(panel),n=value=>parseFloat(value)||0;
+ const inner=panelBox.height-n(ps.borderTopWidth)-n(ps.borderBottomWidth)-n(ps.paddingTop)-n(ps.paddingBottom);
+ return {panel:inner,messages:messages.getBoundingClientRect().height,form:formBox.height,formBottom:formBox.bottom,panelBottom:panelBox.bottom,
+  editor:box.height,line:n(style.lineHeight),insets:n(style.paddingTop)+n(style.paddingBottom)+n(style.borderTopWidth)+n(style.borderBottomWidth),
+  minimumLines:Number(form.dataset.minimumLines),chromeScroll:form.dataset.chromeScroll==='true',overflow:field.scrollHeight-field.clientHeight>1,
+  above:host.dataset.overflowAbove==='true',below:host.dataset.overflowBelow==='true',mask:getComputedStyle(field).maskImage,
+  cueTop:getComputedStyle(host,'::before').opacity,cueBottom:getComputedStyle(host,'::after').opacity,
+  formScroll:form.scrollHeight>form.clientHeight+1,viewportBottom:visualViewport.offsetTop+visualViewport.height};
+});
+
+async function fixturePage(){
+ await mkdir(output,{recursive:true});
+ vite=await createServer({root,configFile:false,appType:'custom',server:{host:'127.0.0.1',port:0,hmr:false}});
+ vite.middlewares.use((request,response,next)=>{
+  if(request.url?.split('?')[0]!=='/reading-space-composer')return next();
+  response.setHeader('Content-Type','text/html');
+  response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reading-space fixture</title><style>html,body{margin:0}#amp-one{padding:0!important;min-height:0!important;height:auto!important}</style></head><body><div id="root"></div><script type="module" src="/tests/reading-space-composer-fixture.jsx"></script></body></html>');
+ });
+ await vite.listen();
+ browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),args:['--disable-dev-shm-usage']});
+ const page=await browser.newPage({viewport:{width:1440,height:1200}});
+ page.on('pageerror',error=>report.errors.push(error.message));
+ await page.route('**/*',route=>{
+  const url=new URL(route.request().url());
+  if(url.pathname.startsWith('/api/')||!['127.0.0.1','localhost'].includes(url.hostname)&&!['data:','blob:'].includes(url.protocol)){report.blockedRequests++;return route.abort('blockedbyclient');}
+  return route.continue();
+ });
+ await page.goto(vite.resolvedUrls.local[0]+'reading-space-composer');
+ await expect(editor(page)).toBeVisible();
+ await page.waitForFunction(()=>!!window.readingSpaceFixture);
+ return page;
+}
+
+async function checkOverflowCues(page){
+ // Edge cues track actual overflow while editing, without masking the editor
+ // or intercepting a pointer at either edge.
+ await page.evaluate(()=>{
+  window.readingSpaceFixture.configure({height:650,width:320,font:16,attachments:0});
+  window.readingSpaceFixture.setDraft('');
+ });
+ await settle(page);
+ const field=editor(page);
+ await field.focus();
+ const expectCues=async(above,below)=>{
+  await settle(page);const {cueTop,cueBottom,mask,above:actualAbove,below:actualBelow}=await geometry(page);
+  // Native caret reveal can leave some hidden content (such as bottom
+  // padding). Only explicit scroll-to-edge actions require an exact endpoint.
+  below??=await field.evaluate(node=>node.scrollHeight-node.clientHeight-node.scrollTop>1);
+  assert.deepEqual([actualAbove,actualBelow,cueTop,cueBottom],[above,below,above?'1':'0',below?'1':'0']);
+  assert.equal(mask,'none','The focused editor is not masked');
+  await expect(field).toBeFocused();
+ };
+ await expectCues(false,false);
+ await page.keyboard.insertText('Synthetic editing '.repeat(15));
+ await expectCues(true);
+ for(const [fraction,above,below] of [[0,false,true],[.5,true,true],[1,true,false]]){
+  await field.evaluate((node,fraction)=>{node.scrollTop=(node.scrollHeight-node.clientHeight)*fraction;},fraction);
+  await expectCues(above,below);
+  if(fraction===.5){
+   assert.equal(await field.evaluate(node=>{
+    const {left,top}=node.getBoundingClientRect();
+    return [2,node.clientHeight-2].every(offset=>node.contains(document.elementFromPoint(left+node.clientWidth/2,top+offset)));
+   }),true,'Both visible fades let pointer hits reach the editor');
+   await page.emulateMedia({forcedColors:'active'});
+   assert.deepEqual(await field.evaluate(node=>['::before','::after'].map(edge=>getComputedStyle(node.parentElement,edge).display)),['none','none']);
+   await page.emulateMedia({forcedColors:'none'});
+   await expectCues(true,true);
+  }
+ }
+ const beforeReflow=await snapshot(page);
+ await page.evaluate(()=>window.readingSpaceFixture.configure({width:1440}));
+ await expectCues(false,false);
+ assert.deepEqual(await snapshot(page),beforeReflow,'Fitting the same text after resize leaves draft, selection and editor identity intact');
+ await page.evaluate(()=>window.readingSpaceFixture.configure({width:320}));
+ await expectCues(true);
+ await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
+ await expectCues(false,false);
+ report.cases.push({scenario:'editor-overflow-cues-input-scroll-resize-forced-colors',...await geometry(page)});
+}
+
+async function checkReadingSpace(page){
+ const drafts=[['short','Synthetic short draft'],['three','First line\n\nSecond line\n\nThird line'],['long',Array.from({length:200},(_,i)=>`Synthetic line ${i}`).join('\n')]];
+ for(const width of [1440,390,320]){
+  for(const height of [1000,650,400,300]){
+   for(const [draftName,draft] of drafts){
+    for(const attachments of [0,1,8]){
+     await page.evaluate(({height,width,attachments,draft})=>{window.readingSpaceFixture.configure({height,width,attachments,font:16});window.readingSpaceFixture.setDraft(draft);},{height,width,attachments,draft});
+     await settle(page);
+     const g=await geometry(page);
+     assert.ok(Math.abs(g.panel-height)<=2,`Fixture resolved ${g.panel}px, expected ${height}px`);
+     assert.ok(g.messages>=g.panel*.5-2,`Half panel protected: ${width}/${height}/${draftName}/${attachments}`);
+     assert.ok(g.messages>=g.panel*(2/3)-2||g.minimumLines===3&&height===300,'Usual layout leaves at least two thirds; smallest panels may need extra room for three lines');
+     if(height>=650)assert.ok(g.messages>=g.panel*(2/3)-2);
+     if(height===1000&&attachments===0)assert.ok(g.messages>=g.panel*.75-2,'Ordinary tall-panel writing preserves the 75% target');
+     assert.ok(g.editor>=g.line*3+g.insets-1,'Three full editing lines fit in these panel sizes');
+     assert.equal(g.minimumLines,3);
+     const reachable=await reachableEditingLines(page,3);
+     assert.ok(g.formBottom<=g.panelBottom+1);
+     assert.equal(g.mask,'none','No mask clips selected text or native caret');
+     if(draftName==='long')assert.equal(g.overflow,true);
+     if(draftName==='three'){
+      assert.equal(await editor(page).locator(':scope > p').count(),3);
+      assert.equal(g.overflow,false,'Three separate paragraphs fit without editor overflow');
+     }
+     report.cases.push({width,height,draft:draftName,attachments,...g,reachable});
+    }
+   }
+  }
+ }
+ // Large text, very short panels and orientation/keyboard-style changes on the
+ // same mounted editor. Public DOM selection + native keyboard, no PM internals.
+ // Seed canonical Markdown: the editor serializes after undo. A raw trailing
+ // newline in the fixture value is not part of the parsed document.
+ const resizeDraft=['Selected synthetic words',...Array(200).fill('Long editing line')].join('\n\n');
+ await page.evaluate(value=>{window.readingSpaceFixture.configure({height:650,width:390,attachments:0,font:16});window.readingSpaceFixture.setDraft(value);},resizeDraft);
+ await settle(page);
+ await editor(page).focus();
+ await page.keyboard.press('Control+End');
+ const beforeResizeEdit=await snapshot(page);
+ // One native text input gives this fixture a single history event. A series
+ // of per-character events can form multiple groups under CI scheduling.
+ await page.keyboard.insertText(' preserved undo entry');await settle(page);
+ const withUndoEntry=await snapshot(page);
+ assert.notEqual(withUndoEntry.hash,beforeResizeEdit.hash,'The edit is recorded before the resize');
+ await page.keyboard.press('Control+z');await settle(page);
+ assert.equal((await snapshot(page)).hash,beforeResizeEdit.hash,'The fixture edit is a single undo event before resizing');
+ await page.keyboard.press('Control+Shift+z');await settle(page);
+ assert.equal((await snapshot(page)).hash,withUndoEntry.hash,'The fixture redo restores the exact edit before resizing');
+ await page.keyboard.press('Control+Home');await page.keyboard.press('ArrowRight');await page.keyboard.press('Shift+ArrowRight');
+ await settle(page); // Sample the editor selection after its native selectionchange is processed.
+ const preserved=await snapshot(page);
+ assert.notEqual(preserved.selection.anchorOffset,preserved.selection.focusOffset,'Fixture begins with an actual selected range');
+ for(const dimensions of [{height:400,width:320,font:24},{height:400,width:390,font:23},{height:300,width:390,font:16},{height:180,width:320,font:16},{height:1000,width:1440,font:16}]){
+  await page.evaluate(value=>window.readingSpaceFixture.configure(value),dimensions);
+  await settle(page);
+  const after=await snapshot(page),g=await geometry(page);
+  assert.deepEqual(after,preserved,'Geometry-only changes retain hash, caret, undo source, editor identity and autosave count');
+  const caretVisible=await editor(page).evaluate(node=>{
+   const selection=getSelection(),range=document.createRange();range.setStart(selection.focusNode,selection.focusOffset);range.collapse(true);
+   const caret=range.getBoundingClientRect(),field=node.getBoundingClientRect(),form=node.closest('form').getBoundingClientRect();
+   return caret.height>0&&caret.top>=Math.max(field.top,form.top)-1&&caret.bottom<=Math.min(field.bottom,form.bottom)+1;
+  });
+  assert.equal(caretVisible,true,'Selected focus edge stays visible after resize');
+  assert.ok(g.messages>=g.panel*.5-2);
+  if(g.minimumLines>=3)assert.ok(g.editor>=g.line*3+g.insets-1);
+  else assert.equal(g.minimumLines,2,'Only the extreme 180px panel needs a two-line fallback');
+  const reachable=await reachableEditingLines(page,g.minimumLines);
+  report.cases.push({scenario:'resize-large-type',...dimensions,...g,reachable});
+ }
+ await page.keyboard.press('Control+z');await settle(page);
+ assert.equal((await snapshot(page)).hash,beforeResizeEdit.hash,'Undo entry created before geometry changes survives');
+ await page.keyboard.press('Control+Shift+z');await settle(page);
+ assert.equal((await snapshot(page)).hash,withUndoEntry.hash,'Redo of the preserved entry survives too');
+ // Synthetic visualViewport-only keyboard, while the shell layout stays tall.
+ await page.evaluate(()=>{
+  window.readingSpaceFixture.configure({height:1000,width:390,font:16});
+  window.fixtureViewport=new EventTarget();Object.assign(window.fixtureViewport,{height:300,offsetTop:0});
+  Object.defineProperty(window,'visualViewport',{configurable:true,value:window.fixtureViewport});
+  window.dispatchEvent(new Event('resize'));
+ });
+ await settle(page);
+ let g=await geometry(page);
+ assert.ok(g.panel<=300&&g.formBottom<=300);assert.ok(g.messages>=g.panel*.5-2);
+ report.cases.push({scenario:'visual-viewport-keyboard',...g});
+ await page.evaluate(()=>{window.fixtureViewport.height=1100;window.dispatchEvent(new Event('resize'));});
+ await settle(page);
+ g=await geometry(page);assert.ok(g.panel>=990,'Keyboard dismissal restores panel height, not a shrink ratchet');
+ // Insert a quote via the public production API, expand it and retain document.
+ await page.evaluate(()=>window.readingSpaceFixture.quote());await settle(page);
+ await page.getByRole('button',{name:/Show all .* characters/}).click();await settle(page);
+ const quoted=await snapshot(page);
+ await page.evaluate(()=>window.readingSpaceFixture.configure({height:400,width:320,attachments:8,font:20}));await settle(page);
+ assert.deepEqual(await snapshot(page),quoted);
+ g=await geometry(page);assert.ok(g.messages>=g.panel*.5-2);
+ report.cases.push({scenario:'rich-quote-many-attachments-large-type',...g});
+ await checkOverflowCues(page);
+ // Native Tab must reveal each control through the outer/attachment scrollers.
+ await page.evaluate(()=>{window.readingSpaceFixture.configure({height:300,width:320,attachments:8,font:16});window.readingSpaceFixture.setDraft('Synthetic editing text');});
+ await settle(page);
+ await page.getByRole('button',{name:'Synthetic options',exact:true}).focus();
+ await page.keyboard.press('Tab');
+ const reached=new Set();
+ for(let step=0;step<80;step++){
+  const active=await page.evaluate(()=>{
+   const node=document.activeElement;if(!node?.closest('.a-composer'))return null;
+   const rect=node.getBoundingClientRect(),clip={left:0,top:visualViewport.offsetTop,right:innerWidth,bottom:visualViewport.offsetTop+visualViewport.height};
+   for(let ancestor=node.parentElement;ancestor;ancestor=ancestor.parentElement){
+    const style=getComputedStyle(ancestor),box=ancestor.getBoundingClientRect();
+    if(/auto|scroll|hidden|clip/.test(style.overflowX)){clip.left=Math.max(clip.left,box.left);clip.right=Math.min(clip.right,box.right);}
+    if(/auto|scroll|hidden|clip/.test(style.overflowY)){clip.top=Math.max(clip.top,box.top);clip.bottom=Math.min(clip.bottom,box.bottom);}
+   }
+   const width=Math.max(0,Math.min(rect.right,clip.right)-Math.max(rect.left,clip.left)),height=Math.max(0,Math.min(rect.bottom,clip.bottom)-Math.max(rect.top,clip.top));
+   return {label:node.getAttribute('aria-label')||node.getAttribute('role'),visible:width>=Math.min(24,rect.width)-1&&height>=Math.min(24,rect.height)-1};
+  });
+  if(active){assert.equal(active.visible,true,'Native Tab reveals the active control inside the panel');if(active.label)reached.add(active.label);}
+  await page.keyboard.press('Tab');
+ }
+ for(const label of ['Synthetic add','Synthetic primary','Synthetic options','Message Amplifier'])assert.ok(reached.has(label),`Native Tab reached ${label}`);
+ assert.ok([...reached].some(name=>name.startsWith('Remove Synthetic attachment 7 ')),'Last attachment remove control is reachable');
+ report.cases.push({scenario:'native-tab-scroll-reachability',controls:reached.size});
+ // Editing and native undo still round-trip without replacing the editor.
+ await editor(page).focus();await page.keyboard.press('Control+End');const beforeEdit=await snapshot(page);
+ await page.keyboard.insertText(' appended');await settle(page);const edited=await snapshot(page);
+ assert.notEqual(edited.hash,beforeEdit.hash);assert.ok(edited.changes>beforeEdit.changes);
+ await page.keyboard.press('Control+z');await settle(page);const undone=await snapshot(page);
+ assert.equal(undone.hash,beforeEdit.hash);assert.equal(undone.sameEditor,true);
+ report.cases.push({scenario:'native-edit-undo-autosave-echo',sameEditor:undone.sameEditor});
+ // Generic label API used by inline answers, not a second editor implementation.
+ const beforeLabel=await snapshot(page);
+ await page.evaluate(()=>window.readingSpaceFixture.configure({ariaLabel:'Your answer: Synthetic question (fixture)'}));await settle(page);
+ const answer=page.getByRole('textbox',{name:'Your answer: Synthetic question (fixture)',exact:true});
+ await expect(answer).toHaveAttribute('data-view-label','Your answer: Synthetic question (fixture)');
+ await expect(answer).toHaveAttribute('data-private','true');await expect(answer).toHaveAttribute('data-action','view.update');
+ assert.deepEqual(await snapshot(page),beforeLabel,'Changing accessible label preserves draft, selection, focus and editor identity');
+ await page.evaluate(()=>window.readingSpaceFixture.configure({ariaLabel:undefined}));await settle(page);
+ await expect(editor(page)).toHaveAttribute('data-view-label','Message Amplifier');
+ report.cases.push({scenario:'generic-accessible-label-update-and-default',sameEditor:(await snapshot(page)).sameEditor});
+ // The inline form-less editor shares this conversation but never sets/owns
+ // the main form's visual-viewport cap. Unmount must not erase that cap.
+ await page.evaluate(()=>window.readingSpaceFixture.configure({height:650,inline:true}));await settle(page);
+ await expect(page.getByRole('textbox',{name:'Synthetic inline answer',exact:true})).toHaveCount(1);
+ const beforeInlineUnmount=await page.locator('.a-conversation').evaluate(node=>node.style.getPropertyValue('--a-composer-visible-panel-height'));
+ assert.notEqual(beforeInlineUnmount,'');
+ await page.evaluate(()=>{
+  const panel=document.querySelector('.a-conversation');
+  window.inlineUnmountCapMissing=false;
+  window.inlineUnmountObserver=new MutationObserver(()=>{
+   if(!panel.style.getPropertyValue('--a-composer-visible-panel-height'))window.inlineUnmountCapMissing=true;
+  });
+  window.inlineUnmountObserver.observe(panel,{attributes:true,attributeFilter:['style']});
+ });
+ await page.evaluate(()=>window.readingSpaceFixture.configure({inline:false}));await settle(page);
+ await expect(page.getByRole('textbox',{name:'Synthetic inline answer',exact:true})).toHaveCount(0);
+ assert.equal(await page.locator('.a-conversation').evaluate(node=>node.style.getPropertyValue('--a-composer-visible-panel-height')),beforeInlineUnmount);
+ assert.equal(await page.evaluate(()=>{window.inlineUnmountObserver.disconnect();return window.inlineUnmountCapMissing;}),false,'Main cap never disappears between inline cleanup and a later main-editor layout frame');
+ const afterInlineUnmount=await geometry(page);assert.ok(afterInlineUnmount.messages>=afterInlineUnmount.panel*.5-2);
+ report.cases.push({scenario:'inline-unmount-retains-main-cap',...afterInlineUnmount});
+}
+
+try{
+ const page=await fixturePage();
+ if(process.argv.includes('--overflow-cues'))await checkOverflowCues(page);
+ else await checkReadingSpace(page);
+ assert.deepEqual(report.errors,[]);assert.equal(report.blockedRequests,0);
+ await page.screenshot({path:`${output}/reading-space.png`,mask:[page.locator('input,textarea,[contenteditable],[data-private]')]});
+ report.status='passed';console.log(JSON.stringify({status:report.status,cases:report.cases.length,scope:report.scope}));
+}catch(error){report.status='failed';report.failure=error.message;throw error;}
+finally{
+ await writeFile(`${output}/result.json`,JSON.stringify(report,null,2));
+ await browser?.close();await vite?.close();
+}

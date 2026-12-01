@@ -43,3 +43,35 @@ for(const destination of ['new-revision','closed'])test(`late approval receipt d
   if(destination!=='closed')assert.ok(button('Review tool changes'));
  }finally{if(destination!=='closed')await act(async()=>component.unmount())}
 });
+
+test('review focuses its heading, restores the trigger, and clears cancelled replacement consent',async()=>{
+ let component;const focused=[];
+ const command=async()=>({bindingRevision:'binding-1',fingerprint:'reviewed',changes});
+ await act(async()=>{component=create(React.createElement(McpContractReview,{canvas:{id:'view'},recovery:{status:'contract_changed',bindingRevision:'binding-1'},command,onApplied:async()=>{}}),{createNodeMock:node=>({focus:()=>focused.push(node.type)})})});
+ const button=label=>component.root.findAllByType('button').find(node=>node.children.join('')===label);
+ try{
+  await act(async()=>button('Review tool changes').props.onClick());assert.equal(focused.at(-1),'h3');
+  await act(async()=>component.root.findByType('input').props.onChange({target:{checked:true}}));
+  await act(async()=>component.root.findAllByType('input')[1].props.onChange({target:{checked:true}}));
+  await act(async()=>button('Cancel review').props.onClick());assert.equal(focused.at(-1),'button');
+  await act(async()=>button('Review tool changes').props.onClick());
+  assert.equal(component.root.findAllByType('input').length,1);
+  assert.equal(component.root.findByType('input').props.checked,false);
+ }finally{await act(async()=>component.unmount())}
+});
+
+test('pending approval freezes the exact replacement and discard choices submitted',async()=>{
+ let finish,component;const calls=[];const pending=new Promise(resolve=>finish=resolve);
+ const command=async(action,args)=>{calls.push({action,args});return action==='smartTools.reviewView'?{bindingRevision:'binding-1',fingerprint:'reviewed',changes}:pending};
+ await act(async()=>{component=create(React.createElement(McpContractReview,{canvas:{id:'view'},recovery:{status:'contract_changed',bindingRevision:'binding-1'},command,onApplied:async()=>{}}))});
+ const button=label=>component.root.findAllByType('button').find(node=>node.children.join('')===label);
+ try{
+  await act(async()=>button('Review tool changes').props.onClick());
+  await act(async()=>component.root.findByType('input').props.onChange({target:{checked:true}}));
+  await act(async()=>component.root.findAllByType('input')[1].props.onChange({target:{checked:true}}));
+  let applying;await act(async()=>{applying=button('Approve and open updated live view').props.onClick()});
+  assert.ok(component.root.findAllByType('input').every(node=>node.props.disabled));
+  assert.equal(calls.at(-1).args.replaceDocument,true);assert.equal(calls.at(-1).args.discardLocalInput,true);
+  await act(async()=>{finish({status:'ready'});await applying});
+ }finally{finish({});await act(async()=>component.unmount())}
+});

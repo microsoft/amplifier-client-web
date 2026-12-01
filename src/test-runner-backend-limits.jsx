@@ -12,27 +12,34 @@ function limits(draft){
 }
 
 export function TestRunnerBackendLimits({act,navigate,id,name}){
+ return <RunnerBackendLimits key={id} act={act} navigate={navigate} id={id} name={name}/>;
+}
+
+function RunnerBackendLimits({act,navigate,id,name}){
  const [data,setData]=useState(null),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const pending=useRef(false),action=useRef(act);action.current=act;
+ const pending=useRef(false),live=useRef(true),action=useRef(act);action.current=act;
+ useEffect(()=>{live.current=true;return()=>{live.current=false}},[]);
  const accept=value=>{setData(value);setDraft(form(value))};
  const dirty=!!data&&!same(draft,form(data));
  useSettingsDraft('testing-runner-capacity-'+id,{label:(name||'Testing machine')+' environment limits',dirty,review:()=>navigate?.('testing'),discard:()=>data&&setDraft(form(data))});
  async function load(){const response=await action.current('testing.runners.capacity.read',{id});if(!response?.accepted||!response.result)throw Error(response?.error||'Could not read this machine’s test environment limits.');return response.result}
  useEffect(()=>{let live=true;setData(null);setDraft(null);setError('');setNotice('');load().then(value=>{if(live)accept(value)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[id]);
- async function refresh(){if(pending.current)return;pending.current=true;setBusy(true);setError('');setNotice('');try{accept(await load())}catch(e){setError(e.message)}finally{pending.current=false;setBusy(false)}}
+ async function refresh(){if(!live.current||pending.current)return;pending.current=true;setBusy(true);setError('');setNotice('');try{const current=await load();if(live.current)accept(current)}catch(e){if(live.current)setError(e.message)}finally{pending.current=false;if(live.current)setBusy(false)}}
  async function save(){
-  if(pending.current||!data)return;
+  if(!live.current||pending.current||!data)return;
   let desired;try{desired=limits(draft)}catch(e){setError(e.message);return}
   pending.current=true;setBusy(true);setError('');setNotice('');
   try{
    const response=await action.current('testing.runners.capacity.save',{id,expectedRevision:data.revision,limits:desired});
+   if(!live.current)return;
    if(!response?.accepted||!response.result)throw Error(response?.error||'The save was not confirmed.');
    accept(response.result);setNotice('Environment limits saved. Active checks continue with their original machine.');
   }catch(e){
+   if(!live.current)return;
    let confirmed=false;
-   try{const current=await load();if(same(current.limits,desired)){accept(current);setNotice('Current limits match your change. The save was not repeated.');confirmed=true}}catch{}
-   if(!confirmed)setError(e.message+' Your edits are kept; refresh to review the current limits.');
-  }finally{pending.current=false;setBusy(false)}
+   try{const current=await load();if(live.current&&same(current.limits,desired)){accept(current);setNotice('Current limits match your change. The save was not repeated.');confirmed=true}}catch{}
+   if(live.current&&!confirmed)setError(e.message+' Your edits are kept; refresh to review the current limits.');
+  }finally{pending.current=false;if(live.current)setBusy(false)}
  }
  return <section className="a-testing-section" aria-label={(name||'Testing machine')+' environment limits'}>
   <h5>Test environment limits</h5><p>These limits control how many environments this testing machine can accept. CPU and memory budgets are set separately.</p>

@@ -1,4 +1,4 @@
-#amp-one .a-composer-format{position:fixed;z-index:1000;width:330px;max-width:calc(100vw - 16px);padding:4px;border:1px solid var(--a-line,#777);border-radius:14px;background:var(--a-surface,#303030);color:var(--a-ink,#fff);box-shadow:0 6px 24px #0003;font:inherit}
+#amp-one .a-composer-format{position:fixed;z-index:1000;box-sizing:border-box;width:330px;max-width:calc(100vw - 16px);padding:4px;border:1px solid var(--a-line,#777);border-radius:14px;background:var(--a-surface,#303030);color:var(--a-ink,#fff);box-shadow:0 6px 24px #0003;font:inherit}
 #amp-one .a-composer-format-row{display:flex;align-items:center;gap:2px}
 #amp-one .a-composer-format button,#amp-one .a-composer-format select{font:inherit;color:inherit;border:0;border-radius:8px;background:transparent;min-height:36px;padding:7px;cursor:pointer}
 #amp-one .a-composer-format-row button{display:grid;place-items:center;flex:none;width:36px}

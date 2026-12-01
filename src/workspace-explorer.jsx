@@ -10,21 +10,40 @@ import {LandingCollection} from './work-landing';
 export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compact=false,pinnedShortcut=false,handle,floating=false,landing=false}){
  const workspace=!!row.workspaceId;
  const countsPending=pinnedShortcut&&(row.navigationAge??'all')!==(state.view?.navAge||'all');
- const count=(workspace?row.chatCount:row.descendantWorkspaceCount)||0,noun=workspace?(count===1?'chat':'chats'):(count===1?'workspace':'workspaces');
+ const count=workspace?row.chatCount:row.descendantWorkspaceCount,knownCount=Number.isSafeInteger(count)&&count>=0;
+ const noun=workspace?(count===1?'chat':'chats'):(count===1?'workspace':'workspaces');
+ const countLabel=knownCount?`${count} ${noun}`:workspace?'Chat count unavailable':'Workspace count unavailable';
  const selectedWorkspace=state.view?.workSurface==='workspace'?state.view.workWorkspaceId||state.selectedWorkspaceId:null;
  const selected=workspace&&row.workspaceId===selectedWorkspace;
  const canDraft=workspace&&row.available!==false&&typeof row.path==='string'&&row.path.length>0&&row.path.length<=4000&&!row.path.includes('\0')&&(/^(\/|[a-zA-Z]:[\\/]|\\\\)/.test(row.path))&&!row.path.split(/[\\/]/).includes('..');
  const browseLabel='Browse '+row.path,pinKey='workspace:'+row.workspaceId;
  const mixed=state.pinnedItemIds, pins=mixed||state.pinnedWorkspaceIds||[],key=mixed?pinKey:row.workspaceId,index=pins.indexOf(key),orderAction=mixed?'navigation.pinOrder':'workspace.pinOrder';
- const [error,setError]=useState('');
- const move=async offset=>{try{setError('');const result=await act(orderAction,{ids:movePin(pins,key,pins[index+offset])});const receipt=result?.result?.accepted!==undefined?result.result:result;if(receipt?.accepted===false)throw Error(receipt.error||'Could not reorder pins.')}catch(err){setError(err.message||'Could not reorder pins.')}};
+ const [error,setError]=useState(''),moveOwner=useRef(null);
+ const moveContext=row.workspaceId+'|'+navigationDetailsContext(state);
+ if(moveOwner.current?.context!==moveContext)moveOwner.current={context:moveContext};
+ useEffect(()=>{setError('')},[moveContext]);
+ useEffect(()=>()=>{moveOwner.current=null},[]);
+ const move=async offset=>{const requested={context:moveContext};moveOwner.current=requested;try{setError('');const result=await act(orderAction,{ids:movePin(pins,key,pins[index+offset])});const receipt=result?.result?.accepted!==undefined?result.result:result;if(receipt?.accepted===false)throw Error(receipt.error||'Could not reorder pins.')}catch(err){if(moveOwner.current===requested)setError(err.message||'Could not reorder pins.')}};
+ const [actionPending,setActionPending]=useState(false),actionFlight=useRef(null),actionContext=useRef({context:moveContext});
+ if(actionContext.current?.context!==moveContext)actionContext.current={context:moveContext};
+ useEffect(()=>()=>{actionContext.current=null},[]);
+ const change=async(action,args,close)=>{
+  if(actionFlight.current)return;
+  const requested={owner:actionContext.current};actionFlight.current=requested;setActionPending(true);setError('');
+  try{
+   const response=await act(action,args),receipt=response?.result?.accepted!==undefined?response.result:response;
+   if(receipt?.accepted!==true)throw Error(receipt?.error||'The workspace change could not be confirmed. Review its current state before trying again.');
+   if(actionContext.current===requested.owner)close();
+  }catch(failure){if(actionContext.current===requested.owner)setError(failure.message||'The workspace change could not be confirmed.')}
+  finally{if(actionFlight.current===requested)actionFlight.current=null;if(actionContext.current!==null)setActionPending(false)}
+ };
  const counts=countsPending?{}:row.activityCounts||{},summary=counts.attention?{kind:'attention',attentionType:counts.error?'error':counts.decision?'decision':counts.blocked?'blocked':'error',label:`${counts.attention} chats need attention`}:counts.working?{kind:'working',label:`${counts.working} chats working`}:counts.waiting?{kind:'waiting',label:`${counts.waiting} chats waiting`}:!countsPending&&row.unread?{kind:'unread',label:`${row.unread} chats with unread activity`}:counts.paused?{kind:'paused',label:`${counts.paused} chats paused`}:null;
  const paths=!!state.settings?.workspaces?.showPaths;
  const subtitle=pinnedShortcut?pinnedWorkspaceSubtitle(row,paths):paths?row.path:'in '+workspaceContext(row);
  const content=<>{handle}
   <button type="button" className="a-workspace-select" data-tooltip="off" onPointerEnter={revealNavigationTitles} onFocus={revealNavigationTitles} data-navigation-select data-action={workspace?'workspace.select':'view.update'} aria-label={workspace?'Open chats in '+row.path:browseLabel} aria-pressed={workspace?selected:undefined} onClick={()=>workspace?open(row):browse(row.path)}>
-   {pinnedShortcut?<span className="a-workspace-identity"><Folder aria-hidden="true"/>{summary&&<NavigationStatus activity={summary}/>}</span>:summary?<NavigationStatus activity={summary}/>:<span className="a-navigation-status" aria-hidden="true">{workspace?<FolderDot/>:<Folder/>}</span>}<span className="a-workspace-label"><span data-scroll-title><span>{row.customName||row.name}</span></span><small className="a-workspace-result-path" data-scroll-title><span>{subtitle}</span></small>{landing&&<small className="a-landing-status">{workspace&&summary?summary.label:`${count} ${noun}`}</small>}</span>
-   {!pinnedShortcut&&<span className="a-workspace-count" aria-label={`${count} ${noun}`}>{count}</span>}{!workspace&&row.canBrowse&&<ChevronRight className="a-workspace-arrow"/>}
+   {pinnedShortcut?<span className="a-workspace-identity"><Folder aria-hidden="true"/>{summary&&<NavigationStatus activity={summary}/>}</span>:summary?<NavigationStatus activity={summary}/>:<span className="a-navigation-status" aria-hidden="true">{workspace?<FolderDot/>:<Folder/>}</span>}<span className="a-workspace-label"><span data-scroll-title><span>{row.customName||row.name}</span></span><small className="a-workspace-result-path" data-scroll-title><span>{subtitle}</span></small>{landing&&<small className="a-landing-status">{workspace&&summary?summary.label:countLabel}</small>}</span>
+   {!pinnedShortcut&&<span className="a-workspace-count" aria-label={countLabel}>{knownCount?count:'—'}</span>}{!workspace&&row.canBrowse&&<ChevronRight className="a-workspace-arrow"/>}
   </button>
   {!compact&&workspace&&row.canBrowse&&<button type="button" className="a-workspace-drill" data-action="view.update" aria-label={browseLabel} title={`${row.descendantWorkspaceCount} nested workspaces`} onClick={()=>browse(row.path)}><ChevronRight/></button>}
   {compact&&workspace&&<button type="button" className="a-icon a-workspace-new-chat" data-action="session.draft" aria-label={'New chat in '+row.path} title={canDraft?'New chat in '+row.path:'Workspace folder unavailable'} disabled={!canDraft} onClick={e=>{e.stopPropagation();newChat(row)}}><MessageSquarePlus/></button>}
@@ -32,13 +51,14 @@ export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compa
  const className=`a-workspace-row ${landing?'a-landing-workspace ':''}${workspace?'is-workspace':''} ${selected?'is-selected':''}${pinnedShortcut?' a-pinned-workspace':''}`;
  if(floating)return <div className={className} data-show-paths={!!state.settings?.workspaces?.showPaths}>{content}<MoreHorizontal className="a-navigation-more"/></div>;
  if(!workspace)return <div className={className} data-show-paths={!!state.settings?.workspaces?.showPaths} data-workspace-path={row.path}>{content}</div>;
- return <NavigationRow contextKey={navigationDetailsContext(state)} className={className} data-show-paths={!!state.settings?.workspaces?.showPaths} data-workspace-path={row.path} data-qualified={!row.customName&&row.pathLabel?.includes('/')} label={row.customName||row.name} details={({close})=><WorkspaceDetails row={row} now={now} countsPending={countsPending} actions={<>
+ return <NavigationRow contextKey={navigationDetailsContext(state)} className={className} data-show-paths={!!state.settings?.workspaces?.showPaths} data-workspace-id={row.workspaceId} data-workspace-path={row.path} data-qualified={!row.customName&&row.pathLabel?.includes('/')} label={row.customName||row.name} details={({close})=><WorkspaceDetails row={row} now={now} countsPending={countsPending} actions={<>
   <button type="button" className="a-link" data-action="workspace.select" onClick={()=>{close();open(row)}}><MessageCircle/>Open chats</button>
-  <button type="button" data-action={row.archived?'workspace.restore':'workspace.archive'} onClick={()=>{close();act(row.archived?'workspace.restore':'workspace.archive',{id:row.workspaceId})}}>{row.archived?'Restore workspace':'Archive workspace'}</button>
-  <button type="button" data-action="workspace.pin" aria-label={(row.pinned?'Unpin workspace ':'Pin workspace ')+row.path} onClick={()=>{close();act('workspace.pin',{id:row.workspaceId,pinned:!row.pinned})}}>{row.pinned?<PinOff/>:<Pin/>}{row.pinned?'Unpin workspace':'Pin workspace'}</button>
-  {row.pinned&&<><button type="button" data-action={orderAction} aria-label={'Move workspace up '+row.path} disabled={index<=0} onClick={()=>move(-1)}><ArrowUp/>Move up</button><button type="button" data-action={orderAction} aria-label={'Move workspace down '+row.path} disabled={index<0||index>=pins.length-1} onClick={()=>move(1)}><ArrowDown/>Move down</button>{error&&<span role="alert">{error}</span>}</>}
+  <button type="button" disabled={actionPending} aria-busy={actionPending||undefined} data-action={row.archived?'workspace.restore':'workspace.archive'} onClick={()=>change(row.archived?'workspace.restore':'workspace.archive',{id:row.workspaceId},close)}>{row.archived?'Restore workspace':'Archive workspace'}</button>
+  <button type="button" disabled={actionPending} aria-busy={actionPending||undefined} data-action="workspace.pin" aria-label={(row.pinned?'Unpin workspace ':'Pin workspace ')+row.path} onClick={()=>change('workspace.pin',{id:row.workspaceId,pinned:!row.pinned},close)}>{row.pinned?<PinOff/>:<Pin/>}{row.pinned?'Unpin workspace':'Pin workspace'}</button>
+  {row.pinned&&<><button type="button" data-action={orderAction} aria-label={'Move workspace up '+row.path} disabled={index<=0} onClick={()=>move(-1)}><ArrowUp/>Move up</button><button type="button" data-action={orderAction} aria-label={'Move workspace down '+row.path} disabled={index<0||index>=pins.length-1} onClick={()=>move(1)}><ArrowDown/>Move down</button></>}
+  {error&&<span role="alert">{error}</span>}
   <button type="button" data-action="view.update" onClick={()=>{close();browse(row.parentPath??parentPath(row.path))}}><Folder/>Browse parent</button>
-  {onEdit&&<><button type="button" data-action="view.update" onClick={()=>{close();onEdit({mode:'rename',id:row.workspaceId,name:row.customName||row.name})}}><Pencil/>Rename</button><button type="button" className="a-danger" disabled={state.library?.workspaceCount<2} data-action="view.update" onClick={()=>{close();onEdit({mode:'remove',id:row.workspaceId,name:row.customName||row.name})}}><Trash2/>Remove</button></>}
+  {onEdit&&<><button type="button" data-action="view.update" onClick={()=>{close();onEdit({mode:'rename',id:row.workspaceId,name:row.customName||row.name})}}><Pencil/>Rename</button><button type="button" className="a-danger" disabled={state.library?.workspaceCount<2} data-action="view.update" onClick={()=>{close();onEdit({mode:'remove',id:row.workspaceId,name:row.customName||row.name})}}><Trash2/>Remove workspace</button></>}
  </>}/>} >{content}</NavigationRow>;
 }
 
@@ -52,18 +72,18 @@ export function WorkspaceExplorer({state,act,onOpen,onEdit,heading=true,previewL
  const shownRows=preview?rows.slice(0,previewLimit):rows;
  const [query,setQuery]=useState(explorer.filter||''),pendingQuery=useRef(null);
  useEffect(()=>{pendingQuery.current=null;setQuery(explorer.filter||'')},[state.selectedWorkspaceId]);
- useEffect(()=>{if(pendingQuery.current===null||pendingQuery.current===explorer.filter){pendingQuery.current=null;setQuery(explorer.filter||'')}},[explorer.filter]);
+ useEffect(()=>{if(pendingQuery.current===null||pendingQuery.current.value===explorer.filter){pendingQuery.current=null;setQuery(explorer.filter||'')}},[explorer.filter]);
  const pending=!!state.navigationResourcePending?.[compact?'workspaceShortcuts':'workspaceExplorer'];
  const [requests,setRequests]=useState(0),region=useRef(null);useRegionActivity(region,requests>0||pending||!!state.sharedHistory?.loading);
  const patch=async value=>{setRequests(count=>count+1);try{return await act('view.update',{patch:value})}finally{setRequests(count=>count-1)}};
  const browse=path=>{pendingQuery.current=null;setQuery('');return patch({navWorkspacePath:path,navWorkspaceFilter:'',navWorkspacePage:1,navWorkspaceAncestorsOpen:false,navWorkspaceMode:'folders'})};
  const search=value=>{
-  pendingQuery.current=value;setQuery(value);
+  const requested={value};pendingQuery.current=requested;setQuery(value);
   Promise.resolve(patch({navWorkspaceFilter:value,navWorkspacePage:1})).then(result=>{
-   if(pendingQuery.current!==value)return;
+   if(pendingQuery.current!==requested)return;
    if(!result||result.accepted===false){pendingQuery.current=null;setQuery(explorer.filter||'')}
    else pendingQuery.current=null;
-  }).catch(()=>{if(pendingQuery.current===value){pendingQuery.current=null;setQuery(explorer.filter||'')}});
+  }).catch(()=>{if(pendingQuery.current===requested){pendingQuery.current=null;setQuery(explorer.filter||'')}});
  };
  const open=async row=>{if(onSelect)return onSelect(row);const result=await act('workspace.select',{id:row.workspaceId});if(result&&result.accepted!==false)await onOpen?.()};
  const newChat=async row=>{const result=await act('session.draft',{workspace:row.path,workspaceId:row.workspaceId,location:{kind:'workspace'}});if(result&&result.accepted!==false)await onOpen?.()};
@@ -84,7 +104,7 @@ export function WorkspaceExplorer({state,act,onOpen,onEdit,heading=true,previewL
   </div>}
   {layout&&!compact?<LandingCollection className="a-workspace-folders" layout={layout} identity={identity} queryKey={[explorer.filter,explorer.mode,explorer.archive,explorer.path]} page={{items:shownRows,total:explorer.totalRows||0,index:page-1,pages,start:explorer.start||0,end:explorer.end||shownRows.length}} onPage={index=>patch({navWorkspacePage:index+1})}>{row=><WorkspaceRow {...{row,state,act,now,open,newChat,browse,onEdit}} landing/>}</LandingCollection>:<div className="a-workspace-folders">{shownRows.map(row=><WorkspaceRow key={row.path} {...{row,state,act,now,open,newChat,browse,onEdit,compact}}/>)}</div>}
   {shownRows.length<rows.length&&<button type="button" className="a-link" onClick={()=>setShowAll(true)}>More workspaces<ChevronRight/></button>}
-  {!rows.length&&pending?<p role="status">Loading workspaces…</p>:!rows.length&&!state.sharedHistory?.loading&&<p className="a-nav-empty">{explorer.filter?'No matching workspaces.':'Create a workspace to start a chat.'}</p>}
+  {!rows.length&&pending?<p role="status">Loading workspaces…</p>:!rows.length&&!state.sharedHistory?.loading&&<p className="a-nav-empty">{explorer.filter?'No matching workspaces.':explorer.archive==='archived'?'No archived workspaces.':explorer.totalWorkspaces&&explorer.mode==='folders'?'No workspaces in this folder.':'No workspaces yet. You can still start a chat.'}</p>}
   {!compact&&layout!=='focus'&&pages>1&&shownRows.length===rows.length&&<div className="a-nav-pagination a-workspace-pagination"><span>Page {page} of {pages}</span><div><button type="button" className="a-link" aria-label="Show previous workspace folders" data-action="view.update" disabled={page<=1} onClick={()=>patch({navWorkspacePage:page-1})}>Previous</button><button type="button" className="a-link" aria-label="Show more workspace folders" data-action="view.update" disabled={page>=pages} onClick={()=>patch({navWorkspacePage:page+1})}>More<ChevronRight/></button></div></div>}
  </section>;
 }

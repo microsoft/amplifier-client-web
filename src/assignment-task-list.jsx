@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {returnToDetailOpener} from './coordination-detail-focus.js';
 import './assignment-task-list.css';
 
 const emptyDraft=()=>({title:'',description:'',blockedReason:'',dependsOn:[]});
@@ -17,6 +18,7 @@ function TaskList({dispatch,sessionId,compact=false,enabled=true,onAssignmentCha
  const [detailError,setDetailError]=useState(''),[formOpen,setFormOpen]=useState(!!saved.draft?.taskId);
  const [visible,setVisible]=useState(()=>typeof document==='undefined'||!document.hidden);
  const alive=useRef(true),inflight=useRef(false),savedRef=useRef(saved),viewRef=useRef(null),observationEpoch=useRef(0),observer=useRef(null),detailObserver=useRef(null),detailSequence=useRef(0),editIntent=useRef(null);
+ const detailOrigin=useRef(null);
  const invalidate=()=>{editIntent.current=null;observationEpoch.current++;observer.current?.abort();detailObserver.current?.abort()};
  const changePage=next=>{invalidate();setView(null);setError('');setPage(next)};
  const reload=()=>{changePage(firstPage(page.view));setRefresh(n=>n+1)};
@@ -40,8 +42,14 @@ function TaskList({dispatch,sessionId,compact=false,enabled=true,onAssignmentCha
   })();
   return()=>{active=false;controller.abort();if(observer.current===controller)observer.current=null};
  },[dispatch,sessionId,open,enabled,visible,busy,refresh,page,onAssignmentChange]);
- const inspect=(id,editing=false)=>{
+ const inspect=(id,editing=false,opener=null)=>{
+  detailOrigin.current=opener?{id,assignmentId:view?.assignmentId,opener}:null;
   detailSequence.current++;detailObserver.current?.abort();editIntent.current=editing?{taskId:id}:null;setSelected(id);setDetail(null);setDetailError('');setDetailRefresh(n=>n+1);
+ };
+ const closeDetail=event=>{
+  const origin=detailOrigin.current;
+  if(enabled&&open&&origin&&origin.id===selected&&origin.assignmentId===view?.assignmentId)returnToDetailOpener(event,origin.opener);
+  inspect(null);
  };
  useEffect(()=>{
   if(!selected||!view?.assignmentId||!open||!enabled||!visible||busy)return;
@@ -51,7 +59,7 @@ function TaskList({dispatch,sessionId,compact=false,enabled=true,onAssignmentCha
    const response=await dispatch('assignment.tasks.read',{sessionId,taskId:selected},{feedback:false,presentation:true,signal:controller.signal});
    if(!active||epoch!==observationEpoch.current||sequence!==detailSequence.current)return;
    const next=response.result,current=viewRef.current;
-   if(current?.assignmentId!==next.assignmentId||current.assignmentRevision>next.assignmentRevision)return;
+   if(current?.assignmentId!==next.assignmentId||current.assignmentRevision>next.assignmentRevision){if(editIntent.current===edit)editIntent.current=null;setDetailError('This task changed while loading. Open its details again to see the latest version.');return}
    if(onAssignmentChange?.(next.assignmentControl||null)===false)return;
    viewRef.current={...current,assignmentRevision:next.assignmentRevision};
    setDetail(next);
@@ -91,9 +99,9 @@ function TaskList({dispatch,sessionId,compact=false,enabled=true,onAssignmentCha
   <button className="a-link" disabled={busy} onClick={reload}>Refresh tasks</button>
   {pending&&<div role="status"><p>A change has no confirmed response. Check that same change before trying another.</p><button className="a-soft" disabled={busy} onClick={()=>run()}>Check the same task change</button><button className="a-link" disabled={busy} onClick={()=>{persist({...savedRef.current,pending:null});setError('');reload()}}>Discard local request and inspect current tasks</button></div>}
   {view&&!view.assignmentId&&<p>This independent chat has no shared task list. Start an assignment or commission a helper to use one.</p>}
+  {open&&!view&&!error&&<p role="status">Loading tasks…</p>}
   {(view?.assignmentId||viewRef.current?.assignmentId)&&<>
    <PageNavigation page={page} result={view} disabled={busy} onChange={changePage}/>
-   {!view&&<p role="status">Loading tasks…</p>}
    {view&&<>
     {!active&&<p role="status">Assignment stopped. Claims stay visible; only explicit release or cancellation is available.</p>}
     {!tasks.length&&<p>{page.cursors.length>1?'No tasks on this page. Go back or refresh to see current tasks.':page.view==='active'?'No active tasks. Completed and cancelled tasks are in Task history.':'No completed or cancelled tasks.'}</p>}
@@ -107,14 +115,14 @@ function TaskList({dispatch,sessionId,compact=false,enabled=true,onAssignmentCha
       {!terminal&&task.worker&&<p>Worker: {task.worker.label}{task.worker.blockedReason?' — '+task.worker.blockedReason:''}{task.worker.blockedReasonTruncated?'…':''}</p>}
       {!!task.blockedCount&&<p>Waiting for {task.blockedCount} prerequisite{task.blockedCount===1?'':'s'}. Open task details to inspect them.</p>}
       {task.blockedReason&&<p>Blocked: {task.blockedReason}{task.blockedReasonTruncated?'…':''}</p>}
-      <button className="a-link" disabled={busy} onClick={()=>inspect(task.id)}>View task details</button>
+      <button className="a-link" disabled={busy} onClick={event=>inspect(task.id,false,event.currentTarget)}>View task details</button>
       {!terminal&&<div className="a-shared-task-actions">
        {active&&!claim&&task.readiness==='ready'&&<button className="a-soft" disabled={blocked} onClick={()=>act('claim',task)}>Claim for this chat</button>}
        {claim&&(holder||canManage)&&<button className="a-soft" disabled={blocked} onClick={()=>act('release',task,{claimId:claim.id})}>Release claim</button>}
        {holder&&active&&claim.status==='current'&&<CompletionForm disabled={blocked} claimId={claim.id} revision={task.revision} value={saved.completions?.[task.id]} onChange={value=>persist({...savedRef.current,completions:{...savedRef.current.completions,[task.id]:value}})} onComplete={(report,binding)=>run('complete',{taskId:task.id,expectedRevision:binding.revision,claimId:binding.claimId,report})}/>}
        {canManage&&<details><summary>Manage task</summary>
         <p>Releasing, cancelling or reassigning changes responsibility only. Prior file or tool work may continue; use the existing chat or assignment Stop when needed.</p>
-        {active&&!claim&&<button className="a-link" disabled={blocked} onClick={()=>inspect(task.id,true)}>Edit task</button>}
+        {active&&!claim&&<button className="a-link" disabled={blocked} onClick={event=>inspect(task.id,true,event.currentTarget)}>Edit task</button>}
         {active&&task.readiness==='ready'&&<ReassignForm key={task.revision} members={view.members} disabled={blocked} current={claim?.sessionId} onAssign={holderSessionId=>act('reassign',task,{holderSessionId})}/>}
         <button className="a-link" disabled={blocked} onClick={()=>act('cancel',task)}>Cancel task</button>
        </details>}
@@ -122,7 +130,7 @@ function TaskList({dispatch,sessionId,compact=false,enabled=true,onAssignmentCha
      </li>;
     })}</ul>
    </>}
-   {selected&&<TaskDetails detail={detail} error={detailError} member={member} onClose={()=>inspect(null)}/>}
+   {selected&&<TaskDetails detail={detail} error={detailError} member={member} onClose={closeDetail}/>}
    {canManage&&active&&<details open={formOpen||!!draft.taskId} onToggle={event=>{if(event.target===event.currentTarget)setFormOpen(event.currentTarget.open)}}><summary>{draft.taskId?'Edit shared task':'Add shared task'}</summary>
     <form onSubmit={event=>{event.preventDefault();const content={title:draft.title,description:draft.description,blockedReason:draft.blockedReason,dependsOn:draft.dependsOn};run(draft.taskId?'update':'create',draft.taskId?{...content,taskId:draft.taskId,expectedRevision:draft.expectedRevision}:{...content,expectedAssignmentRevision:view.assignmentRevision})}}>
      <label>Task title<input data-private="true" value={draft.title} maxLength={200} required disabled={draftBlocked} onChange={event=>field('title',event.target.value)}/></label>
@@ -130,7 +138,7 @@ function TaskList({dispatch,sessionId,compact=false,enabled=true,onAssignmentCha
      <label>Blocked until<input data-private="true" value={draft.blockedReason} maxLength={1000} placeholder="Optional reason" disabled={draftBlocked} onChange={event=>field('blockedReason',event.target.value)}/></label>
      <Prerequisites dispatch={dispatch} sessionId={sessionId} taskId={draft.taskId} selected={draft.dependsOn} labels={draft.dependencyLabels} disabled={draftBlocked} enabled={open&&visible&&enabled&&(formOpen||!!draft.taskId)} revision={view.assignmentRevision} onChange={(ids,labels)=>persist({...savedRef.current,draft:{...savedRef.current.draft,dependsOn:ids,dependencyLabels:labels}})}/>
      {staleEdit&&<p role="alert">This task changed. Your edits are retained; inspect it again before saving.</p>}
-     {uncheckedEdit&&<p role="status">Your edits are retained. <button type="button" className="a-link" onClick={()=>inspect(draft.taskId)}>Inspect edited task</button> before saving.</p>}
+     {uncheckedEdit&&<p role="status">Your edits are retained. <button type="button" className="a-link" onClick={event=>inspect(draft.taskId,false,event.currentTarget)}>Inspect edited task</button> before saving.</p>}
      <button className="a-soft" disabled={draftBlocked||staleEdit||uncheckedEdit||!draft.title.trim()}>{draft.taskId?'Save task':'Add task'}</button>
      <button type="button" className="a-link" disabled={busy} onClick={discardDraft}>Discard task draft</button>
     </form>

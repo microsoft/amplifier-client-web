@@ -60,6 +60,7 @@ export function McpAppViewer({canvas,act,connectionKey}){
  const frame=useRef(null),current=useRef(canvas),bridgeRef=useRef(null),hostContext=useRef(null),themeRef=useRef(),[status,setStatus]=useState({phase:'loading',text:'Connecting tool view…'});
  const connection=useRef(null),booted=useRef(false),[recovery,setRecovery]=useState(null),[recovering,setRecovering]=useState(false);
  const renderReport=useRef(null),resetCatalog=useRef(null),refreshConnection=useRef(null),lastConnection=useRef(null);
+ const reconnectRevision=useRef(0),availabilityEpoch=useRef(0);
  const rememberConnection=value=>{
   const previous=connection.current;connection.current=value;setRecovery(value);
   if(booted.current&&previous&&previous.status!=='ready'&&value?.status==='ready'){
@@ -67,7 +68,8 @@ export function McpAppViewer({canvas,act,connectionKey}){
    // SDK catalog notifications; never replay input/results or remount its draft.
    resetCatalog.current?.();
    const bridge=bridgeRef.current;
-   if(bridge)Promise.all([bridge.sendToolListChanged(),bridge.sendResourceListChanged()]).catch(error=>renderReport.current?.('error',error.message));
+   const report=renderReport.current;
+   if(bridge)Promise.all([bridge.sendToolListChanged(),bridge.sendResourceListChanged()]).catch(error=>{if(bridgeRef.current===bridge)report?.('error',error.message);});
   }
  };
  const renderIdentity=canvas.renderIdentity||JSON.stringify([canvas.resourceRevision,canvas.generation]);
@@ -92,16 +94,17 @@ export function McpAppViewer({canvas,act,connectionKey}){
   const report=(phase,text)=>{if(!live||lastReport===phase+text)return;lastReport=phase+text;setStatus({phase,text});act('canvas.report',{id:canvas.id,part:'mcp-app',status:phase==='ready'?'ready':phase==='error'?'error':'pending',message:text})};
   renderReport.current=report;
   const inspectConnection=()=>{
+   const epoch=++availabilityEpoch.current;
    const check=++availabilityRevision;
    latestAvailability=(async()=>{try{
     const availability=await request(viewUrl(current.current,'status'),{signal:controller.signal});
-    if(live&&check===availabilityRevision){
+    if(live&&check===availabilityRevision&&epoch===availabilityEpoch.current){
      rememberConnection(availability);
      if(initialized)report(['ready','saved_version'].includes(availability.status)?'ready':'error',availability.message);
      clearCatalog();
     }
     return availability;
-   }catch(error){if(live&&check===availabilityRevision)report('error',error.message);throw error}})();
+   }catch(error){if(live&&check===availabilityRevision&&epoch===availabilityEpoch.current)report('error',error.message);throw error}})();
    return latestAvailability;
   };
   refreshConnection.current=inspectConnection;
@@ -167,9 +170,10 @@ export function McpAppViewer({canvas,act,connectionKey}){
    }
   };
   booted.current=false;rememberConnection(null);
+  reconnectRevision.current++;setRecovering(false);
   report('loading','Checking saved tool view…');start().catch(error=>report('error',error.message));
   const timeout=setTimeout(()=>{if(live&&!initialized)report('error',connection.current?.source==='available'?'The saved tool document did not initialize. Reload it to retry. Its scripts must work within the self-contained MCP App sandbox.':connection.current?.message||'The saved tool document could not be checked. Retry when the host is available.')},15000);
-  return()=>{live=false;clearTimeout(timeout);reads.close();controller.abort();if(renderReport.current===report)renderReport.current=null;if(refreshConnection.current===inspectConnection)refreshConnection.current=null;if(resetCatalog.current===clearCatalog)resetCatalog.current=null;if(bridgeRef.current===bridge)bridgeRef.current=null;hostContext.current=null;bridge?.close().catch(()=>{})};
+  return()=>{live=false;reconnectRevision.current++;clearTimeout(timeout);reads.close();controller.abort();if(renderReport.current===report)renderReport.current=null;if(refreshConnection.current===inspectConnection)refreshConnection.current=null;if(resetCatalog.current===clearCatalog)resetCatalog.current=null;if(bridgeRef.current===bridge)bridgeRef.current=null;hostContext.current=null;bridge?.close().catch(()=>{})};
  },[canvas.id,renderIdentity,canvas.view?.reload]);
  // A second client or a backgrounded phone can keep its iframe mounted while
  // the shared connection changes. Refresh status only; never reconnect/replay.
@@ -181,19 +185,26 @@ export function McpAppViewer({canvas,act,connectionKey}){
   if(visible&&previous?.identity===identity&&(previous.connectionKey!==connectionKey||previous.authority!==authority||!previous.visible))refreshConnection.current?.().catch(()=>{});
  },[connectionKey,visible,canvas.id,renderIdentity,canvas.resourceRevision,canvas.generation,canvas.view?.reload]);
  const reconnect=async reviewedContract=>{
+  const target=current.current,report=renderReport.current,revision=++reconnectRevision.current;
+  const identity=value=>JSON.stringify([value.id,value.renderIdentity,value.view?.reload,value.readOnlyVersion,viewTarget(value)]);
+  const original=identity(target),epoch=++availabilityEpoch.current,active=()=>revision===reconnectRevision.current&&epoch===availabilityEpoch.current&&original===identity(current.current);
   setRecovering(true);
   try{
-   const available=await request(viewUrl(current.current,'status'));rememberConnection(available);
+   const available=await request(viewUrl(target,'status'));
+   if(!active())return;
+   rememberConnection(available);
    if(!available.canReconnect)throw new Error(available.message);
-   const result=await command('smartTools.reconnectView',{canvasId:canvas.id,expectedBindingRevision:available.bindingRevision,...(reviewedContract?{reviewedContract}:{})});
+   const result=await command('smartTools.reconnectView',{canvasId:target.id,expectedBindingRevision:available.bindingRevision,...(reviewedContract?{reviewedContract}:{})});
+   if(!active())return;
    rememberConnection(result);
    if(result.status==='ready')resetCatalog.current?.();
-   renderReport.current?.(result.status==='ready'&&booted.current?'ready':'error',result.status==='ready'&&!booted.current?'Tool reconnected. Reload the saved view to retry initialization.':result.message);
+   report?.(result.status==='ready'&&booted.current?'ready':'error',result.status==='ready'&&!booted.current?'Tool reconnected. Reload the saved view to retry initialization.':result.message);
   }catch(error){
-   try{rememberConnection(await request(viewUrl(current.current,'status')))}catch{}
-   renderReport.current?.('error',error.message);
+   if(!active())return;
+   try{const available=await request(viewUrl(target,'status'));if(active())rememberConnection(available);}catch{}
+   if(active())report?.('error',error.message);
   }
-  finally{setRecovering(false)}
+  finally{if(revision===reconnectRevision.current)setRecovering(false)}
  };
  return <div className="a-mcp-app-viewer" style={{display:'flex',flexDirection:'column',height:'100%',minHeight:0}}>
   <CanvasControl inline={status.phase==='error'}><div data-phase={status.phase} className={`a-mcp-status a-canvas-result ${status.phase==='error'?'error':status.phase==='ready'?'success':''}`} role="status">

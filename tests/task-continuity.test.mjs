@@ -183,7 +183,7 @@ test('a delayed detail page cannot follow the reader into another chat',async()=
   await act(async()=>root.update(render({}, {id:'other'},dispatch)));
   old.resolve(accepted(detailPage({taskId:'task-one',expectedRevision:3,field:'objective',offset:0,limit:2000},values.objective)));await request;await flush();
   assert.doesNotMatch(text(root),/Old private objective|revision 3/);
-  assert.equal(button(root,'task.get').props.disabled,false);
+  assert.equal(button(root,'task.get').props['aria-disabled'],undefined);
  }finally{old.resolve({accepted:false});await request;await close(root)}
 });
 
@@ -218,7 +218,8 @@ for(const resultKind of ['success','refusal','throw'])test('delayed '+resultKind
   await act(async()=>{second=button(root,'task.get').props.onClick()});
   old.resolve();await first;await flush();
   assert.doesNotMatch(text(root),/OLD PRIVATE TASK|Old failure|Old refusal/);
-  assert.equal(button(root,'task.get').props.disabled,true,'Old finally must not release the new owner request');
+  assert.equal(button(root,'task.get').props['aria-disabled'],true,'Old finally must not release the new owner request');
+  assert.notEqual(button(root,'task.get').props.disabled,true,'The pending read must not drop focus');
   const value=projection(1,{id:'other-task',objective:'Current owner'});value.historyRef.args.sessionId='other';
   next.resolve(accepted(value));await second;await flush();assert.match(text(root),/Current owner/);
  }finally{old.resolve();next.resolve({accepted:false});await Promise.allSettled([first,second]);await close(root)}
@@ -349,7 +350,7 @@ test('host restart invalidates an in-flight observation even when the chat id is
   await act(async()=>root.update(render({client:{hostInstanceId:'new-host'}},session,dispatch)));
   reply.resolve(accepted(projection(9)));await request;await flush();
   assert.doesNotMatch(text(root),/Verify the retained report/);
-  assert.equal(button(root,'task.get').props.disabled,false);
+  assert.equal(button(root,'task.get').props['aria-disabled'],undefined);
  }finally{reply.resolve({accepted:false});await request;await close(root)}
 });
 

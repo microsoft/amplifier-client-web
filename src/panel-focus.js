@@ -1,9 +1,9 @@
 // One displayed, guarded modal lifetime owns its invoker. A pending server
 // acknowledgement is not evidence that the modal is still on screen.
-export function panelFocusScope(state){
+export function panelFocusScope(state,authenticationGeneration){
  return JSON.stringify([state?.client?.hostInstanceId,state?.client?.historyScope,
   state?.selectedSessionId,state?.selectedWorkspaceId,state?.view?.workSurface,
-  state?.view?.workWorkspaceId,!!state?.navigationPending,!!state?.draftNavigationPending]);
+  state?.view?.workWorkspaceId,!!state?.navigationPending,!!state?.draftNavigationPending,authenticationGeneration]);
 }
 function usable(node){
  if(!node?.isConnected||!node.focus||node.ownerDocument.hidden
@@ -22,12 +22,12 @@ const inModal=(node,visit)=>!!node&&(visit.dialog?.contains(node)||dialogIn(visi
 export function createPanelFocus(){
  let current={panel:null,scope:null,ready:false},pending=null,visit=null;
  return {
-  capture(root){
+  capture(root,opener,fallback){
    if(!current.ready||current.panel||pending)return;
-   const active=root?.ownerDocument.activeElement;
+   const active=opener??root?.ownerDocument.activeElement;
    const target=active?.closest?.('.a-composer-add-panel')
     ?root.querySelector('.a-compose-add>button[aria-haspopup="dialog"]'):active;
-   pending={scope:current.scope,target};
+   pending={scope:current.scope,target,fallback};
   },
   commit({panel,requestedPanel=panel,scope,ready,root}){
    const previous=current;current={panel,scope,ready};
@@ -38,7 +38,7 @@ export function createPanelFocus(){
      // An agent-opened modal may have no UI capture. Never adopt its own
      // freshly focused heading as a return target.
      const target=pending?.scope===scope?pending.target:dialog?.contains(active)?null:active;
-     visit={scope,target,root,dialog,panel,cancelled:false};
+     visit={scope,target,fallback:pending?.fallback,root,dialog,panel,cancelled:false};
      pending=null;
     }else if(visit){visit.panel=panel;visit.dialog=dialogIn(root);}
     return;
@@ -51,10 +51,13 @@ export function createPanelFocus(){
     return;
    }
    const closing=visit;visit=null;pending=null;
-   if(!previous.panel||!closing||closing.scope!==scope||!ready||closing.cancelled||!usable(closing.target))return;
-   const doc=closing.target.ownerDocument,active=doc.activeElement;
+   if(!previous.panel||!closing||closing.scope!==scope||!ready||closing.cancelled)return;
+   const doc=closing.root?.ownerDocument??closing.target?.ownerDocument;
+   if(!doc||closing.fallback&&!doc.hasFocus())return;
+   const active=doc.activeElement;
    if(active&&active!==doc.body&&active!==doc.documentElement&&active!==closing.target&&active.isConnected&&!inModal(active,closing))return;
-   closing.target.focus();
+   const target=usable(closing.target)?closing.target:closing.fallback?.();
+   if(usable(target))target.focus();
   },
   observeFocus(target){
    if(visit&&target!==visit.target&&target!==target?.ownerDocument.body

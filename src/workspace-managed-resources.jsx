@@ -5,32 +5,34 @@ import {TaskEnvironments} from './workspace-test-environments';
 import './workspace-resources.css';
 
 export function ManagedResources({workspace,state,act,active,readOnly}){
- const selectId=useId(),visit=useRef(0);
+ const selectId=useId(),visit=useRef(null);
  const [opened,setOpened]=useState(false),[page,setPage]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [cursors,setCursors]=useState({});
  const choices=useWorkspaceChats(workspace,active&&opened,state.selectedSessionId),sid=choices.selectedId;
  const refresh=async(next={})=>{
-  const current=++visit.current;setBusy(true);setError('');
+  const current={};visit.current=current;setBusy(true);setError('');
   try{
    const outer=await act('workspace.resources.managed',{workspaceId:workspace.id,sessionId:sid,limit:25,...next});
    const value=outer?.result?.accepted!==undefined?outer.result:outer;
    if(!value||value.accepted===false)throw Error(value?.error||'Managed resources unavailable.');
    if(current===visit.current){setPage(value.result);setCursors(next)}
   }catch(err){if(current===visit.current)setError(err.message)}
-  finally{if(current===visit.current)setBusy(false)}
+  finally{if(current===visit.current){visit.current=null;setBusy(false)}}
  };
  useEffect(()=>{
   setPage(null);setError('');setBusy(false);setCursors({});
   if(active&&opened&&sid)refresh();
-  return()=>{visit.current++};
+  return()=>{visit.current=null};
  },[active,opened,workspace.id,sid]);
+ // Keep the refresh trigger focusable; the visit also gates same-turn clicks.
+ const refreshFromButton=()=>{if(sid&&!busy&&!visit.current)void refresh()};
  const owner=choices.selected?.title||'Conversation';
  return <details className="a-workspace-setup" onToggle={event=>{if(!event.target||event.target===event.currentTarget)setOpened(event.currentTarget.open)}}>
   <summary>Managed resources</summary>
   <section className="a-managed-resources" aria-label="Managed resources">
    <p>Inspect resources recorded for one chat. Refreshing observes their owners; it does not start, stop or reserve anything.</p>
    <WorkspaceChatChoices choices={choices} id={selectId} label="Resources for chat"/>
-   <button className="a-soft" type="button" disabled={busy||!sid} onClick={()=>refresh()}>Refresh managed resources</button>
+   <button className="a-soft" type="button" disabled={!sid} aria-disabled={busy} aria-busy={busy} onClick={refreshFromButton}>Refresh managed resources</button>
    {error&&<p role="alert">{error}</p>}{busy&&<p role="status">Reading resource owners…</p>}
    {page&&<>
     <section aria-label="Local publishing"><h4>Local publishing</h4>

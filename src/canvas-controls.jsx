@@ -40,13 +40,16 @@ export const failedCanvasLoad=error=>({needsCheck:!!error.unconfirmed,error:erro
 // Refresh is a saved-state read, not a renderer reload or a selection command.
 // A same-version check must retain live HTML and native-renderer input.
 export function CanvasDocumentRefresh({view,dispatch}){
- const [check,setCheck]=useState(null),pending=useRef(false);
+ const [check,setCheck]=useState(null),pending=useRef(null);
  const {state:[load,setLoad],pending:loading}=useCanvasVersionLoad();
  const selection=canvasLoadSelection(view);
  const versionOf=value=>JSON.stringify([value.resourceRevision,value.latestVersion]);
- const current=useRef(selection);current.current=selection;
  const binding=canvasLoadBinding(view);
- const shown=check?.selection===selection?check:null;
+ const current=useRef(null);
+ if(current.current?.selection!==selection||current.current?.binding!==binding)current.current={selection,binding,token:{},previous:current.current?.token};
+ const scope=current.current;
+ useEffect(()=>{current.current=scope;return()=>{if(current.current===scope)current.current=null}},[scope]);
+ const shown=check?.selection===selection&&(!(check.pending||check.error)||check.scope===scope)?check:null;
  const historical=view.selectedVersion!=null&&view.selectedVersion<view.latestVersion;
  const identity=view.previewRetained?`Viewing v${view.runningVersion}`:view.selectedVersion==null?`Latest · Version ${view.runningVersion??view.latestVersion}`:`Version ${view.selectedVersion} · Saved`;
  const freshness=view.previewRetained?`v${view.latestVersion} available · preview retained`:historical?`Historical · Version ${view.latestVersion} available`:'Current saved content';
@@ -54,25 +57,34 @@ export function CanvasDocumentRefresh({view,dispatch}){
   if(loading.current||load?.selection===selection&&load?.needsCheck)return;
   if(hasLocalCanvasEdits()){setLoad({selection,binding,error:'Save or cancel unfinished Canvas edits before loading another version. The current preview is retained.'});return}
   const target=Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(key=>[key,view[key]]));
-  loading.current=true;setLoad({selection,binding,pending:true});
+  const operation={selection,binding,pending:true};
+  loading.current=true;setLoad(operation);
   try{
    const result=await dispatch('canvas.views.loadVersion',{...target,version:view.latestVersion});
    if(!result?.accepted)throw Error('The version load was not accepted.');
-   if(current.current===selection){const feedback=acceptedCanvasLoad(result);setLoad(feedback?{selection,binding,...feedback}:null)}
-  }catch(error){if(current.current===selection)setLoad({selection,binding,...failedCanvasLoad(error)})}
+   const feedback=acceptedCanvasLoad(result);
+   setLoad(value=>value===operation?(feedback?{selection,binding,...feedback}:null):value);
+  }catch(error){setLoad(value=>value===operation?{selection,binding,...failedCanvasLoad(error)}:value)}
   finally{loading.current=false}
  };
  const shownLoad=load?.selection===selection&&(load.pending||load.needsCheck||load.binding===binding)?load:null;
  const refresh=async()=>{
-  if(pending.current)return;
-  pending.current=true;setCheck({selection,pending:true});
+  if(pending.current?.scope===scope)return;
+  // A departed binding's read may still be in flight. It must not make the
+  // newly available Refresh silently inert or settle this binding's operation.
+  const operation={selection,scope,pending:true};
+  pending.current=operation;setCheck(operation);
   try{
    const receipt=await dispatch('canvas.views.inspect',{});
+   if(receipt?.accepted!==true||receipt.stateConfirmation?.status==='unconfirmed')throw Error('The saved-state check was not confirmed. Try Refresh again.');
    const observed=receipt?.result?.views?.find(item=>item.viewId===view.viewId);
    if(!observed||observed.resourceId!==view.resourceId||observed.selectedVersion!==view.selectedVersion)throw Error('The selected document changed. Check the document now open.');
-   if(current.current===selection){setCheck({selection,checkedVersion:versionOf(observed)});setLoad(value=>value?.needsCheck?null:value)}
-  }catch(error){if(current.current===selection)setCheck({selection,error:error.message})}
-  finally{pending.current=false}
+   // Dispatch may publish this confirmed result before its promise resolves.
+   // Accept that one exact successor, not an unrelated generation or A-B-A.
+   const latest=current.current,owns=pending.current===operation&&(latest===scope||latest?.previous===scope.token&&latest.selection===selection&&latest.binding===canvasLoadBinding(observed));
+   if(owns){setCheck({selection,checkedVersion:versionOf(observed)});setLoad(value=>value===load&&value?.needsCheck?null:value)}
+  }catch(error){if(pending.current===operation&&current.current===scope)setCheck({selection,scope,error:error.message})}
+  finally{if(pending.current===operation)pending.current=null}
  };
  return <>
   <CanvasControl><button type="button" className="a-soft a-canvas-refresh" aria-label="Refresh document" title="Check saved content and versions without reloading the preview or reading the source file" aria-disabled={!!shown?.pending} onClick={refresh}>Refresh</button></CanvasControl>

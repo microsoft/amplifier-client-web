@@ -11,14 +11,16 @@ test.after(()=>server.close());
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}};
 
 test('schedule completion preserves newer drafts and stale previews never become approval',async()=>{
- let renderer,request,holdPreview=false,previewSequence=0;
+ let renderer,request,holdPreview=false,previewSequence=0,saved=[];
  const calls=[];
  const previewReceipt=(args,previewHash)=>({accepted:true,result:{previewHash,binding:args,occurrences:[{utc:'one',dueAt:1}]}});
- const send=(action,args)=>{
+ const send=(action,args,meta)=>{
   calls.push({action,args});
+  if(action==='schedule.list')return Promise.resolve({accepted:true,result:{items:saved}});
   if(action==='schedule.preview'&&!holdPreview)return Promise.resolve(previewReceipt(args,`fixture-${++previewSequence}`));
-  request={...deferred(),action,args};return request.promise;
+  request={...deferred(),action,args,meta};return request.promise;
  };
+ const savedRecord=()=>({id:'saved-'+previewSequence,sessionId:'chat',revision:1,status:'active',prompt:request.args.prompt,spec:request.args.spec,authorization:{commandId:request.meta.id}});
  await act(async()=>{renderer=create(React.createElement(ScheduleControls,{session:{id:'chat'},act:send}))});
  const input=()=>renderer.root.findByProps({id:'schedule-prompt'});
  const fill=value=>act(()=>input().props.onChange({target:{value}}));
@@ -32,30 +34,32 @@ test('schedule completion preserves newer drafts and stale previews never become
   await fill('First schedule');await act(async()=>{await click('schedule.preview')});
   assert.equal(previews().length,1);let submitted;
   await act(()=>{submitted=click('schedule.create')});await fill('A different schedule');
-  await act(async()=>{request.resolve({accepted:true});await submitted});
+  await act(async()=>{saved=[savedRecord()];request.resolve({accepted:true,result:{schedule:saved[0]}});await submitted});
   assert.equal(input().props.value,'A different schedule');
   assert.equal(previews().length,0);
   assert.equal(saves().length,0,'Completing the older save must not approve the newer draft');
-  await act(async()=>{await click('schedule.preview')});
-  assert.equal(previews().length,1);
+  await act(async()=>{await click('schedule.preview')});assert.equal(previews().length,1);
   const unconfirmedSave=saves()[0].props.onClick;
   await act(()=>{submitted=unconfirmedSave()});
   const unconfirmedHash=request.args.previewHash;
   await act(async()=>{request.resolve(undefined);await submitted});assert.equal(input().props.value,'A different schedule');
   assert.equal(previews().length,0,'An unconfirmed save consumes its preview');
   assert.equal(saves().length,0,'A fresh preview is required before another save');
-  assert.match(renderer.root.findByProps({role:'alert'}).children.join(''),/could not be confirmed/);
+  assert.match(renderer.root.findByProps({role:'alert'}).children.join(''),/not confirmed/);
   const callsBeforeRetry=calls.length;
   await act(()=>{submitted=unconfirmedSave()});
   assert.equal(calls.length,callsBeforeRetry,'A retained save callback must not replay the consumed preview');
   await act(async()=>{await submitted});
+  assert.equal(renderer.root.findByProps({'data-action':'schedule.preview'}).props.disabled,true,'Uncertain creation cannot be bypassed by a fresh preview');
+  saved.push(savedRecord());
+  await act(async()=>renderer.root.findAllByType('button').find(row=>row.children.includes('Check saved schedule')).props.onClick());
   await act(async()=>{await click('schedule.preview')});
   assert.equal(previews().length,1);
   await act(()=>{submitted=click('schedule.create')});
   assert.notEqual(request.args.previewHash,unconfirmedHash,'The next save must use the fresh preview');
   assert.equal(request.args.prompt,'A different schedule');
   assert.equal(request.args.sessionId,'chat');
-  await act(async()=>{request.resolve({accepted:true});await submitted});
+  await act(async()=>{const schedule=savedRecord();saved.push(schedule);request.resolve({accepted:true,result:{schedule}});await submitted});
   assert.equal(renderer.root.findAllByProps({id:'schedule-prompt'}).length,0,'An unchanged successful save closes the editor');
   await act(()=>{openCreate()});assert.equal(input().props.value,'');
   holdPreview=true;await fill('Preview this');await act(()=>{submitted=click('schedule.preview')});await fill('Changed before preview');

@@ -113,8 +113,21 @@ function CanvasMarkdown({canvas,act}){
  return <Markdown text={canvas.content} overrides={overrides} mapSource/>;
 }
 function CodePreview({text}){
- const [html,setHtml]=useState('');
- useEffect(()=>{let current=true;setHtml('');if(text.length<100000)import('highlight.js').then(({default:h})=>{const result=h.highlightAuto(text).value;if(current)setHtml(result)});return()=>{current=false}},[text]);
+ const [result,setResult]=useState(null);
+ useEffect(()=>{
+  let current=true;
+  // Automatic language detection is optional presentation, not a source limit.
+  // Bound both total input and individual lines before invoking synchronous
+  // language grammars; long/repetitive lines can otherwise block the reader.
+  const highlight=text.length<=20000&&text.split(/\r\n|\r|\n/).every(line=>line.length<=1000);
+  if(highlight)import('highlight.js').then(({default:h})=>{
+   if(!current)return;
+   const html=h.highlightAuto(text).value;
+   if(current)setResult({text,html});
+  }).catch(()=>{if(current)setResult(null)});
+  return()=>{current=false};
+ },[text]);
+ const html=result?.text===text?result.html:'';
  return html?<pre className="a-canvas-code"><code dangerouslySetInnerHTML={{__html:html}}/></pre>:<pre className="a-canvas-code">{text}</pre>;
 }
 export function CanvasViewer({canvas,act,dispatch}){

@@ -28,6 +28,13 @@ design for ordinary information workers and consumers, with familiar labels,
 accessible controls and low cognitive load. UX is like golf: fewer strokes win,
 without losing authority, feedback or recovery.
 
+For keyboard navigation that removes its trigger, check the destination and
+the next Tab in the real scroll container. Exercise delayed results after
+moving focus again; the newer focus must win. Check the focus outline as
+well as the control's hit area: its center may be clickable while an
+ancestor clips the outline. See the
+[web appearance contract](https://github.com/microsoft/amplifier-unified/blob/main/docs/shell/appearance-contract.md).
+
 ## Unified delivery
 
 This repository is the sole client authoring owner. Unified selects an exact

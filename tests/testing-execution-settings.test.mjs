@@ -85,3 +85,44 @@ test('a lost execution-save acknowledgement reads normalized settings without re
   noClaims(root);
  }finally{await act(async()=>root?.unmount())}
 });
+
+for(const [label,invalidValues,validValues] of [
+ ['Owned resources per chat',['-1','0.5','2147483648'],['0','2147483647','']],
+ ['Maximum pending checks',['-1','1.5','2147483648'],['0','2147483647','']],
+ ['Python: CPU cores',['0','-1','1.5','1048577'],['1','1048576','']],
+ ['Python: Maximum check time (seconds)',['0','2.5','2147483648'],['1','2147483647','']],
+])test(`execution limits explain invalid ${label} and keep zero/inherit semantics`,async()=>{
+ let root;const calls=[];
+ try{
+  await act(async()=>root=create(React.createElement(ExecutionLimits,{act:async(name,args)=>{calls.push([name,args]);return {accepted:true,result:initial()}}})));
+  for(const value of invalidValues){
+   await edit(root,label,value);
+   const input=root.root.findByProps({'aria-label':label});
+   assert.equal(input.props['aria-invalid'],true);
+   assert.match(root.root.findByProps({id:input.props['aria-describedby']}).children.join(''),/Enter a whole number/);
+   assert.equal(button(root,'Save execution limits').props.disabled,true);
+   await act(async()=>button(root,'Save execution limits').props.onClick());
+   assert.equal(calls.length,1,'invalid draft is never submitted, including direct handler invocation');
+   assert.equal(input.props.value,value,'invalid entry remains available for correction');
+  }
+  for(const value of validValues){
+   await edit(root,label,value);
+   assert.equal(root.root.findByProps({'aria-label':label}).props['aria-invalid'],undefined);
+   assert.equal(root.root.findAllByProps({role:'alert'}).length,0);
+  }
+ }finally{await act(async()=>root?.unmount())}
+});
+
+test('an incomplete native number is not mistaken for intentional inheritance',async()=>{
+ let root;const calls=[];
+ try{
+  await act(async()=>root=create(React.createElement(ExecutionLimits,{act:async(name,args)=>{calls.push([name,args]);return {accepted:true,result:initial()}}})));
+  await edit(root,'Owned resources per chat','6');
+  await act(async()=>root.root.findByProps({'aria-label':'Python: CPU cores'}).props.onChange({target:{value:'',validity:{badInput:true}}}));
+  assert.equal(root.root.findByProps({'aria-label':'Python: CPU cores'}).props['aria-invalid'],true);
+  await act(async()=>button(root,'Save execution limits').props.onClick());
+  assert.deepEqual(calls.map(([name])=>name),['testing.execution.read']);
+  await act(async()=>root.root.findByProps({'aria-label':'Python: CPU cores'}).props.onInput({target:{value:'',validity:{badInput:false}}}));
+  assert.equal(button(root,'Save execution limits').props.disabled,false,'deliberate empty means inheritance');
+ }finally{await act(async()=>root?.unmount())}
+});

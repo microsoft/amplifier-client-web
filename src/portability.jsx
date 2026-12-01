@@ -4,7 +4,7 @@ export function PortabilityControls({state,session,act}){
  const [inspection,setInspection]=useState(null),[destination,setDestination]=useState(''),[carry,setCarry]=useState(false),[reviewed,setReviewed]=useState(false),[path,setPath]=useState(''),[repository,setRepository]=useState(''),[receiptPath,setReceiptPath]=useState(''),[evidence,setEvidence]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const rows=state.portability?.receipts||session?.portability?.receipts||[];
  const availability=inspection?.availability||state.portability?.availability||session?.portability?.availability;
- const run=async(action,args={})=>{setBusy(true);setError('');try{const result=await act(action,args);if(action==='portability.inspect')setInspection(result?.result);return result;}catch(e){setError(e.message||'Transfer could not finish. Inspect the saved receipt.');}finally{setBusy(false)}};
+ const run=async(action,args={})=>{setBusy(true);setError('');try{const result=await act(action,args);if(result?.accepted!==true)throw Error(result?.error||'No confirmed response. Inspect the saved transfer receipt before trying again.');if(action==='portability.inspect')setInspection(result.result);return result;}catch(e){setError(e.message||'Transfer could not finish. Inspect the saved receipt.');}finally{setBusy(false)}};
  const inspect=()=>run('portability.inspect',session?{sessionId:session.id}:{});
  const source=session?.worktreeInspection?.repository;
  if(availability?.available===false)return <section className="a-settings-section" aria-label="Move task between hosts" data-part="portability">

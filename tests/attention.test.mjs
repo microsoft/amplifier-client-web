@@ -165,9 +165,10 @@ test('explicit disposition freezes the reviewed occurrence; read and new arrival
  const button=text=>root.root.findAllByType('button').find(n=>n.children.includes(text));
  await renderAct(async()=>button('Close unresolved notice').props.onClick());
  await renderAct(async()=>root.update(React.createElement(FailureDisposition,{item:{...item,occurrences:3,dispositionOccurrence:'new'},act})));
+ assert.equal(button('Close with recovery unverified').props.disabled,true);
  await renderAct(async()=>button('Close with recovery unverified').props.onClick());
- assert.deepEqual(calls,[{name:'updates.failureDisposition',args:{id:item.id,expectedOccurrence:'old',disposition:'acknowledged-uncertainty'}}]);
- assert.match(root.root.findByProps({role:'alert'}).children[0],/changed/);
+ assert.deepEqual(calls,[],'A visibly stale confirmation never submits a decision');
+ assert.ok(root.root.findAllByProps({role:'status'}).some(node=>node.children.join('').includes('newer occurrence')));
  await renderAct(async()=>button('Cancel').props.onClick());
  assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,0);
  await renderAct(async()=>root.unmount());

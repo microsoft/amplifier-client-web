@@ -1,0 +1,23 @@
+// Fixed benign sources, shared verbatim by baseline and candidate browser runs.
+// Never import conversation data or reproduce a user's private table contents.
+const prose='Check that the two independent instances complete their bounded synthetic task and retain readable evidence. Ordinary explanatory prose should wrap at word boundaries while the step label remains easy to scan. ';
+const columns=count=>[
+ '|'+Array.from({length:count},(_,i)=>`Column ${i+1}`).join('|')+'|',
+ '|'+Array(count).fill('---').join('|')+'|',
+ '|'+Array.from({length:count},(_,i)=>`value${i+1}`).join('|')+'|',
+].join('\n');
+export const tableSources={
+ prose:`| Step | Evidence |\n|---|---|\n| 1. Two-instance proof | ${prose.repeat(6)} |\n| 2. Review result | ${prose.repeat(2)} |\n`,
+ short:'| Key | State |\n|---|---|\n| A | Ready |\n',
+ token:`| Key | Value |\n|---|---|\n| Label | ${'a'.repeat(300)} |\n`,
+ code:`| Key | Value |\n|---|---|\n| Label | \`${'b'.repeat(300)}\` |\n`,
+ url:`| Key | Value |\n|---|---|\n| Label | https://example.test/${'c'.repeat(300)} |\n`,
+ word:'| Key | Value |\n|---|---|\n| Label | Uninterrupted |\n',
+ cjk:'| 段階 | 説明 |\n|---|---|\n| 確認 | 日本語の文章を自然な位置で折り返し、内容を省略せずに読みやすく表示します。 |\n',
+ rtl:`| مرحلة | شرح |\n|---|---|\n| التحقق | ${'هذه جملة توضيحية لاختبار التفاف الكلمات داخل الجدول. '.repeat(8)} |\n`,
+ ten:columns(10),
+ twenty:columns(20),
+ aligned:'| Left | Center | Right |\r\n| :--- | :---: | ---: |\r\n| a\\|b | **α😀** | `code` |\r\n',
+ empty:'| | |\n|---|---|\n| Value | Content |\n',
+};
+export const readingSource='# Heading one\n\n## Heading two\n\n### Heading three\n\n#### Heading four\n\n##### Heading five\n\n###### Heading six\n\nA [safe link](https://example.test), **strong**, *emphasis* and `inline code`.\n\n- First\n  - Nested\n- [x] Finished\n- [ ] Not yet\n\n> A short quoted paragraph.\n\n---\n\n```text\n'+ 'unbroken_code_'.repeat(40)+'\n```\n';

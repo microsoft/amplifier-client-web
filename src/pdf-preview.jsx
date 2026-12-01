@@ -9,6 +9,7 @@ GlobalWorkerOptions.workerSrc=workerUrl;
 const fallback='Download the original PDF to open it in another viewer.';
 export default function PdfPreview({canvas,report,act}){
  const stage=useRef(null),pageHost=useRef(null),[document,setDocument]=useState(null),[page,setPage]=useState(1),[zoom,setZoom]=useState(null),[width,setWidth]=useState(400),[busy,setBusy]=useState(true),[error,setError]=useState('');
+ const pageInput=useRef(null);
  const version=canvas.selectedVersion??canvas.revision??1;
  useEffect(()=>{
   const element=stage.current,observer=new ResizeObserver(()=>setWidth(Math.max(100,Math.floor(element.clientWidth-24))));
@@ -43,19 +44,25 @@ export default function PdfPreview({canvas,report,act}){
   return()=>{active=false;render?.cancel();text?.cancel()};
  },[document,page,zoom,width,report]);
  const changePage=value=>{setPage(Math.max(1,Math.min(document.numPages,value)));stage.current.scrollTo(0,0)};
+ const stepPage=(event,step)=>{
+  const button=event.currentTarget,owner=button.ownerDocument,next=page+step;
+  // Hand off before React disables the active button. Never restore focus on render/load completion.
+  if((step<0?next===1:next===document.numPages)&&owner.activeElement===button&&owner.hasFocus())pageInput.current?.focus();
+  changePage(next);
+ };
  return <div className="a-pdf-viewer">
   <div className="a-pdf-toolbar" role="group" aria-label="PDF controls">
-   <button type="button" className="a-soft" data-action="canvas.download" onClick={()=>act('canvas.download',{id:canvas.id})}><Download/>Download original PDF</button>
+   <button type="button" className="a-soft" style={{whiteSpace:'normal',textAlign:'left',maxWidth:'100%'}} data-action="canvas.download" onClick={()=>act('canvas.download',{id:canvas.id})}><Download style={{flexShrink:0}}/><span>Download original PDF</span></button>
    {document&&<>
-   <div className="a-pdf-control-group">
-   <button type="button" className="a-icon" aria-label="Previous PDF page" disabled={page===1} onClick={()=>changePage(page-1)}><ChevronLeft/></button>
-   <label>Page <input aria-label="PDF page" type="number" min="1" max={document.numPages} value={page} onChange={event=>{const number=Number(event.target.value);if(Number.isInteger(number)&&number>0)changePage(number)}}/></label><span>of {document.numPages}</span>
-   <button type="button" className="a-icon" aria-label="Next PDF page" disabled={page===document.numPages} onClick={()=>changePage(page+1)}><ChevronRight/></button>
-   </div><div className="a-pdf-control-group">
+   <div className="a-pdf-control-group" style={{flexWrap:'wrap',whiteSpace:'normal',maxWidth:'100%'}}>
+   <button type="button" className="a-icon" aria-label="Previous PDF page" disabled={page===1} onClick={event=>stepPage(event,-1)}><ChevronLeft/></button>
+   <label>Page <input ref={pageInput} aria-label="PDF page" type="number" min="1" max={document.numPages} value={page} onChange={event=>{const number=Number(event.target.value);if(Number.isInteger(number)&&number>0)changePage(number)}}/></label><span>of {document.numPages}</span>
+   <button type="button" className="a-icon" aria-label="Next PDF page" disabled={page===document.numPages} onClick={event=>stepPage(event,1)}><ChevronRight/></button>
+   </div><div className="a-pdf-control-group" style={{flexWrap:'wrap',whiteSpace:'normal',maxWidth:'100%'}}>
    <button type="button" className="a-icon" aria-label="Zoom PDF out" disabled={zoom!==null&&zoom<=.25} onClick={()=>setZoom(Math.max(.25,(zoom??1)-.25))}><ZoomOut/></button>
    <span>{zoom===null?'Fit width':`${Math.round(zoom*100)}%`}</span>
    <button type="button" className="a-icon" aria-label="Zoom PDF in" disabled={zoom>=3} onClick={()=>setZoom(Math.min(3,(zoom??1)+.25))}><ZoomIn/></button>
-   <button type="button" className="a-soft" onClick={()=>setZoom(null)}><Maximize/>Fit width</button>
+   <button type="button" className="a-soft" style={{whiteSpace:'normal',maxWidth:'100%'}} onClick={()=>setZoom(null)}><Maximize style={{flexShrink:0}}/><span>Fit width</span></button>
    </div>
   </>}
   </div>

@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronRight,ArrowLeft,HardDrive,Folder,MessagesSquare,Archive,Database,Settings} from 'lucide-react';
 import {ChatDelete} from './chat-delete';
 import {StorageCleanupSettings} from './storage-cleanup-settings';
@@ -7,16 +7,17 @@ import './storage-settings.css';
 import {formatStorageBytes as bytes} from './storage-bytes';
 function WorkspaceCleanupResult({result}){return <p role="status">{result.status==='completed'?`Workspace files deleted (${bytes(result.deletedBytes)} of file content). Chat history was retained.`:result.message||'Cleanup was interrupted; inspect the recorded folder before proceeding.'}{result.status!=='completed'&&<code style={{display:'block',overflowWrap:'anywhere'}}>{result.cleanupPath}</code>}</p>}
 export function WorkspaceCleanup({id,act,onDone}){
- const [review,setReview]=useState(null),[path,setPath]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState(null);
- async function run(confirm=false){setBusy(true);setError('');try{
-  const response=await act(confirm?'workspace.deleteFiles':'workspace.deleteFilesPreview',confirm?{id,confirmationToken:review.token,confirmationPath:path}:{id});
-  if(!response?.accepted||!response.result)throw Error(response?.error||'Workspace cleanup could not complete. Check the reported error and review again.');
+ const [review,setReview]=useState(null),[path,setPath]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState(null),[unconfirmed,setUnconfirmed]=useState(false);
+ const pending=useRef(false);
+ async function run(confirm=false){if(pending.current||unconfirmed||confirm&&(!review||path!==review.path))return;pending.current=true;setBusy(true);setError('');if(!confirm){setReview(null);setPath('')}try{
+  const response=await act(confirm?'workspace.deleteFiles':'workspace.deleteFilesPreview',confirm?{id,confirmationToken:review.token,confirmationPath:path}:{id},{propagateError:true});
+  if(!response?.accepted||!response.result)throw Object.assign(Error(response?.error||'Workspace cleanup could not complete.'),{accepted:response?.accepted,unconfirmed:response?.unconfirmed});
   if(confirm){setResult(response.result);onDone?.(response.result)}else{setReview(response.result);setPath('')}
- }catch(e){setError(e.message||'The folder could not be checked.')}finally{setBusy(false)}}
+ }catch(e){if(confirm&&(e.unconfirmed||e.accepted!==false||e.requestPath&&e.requestPath!=='/api/actions')){setUnconfirmed(true);setError('Workspace cleanup outcome is unknown. Do not repeat deletion or start another review. Ask the host operator to inspect the original operation.')}else{setReview(null);setPath('');setError(e.message||'The folder could not be checked.')}}finally{pending.current=false;setBusy(false)}}
  return <section aria-label="Workspace file cleanup">
-  {!result&&<button type="button" disabled={busy} onClick={()=>run()}>Review workspace file cleanup</button>}
+  {!result&&<button type="button" disabled={busy||unconfirmed} onClick={()=>run()}>Review workspace file cleanup</button>}
   {error&&<p role="alert">{error}</p>}
-  {review&&!result&&<div><p>{review.description}</p><p><strong>{review.managed?'App-managed workspace':'User-selected project folder'}</strong> · {bytes(review.inventory.fileBytes)} in {review.inventory.fileCount} files. {review.chatCount} chats will be retained and archived.</p><code style={{overflowWrap:'anywhere'}}>{review.path}</code><label className="a-field">Type the exact folder path to confirm permanent deletion<input aria-label="Confirm workspace folder path" value={path} onChange={e=>setPath(e.target.value)} disabled={busy}/></label><button type="button" className="a-danger" disabled={busy||path!==review.path} onClick={()=>run(true)}>Permanently delete workspace files</button></div>}
+  {review&&!result&&<div><p>{review.description}</p><p><strong>{review.managed?'App-managed workspace':'User-selected project folder'}</strong> · {bytes(review.inventory.fileBytes)} in {review.inventory.fileCount} files. {review.chatCount} chats will be retained and archived.</p><code style={{overflowWrap:'anywhere'}}>{review.path}</code><label className="a-field">Type the exact folder path to confirm permanent deletion<input aria-label="Confirm workspace folder path" value={path} onChange={e=>setPath(e.target.value)} disabled={busy||unconfirmed}/></label><button type="button" className="a-danger" disabled={busy||unconfirmed||path!==review.path} onClick={()=>run(true)}>Permanently delete workspace files</button></div>}
   {result&&!onDone&&<WorkspaceCleanupResult result={result}/>}
  </section>;
 }
@@ -44,6 +45,20 @@ function BackupCleanup({id,act,close,onDone}){
 export function StorageSettings({act,onPrivacy,navigate}){
  const [args,setArgs]=useState({}),[trail,setTrail]=useState([]),[data,setData]=useState(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[filter,setFilter]=useState(''),[count,setCount]=useState(5),[sort,setSort]=useState('size'),[cleanupOnly,setCleanupOnly]=useState(false),[review,setReview]=useState(null),[notice,setNotice]=useState(''),[workspaceResult,setWorkspaceResult]=useState(null);
  const key=JSON.stringify(args),action=useRef(act),heading=useRef(null),shown=useRef(key),reviewPanel=useRef(null),cache=useRef(new Map()),epoch=useRef(0),requested=useRef(null),snapshot=useRef(null);action.current=act;
+ const levelHeading=useRef(null),pendingFocus=useRef(null);
+ useLayoutEffect(()=>{
+  const intent=pendingFocus.current;
+  if(!intent)return;
+  pendingFocus.current=null;
+  if(intent.key!==key)return;
+  // Consume the keyboard handoff at commit, not on a delayed read. A
+  // replacement result must not scroll a newer focus out of view.
+  shown.current=key;
+  const {trigger}=intent,doc=trigger.ownerDocument,node=levelHeading.current;
+  if(!node?.isConnected||trigger.isConnected||doc.activeElement!==doc.body)return;
+  node.focus({preventScroll:true});
+  if(doc.activeElement===node)node.scrollIntoView({block:'center',inline:'nearest'});
+ },[key]);
  useEffect(()=>{if(data&&shown.current!==key){shown.current=key;heading.current?.scrollIntoView({block:'start'})}},[data,key]);
  useEffect(()=>{if(review)reviewPanel.current?.scrollIntoView({block:'nearest'})},[review]);
  useEffect(()=>{
@@ -67,13 +82,18 @@ export function StorageSettings({act,onPrivacy,navigate}){
  },[key,refresh]);
  function invalidate(){epoch.current++;snapshot.current=null;cache.current.clear();setRefresh(n=>n+1)}
  function reset(){setWorkspaceResult(null);setNotice('');setSort('size');setCount(5);setFilter('');setCleanupOnly(false);setReview(null)}
- function go(next){setTrail(old=>[...old,{args,label:data?.label||'Storage'}]);setData(cache.current.get(JSON.stringify(next))||null);setArgs(next);reset()}
- function jump(index){setData(cache.current.get(JSON.stringify(trail[index].args))||null);setArgs(trail[index].args);setTrail(old=>old.slice(0,index));reset()}
+ function rememberLevelFocus(nextKey,event){
+  const trigger=event?.currentTarget;
+  pendingFocus.current=nextKey!==key&&event?.nativeEvent?.isTrusted&&event.detail===0&&!event.nativeEvent.pointerType&&
+   trigger?.ownerDocument.activeElement===trigger&&trigger.matches(':focus-visible')?{key:nextKey,trigger}:null;
+ }
+ function go(next,event){const nextKey=JSON.stringify(next);rememberLevelFocus(nextKey,event);setTrail(old=>[...old,{args,label:data?.label||'Storage'}]);setData(cache.current.get(nextKey)||null);setArgs(next);reset()}
+ function jump(index,event){const next=trail[index].args,nextKey=JSON.stringify(next);rememberLevelFocus(nextKey,event);setData(cache.current.get(nextKey)||null);setArgs(next);setTrail(old=>old.slice(0,index));reset()}
  const overview=!args.category&&!args.scope,category=categories[args.category],cleanupable=row=>!!(row.historySelection||row.workspaceId||row.sessionId||(row.backupId&&!row.protected));
  const filtered=(data?.rows||[]).filter(row=>row.label.toLowerCase().includes(filter.toLowerCase())&&(!cleanupOnly||cleanupable(row))).sort((a,b)=>sort==='name'?a.label.localeCompare(b.label):(b.bytes||0)-(a.bytes||0));
  const rows=filtered.slice(0,count),total=data?.bytes||0;
  let offset=0;const stops=(data?.rows||[]).map(row=>{const start=offset;offset+=total?100*(row.bytes||0)/total:0;return `${categories[row.id]?.color||'#77808d'} ${start}% ${offset}%`});
- function open(row){if(overview)go({category:row.id});else if(row.destination)go(row.destination);else if(args.rootId)go({...args,path:row.path});else go({category:args.category,rootId:row.id})}
+ function open(row,event){if(overview)go({category:row.id},event);else if(row.destination)go(row.destination,event);else if(args.rootId)go({...args,path:row.path},event);else go({category:args.category,rootId:row.id},event)}
  function done(){setReview(null)}
  function workspaceDeleted(result){setWorkspaceResult(result);invalidate()}
  function historyDeleted(result){invalidate();const selection=review?.historySelection;if(selection?.nativeId&&args.path===`${selection.project}/sessions/${selection.nativeId}`&&trail.length)jump(trail.length-1);setNotice(result?.cleanupPending?'The sessions were removed. Some file cleanup is still pending.':'Session data deleted. Project working files were kept.')}
@@ -82,14 +102,14 @@ export function StorageSettings({act,onPrivacy,navigate}){
  {workspaceResult&&<WorkspaceCleanupResult result={workspaceResult}/>}
  {overview&&<StorageCleanupSettings act={act} navigate={navigate}/>}
   {overview&&<SavedTestStorage act={act}/>}
- <nav className="a-storage-breadcrumbs" aria-label="Storage navigation">{onPrivacy&&<><button className="a-link" onClick={onPrivacy}>Privacy &amp; files</button><ChevronRight size={14}/></>}{trail.map((entry,index)=><React.Fragment key={index}><button className="a-link" onClick={()=>jump(index)}>{index===0?'Storage':entry.label}</button><ChevronRight size={14}/></React.Fragment>)}<span aria-current="page">{overview?'Storage':data?.label||'Loading…'}</span></nav>
- <div className="a-storage-heading" ref={heading}><div><h3>{overview?'Storage on this host':data?.label||category?.title||'Storage'}</h3></div><button className="a-soft" disabled={!data&&!error} onClick={invalidate}>Refresh storage</button></div>
+ <nav className="a-storage-breadcrumbs" aria-label="Storage navigation">{onPrivacy&&<><button className="a-link" onClick={onPrivacy}>Privacy &amp; files</button><ChevronRight size={14}/></>}{trail.map((entry,index)=><React.Fragment key={index}><button className="a-link" onClick={event=>jump(index,event)}>{index===0?'Storage':entry.label}</button><ChevronRight size={14}/></React.Fragment>)}<span aria-current="page">{overview?'Storage':data?.label||'Loading…'}</span></nav>
+ <div className="a-storage-heading" ref={heading}><div><h3 ref={levelHeading} tabIndex={-1}>{overview?'Storage on this host':data?.label||category?.title||'Storage'}</h3></div><button className="a-soft" disabled={!data&&!error} onClick={invalidate}>Refresh storage</button></div>
  {error&&<p role="alert">{error}</p>}{!data&&!error?<p role="status">Opening storage…</p>:data&&<>
  {data.workspaceScope&&(overview||args.category==='workspaces')&&<p className="a-caption">{data.workspaceScope.description} <span>Workspace root: </span><code style={{overflowWrap:'anywhere'}}>{data.workspaceScope.root}</code></p>}
  {data.scanning&&<p role="status">Measuring sizes in the background. You can open a category now.</p>}
  {data.measuredAt&&!data.scanning&&<p className="a-caption">Measured at {new Date(data.measuredAt*1000).toLocaleTimeString()}. Refresh to check for changes.</p>}
- {overview?<><div className="a-storage-summary"><div className="a-storage-donut" aria-hidden="true" style={{background:total?`conic-gradient(${stops.join(',')})`:'var(--a-border)'}}><div><strong>{bytes(total)}</strong><span>{data.incomplete?'measured so far':'of file content'}</span></div></div><div><h4>See where your space is going</h4><p>Choose a category to review cleanup options and find its largest items.</p><p className="a-caption">{data.description}</p></div></div>
- <ul className="a-storage-categories">{data.rows.map(row=>{const meta=categories[row.id],Icon=meta.icon;return <li key={row.id}><button onClick={()=>open(row)}><Icon style={{color:meta.color}} size={22}/><span className="a-storage-name"><strong>{row.label}</strong><span className="a-caption">{row.description}</span></span><span className="a-storage-size">{size(row)}</span><ChevronRight size={18}/><span className="a-storage-bar"><span style={{width:`${total?100*row.bytes/total:0}%`,background:meta.color}}/></span></button></li>})}</ul></>:<>
+ {overview?<><div className="a-storage-summary"><div className="a-storage-donut" aria-hidden="true" style={{background:total?`conic-gradient(${stops.join(',')})`:'var(--a-border)'}}><div><strong>{bytes(total)}</strong><span>{data.incomplete?'measured so far':'of file content'}</span></div></div><div><p className="a-storage-sr">Total: {bytes(total)} {data.incomplete?'measured so far':'of file content'}.</p><h4>See where your space is going</h4><p>Choose a category to review cleanup options and find its largest items.</p><p className="a-caption">{data.description}</p></div></div>
+ <ul className="a-storage-categories">{data.rows.map(row=>{const meta=categories[row.id],Icon=meta.icon;return <li key={row.id}><button onClick={event=>open(row,event)}><Icon style={{color:meta.color}} size={22}/><span className="a-storage-name"><strong>{row.label}</strong><span className="a-caption">{row.description}</span></span><span className="a-storage-size">{size(row)}</span><ChevronRight size={18}/><span className="a-storage-bar"><span style={{width:`${total?100*row.bytes/total:0}%`,background:meta.color}}/></span></button></li>})}</ul></>:<>
  <p className="a-storage-total"><strong>{size(data)}</strong>{data.path&&<code>{data.path}</code>}</p>
  {!args.rootId&&!args.sessionId&&category&&<div className="a-storage-cleanup"><h4>{category.title}</h4><p>{category.help}</p>{['workspaces','sessions','backups'].includes(args.category)&&<button className="a-soft" aria-pressed={cleanupOnly} onClick={()=>{setCleanupOnly(v=>!v);setCount(5)}}>{cleanupOnly?'Show all items':'Show items I can review for cleanup'}</button>}</div>}
  {args.rootId&&!args.path&&data.workspaceId&&<WorkspaceCleanup key={data.workspaceId} id={data.workspaceId} act={act} onDone={workspaceDeleted}/>}
@@ -98,7 +118,7 @@ export function StorageSettings({act,onPrivacy,navigate}){
  {review&&<div className="a-storage-review" ref={reviewPanel}>{review.historySelection?<ChatDelete key={JSON.stringify(review.historySelection)} historySelection={review.historySelection} act={act} cancel={done} onDeleted={historyDeleted}/>:review.sessionId?<ChatDelete key={review.sessionId} id={review.sessionId} act={act} cancel={done} onDeleted={invalidate}/>:review.backupId?<BackupCleanup key={review.backupId} id={review.backupId} act={act} close={done} onDone={invalidate}/>:<><WorkspaceCleanup key={review.workspaceId} id={review.workspaceId} act={act} onDone={workspaceDeleted}/><button className="a-soft" onClick={done}>Close review</button></>}</div>}
  <h4 className="a-storage-list-heading">{cleanupOnly?'Review cleanup':'Largest items'}</h4>
  <div className="a-storage-filters"><label className="a-field">Find an item<input type="search" aria-label="Filter storage" value={filter} onChange={e=>{setFilter(e.target.value);setCount(5)}}/></label><label className="a-field">Sort<select aria-label="Sort storage" value={sort} onChange={e=>setSort(e.target.value)}><option value="size">Largest first</option><option value="name">Name</option></select></label></div>
- <ul className="a-storage-items">{rows.map(row=><li key={row.id}><div className="a-storage-item-line">{row.directory?<button className="a-link a-storage-item-name" onClick={()=>open(row)}>{row.label}<ChevronRight size={16}/></button>:<span className="a-storage-item-name">{row.label}</span>}<span className="a-storage-size">{size(row)}</span></div><div className="a-storage-bar"><span style={{width:`${total?Math.min(100,100*(row.bytes||0)/total):0}%`,background:category?.color||'var(--a-accent)'}}/></div>{row.measurementNote&&<p className="a-caption">{row.measurementNote}</p>}<div className="a-storage-item-actions">{row.protected&&<span className="a-caption">{row.backupId?'Newest backup · kept':'Read only'}</span>}{row.archived&&<span className="a-caption">Archived</span>}{cleanupable(row)&&<button className="a-link" onClick={()=>setReview(row)}>Review cleanup<span className="a-storage-sr"> for {row.label}</span></button>}</div></li>)}</ul>
+ <ul className="a-storage-items">{rows.map(row=><li key={row.id}><div className="a-storage-item-line">{row.directory?<button className="a-link a-storage-item-name" onClick={event=>open(row,event)}>{row.label}<ChevronRight size={16}/></button>:<span className="a-storage-item-name">{row.label}</span>}<span className="a-storage-size">{size(row)}</span></div><div className="a-storage-bar"><span style={{width:`${total?Math.min(100,100*(row.bytes||0)/total):0}%`,background:category?.color||'var(--a-accent)'}}/></div>{row.measurementNote&&<p className="a-caption">{row.measurementNote}</p>}<div className="a-storage-item-actions">{row.protected&&<span className="a-caption">{row.backupId?'Newest backup · kept':'Read only'}</span>}{row.archived&&<span className="a-caption">Archived</span>}{cleanupable(row)&&<button className="a-link" onClick={()=>setReview(row)}>Review cleanup<span className="a-storage-sr"> for {row.label}</span></button>}</div></li>)}</ul>
  {!rows.length&&!data.scanning&&<p>{cleanupOnly?'No items available for cleanup in this category.':'No items to show.'}</p>}{filtered.length>count&&<button className="a-soft" onClick={()=>setCount(n=>n+10)}>Show more ({filtered.length-count} remaining)</button>}
  </>}
  {data.incomplete&&!data.scanning&&<p className="a-caption">Some locations could not be fully measured. Totals are lower bounds; unreadable files, links and scan limits can leave data uncounted.</p>}

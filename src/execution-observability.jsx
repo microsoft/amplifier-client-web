@@ -1,9 +1,9 @@
-import React,{useState} from 'react';
+import React from 'react';
 import {useShellContext} from './shell/runtime';
 import {usageMetric} from './conversation-usage.js';
 import {usageMetrics,cachedPercent} from './usage-details.js';
 import {compactTokens} from './timeline-data.js';
-import {metricChoices,selectedMetrics,metricsVisible,metricExport,metricState} from './execution-observability.js';
+import {metricChoices,selectedMetrics,metricsVisible,metricState} from './execution-observability.js';
 import './execution-observability.css';
 
 export function ObservabilityPreferences({presentation,setPresentation,busy}){
@@ -11,19 +11,10 @@ export function ObservabilityPreferences({presentation,setPresentation,busy}){
  return <details className="a-observability-preferences"><summary>Execution metrics</summary>
   <p>Choose metrics independently of the overall detail level. Work status, errors and stop controls remain available.</p>
   <fieldset disabled={busy}><legend>Show metrics in</legend>{[['step','Individual steps'],['turn','Work summaries'],['conversation','Conversation totals']].map(([scope,label])=><label key={scope}><input type="checkbox" checked={metricsVisible(presentation,scope)} data-action="shell.changes.apply" onChange={e=>setPresentation({executionVisibility:{...presentation.executionVisibility,[scope]:e.target.checked}})}/>{label}</label>)}</fieldset>
-  <fieldset disabled={busy}><legend>Metrics to show and export</legend>{metricChoices.map(([key,label])=><label key={key}><input type="checkbox" checked={selected.includes(key)} data-action="shell.changes.apply" onChange={e=>setPresentation({executionMetrics:e.target.checked?[...selected,key]:selected.filter(item=>item!==key)})}/>{label}</label>)}</fieldset>
+  <fieldset disabled={busy}><legend>Metrics to show</legend>{metricChoices.map(([key,label])=><label key={key}><input type="checkbox" checked={selected.includes(key)} data-action="shell.changes.apply" onChange={e=>setPresentation({executionMetrics:e.target.checked?[...selected,key]:selected.filter(item=>item!==key)})}/>{label}</label>)}</fieldset>
   <label><input type="checkbox" checked={!!presentation.conversationStatus} disabled={busy} data-action="shell.changes.apply" onChange={e=>setPresentation({conversationStatus:e.target.checked})}/>Compact conversation status</label>
   <p className="a-caption">Reasoning tokens are counts only. Current context-window size, queue time and internal retries are unavailable unless separately reported; cumulative usage is not context size.</p>
  </details>;
-}
-
-export function MetricsExport({metrics,scope,record,observedAt,coverage}){
- const presentation=useShellContext()?.composition?.presentation||{},[feedback,setFeedback]=useState('');
- const value=()=>JSON.stringify(metricExport({metrics,presentation,scope,record,observedAt,coverage}),null,2);
- async function copy(){try{await navigator.clipboard.writeText(value());setFeedback('Metrics copied')}catch{setFeedback('Clipboard unavailable. Download the selected metrics instead.')}}
- function download(){const url=URL.createObjectURL(new Blob([value()+'\n'],{type:'application/json'})),link=document.createElement('a');link.href=url;link.download=`${scope}-metrics.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),0);setFeedback('Metrics downloaded')}
- if(!metricsVisible(presentation,scope))return null;
- return <div className="a-metric-export"><button type="button" className="a-link" onClick={copy}>Copy selected metrics</button><button type="button" className="a-link" onClick={download}>Download selected metrics</button>{feedback&&<small role="status">{feedback}</small>}</div>;
 }
 
 export function MetricSummary({usage,scope='step',pending=false}){

@@ -5,9 +5,52 @@ import {downloadBlobContent} from './appearance-library.js';
 export const clientId=crypto.randomUUID();
 export const draftJournal=createDraftJournal(clientId);
 let attachment,journalResumed=false;
+let resumedPresentation=null;
+// Observation of this page's successful attach, not permission to choose another
+// client. Private browser records may copy only their exact previous namespace.
+export const clientResume=()=>{
+ const saved=resumedPresentation,baseline=authenticationBaseline;
+ return saved&&saved.generation===authenticationGeneration&&baseline?.generation===saved.generation&&
+  baseline.host===saved.hostInstanceId&&baseline.scope===saved.historyScope? saved:null;
+};
 let authenticationScope=null,authenticationGeneration=0,authenticationExpired=false;
 const authenticationListeners=new Set();
+let authenticationBaseline=null;
+const baselineListeners=new Set();
 export function onAuthenticationChange(listener){authenticationListeners.add(listener);return()=>authenticationListeners.delete(listener)}
+export function authenticationBoundary(){return {generation:authenticationGeneration,baseline:authenticationBaseline}}
+const questionActions=new Set(['question.answer','question.cancel','question.dismiss','question.attachment.add','question.attachment.remove','question.attachment.list','question.attachment.status']);
+const reviewMutations=new Set(['session.shareCreate','session.shareRevoke','outputs.attach','outputs.write','outputs.review','outputs.comment','outputs.unlink','outputs.relink',...questionActions]);
+export function captureReviewMutation(action,client){
+ if(!reviewMutations.has(action))return null;
+ return {generation:authenticationGeneration,scope:client?.historyScope,host:client?.hostInstanceId,...(questionActions.has(action)?{
+  requireBaseline:true,readyAtCapture:authenticationBaseline?.generation===authenticationGeneration&&authenticationBaseline.scope===client?.historyScope&&authenticationBaseline.host===client?.hostInstanceId}:{})};
+}
+export function assertReviewMutationCurrent(captured,client){
+ if(!captured)return;
+ if(captured.requireBaseline&&!captured.readyAtCapture||!captured.scope||!captured.host||captured.generation!==authenticationGeneration||
+    captured.scope!==client?.historyScope||captured.host!==client?.hostInstanceId||authenticationExpired||
+    authenticationScope&&captured.scope!==authenticationScope||
+    (captured.requireBaseline||authenticationGeneration>0||authenticationBaseline)&&(authenticationBaseline?.generation!==authenticationGeneration||
+      authenticationBaseline.scope!==captured.scope||authenticationBaseline.host!==captured.host))
+  throw Object.assign(Error('The review account or host changed before submission. Nothing was sent.'),{accepted:false,beforePost:true});
+}
+export function onAuthenticationBaseline(listener){baselineListeners.add(listener);return()=>baselineListeners.delete(listener)}
+// Only the current transport's authoritative state baseline reopens review
+// surfaces after authentication changes. An action response/object copy cannot.
+export function confirmAuthenticationBaseline(client,generation){
+ if(generation!==authenticationGeneration||!client?.historyScope||!client.hostInstanceId||
+    authenticationScope&&client.historyScope!==authenticationScope)return false;
+ authenticationScope=client.historyScope;authenticationExpired=false;
+ authenticationBaseline={generation,scope:client.historyScope,host:client.hostInstanceId};
+ if(resumedPresentation&&resumedPresentation.generation!==generation&&resumedPresentation.hostInstanceId===client.hostInstanceId&&resumedPresentation.historyScope===client.historyScope){
+  // Reauthenticating the same account keeps this page's already-confirmed
+  // private namespace, but grants no new predecessor migration.
+  resumedPresentation=Object.freeze({...resumedPresentation,generation,resumeClientId:null,resumedClientId:null});
+ }
+ for(const listener of baselineListeners)listener();
+ return true;
+}
 function observeAuthentication(res,generation){
   const scope=res.headers?.get?.('X-Amplifier-History-Scope');
   if(generation!==authenticationGeneration)return null;
@@ -15,6 +58,7 @@ function observeAuthentication(res,generation){
   const replaced=!!scope&&!!authenticationScope&&scope!==authenticationScope;
   if(expired||replaced){
     authenticationGeneration++;
+    authenticationBaseline=null;
     for(const listener of authenticationListeners)listener(res.status===401?null:scope);
   }
   if(res.status===401){authenticationScope=null;authenticationExpired=true}
@@ -29,7 +73,24 @@ export function clientUrl(path){
 export function attachClient(signal){
   if(!attachment){
     let resumeClientId;try{resumeClientId=sessionStorage.getItem('amplifier.clientId')||undefined}catch{}
+    const generation=authenticationGeneration;
     attachment=request('/api/clients/attach',{method:'POST',signal,body:{clientId,resumeClientId,kind:'web',protocolVersion:1}}).then(async result=>{
+      // A tab's local question-recovery namespace survives any number of reloads,
+      // even when its question is not mounted. It never addresses another client.
+      // A requested predecessor is not an acknowledged resume. Older hosts with
+      // no disposition field cannot authorize adopting its private recovery.
+      const confirmedResume=result.resumedClientId===resumeClientId&&typeof resumeClientId==='string'?resumeClientId:null;
+      if(generation===authenticationGeneration&&result.clientId===clientId&&result.hostInstanceId&&result.historyScope){
+       const key=JSON.stringify(['amplifier.questionRecovery.v1',result.hostInstanceId,result.historyScope]);
+       let questionRecoveryClientId=confirmedResume||clientId;
+       try{
+        const old=JSON.parse(sessionStorage.getItem(key)||'null');
+        if(confirmedResume&&old?.clientId===confirmedResume&&typeof old.recoveryClientId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(old.recoveryClientId))questionRecoveryClientId=old.recoveryClientId;
+        sessionStorage.setItem(key,JSON.stringify({clientId,recoveryClientId:questionRecoveryClientId}));
+       }catch{}
+       resumedPresentation=Object.freeze({clientId,resumeClientId:confirmedResume,resumedClientId:confirmedResume,questionRecoveryClientId,
+        hostInstanceId:result.hostInstanceId,historyScope:result.historyScope,generation});
+      }else resumedPresentation=null;
       if(!journalResumed){draftJournal.resume(resumeClientId);journalResumed=true}
       try{sessionStorage.setItem('amplifier.clientId',clientId)}catch{}
       // Restore into this new private view before opening its state stream. No

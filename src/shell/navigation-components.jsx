@@ -2,8 +2,9 @@ import {WorkspacePlans,WorkspacePlan} from '../workspace-plans';
 import {revealNavigationTitles} from '../navigation-title';
 import {useChatTitle} from '../use-chat-title';
 import {WorkNavigationContext,workSurface} from '../work-navigation';
-import {ArchiveButton} from '../archive-feedback.jsx';
-import React,{useEffect,useLayoutEffect,useRef,useState,useContext,useId} from 'react';
+import {ArchiveButton,ArchiveContext,ArchiveRowFocus} from '../archive-feedback.jsx';
+import React,{useEffect,useLayoutEffect,useRef,useState,useContext,useId,useSyncExternalStore} from 'react';
+import {ShellContext} from './runtime';
 import {MessageCircle,Search,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus} from 'lucide-react';
 import {chatPage,visibleWorkspaces,movePin,recentLimit,recentPageMatches,CHAT_AGES} from '../chat-navigation';
 import {followLaterHistory} from '../history-scroll';
@@ -27,10 +28,52 @@ import {sidebarReadingSnapshot} from './resources';
 import {ChatShortcutBadge} from '../chat-shortcuts';
 import {workGroups} from '../work-status';
 import {LandingCollection,WorkStatusFilters} from '../work-landing';
+import {workspaceEditorFocus} from '../navigation-editor-focus';
 const patch=(act,value)=>act('view.update',{patch:value});
-export function ChatRename({chat,act,cancel,inputId="nav-workspace-name"}){
+// Sidebar and main browsing are two presentations of the same host draft.
+// Keep its in-flight save and edit revision with that host, not with either view.
+const editorOperations=new WeakMap();
+function editorOperation(host){
+ if(!editorOperations.has(host))editorOperations.set(host,{version:0,revision:0,saving:false,error:'',listeners:new Set()});
+ return editorOperations.get(host);
+}
+function publishEditor(operation){operation.revision++;operation.listeners.forEach(listener=>listener())}
+function useSidebarEditor(model,kind){
+ const shell=useContext(ShellContext),navigation=useContext(WorkNavigationContext);
+ if(!navigation||['chat','home'].includes(workSurface(model.state)))return true;
+ if(!shell)return false;
+ const chats=shell.composition.instances.find(row=>row.package==='builtin.chats');
+ if(!chats)return true;
+ const owner=kind==='chats'?chats:shell.composition.instances.find(row=>row.package==='builtin.workspaces')||chats;
+ return owner.id!==model.host.instanceId;
+}
+export function ChatRename({chat,act,cancel,inputId="nav-workspace-name",ownerToken}){
  const [name,setName]=useState(chat.title||''),[saving,setSaving]=useState(false),[error,setError]=useState('');
- const submitting=useRef(false),dirty=useRef(false);
+ const submitting=useRef(false),dirty=useRef(false),form=useRef(null),alive=useRef(true),editOwner=useRef({id:chat.id,act,ownerToken}),retryFocus=useRef(null),focusWatch=useRef(null);
+ if(editOwner.current.id!==chat.id||editOwner.current.act!==act||editOwner.current.ownerToken!==ownerToken)editOwner.current={id:chat.id,act,ownerToken};
+ const owner=editOwner.current,renderedOwner=useRef(owner);
+ useLayoutEffect(()=>{
+  const previous=renderedOwner.current;if(previous===owner)return;
+  renderedOwner.current=owner;submitting.current=false;setSaving(false);setError('');retryFocus.current=null;focusWatch.current?.dispose();
+  if(previous.id!==owner.id){dirty.current=false;setName(chat.title||'')}
+ },[owner]);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false;focusWatch.current?.dispose();retryFocus.current=null}},[]);
+ useLayoutEffect(()=>{
+  if(saving||!retryFocus.current)return;
+  const attempt=retryFocus.current;retryFocus.current=null;
+  const document=form.current?.ownerDocument,focused=document?.activeElement;
+  if(alive.current&&editOwner.current===attempt.owner&&attempt.eligible&&document?.visibilityState!=='hidden'
+   &&(focused===document.body||form.current.contains(focused)))form.current.querySelector('input:not(:disabled)')?.focus({preventScroll:true});
+ },[saving]);
+ const watchSaveFocus=owner=>{
+  const node=form.current,document=node?.ownerDocument,attempt={owner,eligible:!!node?.contains(document?.activeElement)};
+  const focus=event=>{if(event.target!==document.body&&!node.contains(event.target))attempt.eligible=false};
+  const pointer=event=>{if(!node.contains(event.target))attempt.eligible=false};
+  const hidden=()=>{if(document.visibilityState==='hidden')attempt.eligible=false};
+  attempt.dispose=()=>{document?.removeEventListener('focusin',focus,true);document?.removeEventListener('pointerdown',pointer,true);document?.removeEventListener('visibilitychange',hidden)};
+  document?.addEventListener('focusin',focus,true);document?.addEventListener('pointerdown',pointer,true);document?.addEventListener('visibilitychange',hidden);
+  focusWatch.current?.dispose();focusWatch.current=attempt;return attempt;
+ };
  const naming=chat.naming?.status==='working';
  const busy=chat.configurationBusy;
  const automatic=chat.autoName??(chat.titleSource!=='manual'&&chat.nativeNameSource!=='manual');
@@ -40,25 +83,28 @@ export function ChatRename({chat,act,cancel,inputId="nav-workspace-name"}){
   const title=name.trim();
   if(!title||submitting.current)return;
   submitting.current=true;setSaving(true);setError('');
+  const owner=editOwner.current,focus=watchSaveFocus(owner),current=()=>alive.current&&editOwner.current===owner;
   try{
    const result=await act('session.rename',{id:chat.id,title});
-   if(result&&result.accepted!==false)cancel();
-   else setError(result?.error||'Could not rename. Your text is kept; try again.');
-  }catch(error){setError(error.message||'Could not rename. Please try again.')}
-  finally{submitting.current=false;setSaving(false)}
+   if(!current())return;
+   if(result&&result.accepted!==false)await cancel({returnFocus:()=>focus.eligible,focusForm:form.current});
+   else{setError(result?.error||'Could not rename. Your text is kept; try again.');retryFocus.current=focus}
+  }catch(error){if(current()){setError(error.message||'Could not rename. Please try again.');retryFocus.current=focus}}
+  finally{focus.dispose();if(current()){submitting.current=false;setSaving(false)}}
  };
  async function generate(){
   if(submitting.current||naming||busy||name!==(chat.title||''))return;
   submitting.current=true;setSaving(true);setError('');
+  const owner=editOwner.current,current=()=>alive.current&&editOwner.current===owner;
   try{
    const result=await act('session.naming',{id:chat.id,regenerate:true});
    if(!result||result.accepted===false)throw Error(result?.error||'Could not generate a name. Your current name is kept.');
-  }catch(error){setError(error.message)}finally{submitting.current=false;setSaving(false)}
+  }catch(error){if(current())setError(error.message)}finally{if(current()){submitting.current=false;setSaving(false)}}
  }
- return <form aria-busy={saving||naming} className="a-nav-chat a-nav-chat-rename" data-session-id={chat.id} onSubmit={submit}>
+ return <form ref={form} aria-busy={saving||naming} className="a-nav-chat a-nav-chat-rename" data-session-id={chat.id} onSubmit={submit}>
   <input id={inputId} maxLength={200} aria-label={`New name for ${chat.title||'conversation'}`} value={name} disabled={saving} required autoFocus onChange={e=>{dirty.current=e.target.value!==(chat.title||'');setName(e.target.value);setError('')}}/>
   <button type="submit" className="a-icon a-nav-chat-edit" aria-label="Save conversation name" disabled={saving||!name.trim()} data-action="session.rename"><Check/></button>
-  <button type="button" className="a-icon a-nav-chat-edit" aria-label="Cancel conversation rename" disabled={saving} data-action="view.update" onClick={cancel}><X/></button>
+  <button type="button" className="a-icon a-nav-chat-edit" aria-label="Cancel conversation rename" disabled={saving} data-action="view.update" onClick={()=>cancel()}><X/></button>
   <button type="button" className="a-link" data-action="session.naming" disabled={saving||naming||busy||name!==(chat.title||'')} onClick={generate}><RefreshCw/>{naming?'Naming…':'Auto name now'}</button>
   <small className="a-nav-name-help">Generate one name. Future automatic naming stays {automatic?'on':'off'}.{busy?' Finish changing the conversation configuration first.':name!==(chat.title||'')?' Save or cancel your edit first.':''}</small>
   {naming&&<small role="status">Generating chat name…</small>}
@@ -68,44 +114,117 @@ export function ChatRename({chat,act,cancel,inputId="nav-workspace-name"}){
 export function useNavigationController(host,kind){
  const state=useNavigation(React,host),act=host.dispatch,prefix=host.instanceId==='workspaces'?'nav-workspace':'nav-'+host.instanceId;
  const view=state.view||{},savedDraft=view.workspaceDraft||{},draft=(kind==='chats'?savedDraft.mode?.startsWith('chat-'):!savedDraft.mode?.startsWith('chat-'))?savedDraft:{};
- const form=useRef(null),draftRef=useRef(draft),draftVersion=useRef(0),submitting=useRef(false);
- const [saving,setSaving]=useState(false),[formError,setFormError]=useState('');
- useEffect(()=>{draftRef.current=draft},[draft]);
+ const form=useRef(null),operation=editorOperation(host);
+ useSyncExternalStore(listener=>{operation.listeners.add(listener);return()=>operation.listeners.delete(listener)},()=>operation.revision,()=>operation.revision);
+ const {saving,error:formError}=operation;
  const history=state.sharedHistory||{},refreshing=!!(history.loading||history.refreshing);
  const workspaces=visibleWorkspaces(state),workspace=workspaces.find(w=>w.id===state.selectedWorkspaceId);
  const workspaceCount=state.library?.bounded?state.library.workspaceCount:workspaces.length;
  const allChats=view.navChatScope==='all';
- const setDraft=value=>{draftVersion.current++;draftRef.current=value;setFormError('');patch(act,{workspaceDraft:value})};
+ const setDraft=value=>{operation.version++;operation.error='';publishEditor(operation);return patch(act,{workspaceDraft:value})};
+ const finishDraft=async confirmed=>{
+  const version=operation.version+1,result=await setDraft({});
+  if(result?.accepted!==true)throw Error(result?.error||'Could not close the editor. Your text is kept.');
+  if(operation.version===version&&!host.getSnapshot().view?.workspaceDraft?.mode)confirmed?.();
+ };
  const updateDraft=value=>setDraft({...draft,...value});
  const choose=id=>act('session.select',{id});
 
- const submit=async e=>{
-  e.preventDefault();if(submitting.current)return;const version=draftVersion.current;submitting.current=true;setSaving(true);setFormError('');
+ const submit=async(e,close)=>{
+  e.preventDefault();if(operation.saving)return;
+  const version=operation.version,basis=JSON.stringify(draft);
+  const current=()=>operation.version===version&&JSON.stringify(host.getSnapshot().view?.workspaceDraft||{})===basis;
+  operation.saving=true;operation.error='';publishEditor(operation);
   try{
    let result;
    if(draft.mode==='add')result=await act('workspace.create',{path:draft.path||'',...(draft.name?.trim()?{name:draft.name.trim()}:{})});
    else if(draft.mode==='rename')result=await act('workspace.rename',{id:draft.id,name:draft.name||''});
    else if(draft.mode==='chat-rename')result=await act('session.rename',{id:draft.id,title:draft.name||''});
    else if(draft.mode==='remove')result=await act('workspace.remove',{id:draft.id});
-   if(result&&result.accepted!==false){if(draftVersion.current===version)setDraft({});}
-   else setFormError(result?.error||'Could not save. Check the folder or name and try again.');
-  }catch(error){setFormError(error.message||'Could not save. Please try again.')}
-  finally{submitting.current=false;setSaving(false)}
+   if(result&&result.accepted!==false){if(current())await(close?close():finishDraft());}
+   else if(current())operation.error=result?.error||'Could not save. Check the folder or name and try again.';
+  }catch(error){if(current())operation.error=error.message||'Could not save. Please try again.'}
+  finally{operation.saving=false;publishEditor(operation)}
  };
- useEffect(()=>{if(!draft.mode)return;form.current?.scrollIntoView?.({block:'nearest'});form.current?.querySelector?.('input')?.focus()},[draft.mode,draft.id]);
- return {host,state,act,refreshResources:host.refreshResources,prefix,view,draft,form,saving,formError,history,refreshing,workspace,workspaceCount,allChats,setDraft,updateDraft,choose,submit};
+ return {host,state,act,refreshResources:host.refreshResources,prefix,view,draft,form,saving,formError,history,refreshing,workspace,workspaceCount,allChats,setDraft,finishDraft,updateDraft,choose,submit};
 }
-export function NavigationEditor({model,deleteOwner=true}){
- const editorId=useId();
- const {state,act,draft,form,saving,formError,setDraft,updateDraft,submit}=model;
+export function NavigationEditor({model,deleteOwner=true,active=true}){
+ const editorId=useId(),focusReturn=useRef(null),closingRef=useRef(null);
+ const [closing,setClosing]=useState(null);
+ const {state,act,form,saving,formError,setDraft,finishDraft,updateDraft,submit}=model;
+ const focusContext=navigationDetailsContext(state);
+ const holdsClose=active&&closing&&!closing.stale&&closing.host===model.host&&closing.context===focusContext
+  &&(!model.draft.mode||JSON.stringify(model.draft)===closing.basis);
+ const draft=holdsClose?closing.draft:model.draft,busy=saving||!!(holdsClose&&closing.pending);
+ useLayoutEffect(()=>{
+  if(closingRef.current&&!holdsClose){
+   closingRef.current.stale=true;closingRef.current=null;setClosing(null);
+  }
+  const previous=focusReturn.current;
+  if(!active||!['rename','remove'].includes(draft.mode)){
+   focusReturn.current=null;
+   if(active&&!draft.mode&&previous&&previous.host===model.host&&previous.context===focusContext)previous.intent?.restore();
+   previous?.intent?.dispose();return;
+  }
+  if(previous&&previous.host===model.host&&previous.mode===draft.mode&&previous.id===draft.id&&previous.context===focusContext)return;
+  const followsPending=!!previous?.pendingFocus;
+  const inheritsFocus=followsPending?!!previous.intent?.eligible():!saving;
+  previous?.intent?.dispose();
+  const intent=workspaceEditorFocus(form.current,draft.id);
+  focusReturn.current={host:model.host,mode:draft.mode,id:draft.id,context:focusContext,pendingFocus:followsPending||saving,needsFocus:inheritsFocus&&(!previous||previous.id!==draft.id||previous.mode!==draft.mode||previous.host!==model.host),intent};
+  if(followsPending||saving)intent?.watch(inheritsFocus);
+ },[active,draft.mode,draft.id,model.host,focusContext,holdsClose]);
+ useEffect(()=>{
+  const visit=focusReturn.current;
+  if(!active||!visit?.needsFocus)return;
+  if(busy){
+   const node=form.current,document=node?.ownerDocument;
+   if(!document)return;
+   const withdraw=event=>{if(!node.contains(event.target))visit.needsFocus=false};
+   const hidden=()=>{if(document.visibilityState==='hidden')visit.needsFocus=false};
+   document.addEventListener('focusin',withdraw,true);document.addEventListener('pointerdown',withdraw,true);document.addEventListener('visibilitychange',hidden);
+   return()=>{document.removeEventListener('focusin',withdraw,true);document.removeEventListener('pointerdown',withdraw,true);document.removeEventListener('visibilitychange',hidden)};
+  }
+  visit.pendingFocus=false;
+  if(!visit.intent?.eligible()&&visit.intent){visit.needsFocus=false;return}
+  visit.needsFocus=false;
+  form.current?.scrollIntoView?.({block:'nearest'});
+  (form.current?.querySelector?.('input:not(:disabled)')||form.current?.querySelector?.('button[aria-label="Cancel navigation edit"]'))?.focus();
+ },[active,draft.mode,draft.id,model.host,busy]);
+ useLayoutEffect(()=>()=>{focusReturn.current?.intent?.dispose();focusReturn.current=null},[]);
+ const close=async()=>{
+  if(closingRef.current?.pending)return;
+  const visit=focusReturn.current,attempt={host:model.host,context:focusContext,draft,basis:JSON.stringify(draft),pending:true,stale:false};
+  closingRef.current=attempt;setClosing(attempt);
+  try{
+   await finishDraft(()=>{
+    if(!attempt.stale&&closingRef.current===attempt&&focusReturn.current===visit)visit?.intent?.arm();
+   });
+   if(closingRef.current===attempt){closingRef.current=null;setClosing(null)}
+  }catch(error){
+   if(!attempt.stale&&closingRef.current===attempt){
+    const failed={...attempt,pending:false,error:error.message};
+    if(visit)visit.needsFocus=!!visit.intent?.eligible();
+    closingRef.current=failed;setClosing(failed);
+   }else if(closingRef.current===attempt){closingRef.current=null;setClosing(null)}
+  }
+ };
+ const cancel=()=>{if(busy)return;const visit=focusReturn.current;if(visit)visit.pendingFocus=true;visit?.intent?.watch();return close()};
+ const save=event=>{
+  if(busy){event.preventDefault();return}
+  const visit=focusReturn.current;if(visit)visit.pendingFocus=true;visit?.intent?.watch();
+  return submit(event,close);
+ };
+ if(!active)return null;
  // A hidden browser and the sidebar share this draft. Only its active surface
  // may obtain a deletion token; a second preview invalidates the first token.
  if(draft.mode==='chat-delete'&&!deleteOwner)return null;
  if(draft.mode==='add')return <WorkspaceForm state={state} act={act} onDone={()=>setDraft({})} onCancel={()=>setDraft({})}/>;
- return <>{draft.mode==='chat-delete'&&<div className="a-nav-form"><strong>Delete chat?</strong><ChatDelete key={draft.id} id={draft.id} act={act} cancel={()=>setDraft({})}/></div>}    {draft.mode&&draft.mode!=='chat-rename'&&draft.mode!=='chat-delete'&&<form ref={form} className="a-nav-form" aria-busy={saving} onSubmit={submit}>
-     <div className="a-nav-form-title"><strong>{draft.mode==='rename'?'Rename workspace':'Remove workspace?'}</strong><button className="a-icon" type="button" aria-label="Cancel navigation edit" data-action="view.update" onClick={()=>setDraft({})}><X/></button></div>
-     {draft.mode==='rename'?<><label htmlFor={editorId+'-name'}>Name</label><input id={editorId+'-name'} maxLength={200} value={draft.name||''} required data-action="view.update" onChange={e=>updateDraft({name:e.target.value})}/></>:<p>Remove {draft.name} from this list? Its files and chats will stay on disk.</p>}
-     <button type="submit" disabled={saving} className={draft.mode==='remove'?'a-soft a-danger':'a-primary'} data-action={draft.mode==='rename'?'workspace.rename':draft.mode==='remove'?'workspace.remove':'session.rename'}>{saving?'Saving…':draft.mode==='remove'?'Remove registration':'Save name'}</button>
+ return <>{draft.mode==='chat-delete'&&<div className="a-nav-form"><strong>Delete chat?</strong><ChatDelete key={draft.id} id={draft.id} act={act} cancel={()=>setDraft({})}/></div>}    {draft.mode&&draft.mode!=='chat-rename'&&draft.mode!=='chat-delete'&&<form ref={form} className="a-nav-form" aria-busy={busy} onSubmit={save}>
+     <div className="a-nav-form-title"><strong>{draft.mode==='rename'?'Rename workspace':'Remove workspace?'}</strong><button className="a-icon" type="button" aria-label="Cancel navigation edit" disabled={busy} data-action="view.update" onClick={cancel}><X/></button></div>
+     {draft.mode==='rename'?<><label htmlFor={editorId+'-name'}>Name</label><input id={editorId+'-name'} maxLength={200} value={draft.name||''} disabled={busy||!!holdsClose} required data-action="view.update" onChange={e=>updateDraft({name:e.target.value})}/></>:<p>Remove {draft.name} from this list? Its files and chats will stay on disk.</p>}
+     <button type="submit" disabled={busy||!!holdsClose} className={draft.mode==='remove'?'a-soft a-danger':'a-primary'} data-action={draft.mode==='rename'?'workspace.rename':draft.mode==='remove'?'workspace.remove':'session.rename'}>{busy?'Saving…':draft.mode==='remove'?'Remove workspace':'Save name'}</button>
+     {holdsClose&&closing.error&&<p role="alert">The editor could not close: {closing.error} No workspace action was repeated. Cancel to try closing it again.</p>}
      {formError&&<p role="alert" className="a-danger">{formError}</p>}
     </form>}
 </>;
@@ -113,9 +232,10 @@ export function NavigationEditor({model,deleteOwner=true}){
 export function WorkspaceManager({host,paired=false}){
  const model=useNavigationController(host,'workspaces');
  const {state,act,allChats,workspace,workspaceCount,setDraft}=model;
- if(paired)return <NavigationEditor model={model}/>;
- return <><NavigationEditor model={model}/>    {!allChats&&<WorkspaceExplorer state={state} act={act}/>}
-    {!allChats&&workspace&&<div className="a-nav-workspace-path"><span className="a-workspace-full-path" title={workspace.path||'Workspace folder unavailable'}>{workspace.path||'Workspace folder unavailable'}</span><button type="button" className="a-icon" aria-label="Rename workspace" data-action="view.update" onClick={()=>setDraft({mode:'rename',id:workspace.id,name:workspace.name})}><Pencil/></button><button type="button" className="a-icon" aria-label="Remove workspace registration" disabled={workspaceCount<2} data-action="view.update" onClick={()=>setDraft({mode:'remove',id:workspace.id,name:workspace.name})}><Trash2/></button></div>}
+ const editorActive=useSidebarEditor(model,'workspaces');
+ if(paired)return <NavigationEditor model={model} active={editorActive}/>;
+ return <><NavigationEditor model={model} active={editorActive}/>    {!allChats&&<WorkspaceExplorer state={state} act={act}/>}
+    {!allChats&&workspace&&<div className="a-nav-workspace-path"><span className="a-workspace-full-path" title={workspace.path||'Workspace folder unavailable'}>{workspace.path||'Workspace folder unavailable'}</span><button type="button" className="a-icon" aria-label="Rename workspace" data-action="view.update" onClick={()=>setDraft({mode:'rename',id:workspace.id,name:workspace.name})}><Pencil/></button><button type="button" className="a-icon" aria-label="Remove workspace" disabled={workspaceCount<2} data-action="view.update" onClick={()=>setDraft({mode:'remove',id:workspace.id,name:workspace.name})}><Trash2/></button></div>}
 </>;
 }
 function PairedWorkspaceBrowser({host,onOpen}){
@@ -124,21 +244,85 @@ function PairedWorkspaceBrowser({host,onOpen}){
 }
 export function ChatDetails({chat,model,now,close}){
  const {state,act,draft,setDraft,choose,prefix}=model,activity=activityFor(chat,state);
+ const renameInvoker=useRef(null),renameCloseFocus=useRef(null),[renameReturn,setRenameReturn]=useState(null),[renameCloseError,setRenameCloseError]=useState('');
+ const renameDraft=useRef(draft);renameDraft.current=draft;
+ const renameVisit=useRef({draft,version:0});
+ if(renameVisit.current.draft!==draft){if(draft.mode)renameVisit.current.version++;renameVisit.current.draft=draft}
+ const renameVersion=renameVisit.current.version;
+ useLayoutEffect(()=>{
+  if(!renameReturn)return;
+  if(renameReturn.context!==pinContext||renameReturn.owner!==pinVisit.current
+   ||renameReturn.version!==renameVisit.current.version||!pinAlive.current){
+   renameReturn.eligible=false;renameReturn.dispose();if(renameCloseFocus.current===renameReturn)renameCloseFocus.current=null;
+   setRenameReturn(null);return;
+  }
+  // An accepted clear receipt can precede React committing its empty draft.
+  // Retain the one-shot intent and watcher until that matching render arrives.
+  if(draft.mode)return;
+  renameReturn.dispose();if(renameCloseFocus.current===renameReturn)renameCloseFocus.current=null;
+  setRenameReturn(null);
+  const document=renameInvoker.current?.ownerDocument||globalThis.document;if(!document)return;
+  if(renameReturn.eligible&&document.visibilityState!=='hidden'
+   &&(document.activeElement===document.body||document.activeElement===renameReturn.focus))renameInvoker.current?.focus({preventScroll:true});
+ },[draft.mode,renameReturn]);
+ const cancelRename=async intent=>{
+  const context=pinContext,focus=globalThis.document?.activeElement,version=renameVersion,owner=renameOwner,
+   focusForm=intent?.focusForm||focus?.closest?.('.a-nav-chat-rename');
+  if(!pinAlive.current||pinVisit.current!==owner||pinOwner.current!==context||renameVisit.current.version!==version
+   ||renameDraft.current.mode!=='chat-rename'||renameDraft.current.id!==chat.id||renameCloseFocus.current)return;
+  const document=focusForm?.ownerDocument||renameInvoker.current?.ownerDocument||globalThis.document;
+  const attempt={context,focus,version,owner,eligible:document?.visibilityState!=='hidden'
+   &&(typeof intent?.returnFocus==='function'?intent.returnFocus():!!focusForm?.contains(focus))};
+  // This parent survives optimistic setDraft({}) unmounting ChatRename.
+  // A one-shot close intent must keep watching until its own receipt settles.
+  const focused=event=>{if(event.target!==document?.body&&!focusForm?.contains(event.target))attempt.eligible=false};
+  const pointed=event=>{if(!focusForm?.contains(event.target))attempt.eligible=false};
+  const hidden=()=>{if(document?.visibilityState==='hidden')attempt.eligible=false};
+  attempt.dispose=()=>{
+   document?.removeEventListener?.('focusin',focused,true);document?.removeEventListener?.('pointerdown',pointed,true);document?.removeEventListener?.('visibilitychange',hidden);
+  };
+  document?.addEventListener?.('focusin',focused,true);document?.addEventListener?.('pointerdown',pointed,true);document?.addEventListener?.('visibilitychange',hidden);
+  renameCloseFocus.current=attempt;
+  setRenameCloseError('');
+  try{
+   const result=await setDraft({});
+   const receipt=result?.result?.accepted!==undefined?result.result:result;
+   if(receipt?.accepted!==true)throw Error(receipt?.error||'Could not close the rename editor. Check the current edit before trying again.');
+   if(pinAlive.current&&pinVisit.current===owner&&renameVisit.current.version===version
+    &&renameCloseFocus.current===attempt){attempt.accepted=true;setRenameReturn(attempt)}
+  }catch(error){if(pinAlive.current&&pinVisit.current===owner&&renameVisit.current.version===version)setRenameCloseError(error.message||'Could not close the rename editor.')}
+  finally{if(!attempt.accepted){attempt.dispose();if(renameCloseFocus.current===attempt)renameCloseFocus.current=null}}
+ };
  const title=chat.title||'Untitled conversation',managed=chat.location?.kind==='managed';
  const [pinError,setPinError]=useState(''),[reviewError,setReviewError]=useState(''),[reviewing,setReviewing]=useState(false);
  const [pinning,setPinning]=useState(false),pinFlight=useRef(false),pinOwner=useRef(null),pinAlive=useRef(true);
  const pinContext=chat.id+'|'+navigationDetailsContext(state);pinOwner.current=pinContext;
+ const pinHost=model.host,pinGeneration=state.generation,
+  pinSourceHost=state.navigationResourceScope?.[0],pinSourceBootstrap=state.navigationResourceScope?.[1];
+ const pinVisit=useRef({context:pinContext,host:pinHost,generation:pinGeneration,sourceHost:pinSourceHost,sourceBootstrap:pinSourceBootstrap});
+ const previousPinVisit=pinVisit.current;
+ if(previousPinVisit.context!==pinContext||previousPinVisit.host!==pinHost||previousPinVisit.generation!==pinGeneration
+  ||previousPinVisit.sourceHost!==pinSourceHost||previousPinVisit.sourceBootstrap!==pinSourceBootstrap)
+  pinVisit.current={context:pinContext,host:pinHost,generation:pinGeneration,sourceHost:pinSourceHost,sourceBootstrap:pinSourceBootstrap};
+ const renameOwner=pinVisit.current;
+ useLayoutEffect(()=>{
+  const attempt=renameCloseFocus.current;
+  if(attempt&&(attempt.owner!==renameOwner||attempt.version!==renameVersion)){
+   attempt.eligible=false;attempt.dispose();renameCloseFocus.current=null;
+  }
+ },[renameOwner,renameVersion]);
+ useLayoutEffect(()=>()=>{const attempt=renameCloseFocus.current;if(attempt){attempt.eligible=false;attempt.dispose();renameCloseFocus.current=null}},[]);
  useEffect(()=>{pinAlive.current=true;return()=>{pinAlive.current=false}},[]);
  useEffect(()=>setPinError(''),[pinContext]);
  const togglePin=async()=>{
   if(pinFlight.current)return;pinFlight.current=true;setPinning(true);setPinError('');
-  const owner=pinContext,target={id:chat.id,pinned:!chat.pinned};
+  const owner=pinVisit.current,target={id:chat.id,pinned:!chat.pinned};
   try{
    const response=await act('session.pin',target);
    const receipt=response?.result?.accepted!==undefined?response.result:response;
    if(receipt?.accepted!==true)throw Error(receipt?.error||'The pin change could not be confirmed. Review this chat’s current pin state.');
-   if(pinAlive.current&&pinOwner.current===owner)close(true);
-  }catch(error){if(pinAlive.current&&pinOwner.current===owner)setPinError(error.message||'The pin change could not be confirmed.')}
+   if(pinAlive.current&&pinVisit.current===owner)close(true);
+  }catch(error){if(pinAlive.current&&pinVisit.current===owner)setPinError(error.message||'The pin change could not be confirmed.')}
   finally{pinFlight.current=false;if(pinAlive.current)setPinning(false)}
  };
  const [readError,setReadError]=useState(''),[reading,setReading]=useState(false),readFlight=useRef(false);
@@ -148,12 +332,29 @@ export function ChatDetails({chat,model,now,close}){
  const readUnavailable=!readKnown||(markedUnread&&!unread.length);
  const changeRead=async()=>{
   if(readFlight.current||readUnavailable)return;readFlight.current=true;setReading(true);setReadError('');
-  try{if(unread.length)await readItems(act,unread);else await act('session.markUnread',{id:chat.id});close()}
-  catch(error){setReadError(error.message||'Could not change read state. Please try again.')}
-  finally{readFlight.current=false;setReading(false)}
+  const owner=pinVisit.current;
+  try{
+   const response=unread.length?await readItems(act,unread):await act('session.markUnread',{id:chat.id});
+   const receipt=response?.result?.accepted!==undefined?response.result:response;
+   if(receipt?.accepted!==true)throw Error(receipt?.error||'Could not confirm the read state change. Check the current state before trying again.');
+   if(pinAlive.current&&pinVisit.current===owner)close();
+  }
+  catch(error){if(pinAlive.current&&pinVisit.current===owner)setReadError(error.message||'Could not change read state. Please try again.')}
+  finally{readFlight.current=false;if(pinAlive.current)setReading(false)}
  };
  const errorItem=state.attention?.items?.find(item=>item.id==='session:'+chat.id&&item.sessionId===chat.id&&!item.read);
- const review=async()=>{if(reviewing||!errorItem)return;setReviewing(true);setReviewError('');try{await readItems(act,[errorItem])}catch(error){setReviewError(error.message||'Could not mark this error reviewed.')}finally{setReviewing(false)}};
+ const reviewKey=JSON.stringify([pinContext,errorItem?.id,errorItem?.fingerprint]),reviewOwner=useRef({key:reviewKey}),reviewFlight=useRef(null);
+ if(reviewOwner.current.key!==reviewKey)reviewOwner.current={key:reviewKey};
+ useEffect(()=>{setReviewError('');setReviewing(false)},[reviewKey]);
+ const review=async()=>{
+  if(reviewFlight.current?.owner===reviewOwner.current||!errorItem)return;
+  const requested={owner:reviewOwner.current};reviewFlight.current=requested;setReviewing(true);setReviewError('');
+  try{
+   const response=await readItems(act,[errorItem]),receipt=response?.result?.accepted!==undefined?response.result:response;
+   if(receipt?.accepted!==true)throw Error(receipt?.error||'Could not confirm the error review. Check the current error before trying again.');
+  }catch(error){if(pinAlive.current&&reviewOwner.current===requested.owner)setReviewError(error.message||'Could not mark this error reviewed.')}
+  finally{if(reviewFlight.current===requested)reviewFlight.current=null;if(pinAlive.current&&reviewOwner.current===requested.owner)setReviewing(false)}
+ };
  return <><div className="a-navigation-detail-heading"><MessageCircle/>Chat details</div><h3>{title}</h3>
   {chat.titlePreviewSource==='first-message'&&<p className="a-caption">Preview from the first message. Rename this chat to give it a permanent name.</p>}
   <div className="a-navigation-detail-status">{activity.waiting?.targets?.length?<DependencyWaitingContent activity={activity} act={act}/>:<><NavigationStatus activity={activity}/><strong>{activity.label}</strong></>}</div>
@@ -162,18 +363,19 @@ export function ChatDetails({chat,model,now,close}){
   <dl><dt>Workspace</dt><dd>{managed?'No workspace':chat.workspaceName||chat.workspace?.split(/[\\/]/).filter(Boolean).at(-1)}</dd></dl>
   <CopyDetail label={managed?"Chat files":"Full workspace path"} value={chat.workspace||'Unavailable'}/>
   {managed&&<p className="a-caption">Files stored in this chat’s managed folder.</p>}
-  {draft.mode==='chat-rename'&&draft.id===chat.id?<ChatRename inputId={prefix+'-name'} chat={chat} act={act} cancel={()=>setDraft({})}/>:<div className="a-navigation-actions">
+  {draft.mode==='chat-rename'&&draft.id===chat.id?<ChatRename inputId={prefix+'-name'} chat={chat} act={act} ownerToken={renameOwner} cancel={cancelRename}/>:<div className="a-navigation-actions">
    <button type="button" className="a-link" data-action="session.select" onClick={()=>{close();choose(chat.id)}}><ArrowUpRight/>Open chat</button>
    {errorItem&&<button type="button" className="a-link" data-action="attention.read" disabled={reviewing} onClick={review}>{reviewing?'Marking reviewed…':'Mark error reviewed'}</button>}
    {reviewError&&<span role="alert">{reviewError}</span>}
    <button type="button" aria-label={`${chat.pinned?'Unpin':'Pin'} ${title}`} aria-pressed={!!chat.pinned} aria-busy={pinning||undefined} disabled={pinning} data-action="session.pin" onClick={togglePin}><Pin/>{chat.pinned?'Unpin':'Pin'}</button>
    {pinError&&<span role="alert">{pinError}</span>}
-   <button type="button" aria-label={'Rename '+title} data-action="view.update" onClick={()=>setDraft({mode:'chat-rename',id:chat.id,name:title})}><Pencil/>Rename</button>
+   <button ref={renameInvoker} type="button" aria-label={'Rename '+title} data-action="view.update" onClick={()=>setDraft({mode:'chat-rename',id:chat.id,name:title})}><Pencil/>Rename</button>
    <button type="button" disabled={reading||readUnavailable} data-action={markedUnread?'attention.read':'session.markUnread'} onClick={changeRead}>{reading?'Saving…':markedUnread?'Mark read':'Mark unread'}</button>
    {readError&&<span role="alert">{readError}</span>}
    <ArchiveButton aria-label={(chat.archived?'Restore ':'Archive ')+title} chat={chat} archived={chat.archived}/>
    {managed&&!chat.parentId&&<button type="button" className="a-danger" aria-label={'Delete '+title} data-action="view.update" onClick={()=>{close();setDraft({mode:'chat-delete',id:chat.id,name:title})}}><Trash2/>Delete</button>}
   </div>}
+  {renameCloseError&&<span role="alert">{renameCloseError}</span>}
  </>;
 }
 function SidebarSection({id,title,count,model,actions,children}){
@@ -473,20 +675,53 @@ export function ChatListViews({page,view,act}){
   <label>Group by<select aria-label="Group conversations" value={view.navGroup||'recent'} data-action="view.update" onChange={e=>change({navGroup:e.target.value})}><option value="recent">Recent / date</option><option value="workspace">Workspace</option><option value="status">Status</option></select></label>
  </div>;
 }
+const chatAge=view=>CHAT_AGES.includes(view.navAge)||view.navAge==='1y'?view.navAge:'all';
 export function ChatAgeFilter({view,act}){
- const age=CHAT_AGES.includes(view.navAge)||view.navAge==='1y'?view.navAge:'all',id=useId();
+ const age=chatAge(view),id=useId();
  // Preserve an existing/API year filter without silently widening it. Its
  // unticked current position retires on the first explicit six-stop choice.
  const legacy=age==='1y';
  return <div className="a-chat-age-filter"><label htmlFor={id}>Last activity <strong>{age==='all'?'All':age}</strong></label><div className="a-chat-age-track"><input id={id} type="range" min="0" max="10" step={legacy?1:2} value={legacy?9:CHAT_AGES.indexOf(age)*2} aria-label="Filter conversations by age" aria-valuetext={age==='all'?'All activity dates':`Within the last ${({'24h':'24 hours','7d':'7 days','14d':'14 days','30d':'30 days','90d':'90 days','1y':'year'})[age]}`} data-action="view.update" onChange={e=>patch(act,{navAge:CHAT_AGES[Math.round(Number(e.target.value)/2)]})}/><div className="a-chat-age-stops" aria-hidden="true">{CHAT_AGES.map(value=><span key={value}/>)}</div></div></div>;
 }
 export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}){
- const root=useRef(null),input=useRef(null);
+ const root=useRef(null),input=useRef(null),results=useRef(null),archiveFocus=useRef(null);
+ const archive=useContext(ArchiveContext),nav=useContext(WorkNavigationContext),notice=archive?.notice;
+ const focusScope=JSON.stringify([identity,layout,model.state.navigationResourceScope,
+  navigationDetailsContext(model.state),view.panel,view.navChatPage?.index,Object.entries(page.scope||{}).sort()]);
+ const rows=()=>[...results.current.querySelectorAll('.a-nav-chat[data-session-id]')];
+ const captureArchiveFocus=(id,archived)=>{
+  if((view.navArchive||'active')!==(archived?'active':'archived'))return;
+  const isCurrent=nav?.captureFocusInteraction?.(),visible=rows(),index=visible.findIndex(row=>row.dataset.sessionId===id);
+  if(!isCurrent||index<0)return;
+  archiveFocus.current={id,archived,isCurrent,scope:focusScope,host:model.host,row:visible[index],previous:notice?.operation,
+   neighbors:[...visible.slice(index+1),...visible.slice(0,index).reverse()].map(row=>row.dataset.sessionId)};
+ };
+ useEffect(()=>{
+  const intent=archiveFocus.current;
+  if(!intent)return;
+  const doc=results.current?.ownerDocument;
+  if(intent.scope!==focusScope||intent.host!==model.host||!intent.isCurrent()||!doc?.hasFocus()||doc.hidden){
+   archiveFocus.current=null;return;
+  }
+  if(!notice||notice.operation===intent.previous||notice.phase==='pending')return;
+  if(notice.id!==intent.id||notice.phase!=='success'||notice.archive!==intent.archived){
+   archiveFocus.current=null;return;
+  }
+  // A receipt and its result list can arrive in either order. Wait for both,
+  // and run after the removed flyout's modal cleanup has released inert.
+  if(page.pending||page.unavailable||intent.row.isConnected||page.items.some(row=>row.id===intent.id))return;
+  archiveFocus.current=null;
+  if(doc.activeElement!==doc.body||results.current.closest('[hidden],[inert],[aria-hidden="true"]'))return;
+  const buttons=new Map(rows().map(row=>[row.dataset.sessionId,row.querySelector('[data-navigation-select]')]));
+  const usable=node=>node?.isConnected&&!node.disabled&&!node.closest('[hidden],[inert],[aria-hidden="true"]')&&node.checkVisibility({visibilityProperty:true});
+  const target=[...intent.neighbors.map(id=>buttons.get(id)),input.current].find(usable);
+  target?.focus();
+ },[focusScope,model.host,notice,page]);
  const counts=page.activityCounts||{};
- const active=(view.navArchive||'active')!=='active'||(view.navStatusFilter||'all')!=='all'||view.navLocationFilter==='managed';
- useEffect(()=>{input.current?.focus()},[]);
+ const active=(view.navArchive||'active')!=='active'||(view.navStatusFilter||'all')!=='all'||view.navLocationFilter==='managed'||chatAge(view)!=='all';
+ useEffect(()=>{input.current?.focus({preventScroll:true})},[]);
  const update=value=>patch(viewAct,value);
- const clear=()=>{update({navFilter:'',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'});input.current?.focus()};
+ const clear=()=>{update({navFilter:'',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAge:'all'});input.current?.focus()};
  const keyboard=event=>{
   if(event.key==='Escape'&&event.target===input.current){event.preventDefault();if(view.navFilter)update({navFilter:''});return}
   if(!['ArrowDown','ArrowUp'].includes(event.key)||!(event.target===input.current||event.target.matches('.a-nav-chat-select')))return;
@@ -507,9 +742,9 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}
    </div></details>
    <label className="a-search-sort">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} onChange={e=>update({navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
   </div>
-  <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>update({navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'})}>Clear filters</button>}</div>
+  <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>update({navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAge:'all'})}>Clear filters</button>}</div>
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>update({navStatusFilter})}/>}
-  <div aria-label="Search results">{layout?<LandingChats page={page} model={model} now={now} showLocation layout={layout} identity={identity} onPage={index=>update({navChatPage:{...page.scope,index}})}/>:<div className="a-nav-chats" aria-busy={!!page.pending}>{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<ChatRow chat={chat} model={model} now={now} showLocation/></React.Fragment>)}</div>}</div>
+  <div ref={results} aria-label="Search results"><ArchiveRowFocus.Provider value={captureArchiveFocus}>{layout?<LandingChats page={page} model={model} now={now} showLocation layout={layout} identity={identity} onPage={index=>update({navChatPage:{...page.scope,index}})}/>:<div className="a-nav-chats" aria-busy={!!page.pending}>{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<ChatRow chat={chat} model={model} now={now} showLocation/></React.Fragment>)}</div>}</ArchiveRowFocus.Provider></div>
   {!page.total&&!page.pending&&!page.unavailable&&<div className="a-search-empty"><h2>No chats found</h2><p>Try another name or workspace, or clear your filters.</p><button type="button" className="a-soft" onClick={clear}>Clear search and filters</button></div>}
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>update({navChatPage:{...page.scope,index}})}/>}
  </section>;
@@ -519,7 +754,7 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
  return <>
   <div className="a-nav-search"><Search/><input aria-label="Filter conversations" maxLength={500} type="search" value={view.navFilter||''} placeholder={showLocation?'Find chats or paths · * ?':'Find chats · * ? patterns'} data-action="view.update" onChange={e=>patch(viewAct,{navFilter:e.target.value})}/></div>
   {page.scope?.section==='workspace'&&<ChatListViews page={page} view={view} act={viewAct}/>}
-  <details className="a-sidebar-filters"><summary>Filters{view.navFilter||view.navArchive&&view.navArchive!=='active'||view.navStatusFilter&&view.navStatusFilter!=='all'||view.navLocationFilter==='managed'?' · active':''}</summary>
+  <details className="a-sidebar-filters"><summary>Filters{view.navFilter||view.navArchive&&view.navArchive!=='active'||view.navStatusFilter&&view.navStatusFilter!=='all'||view.navLocationFilter==='managed'||chatAge(view)!=='all'?' · active':''}</summary>
    <LibraryFilters state={{...model.state,view}} act={viewAct}/>
    <label className="a-managed-chat-filter">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} data-action="view.update" onChange={e=>patch(viewAct,{navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
    {showLocation&&<label className="a-managed-chat-filter">Location<select aria-label="Filter chats by location" value={view.navLocationFilter||'all'} data-action="view.update" onChange={e=>patch(viewAct,{navLocationFilter:e.target.value})}><option value="all">All locations</option><option value="managed">No workspace</option></select></label>}
@@ -558,15 +793,16 @@ function LegacyConversationList({host,workspaceHost}){
  const browseWorkspaces=()=>patch(act,{navWorkspaceList:true});
  const openWorkspace=()=>patch(act,{navWorkspaceList:false,navChatScope:'workspace',navFilter:'',navStatusFilter:'all',navArchive:'active',navLocationFilter:'all'});
  const selectedWorkspace=workspaceState.workspaceExplorer?.selected;
+ const editorActive=useSidebarEditor(model,'chats'),workspaceEditorActive=useSidebarEditor(workspaceModel,'workspaces');
  return <div className="a-sidebar-navigation">
-  <NavigationEditor model={model}/>
-  {!workspaceHost&&<NavigationEditor model={workspaceModel}/>}
+  <NavigationEditor model={model} active={editorActive}/>
+  {!workspaceHost&&<NavigationEditor model={workspaceModel} active={workspaceEditorActive}/>}
   {!!pins.total&&<SidebarSection id="pinned" title="Pinned" count={pins.total} model={model}>{state.pinnedNavigation?<PinnedItems page={pins} model={model} workspaceModel={workspaceModel} canEdit={!!workspaceHost||!model.draft.mode} now={now}/>:<PinnedChats page={pins} model={model} now={now}/>}</SidebarSection>}
   <SidebarSection id="workspaces" title="Workspaces" count={workspaceState.workspaceExplorer?.totalWorkspaces} model={model} actions={<button ref={createButton} type="button" className="a-icon" aria-label="New workspace" data-action="view.update" onClick={()=>{setCreating(true);patch(act,{navSectionsCollapsed:(view.navSectionsCollapsed||[]).filter(key=>key!=='workspaces')})}}><Plus/></button>}>
    {creating&&<WorkspaceForm state={workspaceState} act={workspaceAct} onDone={closeCreate} onCancel={closeCreate}/>}
    {browsing?(workspaceHost?<PairedWorkspaceBrowser host={workspaceHost} onOpen={openWorkspace}/>:<WorkspaceExplorer state={state} act={act} onOpen={openWorkspace} onEdit={model.setDraft} heading={false} previewLimit={8}/>):<div className="a-workspace-chat-view" aria-label={'Chats in '+workspace.name}>
     <button type="button" className="a-navigation-back" data-action="view.update" onClick={browseWorkspaces}><ArrowLeft/>All workspaces</button>
-    <NavigationRow contextKey={navigationDetailsContext(state)} className="a-navigation-workspace" label={workspace.name} details={({close})=><WorkspaceDetails row={selectedWorkspace||{...workspace,chatCount:workspaceChats.total}} now={now} actions={<><button type="button" data-action="view.update" onClick={()=>{close();workspaceAct('view.update',{patch:{workspaceDraft:{mode:'rename',id:workspace.id,name:workspace.name}}})}}><Pencil/>Rename</button><button type="button" className="a-danger" disabled={workspaceState.library?.workspaceCount<2} data-action="view.update" onClick={()=>{close();workspaceAct('view.update',{patch:{workspaceDraft:{mode:'remove',id:workspace.id,name:workspace.name}}})}}><Trash2/>Remove registration</button></>}/>}><Folder/><div><strong>{workspace.name}</strong><small title={workspace.path}>{compactParent(workspace.path)}</small></div></NavigationRow>
+    <NavigationRow contextKey={navigationDetailsContext(state)} className="a-navigation-workspace" label={workspace.name} details={({close})=><WorkspaceDetails row={selectedWorkspace||{...workspace,chatCount:workspaceChats.total}} now={now} actions={<><button type="button" data-action="view.update" onClick={()=>{close();workspaceAct('view.update',{patch:{workspaceDraft:{mode:'rename',id:workspace.id,name:workspace.name}}})}}><Pencil/>Rename</button><button type="button" className="a-danger" disabled={workspaceState.library?.workspaceCount<2} data-action="view.update" onClick={()=>{close();workspaceAct('view.update',{patch:{workspaceDraft:{mode:'remove',id:workspace.id,name:workspace.name}}})}}><Trash2/>Remove workspace</button></>}/>}><Folder/><div><strong>{workspace.name}</strong><small title={workspace.path}>{compactParent(workspace.path)}</small></div></NavigationRow>
     <div className="a-sidebar-workspace-actions"><span>{workspaceChats.total} chats</span><button type="button" className="a-link" aria-label={'New chat in '+workspace.name} data-action="session.draft" onClick={()=>act('session.draft',{workspace:workspace.path})}><Plus/>New chat</button></div>
     <ChatList page={workspaceChats} model={model} view={view} viewAct={act} now={now} showLocation={false}/>
    </div>}
@@ -587,8 +823,21 @@ function StatusGroup({kind,model,navigation,now}){
   &&page.workScope===(model.state.workHomePinnedScope||'all')
   &&page.scope?.age===(view.navAge||'all');
  const update=navigation.updateSidebar;
- useLayoutEffect(()=>{if(ready&&restore.current){root.current?.querySelector(`[data-status-page="${restore.current}"]`)?.focus();restore.current=null}},[ready,page?.index]);
- const turn=(index,direction)=>{restore.current=direction;update({navStatusPages:{...view.navStatusPages,[kind]:index}})};
+ const focusScope=JSON.stringify([model.state.navigationResourceScope?.slice(0,2),model.state.generation,model.state.selectedSessionId,model.state.selectedWorkspaceId,model.state.workHomePinnedScope||'all',view.navAge||'all']);
+ useLayoutEffect(()=>{
+  if(restore.current&&(restore.current.scope!==focusScope||restore.current.index!==requested)){restore.current=null;return}
+  if(!ready||!restore.current||page.index!==restore.current.index)return;
+  const pending=restore.current;restore.current=null;
+  if(document.activeElement!==document.body&&document.activeElement!==pending.owner)return;
+  const direction=root.current?.querySelector(`[data-status-page="${pending.direction}"]:not(:disabled)`);
+  (direction||root.current?.querySelector('[data-status-page]:not(:disabled)')||root.current?.querySelector('.a-sidebar-section-heading button'))?.focus({preventScroll:true});
+ },[ready,page?.index,focusScope,requested]);
+ const turn=(index,direction)=>{
+  const pending={direction,index,scope:focusScope,owner:document.activeElement};restore.current=pending;
+  Promise.resolve(update({navStatusPages:{...view.navStatusPages,[kind]:index}}))
+   .then(result=>{if(result?.accepted===false&&restore.current===pending)restore.current=null})
+   .catch(()=>{if(restore.current===pending)restore.current=null});
+ };
  return <section ref={root} className="a-sidebar-section a-status-group" aria-label={group.title} data-status-group={kind}>
   <div className="a-sidebar-section-heading"><button type="button" aria-expanded={!closed} aria-controls={id} onClick={()=>update({navStatusCollapsed:closed?collapsed.filter(key=>key!==kind):[...collapsed,kind]})}><span>{group.title}</span><ChevronRight className={closed?'':'is-open'}/>{!closed&&ready&&covered&&kind!=='idle'&&<small>{page.total}</small>}</button></div>
   <div id={id} hidden={closed}>
@@ -612,9 +861,10 @@ function QuietSidebar({host,workspaceHost,navigation}){
  const workspaceModel={...workspaceController,state:sidebarReadingSnapshot(workspaceController.state)},workspaceState=workspaceModel.state;
  const pins=model.state.pinnedNavigation||model.state.sidebarNavigation?.pinned||{items:[],total:0,pages:1};
  const status=navigation.sidebarView.navMode==='status';
+ const editorActive=useSidebarEditor(model,'chats'),workspaceEditorActive=useSidebarEditor(workspaceModel,'workspaces');
  return <div className={'a-sidebar-navigation a-quiet-sidebar'+(status?' a-status-sidebar':'')}>
-  <NavigationEditor model={model} deleteOwner={(model.view.workSurface||'chat')==='chat'}/>
-  {!workspaceHost&&<NavigationEditor model={workspaceModel}/>}
+  <NavigationEditor model={model} active={editorActive}/>
+  {!workspaceHost&&<NavigationEditor model={workspaceModel} active={workspaceEditorActive}/>}
   {status?Object.keys(workGroups).map(kind=><StatusGroup key={kind} kind={kind} model={model} navigation={navigation} now={now}/>):<>
   {(!!pins.total||model.state.navigationResourcePending?.pinnedNavigation&&!model.state.navigationResourceRetained?.pinnedNavigation)&&<SidebarSection id="pinned" title="Pinned" model={model}><NavigationResourceStatus state={model.state} resource="pinnedNavigation" label="pinned chats and workspaces" refresh={model.refreshResources}/>{model.state.pinnedNavigation?<PinnedItems page={pins} model={model} workspaceModel={workspaceModel} canEdit={!!workspaceHost||!model.draft.mode} now={now} navigation={navigation}/>:<PinnedChats page={pins} model={model} now={now}/>}</SidebarSection>}
   <SidebarSection id="workspaces" title="Workspaces" model={model} actions={<button type="button" className="a-icon" aria-label="New workspace" onClick={()=>navigation.create()}><Plus/></button>}>

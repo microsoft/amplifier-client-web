@@ -16,10 +16,10 @@ import {useDraftDiscovery} from './use-draft-discovery';
 import {AttachmentPreview} from './attachment-preview';
 import {imageAttachment} from './attachment-view.js';
 const EMPTY={};
-export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=false}){
+export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=false,transcript=false}){
  const [error,setError]=useState(''),[pending,setPending]=useState(null),[image,setImage]=useState(null);
  useEffect(()=>{if(image&&(image.sessionId!==sessionId||!items.some(file=>file.id===image.file.id)))setImage(null)},[sessionId,items,image]);
- const showImage=(file,event)=>setImage({file,sessionId,opener:event.currentTarget});
+ const showImage=(file,event,imagePosition)=>setImage({file,sessionId,opener:event.currentTarget,imagePosition});
  const imageVisible=image&&image.sessionId===sessionId&&items.some(file=>file.id===image.file.id);
  async function preview(file){
   if(pending)return;setPending(file.id);setError('');
@@ -28,14 +28,29 @@ export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=fals
   finally{setPending(null)}
  }
  if(!items.length)return null;
- return <div className="a-attachments" data-private={privateDraft||undefined}>{items.map(file=><div className="a-attachment" key={file.id} data-attachment-id={file.id}>
-  {imageAttachment(file)?<button type="button" className="a-attachment-preview-button" aria-haspopup="dialog" aria-label={'Preview '+file.name} onClick={e=>showImage(file,e)}><img src={file.url} alt={file.name}/></button>:<Paperclip/>}
-  {imageAttachment(file)?<button type="button" className="a-attachment-preview-button a-attachment-preview-name" aria-haspopup="dialog" aria-label={'Preview '+file.name} title={file.name} onClick={e=>showImage(file,e)}><span className="a-attachment-label">{file.name}</span><small>{Math.ceil(file.size/1024)} KB</small></button>
-   :act&&sessionId&&file.mime==='text/plain'&&file.size<=1000000?<button type="button" className="a-link" disabled={!!pending} data-action="canvas.openAttachment" title={file.name} onClick={()=>preview(file)}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{Math.ceil(file.size/1024)} KB</small></button>
-   :<a href={file.url} target="_blank" rel="noopener noreferrer" title={file.name}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{file.source==='clipboard-text'?'Pasted text · ':''}{Math.ceil(file.size/1024)} KB</small></a>}
-  {act&&sessionId&&<a href={file.url} download={file.name} aria-label={"Download "+file.name}><Download size={14}/></a>}
-  {remove&&<button type="button" className="a-icon" aria-label={'Remove '+file.name} data-action="attachment.remove" onClick={()=>remove(file.id)}><X/></button>}
- </div>)}{error&&<span role="alert">{error}</span>}{imageVisible&&<AttachmentPreview key={image.file.id} {...image} privateDraft={privateDraft} onClose={()=>setImage(null)}/>}</div>;
+ const imageNames=new Map();
+ if(transcript&&!privateDraft)for(const file of items)if(imageAttachment(file)){
+  const group=imageNames.get(file.name)||{total:0,seen:0};
+  group.total++;imageNames.set(file.name,group);
+ }
+ return <div className="a-attachments" data-private={privateDraft||undefined} data-transcript-images={imageNames.size>0||undefined}>{items.map(file=>{
+  const isImage=imageAttachment(file),group=isImage&&imageNames.get(file.name);
+  const position=group&&group.total>1?`${++group.seen} of ${group.total}`:null;
+  const label=file.name+(position?`, image ${position}`:'');
+  const size=`${Math.ceil(file.size/1024)} KB`;
+  return <div className="a-attachment" key={file.id} data-attachment-id={file.id} data-transcript-image={!!group||undefined}>
+   {group?<button type="button" className="a-attachment-preview-button a-transcript-image-preview" aria-haspopup="dialog" aria-label={`Preview ${position?`${position}: `:''}${file.name}`} title={file.name} onClick={e=>showImage(file,e,position)}>
+    <img src={file.url} alt=""/><span className="a-transcript-image-caption"><small>{position?`Preview ${position}`:'Preview image'}</small><span className="a-attachment-label">{file.name}</span><small>{size}</small></span>
+   </button>:isImage?<>
+    <button type="button" className="a-attachment-preview-button" aria-haspopup="dialog" aria-label={'Preview '+file.name} onClick={e=>showImage(file,e)}><img src={file.url} alt={file.name}/></button>
+    <button type="button" className="a-attachment-preview-button a-attachment-preview-name" aria-haspopup="dialog" aria-label={'Preview '+file.name} title={file.name} onClick={e=>showImage(file,e)}><span className="a-attachment-label">{file.name}</span><small>{size}</small></button>
+   </>:<><Paperclip/>{act&&sessionId&&file.mime==='text/plain'&&file.size<=1000000?
+    <button type="button" className="a-link" disabled={!!pending} data-action="canvas.openAttachment" title={file.name} onClick={()=>preview(file)}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{size}</small></button>
+    :<a href={file.url} target="_blank" rel="noopener noreferrer" title={file.name}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{file.source==='clipboard-text'?'Pasted text · ':''}{size}</small></a>}</>}
+   {act&&sessionId&&<a href={file.url} download={file.name} aria-label={'Download '+label}><Download size={14}/></a>}
+   {remove&&<button type="button" className="a-icon" aria-label={'Remove '+file.name} data-action="attachment.remove" onClick={()=>remove(file.id)}><X/></button>}
+  </div>;
+ })}{error&&<span role="alert">{error}</span>}{imageVisible&&<AttachmentPreview key={image.file.id} {...image} privateDraft={privateDraft} onClose={()=>setImage(null)}/>}</div>;
 }
 function configuredEffort(row,model){
  const field=providerFields(row,{model,default_model:model}).find(field=>field.id==='reasoning_effort');

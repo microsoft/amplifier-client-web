@@ -1,6 +1,6 @@
 import React,{useContext,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Check,Download,FolderOpen,Upload} from 'lucide-react';
-import {SettingsLayoutContext} from './settings-layout';
+import {SettingsLayoutContext,settingsScrollOwner} from './settings-layout';
 import {FileDrop} from './settings-ui';
 import {WorkingLabel} from './working-label';
 import {clearAppearancePreview,previewAppearance} from './appearance-preview';
@@ -17,9 +17,9 @@ const METRIC_CHOICES=[
  ['reasoningTokens','Reasoning tokens'],['voiceSeconds','Voice seconds'],['costUsd','Cost'],['calls','Calls'],
 ];
 const PREFERENCE_GROUPS=[
- {id:'visual-basics',title:'Visual basics',fields:[['appearanceId','Appearance'],['scheme','Color mode'],['density','Density'],['accent','Accent color']]},
- {id:'layout-presentation',title:'Layout and decorations',fields:[['layout','Layout'],['decorations','Background decorations']]},
- {id:'conversation-display',title:'Conversation display',fields:[['interfaceDetail','Interface detail'],['conversationStatus','Conversation status'],['collapseInterimReplies','Interim updates'],['workStartView','Starting view'],['planPlacement','Plan location']]},
+ {id:'visual-basics',title:'Visual basics',fields:[['appearanceId','Appearance'],['scheme','Color mode'],['density','Density'],['interfaceDetail','Interface detail'],['decorations','Background decorations'],['accent','Accent color']]},
+ {id:'layout-presentation',title:'Layout',fields:[['layout','Layout']]},
+ {id:'conversation-display',title:'Conversation display',fields:[['conversationStatus','Conversation status'],['collapseInterimReplies','Interim updates'],['workStartView','Starting view'],['planPlacement','Plan location']]},
  {id:'work-visibility',title:'Work visibility and metrics',fields:[['executionDetail','Work detail'],['executionVisibility','Work visibility'],['executionMetrics','Work metrics']]},
 ];
 export function MotionStatus(){
@@ -31,7 +31,7 @@ export function MotionStatus(){
   return()=>query.removeEventListener('change',changed);
  },[]);
  return <div className="a-appearance-option" data-appearance-motion>
-  <div className="a-appearance-option-description"><h3>Motion</h3><p>Follows your device’s accessibility setting. To change it, use Reduce motion in your device settings.</p></div>
+  <div className="a-appearance-option-description"><h3>Motion</h3><p>Follows Reduce motion in your device settings.</p></div>
   <div className="a-appearance-control" role="status">{reduced===null?'Device setting unavailable':reduced?'Reduced motion is on':'Standard motion is on'}</div>
  </div>;
 }
@@ -78,7 +78,7 @@ export function AppearanceSettings({
  state,appearance=state.appearance||{},act,editor:editorState,previewOwner:clientPreviewOwner,preferenceStatus,
  onPreferenceChange=()=>{},onPreferenceSelect=()=>{},
 }){
- const {active}=useContext(SettingsLayoutContext);
+ const {active,compact}=useContext(SettingsLayoutContext);
  const catalog=appearanceCatalogFor(state.client?.hostInstanceId);
  const cached=useSyncExternalStore(catalog.subscribe,catalog.getSnapshot,catalog.getSnapshot);
  const library=cached.library||{items:[],errors:[],directory:''},libraryError=cached.error;
@@ -422,8 +422,31 @@ export function AppearanceSettings({
    }finally{if(appended)element.removeChild(probe)}
   }catch{return fallback}
  };
+ const revealFocusedCard=event=>{
+  const input=event.target;
+  if(!compact||!input.matches('.a-appearance-radio-input'))return;
+  const card=input.closest('.a-appearance-card'),content=input.closest('.a-settings-content');
+  if(!card||!content)return;
+  // Native focus reveals the visually hidden radio, not its label. Wait for
+  // that native scroll, then adjust only the owning Settings scrollport.
+  requestAnimationFrame(()=>{
+   if(input.ownerDocument.activeElement!==input||!input.matches(':focus-visible')||!card.getClientRects().length)return;
+   const scroller=settingsScrollOwner(content);
+   if(!scroller)return;
+   const box=scroller.getBoundingClientRect(),top=box.top+scroller.clientTop,bottom=top+scroller.clientHeight;
+   const rect=card.getBoundingClientRect(),style=getComputedStyle(card);
+   const ring=Math.max(0,parseFloat(style.outlineWidth)+parseFloat(style.outlineOffset))+1;
+   const start=rect.top-ring,end=rect.bottom+ring;
+   if(end-start>bottom-top){
+    // For a target physically larger than the viewport, reveal its name and
+    // trailing focus edge. The rest remains reachable in the same scroller.
+    scroller.scrollTop+=end-bottom;
+   }else if(start<top)scroller.scrollTop+=start-top;
+   else if(end>bottom)scroller.scrollTop+=end-bottom;
+  });
+ };
  const renderAppearanceCards=()=> <>
-  <div className="a-appearance-gallery" role="radiogroup" aria-label="Available appearances">
+  <div className="a-appearance-gallery" role="radiogroup" aria-label="Available appearances" onFocus={revealFocusedCard}>
    {libraryItems.map(item=><label className="a-appearance-card" key={item.id} data-selected={displayCurrentId===item.id} data-appearance-card={item.id}>
     <input className="a-appearance-radio-input" type="radio" name="appearanceId" aria-label={item.name} value={item.id} checked={displayCurrentId===item.id} disabled={controlDisabled('appearanceId')} data-action="appearance.preferences.update" onChange={()=>change('appearanceId',item.id)}/>
     <AppearanceThumbnail item={item} mode={thumbnailMode} catalog={catalog} act={act}/>
@@ -433,27 +456,27 @@ export function AppearanceSettings({
   </div>
   <button type="button" className="a-soft a-appearance-reset" aria-label="Restore neutral appearance" aria-pressed={displayCurrentId==='reference'} disabled={controlDisabled('appearanceId')} data-appearance-neutral={true} data-action="appearance.preferences.update" onClick={()=>change('appearanceId','reference')}>Restore neutral appearance</button>
  </>;
- const renderPreferenceGroup=group=> <section className="a-appearance-preference-group" key={group.id} aria-labelledby={`appearance-group-${group.id}`}>
-  <h2 id={`appearance-group-${group.id}`}>{group.title}</h2>
+ const renderPreferenceGroup=group=> <section className="a-appearance-preference-group" key={group.id} aria-label={group.id==='visual-basics'?'Look and readability':undefined} aria-labelledby={group.id==='visual-basics'?undefined:`appearance-group-${group.id}`}>
+  {group.id!=='visual-basics'&&<h2 id={`appearance-group-${group.id}`}>{group.title}</h2>}
   {group.id==='visual-basics'&&<>
-   {row('appearanceId','Appearance','Choose an included or saved look, or restore the neutral appearance.',renderAppearanceCards())}
-   {row('scheme','Color mode','Choose the color mode for the selected Global or This browser profile.',<div className="a-appearance-modes" role="radiogroup" aria-label="Color mode">{[['system','System'],['light','Light'],['dark','Dark']].map(([value,label])=><label key={value}><input type="radio" name="appearance-scheme" value={value} checked={valueFor('scheme')===value} disabled={profileFeedback?.status==='pending'} aria-disabled={controlDisabled('scheme')||undefined} data-action="appearance.preferences.update" onClickCapture={guardSchemeActivation} onKeyDown={guardSchemeKey} onChange={()=>{if(!schemeBlocked())change('scheme',value)}}/>{label}</label>)}</div>)}
+   {row('appearanceId','Look',null,renderAppearanceCards())}
+   {row('scheme','Color mode',null,<div className="a-appearance-modes" role="radiogroup" aria-label="Color mode">{[['system','System'],['light','Light'],['dark','Dark']].map(([value,label])=><label key={value}><input type="radio" name="appearance-scheme" value={value} checked={valueFor('scheme')===value} disabled={profileFeedback?.status==='pending'} aria-disabled={controlDisabled('scheme')||undefined} data-action="appearance.preferences.update" onClickCapture={guardSchemeActivation} onKeyDown={guardSchemeKey} onChange={()=>{if(!schemeBlocked())change('scheme',value)}}/>{label}</label>)}</div>)}
    {row('density','Density',null,<select aria-label="Density" value={valueFor('density')} disabled={controlDisabled('density')} data-action="appearance.preferences.update" onChange={event=>change('density',event.target.value)}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select>)}
+   {row('interfaceDetail','Interface detail','Choose how much extra information to show. Essential actions stay available.',<select aria-label="Interface detail" value={valueFor('interfaceDetail')} disabled={controlDisabled('interfaceDetail')} data-action="appearance.preferences.update" onChange={event=>change('interfaceDetail',event.target.value)}><option value="minimal">Focused</option><option value="standard">Balanced</option><option value="detailed">Detailed</option></select>)}
+   {row('decorations','Background decorations',null,<label className="a-appearance-toggle"><input type="checkbox" checked={valueFor('decorations')!==false} disabled={controlDisabled('decorations')} data-action="appearance.preferences.update" onChange={event=>change('decorations',event.target.checked)}/>Show background decorations</label>)}
    {row('accent','Accent color','An optional override until you choose a different appearance.',<div className="a-detail-choices"><input type="color" aria-label="Accent color" value={valueFor('accent')??accentPickerValue()} disabled={controlDisabled('accent')} data-action="appearance.preferences.update" onChange={event=>change('accent',event.target.value)}/><button type="button" className="a-soft" disabled={controlDisabled('accent')} data-action="appearance.preferences.update" onClick={()=>change('accent',null)}>Use appearance accent</button></div>)}
   </>}
   {group.id==='layout-presentation'&&<>
    {row('layout','Layout',null,<select aria-label="Layout" value={valueFor('layout')} disabled={controlDisabled('layout')} data-action="appearance.preferences.update" onChange={event=>change('layout',event.target.value)}><option value="balanced">Canvas on the right</option><option value="conversation">More room for conversation</option><option value="work">Canvas on the left</option></select>)}
-   {row('decorations','Background decorations','Decorative artwork stays behind your content.',<label className="a-appearance-toggle"><input type="checkbox" checked={valueFor('decorations')!==false} disabled={controlDisabled('decorations')} data-action="appearance.preferences.update" onChange={event=>change('decorations',event.target.checked)}/>Show background decorations</label>)}
   </>}
   {group.id==='conversation-display'&&<>
-   {row('interfaceDetail','Interface detail',null,<select aria-label="Interface detail" value={valueFor('interfaceDetail')} disabled={controlDisabled('interfaceDetail')} data-action="appearance.preferences.update" onChange={event=>change('interfaceDetail',event.target.value)}><option value="minimal">Focused</option><option value="standard">Balanced</option><option value="detailed">Everything</option></select>)}
    {row('conversationStatus','Conversation status',null,<label className="a-appearance-toggle"><input type="checkbox" checked={valueFor('conversationStatus')===true} disabled={controlDisabled('conversationStatus')} data-action="appearance.preferences.update" onChange={event=>change('conversationStatus',event.target.checked)}/>Show conversation status</label>)}
    {row('collapseInterimReplies','Interim updates','After a turn’s final answer is ready, earlier updates move into work details. Nothing is deleted.',<label className="a-appearance-toggle"><input type="checkbox" checked={valueFor('collapseInterimReplies')===true} disabled={controlDisabled('collapseInterimReplies')} data-action="appearance.preferences.update" onChange={event=>change('collapseInterimReplies',event.target.checked)}/>Collapse earlier updates</label>)}
    {row('workStartView','Starting view',null,<select aria-label="Starting view" value={valueFor('workStartView')} disabled={controlDisabled('workStartView')} data-action="appearance.preferences.update" onChange={event=>change('workStartView',event.target.value)}><option value="appearance">Follow appearance</option><option value="focus">Focus</option><option value="brief">Brief</option><option value="studio">Studio</option></select>)}
-   {row('planPlacement','Plan location','Choose where the agent’s task list appears.',<select aria-label="Plan location" value={valueFor('planPlacement')} disabled={controlDisabled('planPlacement')} data-action="appearance.preferences.update" onChange={event=>change('planPlacement',event.target.value)}><option value="composer">Above composer</option><option value="inline">Inline in chat</option><option value="active">Above composer while working</option><option value="overview">Chat overview only</option></select>)}
+   {row('planPlacement','Plan location','Plans scroll with the conversation, never above the composer.',<select aria-label="Plan location" value={valueFor('planPlacement')==='overview'?'overview':'inline'} disabled={controlDisabled('planPlacement')} data-action="appearance.preferences.update" onChange={event=>change('planPlacement',event.target.value)}><option value="inline">Inline in chat</option><option value="overview">Chat overview only</option></select>)}
   </>}
   {group.id==='work-visibility'&&<>
-   {row('executionDetail','Work detail',null,<select aria-label="Work detail" value={valueFor('executionDetail')} disabled={controlDisabled('executionDetail')} data-action="appearance.preferences.update" onChange={event=>change('executionDetail',event.target.value)}><option value="minimal">Focused</option><option value="standard">Balanced</option><option value="detailed">Everything</option></select>)}
+   {row('executionDetail','Work detail',null,<select aria-label="Work detail" value={valueFor('executionDetail')} disabled={controlDisabled('executionDetail')} data-action="appearance.preferences.update" onChange={event=>change('executionDetail',event.target.value)}><option value="minimal">Focused</option><option value="standard">Balanced</option><option value="detailed">Detailed</option></select>)}
    {row('executionVisibility','Work visibility',null,<div className="a-detail-choices">{[['step','Each step'],['turn','After each turn'],['conversation','In the conversation']].map(([scope,label])=><label key={scope}><input type="checkbox" checked={valueFor('executionVisibility')?.[scope]!==false} disabled={controlDisabled('executionVisibility')} data-action="appearance.preferences.update" onChange={event=>change('executionVisibility',{...valueFor('executionVisibility'),[scope]:event.target.checked})}/>{label}</label>)}</div>)}
    {row('executionMetrics','Work metrics','Choose which totals to show.',<div className="a-detail-choices">{METRIC_CHOICES.map(([key,label])=><label key={key}><input type="checkbox" checked={(valueFor('executionMetrics')||[]).includes(key)} disabled={controlDisabled('executionMetrics')} data-action="appearance.preferences.update" onChange={event=>{const current=valueFor('executionMetrics')||[],next=event.target.checked?[...current,key]:current.filter(item=>item!==key);change('executionMetrics',next)}}/>{label}</label>)}</div>)}
   </>}
@@ -461,7 +484,7 @@ export function AppearanceSettings({
 
  return <div className="a-appearance-settings">
   <div className="a-appearance-intro">
-   <div><p>Choose how this interface looks and works.</p></div>
+   <div><p>Choose your look and level of detail.</p></div>
    <div className="a-sidebar-modes a-appearance-profile-switch">
     <div className="a-sidebar-organizations" role="group" aria-label="Appearance profile">
      <button type="button" aria-pressed={activeScope==='shared'} disabled={profileFeedback?.status==='pending'} data-action="appearance.preferences.select" onClick={()=>selectProfile('shared')}>Global</button>

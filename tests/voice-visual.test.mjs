@@ -81,3 +81,91 @@ test('an ended callback from a replaced source cannot stop the new source',async
  const value=new ComputerVisualClient({getSession:()=>'chat',media:{getDisplayMedia:async()=>{const track={addEventListener:(_,cb)=>callbacks.push(cb),getSettings:()=>({displaySurface:'window'}),stop(){stops++}};return {getTracks:()=>[track],getVideoTracks:()=>[track]}}},request:async(_,args)=>({id:'grant',sessionId:'chat',callId:null,source:args.body.source})});
  await value.choose();await value.choose();assert.equal(stops,1);callbacks[0]();assert.equal(stops,1);assert.equal(value.value.status,'ready');callbacks[1]();assert.equal(stops,2);assert.equal(value.value.status,'idle');value.dispose();
 });
+
+// v46: source replacement is deliberately stop-first. Historical preservation
+// expectations live in entry65-media-replacement-red.mjs, not this contract.
+function selectionFixture(t,{phase='ready',scope='computer'}={}){
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,'document'),tracks=[],requests=[],events=[],videos=[];
+ let identity='one',pickerError,resolvePicker,resolveVideo,resolveGrant,sequence=0;
+ const makeStream=()=>{const track=new EventTarget();Object.assign(track,{readyState:'live',label:'Literal source',stops:0,
+  stop(){this.stops++;this.readyState='ended';events.push('stop:'+tracks.indexOf(track))},getSettings:()=>({displaySurface:'window'})});
+  tracks.push(track);return {getTracks:()=>[track],getVideoTracks:()=>[track]};};
+ Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement(){
+  const video={srcObject:null,paused:false,pause(){this.paused=true},play:()=>phase==='video'?new Promise(r=>resolveVideo=r):Promise.resolve()};videos.push(video);return video;
+ }}});
+ const request=async(path,{body})=>{requests.push([path,body]);events.push(path.split('/').at(-1));
+  if(!path.endsWith('/grant'))return {revoked:true};
+  const grant={id:'literal-'+(++sequence),callId:scope==='voice'?body.callId:null,sessionId:body.sessionId,expiresAt:Date.now()/1000+900,source:body.source};
+  return phase==='grant'?new Promise(r=>resolveGrant=()=>r(grant)):grant;
+ };
+ const options={request,media:{getDisplayMedia:()=>{
+  events.push('picker');if(pickerError)return Promise.reject(Object.assign(Error('Literal '+pickerError),{name:pickerError}));
+  return phase==='picker'?new Promise(r=>resolvePicker=()=>r(makeStream())):Promise.resolve(makeStream());
+ }}};
+ const voice=()=>({status:'connected',id:identity,sessionId:'chat-'+identity});
+ const value=scope==='voice'?new VoiceVisualClient({...options,getVoice:voice}):new ComputerVisualClient({...options,getSession:()=>identity});
+ const sync=(connected=true)=>value.sync(voice(),connected,{});
+ sync();
+ t.after(()=>{value.dispose();if(descriptor)Object.defineProperty(globalThis,'document',descriptor);else delete globalThis.document});
+ return {value,tracks,videos,requests,events,sync,set phase(next){phase=next},set pickerError(next){pickerError=next},
+  switch(next){identity=next;sync()},resolve(){if(phase==='picker')resolvePicker();else if(phase==='video')resolveVideo();else resolveGrant();}};
+}
+const flushSelection=()=>new Promise(resolve=>setImmediate(resolve));
+
+for(const name of ['AbortError','NotAllowedError','Error'])test(`v46 ${name} replacement stops and revokes before picker, never restores old sharing`,async t=>{
+ const f=selectionFixture(t);await f.value.choose();const old=f.value.grant;
+ f.pickerError=name;const start=f.events.length;await assert.rejects(f.value.choose(),new RegExp('Literal '+name));
+ assert.deepEqual(f.events.slice(start),['stop:0','revoke','picker']);assert.equal(f.tracks[0].stops,1);
+ assert.equal(f.value.grant,null);assert.equal(f.value.stream,null);assert.equal(f.value.value.source,null);assert.equal(f.value.value.status,'error');
+ assert.deepEqual(f.requests.filter(([p])=>p.endsWith('/revoke')).map(([,b])=>b.grantId),[old.id]);
+});
+
+for(const scope of ['computer','voice'])for(const phase of ['picker','video','grant'])test(`v46 ${scope} disconnect during ${phase} invalidates uncommitted selection`,async t=>{
+ const f=selectionFixture(t,{scope,phase});
+ const choosing=f.value.choose();await flushSelection();
+ f.sync(false);assert.equal(f.value.grant,null);
+ if(f.tracks.length)assert.equal(f.tracks[0].stops,1,'Known local track released immediately');
+ f.resolve();await assert.rejects(choosing,/changed|ended/);
+ assert.equal(f.value.grant,null);assert.equal(f.value.stream,null);assert.equal(f.value.value.status,'idle');
+ assert.ok(f.tracks.every(track=>track.stops===1));assert.ok(f.videos.every(video=>video.paused&&video.srcObject===null));
+ const grants=f.requests.filter(([p])=>p.endsWith('/grant')),revokes=f.requests.filter(([p])=>p.endsWith('/revoke'));
+ assert.equal(grants.length,phase.includes('grant')?1:0);
+ assert.equal(revokes.length,phase.includes('grant')?1:0);
+ f.sync(true);assert.equal(f.value.grant,null,'Reconnect never restores access');
+});
+
+for(const phase of ['picker','grant'])test(`v46 A-B-A while ${phase} pending cannot revive the first visit`,async t=>{
+ const f=selectionFixture(t,{phase});
+ const choosing=f.value.choose();await flushSelection();
+ f.switch('two');f.switch('one');f.resolve();await assert.rejects(choosing,/changed|ended/);
+ assert.equal(f.value.grant,null);assert.equal(f.value.value.status,'idle');assert.ok(f.tracks.every(track=>track.stops===1));
+});
+
+test('v46 old ended callback cannot revoke a replacement, but its current track can',async t=>{
+ const f=selectionFixture(t);await f.value.choose();const old=f.value.grant;
+ await f.value.choose();const current=f.value.grant;f.tracks[0].dispatchEvent(new Event('ended'));
+ assert.equal(f.value.grant,current);assert.equal(f.value.value.status,'ready');assert.equal(f.tracks[1].stops,0);
+ assert.deepEqual(f.requests.filter(([p])=>p.endsWith('/revoke')).map(([,b])=>b.grantId),[old.id]);
+ f.tracks[1].dispatchEvent(new Event('ended'));assert.equal(f.value.grant,null);assert.equal(f.tracks[1].stops,1);
+});
+
+test('v46 reconnect before late picker completion does not restore retired consent',async t=>{
+ const f=selectionFixture(t,{phase:'picker'}),choosing=f.value.choose();await flushSelection();
+ f.sync(false);f.sync(true);f.resolve();await assert.rejects(choosing,/changed/);
+ assert.equal(f.value.grant,null);assert.equal(f.tracks[0].stops,1);assert.equal(f.requests.length,0);
+});
+
+test('v46 a late grant cannot clear or revoke a newer accepted selection',async t=>{
+ const f=selectionFixture(t,{phase:'grant'}),old=f.value.choose();await flushSelection();
+ f.value.stop();f.phase='ready';await f.value.choose();const current=f.value.grant;
+ f.phase='grant';f.resolve();await assert.rejects(old,/changed/);
+ assert.equal(f.value.grant,current);assert.equal(f.value.value.status,'ready');assert.equal(f.tracks[1].stops,0);
+ assert.deepEqual(f.requests.filter(([p])=>p.endsWith('/revoke')).map(([,b])=>b.grantId),['literal-1']);
+});
+
+test('sharing has no renewal timer, but canceled replacement still ends it',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:2000000000000});const f=selectionFixture(t);
+ await f.value.choose();t.mock.timers.tick(900001);assert.ok(f.value.grant);assert.equal(f.tracks[0].stops,0);
+ await f.value.choose();f.pickerError='AbortError';await assert.rejects(f.value.choose(),/Literal/);
+ t.mock.timers.tick(900001);assert.equal(f.value.grant,null);assert.deepEqual(f.tracks.map(track=>track.stops),[1,1]);
+});

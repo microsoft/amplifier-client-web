@@ -36,18 +36,22 @@ export function UpdateReleaseSummary({updates,application,overview}){
 const identity=(release,notice)=>`release-notice:${release.version}:${notice.id}`;
 const version=value=>String(value||'').replace(/^v/,'').split('.').map(Number);
 const newer=(a,b)=>{const x=version(a),y=version(b);for(let i=0;i<3;i++){if(x[i]!==y[i])return x[i]>y[i]}return false};
-const status=(release,application)=>release.version===application.current?'Installed':newer(release.version,application.current)?'Upcoming':'Earlier release';
+const installed=(release,application)=>String(release.version).replace(/^v/,'')===String(application.current).replace(/^v/,'');
+const status=(release,application)=>installed(release,application)?'Installed':newer(release.version,application.current)?'Upcoming':'Earlier release';
 function Notice({notice}){
  return <><strong>{notice.title}</strong><p>{notice.detail}</p><p><b>What to do:</b> {notice.action}</p></>;
 }
 
 export function ReleaseNotices({application,state,act}){
+ const {entries,message}=useNotesState(application,'notices');
  const attention=new Map((state.attention?.items||[]).map(item=>[item.id,item]));
- const unread=(releaseEntries(application.releaseNotes)||[]).flatMap(release=>release.notices.map(notice=>({release,notice,item:attention.get(identity(release,notice))}))).filter(({item})=>item);
- if(!unread.length)return null;
+ const unread=(entries||[]).flatMap(release=>release.notices.map(notice=>({release,notice,item:attention.get(identity(release,notice))}))).filter(({item})=>item);
+ const missing=[...attention.values()].some(item=>item.id.startsWith('release-notice:')&&!unread.some(row=>row.item.id===item.id));
+ if(!unread.length&&!missing)return null;
  return <section className="a-release-notices" aria-label="High-impact changes">
   <h4><AlertCircle aria-hidden="true"/>High-impact changes</h4>
   <p className="a-caption">Changes that may affect your settings or workflow. Notices are marked read as you view them.</p>
+  {missing&&<p className="a-caption" role="status">{message||'Some release notice details are unavailable. Reopen Updates or view the published release.'}</p>}
   {unread.map(({release,notice,item})=><article key={item.id} className="a-release-notice">
    <span className="a-caption">Version {release.version} · {status(release,application)}</span>
    <ReadWhenVisible item={item} act={act}><Notice notice={notice}/></ReadWhenVisible>
@@ -69,7 +73,7 @@ export function ReleaseHistory({application,state,act}){
   {entries?.length===0&&<p className="a-caption">No release notes are included with this installation.</p>}
   {releaseDayGroups(entries||[]).map(group=><React.Fragment key={group.date||'undated'}>
   <h4 className="a-release-day-heading"><span>{group.date?<time dateTime={group.date}>{group.label}</time>:group.label} · {group.count} {group.count===1?'release':'releases'}</span></h4>
-  {group.entries.map(release=><details key={release.version} className="a-release-entry" open={release.version===application.current||newer(release.version,application.current)}>
+  {group.entries.map(release=><details key={release.version} className="a-release-entry" open={installed(release,application)||newer(release.version,application.current)}>
    <summary><strong>{release.version} · {release.title}</strong><span className="a-caption">{status(release,application)}</span>{release.notices.length>0&&<span className="a-release-impact">High impact</span>}</summary>
    <ul>{release.changes.map((change,i)=><li key={i}>{change}</li>)}</ul>
    {release.notices.map(notice=><div key={notice.id} className="a-release-notice archived"><ReadWhenVisible item={(state.attention?.items||[]).find(item=>item.id===identity(release,notice))} act={act}><Notice notice={notice}/></ReadWhenVisible>{reviewed.has(identity(release,notice))&&<span className="a-release-reviewed"><Check aria-hidden="true"/>Reviewed</span>}</div>)}

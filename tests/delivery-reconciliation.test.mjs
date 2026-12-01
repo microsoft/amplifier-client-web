@@ -180,7 +180,8 @@ test('a previous sending report cannot suppress reconnect after authoritative id
  let reads=0;
  const f=await mount({},()=>++reads===1?receipt('sending',{message:'Previously still sending.'}):receipt());
  assert.equal(f.calls.length,1);
- assert.match(serialized(f.root),/Previously still sending/);
+ assert.match(serialized(f.root),/Sending…/);
+ assert.doesNotMatch(serialized(f.root),/Previously still sending|Check delivery|Send again/);
  await f.update({
   session:{...f.props.session,status:'idle',revision:2,execution:{currentTurnId:null}},
   delivery:{status:'unknown'},localDelivery:null,

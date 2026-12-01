@@ -1,10 +1,16 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
+import {settingsTitle} from './settings-navigation';
 
-export function AccessMode({session,act,globalOnly=false}){
+export function AccessMode(props){
+ return <ScopedAccessMode key={JSON.stringify(props.globalOnly?['app']:['session',props.session?.id])} {...props}/>;
+}
+function ScopedAccessMode({session,act,globalOnly=false}){
  const [report,setReport]=useState(null),[scope,setScope]=useState(globalOnly?'app':'session'),[mode,setMode]=useState('inherit');
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const generation=useRef(0);
+ const scopeHelpId=useId();
+ const generation=useRef(0),alive=useRef(true);
  const run=async action=>{
+  if(!alive.current)return;
   const current=++generation.current;setBusy(true);setError('');setNotice('');
   let timer;
   try{
@@ -18,16 +24,17 @@ export function AccessMode({session,act,globalOnly=false}){
   }catch(e){if(current===generation.current){setError(e.message);setReport(null)}}
   finally{clearTimeout(timer);if(current===generation.current)setBusy(false)}
  };
- useEffect(()=>{setReport(null);run('access.get');return()=>{generation.current++}},[session?.id,globalOnly]);
- return <section className="a-settings-section" aria-label="Access and approvals">
+ useEffect(()=>{alive.current=true;setReport(null);run('access.get');return()=>{alive.current=false;generation.current++}},[session?.id,globalOnly]);
+ return <section className="a-settings-section" aria-label={globalOnly?settingsTitle('access-approvals'):'Access and approvals'}>
   {globalOnly&&<p>Default for all existing and new chats across every workspace on this Amplifier host. Explicit chat and workspace choices still take precedence.</p>}
   <p>{session?.externalAgent?'Full access allows permission requests from this agent without asking each time. The agent controls its own tools and execution.':'Full access lets Amplifier use files, tools and configuration without asking for each permission. Supported file tools can use files outside the workspace wherever your operating system account permits, overriding configured allowed and blocked folder restrictions. Ask when needed restores those restrictions.'}</p>
   {session?.externalAgent&&<p>Ask when needed shows the agent’s offered approval choices. Full access uses Allow once when offered; it does not save Always choices in the agent’s approval settings.</p>}
   {report&&<p role="status">Current mode: <strong>{report.mode==='full'?'Full access':'Ask when needed'}</strong> · {({session:'This chat',workspace:'Workspace default',app:'App default',default:'Default',inherited:'Source task settings',unavailable:'Source settings unavailable'})[report.source]}</p>}
   <fieldset className="a-permissions-fields" disabled={busy||!report}>
-   {!globalOnly&&<label>Apply to <select aria-label="Access scope" value={scope} onChange={e=>{setScope(e.target.value);setMode(report.overrides[e.target.value].mode)}}>
+   {!globalOnly&&<><p id={scopeHelpId} className="a-caption">Choose what to change: just this chat, the default for this workspace, or the app default across all workspaces on this Amplifier host.</p>
+   <label>Access scope <select aria-label="Access scope" aria-describedby={scopeHelpId} value={scope} onChange={e=>{setScope(e.target.value);setMode(report.overrides[e.target.value].mode)}}>
     <option value="session">This chat</option><option value="workspace">This workspace</option><option value="app">App default</option>
-   </select></label>}
+   </select></label></>}
    <label>Access mode <select aria-label="Access mode" value={mode} onChange={e=>setMode(e.target.value)}>
     <option value="inherit">{scope==='app'?'Use default (Ask when needed)':'Use inherited default'}</option>
     <option value="ask">Ask when needed</option><option value="full">Full access</option>
