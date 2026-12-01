@@ -4,12 +4,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {gunzipSync} from 'node:zlib';
 import React,{act} from 'react';
 import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 import {questionComposeKey} from '../src/question-compose.js';
 const baseline=process.env.QUESTION_BASELINE_REF;
 if(baseline)assert.equal(baseline,'a3fa92a8b3d720a0d32116d62e0dedc0d33e50b1');
+// Managed source snapshots do not carry Git history. A caller may supply the
+// exact two read-only baseline blobs; verify them before overriding Vite inputs.
+const baselineSources=baseline&&process.env.QUESTION_BASELINE_SOURCES
+ ?JSON.parse(gunzipSync(Buffer.from(process.env.QUESTION_BASELINE_SOURCES,'base64'))):null;
+const baselineHashes={
+ 'questions.jsx':'bb00de1c63781fd7b9efbe171213446e4c546e3ac2340e578e2b191f36a6bf2e',
+ 'question-compose.jsx':'07e9ce805affda04e40e70ea0261afb5552971bea50d78c7fd3a9fada2bbb2f6',
+};
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},plugins:[{
  name:'question-external-domless',enforce:'pre',
  resolveId(source,importer){
@@ -19,7 +29,11 @@ const server=await createServer({configFile:false,server:{middlewareMode:true,hm
  load(id){
   if(id==='\0external-test-editor')return `import React from 'react';export function MarkdownComposer(props){return React.createElement('textarea',{...props,onChange:event=>props.onChange(event.target.value,null)})}`;
   if(id==='\0external-test-auth')return `export const clientResume=()=>null;export const authenticationBoundary=()=>globalThis.questionTestAuth;export const captureReviewMutation=()=>({generation:globalThis.questionTestAuth.generation});export const assertReviewMutationCurrent=value=>{if(value.generation!==globalThis.questionTestAuth.generation)throw Error('Authentication changed')};export const onAuthenticationChange=()=>()=>{};export const onAuthenticationBaseline=()=>()=>{};`;
-  if(baseline&&/\/src\/(questions|question-compose)\.jsx$/.test(id))return execFileSync('git',['show',baseline+':src/'+id.split('/').at(-1)],{encoding:'utf8'});
+  if(baseline&&/\/src\/(questions|question-compose)\.jsx$/.test(id)){
+   const name=id.split('/').at(-1),source=baselineSources?baselineSources[name]:execFileSync('git',['show',baseline+':src/'+name],{encoding:'utf8'});
+   assert.equal(createHash('sha256').update(source).digest('hex'),baselineHashes[name]);
+   return source;
+  }
  }
 }]});
 const {Questions}=await server.ssrLoadModule('/src/questions.jsx');
