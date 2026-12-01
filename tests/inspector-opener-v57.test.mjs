@@ -4,7 +4,11 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 const source=await readFile(new URL('../src/main.jsx',import.meta.url),'utf8');
-const focus=source.slice(source.indexOf(' const rememberComputerOpener='),source.indexOf(' function preserveOtherDraft('));
+// Select the modal effect by its own admission guard and lifetime, not an
+// unrelated controller declaration that may be removed independently.
+const focusEffects=[...source.matchAll(/ useEffect\(\(\)=>\{\n  if\(!panel\|\|!shell\.ready\)return;[\s\S]*?\n \},\[panel,modalScope,shell\.ready,settingsModal\]\);/g)];
+assert.equal(focusEffects.length,1,'Read exactly one production modal keyboard effect');
+const focus=focusEffects[0][0];
 test('INS08 modal lifetime binds source/panel, not changing action callback',()=>{
  assert.ok(focus.length>0);
  assert.match(source,/modalInput\.current=\{panel,scope:modalScope,act\}/);
@@ -15,7 +19,8 @@ test('INS08 opener and full source scope are wired to the shared owner tested by
  assert.match(source,/const modalScope=panelFocusScope\(state,authenticationBoundary\(\)\.generation\)/);
  assert.match(source,/panelFocus\.current\.commit\(\{panel,requestedPanel:view\.panel,scope:modalScope/);
  assert.match(source,/panelFocus\.current\.observeFocus\(event\.target\)/);
- assert.match(focus,/panelFocus\.current\.capture\(root\.current,element,fallback\)/);
+ assert.match(source,/const open=p=>\{[^\n]*panelFocus\.current\.capture\(root\.current\)/);
+ assert.match(source,/const shortcut=event=>\{[\s\S]*?panelFocus\.current\.capture\(root\.current\);[\s\S]*?patch:\{panel:'settings'/);
 });
 
 // A small DOM facade executes the production selector and complete key handler.
