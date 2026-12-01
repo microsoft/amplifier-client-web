@@ -197,7 +197,7 @@ export function ApprovalPanel({session,act,dispatch,freshnessKey,canvasDraft}){
 export function ApprovalCard({approval,sessionId,act,dispatch,freshnessKey}){
  if(approval.source==='external')return <ExternalApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash])} {...{approval,sessionId,act}}/>;
  if(approval.id?.startsWith('capability:'))return <CapabilityApprovalCard {...{approval,sessionId,dispatch,freshnessKey}}/>;
- return <NativeApprovalCard {...{approval,sessionId,act}}/>;
+ return <NativeApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act}}/>;
 }
 
 function ExternalApprovalCard({approval,sessionId,act}){
@@ -243,14 +243,18 @@ function ExternalApprovalCard({approval,sessionId,act}){
 }
 
 function NativeApprovalCard({approval,sessionId,act}){
- const [comment,setComment]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [comment,setComment]=useState(''),[busy,setBusy]=useState(false),[submitted,setSubmitted]=useState(false),[error,setError]=useState('');
+ const locked=useRef(false),mounted=useRef(true),current=useRef(null);
+ const rendered={approval,sessionId,comment};current.current=rendered;
+ const awaiting=approval.status==null||approval.status==='pending';
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
  const respond=async decision=>{
-  if(busy)return;
-  setBusy(true);setError('');
+  if(!mounted.current||current.current!==rendered||locked.current||!awaiting)return;
+  locked.current=true;setBusy(true);setSubmitted(true);setError('');
   try{
    const result=await act('approval.respond',{sessionId,id:approval.id,decision,...(comment.trim()?{comment:comment.trim()}:{})});
-   if(result?.accepted===false)throw Error(result.error||'The decision was not confirmed. Your note is kept.');
-  }catch(e){setError(e.message)}finally{setBusy(false)}
+   if(result?.accepted!==true||result.decisionApplied===false)throw Error(result?.error||'No confirmed decision receipt was returned.');
+  }catch(e){if(mounted.current)setError('Decision not confirmed. Check the chat’s current request before deciding again. Your note is kept; nothing was resent. '+e.message)}finally{if(mounted.current)setBusy(false)}
  };
  return <div data-approval-id={approval.id}>
   <strong>{approval.title||approval.tool||'Approval requested'}</strong>
@@ -258,11 +262,13 @@ function NativeApprovalCard({approval,sessionId,act}){
   {approval.deliveryError&&<p role="status">{approval.deliveryError}</p>}
   {approval.details&&<pre>{typeof approval.details==='string'?approval.details:JSON.stringify(approval.details,null,2)}</pre>}
   <label className="a-field">Note to Amplifier (optional)
-   <textarea aria-label="Note to Amplifier (optional)" maxLength={4000} rows={3} value={comment} disabled={busy}
+   <textarea aria-label="Note to Amplifier (optional)" maxLength={4000} rows={3} value={comment} disabled={busy||submitted}
     onChange={e=>setComment(e.target.value)} placeholder="Explain your decision or suggest what to do next…"/>
   </label>
   <p className="a-caption">Your note goes with either decision. Choose Deny if the proposed action needs to change.</p>
   {error&&<p role="alert">{error}</p>}
-  <div className="a-dialog-actions"><button className="a-primary" data-action="approval.respond" disabled={busy} onClick={()=>respond('approve')}><Check/>Allow</button><button className="a-soft" data-action="approval.respond" disabled={busy} onClick={()=>respond('deny')}>Deny</button></div>
+  {!awaiting&&<p role="status">This request is no longer awaiting a decision.</p>}
+  {submitted&&!error&&<p role="status">{busy?'Sending your decision…':'Decision sent. Waiting for the chat to update…'}</p>}
+  <div className="a-dialog-actions"><button className="a-primary" data-action="approval.respond" disabled={!awaiting||busy||submitted} onClick={()=>respond('approve')}><Check/>Allow</button><button className="a-soft" data-action="approval.respond" disabled={!awaiting||busy||submitted} onClick={()=>respond('deny')}>Deny</button></div>
  </div>;
 }

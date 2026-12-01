@@ -283,8 +283,25 @@ export function composerFormat(state){
   if(node.type.name==='table'){block='table';break;}
   if(node.type.name==='list_item'&&node.attrs.checked!==null){block='task_list';break;}
  }
+ const textblocks=[];
+ state.doc.nodesBetween(from,to,node=>{if(node.isTextblock)textblocks.push(node)});
+ const literal=!!textblocks.length&&textblocks.every(node=>node.type.spec.code===true);
+ // Select all starts at the document, not inside its first textblock.
+ if(!$from.depth&&textblocks.length&&textblocks.every(node=>node.type===textblocks[0].type)&&['code_block','markdown_source'].includes(textblocks[0].type.name))block=textblocks[0].type.name;
  const active=name=>state.doc.rangeHasMark(from,to,composerSchema.marks[name]);
- return {block,bold:active('strong'),italic:active('em'),link:active('link'),code:active('code'),strike:active('strike'),literal:$from.parent.type.spec.code===true,protected:!composerSelectionEditable(state)};
+ const available=Object.fromEntries(['strong','em','link','code','strike'].map(name=>[name,composerMarkAvailable(state,name)]));
+ return {block,bold:active('strong'),italic:active('em'),link:active('link'),code:active('code'),strike:active('strike'),literal,available,protected:!composerSelectionEditable(state)};
+}
+
+export function composerMarkAvailable(state,name){
+ if(!composerSelectionEditable(state))return false;
+ // Probe the existing command without applying its transaction. A range that
+ // only touches the edge of prose must not enable a no-op action over code.
+ const command=toggleMark(composerSchema.marks[name],name==='link'?{href:''}:undefined);
+ if(state.selection.empty)return command(state);
+ let changes=false;
+ command(state,tr=>{changes=tr.docChanged&&!tr.doc.eq(state.doc)});
+ return changes;
 }
 
 export function composerSelectionEditable(state){
@@ -336,7 +353,7 @@ export function formatComposerBlock(view,kind){
 
 export function setComposerLink(view,value){
  const href=value.trim(),{from,to}=view.state.selection;
- if(from===to||view.composing||!composerSelectionEditable(view.state))return false;
+ if(from===to||view.composing||!composerMarkAvailable(view.state,'link'))return false;
  if(href&&(/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)&&!/^(https?:\/\/|mailto:)/i.test(href)||/[\s\u0000-\u001f\u007f]/.test(href)||!tokenizer.validateLink(href)))return false;
  const tr=view.state.tr.removeMark(from,to,composerSchema.marks.link);
  if(href)tr.addMark(from,to,composerSchema.marks.link.create({href}));

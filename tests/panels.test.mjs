@@ -7,6 +7,7 @@ const server=await createServer({server:{middlewareMode:true},appType:'custom',o
 const [{ProviderSettings,RoutingSettings},{RuntimeSettings},{TurnTimeline,WorkTimeline},{RegistrySettings},{MaintenanceSettings}]=await Promise.all(['setup.jsx','runtime-settings.jsx','timeline.jsx','registry.jsx','maintenance.jsx'].map(file=>server.ssrLoadModule('/src/'+file)));
 const {UpdateSettings}=await server.ssrLoadModule('/src/updates.jsx');
 const {ConversationDetails}=await server.ssrLoadModule('/src/conversation-controls.jsx');
+const {DiagnosticsSettings}=await server.ssrLoadModule('/src/diagnostics.jsx');
 const act=()=>{};
 test.after(()=>server.close());
 test('setup panels render redacted provider configuration and valid required routing roles',()=>{
@@ -90,6 +91,20 @@ test('advanced registries expose scoped source controls through the shared regis
  const state={view:{settingsExpanded:['registries'],registryDraft:{open:true,tab:'sources'}},registry:{sources:[{kind:'module',name:'tool-custom',source:'/workspace/tool',scope:'project'}]}};
  const html=renderToStaticMarkup(React.createElement(RegistrySettings,{state,act}));
  assert.match(html,/tool-custom/);assert.match(html,/data-action="sources.save"/);assert.match(html,/data-action="sources.remove"/);
+ assert.match(html,/configure provider keys under AI connections/);
+ assert.doesNotMatch(html,/provider keys under Setup/);
+});
+for(const [local,label] of [
+ [{records:0},'0 records'],[{records:1},'1 record'],[{records:2},'2 records'],
+ [{records:null,storageError:'unavailable'},'unavailable'],
+])test('diagnostic index count describes '+label,()=>{
+ const state={view:{settingsExpanded:['diagnostics']},diagnostics:{
+  config:{enabled:false,providerRequests:false,streams:[],destinations:[],retentionDays:30,maxRecords:1000},local,
+ }};
+ const html=renderToStaticMarkup(React.createElement(DiagnosticsSettings,{state,act}));
+ assert.ok(html.includes('Indexed: '+label+'.'));
+ if(local.records===1)assert.doesNotMatch(html,/1 records/);
+ if(local.storageError)assert.match(html,/Local diagnostic storage needs attention/);
 });
 test('recovery requires a matching preview and explicit reset text',()=>{
  const state={view:{settingsExpanded:['reset'],maintenanceDraft:{openSections:['reset'],resetParts:['runtime'],resetConfirmation:''}},maintenance:{resetPreview:{parts:['runtime'],paths:['/private/runtime']}}};

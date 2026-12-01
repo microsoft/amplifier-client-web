@@ -70,3 +70,15 @@ test('manifest requests WCO before the standalone fallback',async()=>{
   const manifest=JSON.parse(await readFile(new URL('../public/manifest.webmanifest',import.meta.url),'utf8'));
   assert.deepEqual(manifest.display_override,['window-controls-overlay','standalone']);assert.equal(manifest.display,'standalone');
 });
+
+test('integrated native chrome omits duplicate brand navigation but keeps the Home control',async()=>{
+  const css=await readFile(new URL('../src/window-controls-overlay.css',import.meta.url),'utf8');
+  const source=await readFile(new URL('../src/work-shell.jsx',import.meta.url),'utf8');
+  const selector='#amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header .a-work-brand';
+  const rule=[...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([,head])=>head.trim().endsWith(selector));
+  assert.ok(rule,'Only the constrained integrated strip omits the duplicate brand button');
+  assert.match(rule[2],/display:\s*none!important/);
+  assert.doesNotMatch(rule[2],/font-size|line-height|height:/,'Do not squeeze enlarged brand text into the native strip');
+  assert.match(source,/className="a-icon a-work-home-nav"[^]*?aria-label="Home"[^]*?onClick=\{\(\)=>nav\.home\(/);
+  assert.match(source,/className="a-brand a-work-brand" data-instance-brand/,'Normal and stacked headers retain instance branding');
+});

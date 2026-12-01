@@ -12,12 +12,28 @@
 #amp-one .a-settings-experience[data-compact=true] .a-settings-page-heading{display:none}
 #amp-one .a-settings-experience[data-compact=true] .a-settings-sidebar{display:none}
 #amp-one .a-settings-experience[data-settings-index=true] .a-settings-sidebar{display:flex;flex:1;flex-direction:column;max-height:none;padding:8px max(12px,env(safe-area-inset-right,0px)) 20px max(12px,env(safe-area-inset-left,0px));border:0;overflow:auto;background:var(--a-surface)}
+/* Keep the existing outward focus outline inside the index scrollport when
+   keyboard focus scrolls a row into view, including the wrap to Advanced. */
+#amp-one .a-settings-experience[data-settings-index=true] .a-settings-sidebar{scroll-padding-block:6px}
 #amp-one .a-settings-experience[data-settings-index=true] .a-settings-sidebar .a-settings-category{display:block;font-size:12px;padding:20px 12px 8px}
 #amp-one .a-settings-experience[data-settings-index=true] .a-settings-sidebar>button{min-height:56px;font-size:14px;padding:12px;gap:12px;border-bottom:1px solid var(--a-line);border-radius:0;background:var(--a-surface);color:var(--a-ink)}
 #amp-one .a-settings-experience[data-settings-index=true] .a-settings-sidebar>button:hover{background:var(--a-tint)}
 #amp-one .a-settings-experience[data-settings-index=true] .a-settings-sidebar>button:after{content:'›';font-size:22px;color:var(--a-muted);padding-left:5px}
 #amp-one .a-settings-experience[data-settings-index=true] .a-settings-content,#amp-one .a-settings-experience[data-settings-index=true] .a-settings-mobile-actions{display:none}
 #amp-one .a-settings-experience[data-compact=true] .a-settings-content{flex:1;padding:16px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px));overflow:auto;scrollbar-gutter:auto;scroll-padding-block:20px;min-height:0}
+/* At the narrowest Appearance widths, enlarged Back text and the two
+   actions must not squeeze the heading into a column of single letters. */
+@media(max-width:360px){
+ #amp-one .a-settings-experience[data-compact=true][data-settings-page=appearance] .a-settings-mobile-head{grid-template-columns:minmax(0,1fr) auto}
+ #amp-one .a-settings-experience[data-compact=true][data-settings-page=appearance] .a-settings-mobile-head>.a-settings-header-actions{grid-area:1/2}
+ #amp-one .a-settings-experience[data-compact=true][data-settings-page=appearance] .a-settings-mobile-head>h3{grid-area:2/1/3/-1}
+}
+/* On short screens, allow the header to scroll out with the page instead of
+   reserving its height above a second, unusably small scrollport. */
+@media(max-height:420px){
+ #amp-one .a-settings-experience[data-compact=true][data-settings-page=appearance]{overflow:auto;overscroll-behavior:contain}
+ #amp-one .a-settings-experience[data-compact=true][data-settings-page=appearance]>.a-settings-content{flex:none;overflow:visible}
+}
 #amp-one .a-settings-experience[data-compact=true] .a-settings-subnav{display:flex;flex-wrap:nowrap;margin:0 0 16px;padding:0 0 10px;gap:6px}
 #amp-one .a-settings-experience[data-compact=true] .a-settings-subnav>button{flex:1;justify-content:center;font-size:14px}
 #amp-one .a-settings-experience[data-compact=true] .a-settings-section-picker{display:block;font-size:14px;margin:0 0 14px;color:var(--a-muted)}

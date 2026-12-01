@@ -74,6 +74,14 @@ const fileBinding=async file=>({
  name:file.name,mime:file.type,size:file.size,
  sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join('')
 });
+const completeFileReview=value=>value&&typeof value.url==='string'&&
+ /^https:\/\/github\.com\/(?:microsoft|bkrabach)\/amplifier-unified\/issues\/[1-9][0-9]*$/.test(value.url)&&
+ Number.isInteger(value.issueId)&&value.issueId>0&&Number.isInteger(value.repository?.id)&&
+ typeof value.repository?.full_name==='string'&&typeof value.repository?.private==='boolean'&&
+ Number.isInteger(value.account?.id)&&typeof value.account?.login==='string'&&typeof value.disclosure==='string'&&
+ Array.isArray(value.manifest)&&value.manifest.length>0&&value.manifest.length<=8&&
+ value.manifest.every(row=>/^[a-f0-9]{32}$/.test(row?.id)&&typeof row.name==='string'&&
+  typeof row.mime==='string'&&Number.isInteger(row.size)&&row.size>0&&/^[a-f0-9]{64}$/.test(row.sha256));
 
 // File selection, review and pending intent are separate from the initial draft.
 // Receipts are host-owned; switching reports never retargets an accepted upload.
@@ -92,7 +100,9 @@ export function FeedbackFiles({feedbackId,state,act,saved,save}){
   inheritedIds.has(value.pending?.requestId)||inheritedIds.has(value.reviewRequestId)||
   (value.staging||[]).some(row=>inheritedIds.has(row.requestId)));
  const blocked=!!recovery?.blocked;
- const review=receipts.find(row=>row.requestId===value.reviewRequestId&&row.action==='feedback.attachments.review');
+ const candidateReview=receipts.find(row=>row.requestId===value.reviewRequestId&&row.action==='feedback.attachments.review');
+ const review=candidateReview&&(candidateReview.status==='completed'||candidateReview.review)&&!completeFileReview(candidateReview.review)?
+  {...candidateReview,review:undefined,status:'failed',message:'The file review is incomplete. Review the destination again before adding files.'}:candidateReview;
  const pending=value.pending;
  const result=receipts.find(row=>row.requestId===pending?.requestId)
    ||receipts.find(row=>row.action==='feedback.attachments.add'&&['queued','sending','unknown','partial'].includes(row.status));
@@ -117,10 +127,12 @@ export function FeedbackFiles({feedbackId,state,act,saved,save}){
  async function stage(event){
   const input=event.target,chosen=Array.from(input.files||[]);
   if(frozen||!chosen.length)return;
+  if(chosen.length+files.length>8||chosen.some(file=>file.size<=0||file.size>8*1024*1024)||
+     chosen.reduce((sum,file)=>sum+file.size,0)+files.reduce((sum,file)=>sum+file.size,0)>24*1024*1024){
+   setError('Choose up to 8 nonempty files, 8 MiB each, 24 MiB total.');
+   input.value='';return;
+  }
   await perform(async()=>{
-   if(chosen.length+files.length>8||chosen.some(file=>file.size<=0||file.size>8*1024*1024)||
-      chosen.reduce((sum,file)=>sum+file.size,0)+files.reduce((sum,file)=>sum+file.size,0)>24*1024*1024)
-    throw Error('Choose up to 8 nonempty files, 8 MiB each, 24 MiB total.');
    const intents=[];
    for(const file of chosen){
     const intent={requestId:crypto.randomUUID(),feedbackId,...await fileBinding(file)};

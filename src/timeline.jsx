@@ -14,11 +14,11 @@ import {UsageDetails} from './usage-details.jsx';
 import {DelegateStreamMessage,DelegateStreamStatus,DelegateStreamSources} from './delegate-stream.jsx';
 import {useToolDetail,ToolDetailStatus} from './tool-detail.jsx';
 import {interimOpen} from './interim-replies.js';
-import {MetricSummary as Usage,MetricsExport} from './execution-observability.jsx';
-import {usageMetrics} from './usage-details.js';
+import {MetricSummary as Usage} from './execution-observability.jsx';
 import {selectedMetrics,metricsVisible} from './execution-observability.js';
 import {useStepInspection} from './step-inspector.jsx';
 import {modelCallTitle,modelMeasures,stepTime} from './model-call-row.js';
+import {DisclosureRail} from './disclosure-rail.jsx';
 import './model-call-row.css';
 
 
@@ -26,6 +26,7 @@ function Status({status}){return status==='stopped'?<Square aria-label="Stopped"
 const stamp=value=>Number.isFinite(value)?new Date(value*1000).toLocaleString():null;
 function ExecutionNode({node:sourceNode,depth=0,ancestors=[],tree,act,now,expanded,toggle,detail:level,actor,ownerId,flat=false}){
  const bodyId=useId();
+ const triggerId=bodyId+'-summary';
  const preview=sourceNode.kind==='tool'?actionHeading(sourceNode):null;
  const title=preview?[preview.title,preview.target||preview.preview].filter(Boolean).join(' '):
   sourceNode.kind==='llm'?modelCallTitle(sourceNode):sourceNode.label;
@@ -45,19 +46,18 @@ function ExecutionNode({node:sourceNode,depth=0,ancestors=[],tree,act,now,expand
  const llm=node.kind==='llm',measures=llm?modelMeasures(node,presentation):[];
  const label=heading?(heading.title===heading.tool?heading.tool:`${heading.title} · ${heading.tool}`):llm?title:node.label||node.model||node.kind,model=[node.provider,node.model].filter(Boolean).join(' · ');
  const steps=children;
- const activity=steps.length>0&&<div className="a-execution-children">{steps.map(child=><ExecutionNode key={child.id} node={child} depth={depth+1} ancestors={[...ancestors,node.id]} tree={tree} act={act} now={now} expanded={expanded} toggle={toggle} detail={detail}/>)}</div>;
+ const activity=steps.length>0&&<div className={`a-execution-children${collapsible?' a-disclosure-with-rail':''}`}>{collapsible&&<DisclosureRail triggerId={triggerId}/>} {steps.map(child=><ExecutionNode key={child.id} node={child} depth={depth+1} ancestors={[...ancestors,node.id]} tree={tree} act={act} now={now} expanded={expanded} toggle={toggle} detail={detail}/>)}</div>;
  return <div className="a-execution-node" data-kind={node.kind} data-node-id={node.id} data-work-entry={flat?node.id:undefined} data-owner-id={ownerId} data-action-kind={heading?.kind}>
-  <Header className="a-execution-line a-execution-action-line" {...(collapsible?{type:"button",'data-action':'view.update','data-view-label':[label,heading?.target,model,heading?.detail,phase].filter(Boolean).join(' · '),'aria-expanded':inspect?selected:open,'aria-controls':inspect?'work-step-inspector':bodyId,onClick:inspect||(()=>toggle(node.id))}:{})}>
+  <Header className="a-execution-line a-execution-action-line" {...(collapsible?{id:triggerId,type:"button",'data-action':'view.update','data-view-label':[label,heading?.target,model,heading?.detail,phase].filter(Boolean).join(' · '),'aria-expanded':inspect?selected:open,'aria-controls':inspect?'work-step-inspector':bodyId,onClick:inspect||(()=>toggle(node.id))}:{})}>
    {collapsible?<ChevronRight className={`a-execution-chevron ${(inspect?selected:open)?'open':''}`}/>:<span className="a-execution-chevron-space" aria-hidden="true"/>}<Icon/>
    <span className="a-execution-label" title={[label,heading?.target,model,heading?.detail||heading?.preview||summary].filter(Boolean).join(' · ')}><span>{label}{heading?.target&&<> <code>{heading.target}</code></>}{worker&&model&&<> · {model}</>}{!heading?.target&&heading?.preview&&<> · {heading.preview}</>}{heading?.kind==='patch'&&(heading.added>0||heading.removed>0)&&<span className="a-execution-counts"><span>+{heading.added}</span><span>−{heading.removed}</span></span>}</span>{llm&&model&&<small>{model}</small>}{measures.length>0&&<small className="a-model-call-metrics">{measures.map(value=><span key={value}>{value}</span>)}</small>}{heading?.detail&&<small className={heading.failed?'a-execution-failure-hint':''}>{heading.detail}</small>}</span>
-   {actor&&<span className="a-work-actor">{actor}</span>}<span className="a-execution-accounting"><span className="a-execution-phase" title={[node.toolCallId&&`Call: ${node.toolCallId}`,stamp(node.startedAt),stamp(node.endedAt)].filter(Boolean).join(" · ")}>{isRunning(node)||['error','failed','cancelled','interrupted','stopped'].includes(phase)?`${phase}${elapsed?' · ':''}`:''}{elapsed}</span><Usage usage={usage} pending={['llm','worker'].includes(node.kind)&&isRunning(node)}/></span><Status status={phase}/>
+   {actor&&<span className="a-work-actor">{actor}</span>}<span className="a-execution-accounting"><span className="a-execution-phase" title={[node.toolCallId&&`Call: ${node.toolCallId}`,stamp(node.startedAt),stamp(node.endedAt)].filter(Boolean).join(" · ")}>{phase==='outcome_unknown'?`Outcome unknown${elapsed?' · ':''}`:isRunning(node)||['error','failed','cancelled','interrupted','stopped'].includes(phase)?`${phase}${elapsed?' · ':''}`:''}{elapsed}</span><Usage usage={usage} pending={['llm','worker'].includes(node.kind)&&isRunning(node)}/></span><Status status={phase}/>
   </Header>
   {open&&<div className="a-execution-body" id={bodyId}>
    <ToolDetailStatus detail={savedDetail}/>
    {node.savedObservations?.length>0&&<section className="a-related-saved-records" aria-label="Related saved records"><p className="a-caption">Related saved records. The app cannot confirm which attempt they belong to.</p>{node.savedObservations.map(observation=><ExecutionNode key={observation.id} node={observation} depth={depth+1} ancestors={[...ancestors,node.id]} tree={tree} act={act} now={now} expanded={expanded} toggle={toggle} detail={detail}/>)}</section>}
    {worker&&isRunning({phase:node.workerPhase||node.phase})&&(node.workerId||node.sessionId)&&<button className="a-link a-danger" data-action="worker.stop" onClick={()=>act('worker.stop',{id:node.workerId||node.sessionId})}><Square/>Stop worker</button>}
    {tool?<ToolContent node={node} action={action} input={input} output={output} error={error}/>:node.kind==='llm'?<ModelContent node={node} error={error} now={now} act={act}/>:summary&&<DetailText text={summary} reference={node.summaryDetail||node.detailDetail} automatic markdown/>}
-   {node.kind!=='llm'&&<MetricsExport scope="step" record={{...node,phase,calls:worker?usage?.calls:undefined}} metrics={usageMetrics(usage)} observedAt={now}/>}
    {activity}
   </div>}
  </div>;
@@ -82,10 +82,11 @@ export function TurnTimeline({data,turnId,state,act,embedded=false,automatic=fal
  // stable while the visible elapsed label ticks, retaining real outcome changes.
  const reportLabel=isRunning(turn)&&!observation?workLabel(turn.status||turn.phase,null,true):label;
  return <section id={'work-'+turnId} ref={loaded.element} className="a-execution-turn a-execution-content" data-part="execution" data-embedded={embedded} data-turn-id={turn.originalTurnId||turnId} data-group-id={turnId} aria-label="Execution details">
-  {!embedded&&<button type="button" className="a-execution-line a-execution-turn-line" data-action="view.update" data-view-label={`${reportLabel} · expand work details`} aria-expanded={open} aria-controls={bodyId} onClick={()=>toggle(summaryId)}><ChevronRight className={`a-execution-chevron ${open?'open':''}`}/><span className="a-execution-label">{label}</span>{!partial&&<><Usage usage={turn.aggregateUsage||turn.usage} scope="turn" pending={isRunning(turn)}/>{show&&fields.includes('calls')&&<span className="a-execution-call-counts" data-metrics-selected={Array.isArray(presentation.executionMetrics)}>{tools} {tools===1?'tool call':'tool calls'} · {models} {models===1?'model call':'model calls'}</span>}</>}<Status status={turn.status||turn.phase}/></button>}
-  {open&&<div className="a-execution-turn-body" id={bodyId}>
+  {!embedded&&<button id={bodyId+'-summary'} type="button" className="a-execution-line a-execution-turn-line" data-action="view.update" data-view-label={`${reportLabel} · expand work details`} aria-expanded={open} aria-controls={bodyId} onClick={()=>toggle(summaryId)}><ChevronRight className={`a-execution-chevron ${open?'open':''}`}/><span className="a-execution-label">{label}</span>{!partial&&<><Usage usage={turn.aggregateUsage||turn.usage} scope="turn" pending={isRunning(turn)}/>{show&&fields.includes('calls')&&<span className="a-execution-call-counts" data-metrics-selected={Array.isArray(presentation.executionMetrics)}>{tools} {tools===1?'tool call':'tool calls'} · {models} {models===1?'model call':'model calls'}</span>}</>}<Status status={turn.status||turn.phase}/></button>}
+  {open&&<div className={embedded?"a-execution-turn-body":"a-execution-turn-body a-disclosure-with-rail"} id={bodyId}>
+  {!embedded&&<DisclosureRail triggerId={bodyId+'-summary'}/>}
   {observation&&<p className="a-caption">Recorded events from this page. Full conversation totals and earlier activity are not included.</p>}
-  {!partial&&!embedded&&(turn.aggregateUsage||turn.usage)?.calls>0&&<UsageDetails usage={turn.aggregateUsage||turn.usage} scope="turn" record={{sessionId:state.selectedSessionId,...turn,turnId:turn.originalTurnId||turnId,calls:(turn.aggregateUsage||turn.usage)?.calls}} observedAt={now} label="Work usage" costLabel="Work cost (USD)"/>}
+  {!partial&&!embedded&&(turn.aggregateUsage||turn.usage)?.calls>0&&<UsageDetails usage={turn.aggregateUsage||turn.usage} scope="turn" record={{startedAt:turn.startedAt,endedAt:turn.endedAt,status:turn.status,phase:turn.phase,elapsedSeconds:turn.elapsedSeconds,calls:(turn.aggregateUsage||turn.usage)?.calls}} observedAt={now} label="Work usage" costLabel="Work cost (USD)"/>}
   {loaded.initialLoading&&<p className="a-caption" role="status">Loading work details…</p>}
   {loaded.error&&<p role="alert">{loaded.error} <button className="a-link" onClick={loaded.reload}>Retry loading work</button></p>}
   {loaded.before&&<button className="a-link a-execution-earlier" disabled={loaded.busy} onClick={loaded.earlier}>Load earlier steps</button>}
@@ -128,12 +129,13 @@ export function WorkTimeline({items,data,state,act,row,renderMessage}){
   }
   act('view.update',{patch:{executionExpanded:[...next]}});
  };
- const workTotals=open&&!partial&&show&&fields.length>0&&summary.usage.calls>0?<UsageDetails usage={summary.usage} scope="turn" record={{id:summaryId,sessionId:state.selectedSessionId,phase:summary.phase,elapsedSeconds:summary.elapsedSeconds,calls:summary.usage.calls}} observedAt={now} label="Work usage" costLabel="Work cost (USD)"/>:null;
+ const workTotals=open&&!partial&&show&&fields.length>0&&summary.usage.calls>0?<UsageDetails usage={summary.usage} scope="turn" record={{phase:summary.phase,elapsedSeconds:summary.elapsedSeconds,calls:summary.usage.calls}} label="Work usage" costLabel="Work cost (USD)"/>:null;
  return <section className="a-execution-turn a-execution-content a-work-group" data-part="execution-group" data-local-activity={row?.groupedLocal||undefined} data-group-id={row?.voiceWork?firstTurn||row.id:undefined} data-voice-work-group={row?.voiceWork||undefined} data-work-input-id={row?.voiceInputIds?.length===1?row.voiceInputIds[0]:undefined} data-interim-group={row?.interim?row.id:undefined} aria-label="Work between messages">
-  <button type="button" className="a-execution-line a-execution-turn-line" data-action="view.update" data-view-label={`${reportLabel}${updates>0?` · ${updates} ${updates===1?'update':'updates'}`:''} · expand work details`} aria-expanded={open} aria-controls={bodyId} onClick={toggle}>
+  <button id={bodyId+'-summary'} type="button" className="a-execution-line a-execution-turn-line" data-action="view.update" data-view-label={`${reportLabel}${updates>0?` · ${updates} ${updates===1?'update':'updates'}`:''} · expand work details`} aria-expanded={open} aria-controls={bodyId} onClick={toggle}>
    <ChevronRight className={`a-execution-chevron ${open?'open':''}`}/><span className="a-execution-label">{label}{updates>0&&` · ${updates} ${updates===1?'update':'updates'}`}</span>{row?.groupedLocal&&!partial&&show&&fields.includes('elapsedSeconds')&&summary.elapsed&&<span className="a-activity-duration">{summary.elapsed}</span>}{!partial&&!row?.groupedLocal&&<Usage usage={summary.usage} scope="turn" pending={summary.running}/>}<Status status={summary.phase}/>
   </button>
-  {open&&<div className="a-work-group-items a-work-group-body" id={bodyId}>
+  {open&&<div className="a-work-group-items a-work-group-body a-disclosure-with-rail" id={bodyId}>
+   <DisclosureRail triggerId={bodyId+'-summary'}/>
    {!row?.groupedLocal&&workTotals}
    {items.map(item=>item.message?<React.Fragment key={item.message.id}>{renderMessage?.(item.message)}</React.Fragment>:<TurnTimeline key={item.turnId} data={data} turnId={item.turnId} state={state} act={act} embedded automatic={detail==='detailed'&&!expanded.has(summaryId)}/>)}
    {row?.groupedLocal&&workTotals&&<details className="a-activity-totals"><summary>Work totals</summary>{workTotals}</details>}

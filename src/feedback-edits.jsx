@@ -6,15 +6,29 @@ function TextVersion({label,value}){
 
 export function FeedbackCorrection({state,report,act}){
  const shared=state.view?.feedbackCorrectionDraft;
- const [draft,setDraft]=useState(shared||null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[confirmed,setConfirmed]=useState(false);
- const current=useRef(draft),tail=useRef(Promise.resolve()),sending=useRef(false),timer=useRef(null),dirty=useRef(false);
- useEffect(()=>()=>{clearTimeout(timer.current);if(dirty.current)void save(current.current).catch(()=>{})},[]);
+ const [draft,setDraft]=useState(shared||null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[confirmed,setConfirmed]=useState(false),[focusStart,setFocusStart]=useState(false);
+ const current=useRef(draft),tail=useRef(Promise.resolve()),sending=useRef(false),timer=useRef(null),dirty=useRef(false),startButton=useRef(null),closing=useRef(false),alive=useRef(true);
+ useEffect(()=>{alive.current=true;return()=>{
+  alive.current=false;clearTimeout(timer.current);
+  if(dirty.current&&!closing.current)void save(current.current).catch(()=>{});
+ }},[]);
  useEffect(()=>{if(!dirty.current&&!sending.current){current.current=shared||null;setDraft(shared||null)}},[shared]);
  const result=(state.feedback?.followups||[]).find(row=>row.requestId===draft?.pending?.requestId);
  const review=state.feedback?.editReview,comparison=review?.review;
- const reviewed=review?.status==='completed'&&review.requestId===draft?.reviewRequestId&&review.feedbackId===report.feedbackId&&comparison?.proposed.title===draft?.title&&comparison?.proposed.body===draft?.body&&!review.consumedBy;
+ const complete=comparison&&typeof comparison.changedSinceRead==='boolean'&&
+  ['original','latest','proposed',...(comparison.changedSinceRead?['previous']:[])].every(key=>
+   typeof comparison[key]?.title==='string'&&typeof comparison[key]?.body==='string')&&
+  typeof comparison.latest?.revision==='string'&&!!comparison.latest.revision;
+ const reviewed=complete&&review?.status==='completed'&&review.requestId===draft?.reviewRequestId&&review.feedbackId===report.feedbackId&&comparison.proposed.title===draft?.title&&comparison.proposed.body===draft?.body&&!review.consumedBy;
  const same=draft?.feedbackId===report.feedbackId,terminal=['submitted','unknown','failed'].includes(result?.status);
  useEffect(()=>setConfirmed(false),[draft?.reviewRequestId,review?.requestId,draft?.title,draft?.body]);
+ useEffect(()=>{
+  if(focusStart&&!same){
+   const {trigger,document}=focusStart;
+   if(document.activeElement===trigger||document.activeElement===document.body)startButton.current?.focus();
+   setFocusStart(false);
+  }
+ },[focusStart,same]);
  function save(value){
   clearTimeout(timer.current);dirty.current=true;current.current=value;setDraft(value);
   const job=tail.current.catch(()=>{}).then(()=>act('view.update',{patch:{feedbackCorrectionDraft:value}})).then(response=>{if(response?.accepted!==true)throw Error('The correction draft could not be saved.');if(current.current===value)dirty.current=false});
@@ -22,6 +36,24 @@ export function FeedbackCorrection({state,report,act}){
  }
  function edit(patch){setConfirmed(false);dirty.current=true;current.current={...current.current,...patch,reviewRequestId:null};setDraft(current.current);clearTimeout(timer.current);timer.current=setTimeout(()=>void save(current.current).catch(()=>{}),250)}
  function start(){setError('');void save({feedbackId:report.feedbackId,title:report.editableTitle,body:report.editableBody,readRequestId:report.requestId}).catch(()=>{})}
+ async function close(event){
+  if(sending.current)return;
+  const previous=current.current,trigger=event?.currentTarget,document=trigger?.ownerDocument;
+  const ownedAtInvocation=!!document&&document.activeElement===trigger;
+  sending.current=true;closing.current=true;setBusy(true);setError('');clearTimeout(timer.current);
+  // Keep this editor and exact intent until the close is acknowledged. A
+  // retiring close must not restore or clear another report's newer draft.
+  const job=tail.current.catch(()=>{}).then(()=>act('view.update',{patch:{feedbackCorrectionDraft:null}}));
+  tail.current=job;
+  try{
+   const response=await job;
+   if(response?.accepted!==true)throw Error('The correction draft could not be saved.');
+   if(!alive.current||current.current!==previous)return;
+   dirty.current=false;current.current=null;setDraft(null);
+   if(ownedAtInvocation&&(document.activeElement===trigger||document.activeElement===document.body))setFocusStart({trigger,document});
+  }catch(error){if(alive.current&&current.current===previous)setError(error.message)}
+  finally{closing.current=false;sending.current=false;if(alive.current)setBusy(false)}
+ }
  async function reviewChanges(){
   if(sending.current)return;sending.current=true;setBusy(true);setError('');setConfirmed(false);
   try{
@@ -41,7 +73,7 @@ export function FeedbackCorrection({state,report,act}){
   }catch(error){setError(error.message||'Delivery was not acknowledged. Check only this same request.')}
   finally{sending.current=false;setBusy(false)}
  }
- if(!same)return <><button type="button" className="a-soft" onClick={start} disabled={!!draft?.body}>Draft a correction</button>{draft?.body&&<p>A correction for another report is saved. Return to that report before starting another.</p>}</>;
+ if(!same)return <><button ref={startButton} type="button" className="a-soft" onClick={start} disabled={!!draft?.body}>Draft a correction</button>{draft?.body&&<p>A correction for another report is saved. Return to that report before starting another.</p>}</>;
  return <form onSubmit={submit} aria-label="Feedback correction">
   <h4>Review changes</h4><p>Publishing adds a correction comment. Automatic replacement of the original report is unavailable because concurrent edits cannot be protected. The original report and maintainer edits stay intact.</p>
   <label htmlFor="feedback-corrected-title">Corrected title</label><input id="feedback-corrected-title" maxLength={200} required disabled={!!draft.pending||busy} value={draft.title} onChange={event=>edit({title:event.target.value})} onBlur={()=>void save(current.current).catch(()=>{})}/>
@@ -60,7 +92,7 @@ export function FeedbackCorrection({state,report,act}){
   <p>To edit the original text yourself, <a href={report.url} target="_blank" rel="noopener noreferrer">Open on GitHub</a>. Review any newer changes there before saving.</p>
   <p>New files use the separate attachment review below. Publishing a correction does not upload or attach them.</p>
   {result&&<p role="status">{result.message}</p>}{result?.commentUrl&&<a href={result.commentUrl} target="_blank" rel="noopener noreferrer">View correction</a>}
-  {(terminal||!draft.pending)&&<button type="button" className="a-soft" disabled={busy} onClick={()=>void save(null).catch(()=>{})}>Close correction draft</button>}
+  {(terminal||!draft.pending)&&<button type="button" className="a-soft" disabled={busy} onClick={close}>Close correction draft</button>}
   {error&&<p role="alert">{error}</p>}
  </form>;
 }

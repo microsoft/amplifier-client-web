@@ -72,3 +72,15 @@ for(const mode of ['draft','group-draft','chat'])test(`external ${mode} needs no
   await act(async()=>window.dispatchEvent(new Event('focus')));assert.deepEqual(calls,[]);
  }finally{await act(async()=>root?.unmount())}
 });
+
+test('late empty discovery cannot replace another Settings destination',async()=>{
+ const calls=[],dispatch=async(action,args)=>{calls.push({action,args});return {accepted:true}};
+ const state={settings:{workspace:'/one'},view:{panel:'settings',settingsExpanded:['appearance'],setupJourney:'done'},setup:{providersLoadedAt:0,providersWorkspace:'/one',providers:[]}};
+ let root;try{
+  const render=()=>React.createElement(Probe,{state,session:{id:'chat',workspace:'/one'},dispatch});
+  await act(async()=>{root=create(render())});state.setup.providersLoadedAt=1;await act(async()=>root.update(render()));
+  assert.deepEqual(calls,[]);
+  state.view.panel=null;await act(async()=>root.update(render()));
+  assert.deepEqual(calls,[],'Closing the chosen page does not reopen onboarding');
+ }finally{await act(async()=>root?.unmount())}
+});

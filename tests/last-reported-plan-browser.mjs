@@ -15,7 +15,7 @@ const root={id:'chat',title:'Plan example',sessionKind:'root',workspace:'/fixtur
  messageWindow:{mode:'cursor',before:'earlier',hasEarlier:true,windowKey:'latest'},
  execution:{nodes:[],turns:[],segments:[],plan:null}};
 const child={...root,id:'child',parentId:'chat',sessionKind:'worker',messages:[],execution:{nodes:[],turns:[],plan:report('Child private work')}};
-let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{navPinned:true,setupJourney:'done'},
+let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{navPinned:true,setupJourney:'done',planExpanded:{chat:false}},
  appearance:{namespace:'amplifier.appearance.v2:'+'0'.repeat(32),generation:'synthetic',availability:'disconnected',theme:{id:'reference',name:'Reference',css:''},renderedPreferences:{planPlacement:'composer'}},
  sessions:[root,child],workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],selectedSessionId:'chat',selectedWorkspaceId:'project',canvas:{open:false}};
 const shell=createShellHttpFixture(()=>state),calls=[],reads=[],errors=[],routeErrors=[],checkpoints=[];
@@ -55,7 +55,7 @@ try{
   }catch(error){if(!closing)routeErrors.push(String(error.stack||error));await route.abort('failed').catch(()=>{})}
  });
  await page.goto(vite.resolvedUrls.local[0]);
- const plan=()=>page.locator('.a-chat-plan-'+state.appearance.renderedPreferences.planPlacement);
+ const plan=()=>page.locator('.a-messages .a-chat-plan-inline');
  await expect(page.locator('[data-message-id="saved"]')).toBeVisible();await expect(plan()).toHaveCount(0);
  checkpoints.push('Absent Plan stays absent without a lookup spinner or child fallback');
  await setPlan(report('Reported list'));
@@ -92,12 +92,15 @@ try{
  await page.reload();await expect(plan()).toContainText('Reopened list active');
  await expect(page.getByRole('textbox',{name:'Message Amplifier',exact:true})).toHaveText('Private retained composer draft');
  checkpoints.push('Clear hides the panel; reopening uses the host-supplied stored list');
- for(const placement of ['inline','composer']){
+ for(const placement of ['inline','composer','active']){
   await publish({appearance:{...state.appearance,renderedPreferences:{planPlacement:placement}}});
   await expect(plan()).toContainText('Reopened list active');
   await expect(page.locator('[data-message-id="saved"]')).toBeVisible();
   checkpoints.push(placement+' placement retains the stored list and conversation');
  }
+ await publish({appearance:{...state.appearance,renderedPreferences:{planPlacement:'overview'}}});
+ await expect(plan()).toHaveCount(0);
+ await publish({appearance:{...state.appearance,renderedPreferences:{planPlacement:'inline'}}});
  await page.setViewportSize({width:390,height:844});await expect(plan()).toBeVisible();
  const bounds=await plan().boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);
  checkpoints.push('Narrow layout retains Plan within the viewport');

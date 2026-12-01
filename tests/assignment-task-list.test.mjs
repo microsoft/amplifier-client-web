@@ -18,6 +18,8 @@ test('all SSR setup finishes before test and teardown registration',()=>{
 const board=()=>({assignmentId:'assignment',assignmentRevision:3,assignmentStatus:'active',ownerSessionId:'owner',canManage:true,version:'v1',members:[{sessionId:'owner',label:'Coordinator'},{sessionId:'peer',label:'Draft helper'}],tasks:[{id:'first',title:'Inspect source',description:'Check input',blockedReason:'',revision:1,status:'open',dependsOn:[],blockedBy:[],readiness:'ready',claim:null},{id:'second',title:'Review report',description:'',blockedReason:'',revision:1,status:'open',dependsOn:['first'],blockedBy:['first'],readiness:'blocked',claim:null}]});
 const text=root=>JSON.stringify(root.toJSON());
 const button=(root,label)=>root.root.findAllByType('button').find(row=>row.children.join('')===label);
+// These detail gestures retain the opener; use the rendered button's identity.
+const clickDetail=node=>node.props.onClick({currentTarget:node});
 const expand=async root=>{const details=root.root.findAllByType('details')[0],element={open:true};await act(async()=>details.props.onToggle({target:element,currentTarget:element}))};
 function storage(){const map=new Map();return {getItem:key=>map.get(key),setItem:(key,value)=>map.set(key,value),map}}
 function summaryBoard(value,args={}){
@@ -50,7 +52,7 @@ for(const independent of [false,true])test(`passive disclosure and readable ${in
 
 test('peer changes arrive passively and completion stays a report',async()=>{
  globalThis.sessionStorage=storage();const f=fixture();let root;
- try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch:f.dispatch,sessionId:'owner'}))});await expand(root);const next=board();next.version='v2';next.tasks[0]={...next.tasks[0],status:'completed',completion:{report:'Checked source',reportedBy:'peer',verification:'participant_report'}};await act(async()=>f.wake(next));assert.doesNotMatch(text(root),/Reported complete/);await act(async()=>button(root,'Task history').props.onClick());assert.match(text(root),/Reported complete/);await act(async()=>button(root,'View task details').props.onClick());assert.match(text(root),/Draft helper/);assert.match(text(root),/Artifact verification and integration remain separate/);assert.ok(f.calls.every(row=>['assignment.tasks.list','assignment.tasks.wait','assignment.tasks.read'].includes(row.action)));
+ try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch:f.dispatch,sessionId:'owner'}))});await expand(root);const next=board();next.version='v2';next.tasks[0]={...next.tasks[0],status:'completed',completion:{report:'Checked source',reportedBy:'peer',verification:'participant_report'}};await act(async()=>f.wake(next));assert.doesNotMatch(text(root),/Reported complete/);await act(async()=>button(root,'Task history').props.onClick());assert.match(text(root),/Reported complete/);await act(async()=>clickDetail(button(root,'View task details')));assert.match(text(root),/Draft helper/);assert.match(text(root),/Artifact verification and integration remain separate/);assert.ok(f.calls.every(row=>['assignment.tasks.list','assignment.tasks.wait','assignment.tasks.read'].includes(row.action)));
  }finally{await act(async()=>root.unmount())}
 });
 
@@ -163,12 +165,12 @@ test('active and history navigation replaces pages and scopes each wait',async()
  await act(async()=>button(root,'Next tasks').props.onClick());assert.doesNotMatch(text(root),/"Task 0"/);assert.match(text(root),/"Task 8"/);assert.equal(root.root.findAll(row=>row.props['data-task-id']).length,8);
  const wait=f.calls.filter(row=>row.action.endsWith('.wait')).at(-1);assert.equal(wait.args.after,'active:8');assert.equal(wait.args.view,'active');assert.equal(wait.args.limit,8);
  await act(async()=>button(root,'Task history').props.onClick());assert.match(text(root),/Reported complete/);assert.doesNotMatch(text(root),/"Task 8"/);assert.equal(button(root,'Previous tasks').props.disabled,true);
- await act(async()=>button(root,'View task details').props.onClick());assert.match(text(root),/Historical report 16/);assert.equal(f.calls.filter(row=>row.action.endsWith('.read')).length,1);
+ await act(async()=>clickDetail(button(root,'View task details')));assert.match(text(root),/Historical report 16/);assert.equal(f.calls.filter(row=>row.action.endsWith('.read')).length,1);
  }finally{await act(async()=>root.unmount())}
 });
 test('exact edit preserves off-page prerequisites and private content through paging',async()=>{
  globalThis.sessionStorage=storage();const value=manyTasks();value.tasks[0].dependsOn=['task-17'];const f=fixture(value);let root;
- try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch:f.dispatch,sessionId:'owner'}))});await expand(root);await act(async()=>button(root,'Edit task').props.onClick());
+ try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch:f.dispatch,sessionId:'owner'}))});await expand(root);await act(async()=>clickDetail(button(root,'Edit task')));
  assert.equal(f.calls.find(row=>row.action.endsWith('.read')).args.taskId,'task-0');assert.match(text(root),/Exact details 0/);assert.ok(button(root,'Remove prerequisite Task 17'));
  const input=()=>root.root.findAllByType('input').find(row=>row.props.maxLength===200);await act(async()=>input().props.onChange({target:{value:'PRIVATE PAGED EDIT'}}));
  await act(async()=>button(root,'Next tasks').props.onClick());assert.equal(input().props.value,'PRIVATE PAGED EDIT');assert.equal(button(root,'Save task').props.disabled,false);
@@ -179,13 +181,13 @@ test('exact edit preserves off-page prerequisites and private content through pa
 });
 test('off-page edit observes its exact revision without rebinding a saved draft',async()=>{
  globalThis.sessionStorage=storage();const value=manyTasks(),f=fixture(value);let root;
- try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch:f.dispatch,sessionId:'owner'}))});await expand(root);await act(async()=>button(root,'Edit task').props.onClick());await act(async()=>button(root,'Next tasks').props.onClick());
+ try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch:f.dispatch,sessionId:'owner'}))});await expand(root);await act(async()=>clickDetail(button(root,'Edit task')));await act(async()=>button(root,'Next tasks').props.onClick());
  const next=structuredClone(value);next.assignmentRevision=4;next.version='v4';next.tasks[0].revision=2;await act(async()=>f.wake(next));assert.match(text(root),/Your edits are retained; inspect it again/);assert.equal(button(root,'Save task').props.disabled,true);assert.equal(JSON.parse(sessionStorage.getItem('amplifier-assignment-tasks:owner')).draft.expectedRevision,1);
  }finally{await act(async()=>root.unmount())}
 });
 test('a delayed exact detail cannot replace a later selection',async()=>{
  globalThis.sessionStorage=storage();const f=fixture(),late=defer();const dispatch=(action,args,meta)=>action==='assignment.tasks.read'&&args.taskId==='first'?late.promise:f.dispatch(action,args,meta);let root;
- try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch,sessionId:'owner'}))});await expand(root);const details=()=>root.root.findAllByType('button').filter(row=>row.children.join('')==='View task details');await act(async()=>details()[0].props.onClick());await act(async()=>details()[1].props.onClick());await act(async()=>late.resolve({result:{...board(),task:{...board().tasks[0],description:'STALE PRIVATE DETAIL'},dependencies:[]}}));assert.doesNotMatch(text(root),/STALE PRIVATE DETAIL/);
+ try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch,sessionId:'owner'}))});await expand(root);const details=()=>root.root.findAllByType('button').filter(row=>row.children.join('')==='View task details');await act(async()=>clickDetail(details()[0]));await act(async()=>clickDetail(details()[1]));await act(async()=>late.resolve({result:{...board(),task:{...board().tasks[0],description:'STALE PRIVATE DETAIL'},dependencies:[]}}));assert.doesNotMatch(text(root),/STALE PRIVATE DETAIL/);
  }finally{await act(async()=>root.unmount())}
 });
 
@@ -193,7 +195,7 @@ for(const failure of [false,true])test(`explicit edit loading protects the priva
  globalThis.sessionStorage=storage();const f=fixture(),pending=defer();const dispatch=(action,args,meta)=>action==='assignment.tasks.read'?pending.promise:f.dispatch(action,args,meta);let root;
  try{await act(async()=>{root=create(React.createElement(AssignmentTaskList,{dispatch,sessionId:'owner'}))});await expand(root);
  const title=()=>root.root.findAllByType('input').find(row=>row.props.maxLength===200);await act(async()=>title().props.onChange({target:{value:'PRIVATE UNSAVED DRAFT'}}));
- await act(async()=>button(root,'Edit task').props.onClick());assert.equal(title().props.disabled,true);assert.equal(title().props.value,'PRIVATE UNSAVED DRAFT');
+ await act(async()=>clickDetail(button(root,'Edit task')));assert.equal(title().props.disabled,true);assert.equal(title().props.value,'PRIVATE UNSAVED DRAFT');
  await act(async()=>pending.resolve(failure?Promise.reject(Error('Detail unavailable')):{result:{...board(),task:board().tasks[0],dependencies:[]}}));
  assert.equal(title().props.disabled,false);assert.equal(title().props.value,failure?'PRIVATE UNSAVED DRAFT':'Inspect source');
  if(failure)assert.match(text(root),/Detail unavailable/);else assert.equal(JSON.parse(sessionStorage.getItem('amplifier-assignment-tasks:owner')).draft.expectedRevision,1);

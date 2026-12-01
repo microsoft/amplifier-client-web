@@ -1,12 +1,14 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import './coordination.css';
 import {WorkspaceReview} from './workspace-review.jsx';
 import {WorkspaceAwareness} from './workspace-awareness.jsx';
 import {AssignmentControls} from './assignment-controls.jsx';
 import {CoordinationObservations} from './coordination-observations.jsx';
 import {IntegrationEvidence} from './integration-evidence.jsx';
+import {returnToDetailOpener} from './coordination-detail-focus.js';
 
 const keyOf=target=>JSON.stringify([target.sessionId,target.workerId||null]);
+const keyOfMessage=(sessionId,messageId)=>JSON.stringify([sessionId,messageId]);
 const labels={idle:'Ready for follow-up',working:'Working',running:'Working',starting:'Starting',queued:'Queued',stopping:'Interruption requested',completed:'Completed',interrupted:'Outcome unknown',error:'Needs attention',cancelled:'Cancelled',stopped:'Stopped'};
 const empty={selected:[],cursors:{},results:{},drafts:{}};
 
@@ -26,7 +28,7 @@ export function CoordinationPanel({dispatch,sessionId,session,onOpenChat,expecte
   {sessionId?<RelatedWork key={sessionId} dispatch={dispatch} sessionId={sessionId} session={session} onOpenChat={onOpenChat} expectedWorkspace={expectedWorkspace} onScopeReady={scopeReady} scopeInvalid={!!scopeError}/>:<p>Open a chat to inspect work in its workspace.</p>}
   {scopeError&&<p role="alert">{scopeError}</p>}
   {(!expectedWorkspace||scoped===sessionId)&&<details onToggle={event=>setControls(event.currentTarget.open)}><summary>Follow up or watch work</summary>
-   {controls&&sessionId&&<CoordinationTargets dispatch={dispatch} sessionId={sessionId} expectedWorkspace={expectedWorkspace} onScopeInvalid={scopeInvalid}/>}
+   {controls&&sessionId&&<CoordinationTargets key={JSON.stringify([sessionId,expectedWorkspace])} dispatch={dispatch} sessionId={sessionId} expectedWorkspace={expectedWorkspace} onScopeInvalid={scopeInvalid}/>}
   </details>}
  </div>;
 }
@@ -35,13 +37,35 @@ function CoordinationTargets({dispatch,sessionId,expectedWorkspace,onScopeInvali
  // Session storage is isolated by origin and tab; client IDs rotate on reload.
  const storageKey='amplifier-coordination-v1';
  const [saved,setSaved]=useState(()=>{try{return {...empty,...JSON.parse(sessionStorage.getItem(storageKey)||'null')}}catch{return empty}});
- const inflight=useRef(new Set());
- const savedRef=useRef(saved),[items,setItems]=useState([]),[error,setError]=useState(''),[waitError,setWaitError]=useState(''),[notice,setNotice]=useState(''),[working,setWorking]=useState(null),[waiting,setWaiting]=useState(false);
+ const inflight=useRef(new Set()),refreshRead=useRef(0),mounted=useRef(false);
+ const savedRef=useRef(saved),[items,setItems]=useState([]),[error,setError]=useState(''),[refreshError,setRefreshError]=useState(''),[waitError,setWaitError]=useState(''),[notice,setNotice]=useState(''),[working,setWorking]=useState(null),[waiting,setWaiting]=useState(false);
  const write=update=>{const next=update(savedRef.current);savedRef.current=next;setSaved(next);try{sessionStorage.setItem(storageKey,JSON.stringify(next))}catch{setNotice('This browser could not save delivery cursors. Reports may appear again after reload.')}};
- const refresh=async()=>{try{const source=await dispatch('coordination.context',{sessionId},{feedback:false});if(!source.result.workspace)throw Error('The workspace is unavailable.');if(expectedWorkspace&&source.result.workspace!==expectedWorkspace){const message='This chat no longer belongs to the workspace being reviewed. Refresh the chat list.';setItems([]);onScopeInvalid?.(message);throw Error(message)}const response=await dispatch('coordination.list',{workspace:source.result.workspace,limit:100}, {feedback:false});setItems(response.result.items);if(response.result.truncated)setNotice('Showing the first 100 targets. Agents can address any known conversation directly.')}catch(error){setError(error.message)}};
+ const refresh=async()=>{
+  if(!mounted.current)return;
+  const read=++refreshRead.current,isCurrent=()=>mounted.current&&read===refreshRead.current;
+  try{
+   const source=await dispatch('coordination.context',{sessionId},{feedback:false});
+   if(!isCurrent())return;
+   const workspace=source?.result?.workspace;
+   if(source?.accepted!==true||typeof workspace!=='string'||!workspace.trim())throw Error(source?.error||'The workspace is unavailable.');
+   if(expectedWorkspace&&workspace!==expectedWorkspace){
+    const message='This chat no longer belongs to the workspace being reviewed. Refresh the chat list.';
+    setItems([]);onScopeInvalid?.(message);throw Error(message);
+   }
+   const response=await dispatch('coordination.list',{workspace,limit:100},{feedback:false});
+   if(!isCurrent())return;
+   const rows=response?.result?.items;
+   if(response?.accepted!==true||!Array.isArray(rows)||
+      rows.some(row=>typeof row?.target?.sessionId!=='string'||!row.target.sessionId))
+    throw Error(response?.error||'Targets could not be read. Refresh to try again.');
+   setItems(rows);setRefreshError('');
+   if(response.result.truncated)setNotice('Showing the first 100 targets. Agents can address any known conversation directly.');
+  }catch(error){if(isCurrent())setRefreshError(error.message)}
+ };
+ useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;refreshRead.current++}},[]);
  useEffect(()=>{refresh()},[]);
  useEffect(()=>{
-  if(!saved.selected.length)return;
+  if(!saved.selected.length){setWaiting(false);return}
   let alive=true,retries=0;const controller=new AbortController();
   (async()=>{
    while(alive){
@@ -57,7 +81,7 @@ function CoordinationTargets({dispatch,sessionId,expectedWorkspace,onScopeInvali
       const cursors={...previous.cursors},results={...previous.results};
       for(const row of result.targets){
        const key=keyOf(row.target),retained=results[key]||[],known=new Set(retained.map(item=>item.id));
-       results[key]=[...retained,...row.results.filter(item=>!known.has(item.id)).map(item=>({...item,text:item.text.slice(0,4096),textTruncated:item.textTruncated||item.text.length>4096}))].slice(-8);
+       results[key]=[...retained,...row.results.filter(item=>{if(known.has(item.id))return false;known.add(item.id);return true}).map(item=>({...item,text:item.text.slice(0,4096),textTruncated:item.textTruncated||item.text.length>4096}))].slice(-8);
        cursors[key]=row.nextCursor;
       }
       const keep=new Set([...Object.keys(results).slice(-16),...previous.selected.map(keyOf)]);
@@ -86,7 +110,7 @@ function CoordinationTargets({dispatch,sessionId,expectedWorkspace,onScopeInvali
  return <div className="a-coordination">
   <p>Follow up on a conversation or its workers without switching away from your current draft. Watch up to eight targets for reports or requests for attention.</p>
   <div className="a-dialog-actions"><button className="a-soft" data-action="coordination.list" onClick={refresh}>Refresh targets</button><button className="a-link" disabled={!saved.selected.length} onClick={()=>write(previous=>({...previous,selected:[]}))}>Stop watching</button><span role="status">{waiting?'Waiting for updates…':saved.selected.length?`${saved.selected.length} targets watched`:'Choose targets to watch'}</span></div>
-  {error&&<p role="alert" className="a-alert">{error}</p>}{waitError&&<p role="alert" className="a-alert">{waitError}</p>}{notice&&<p role="status">{notice}</p>}
+  {refreshError&&<p role="alert" className="a-alert">{refreshError}</p>}{error&&<p role="alert" className="a-alert">{error}</p>}{waitError&&<p role="alert" className="a-alert">{waitError}</p>}{notice&&<p role="status">{notice}</p>}
   {items.map(item=>{const key=keyOf(item.target),selected=saved.selected.some(row=>keyOf(row)===key),reports=saved.results[key]||[];return <section key={key} className="a-coordination-target" aria-label={`${item.kind==='worker'?'Worker':'Conversation'}: ${item.title}`}>
    <label><input type="checkbox" checked={selected} disabled={!selected&&saved.selected.length>=8} onChange={()=>toggle(item.target)}/><strong>{item.title}</strong> · {item.kind==='worker'?'Worker':'Conversation'}</label>
    <p className="a-caption">{labels[item.status]||item.status}{item.attention?' · Needs attention':''}</p>
@@ -161,6 +185,8 @@ function RequestCancellation({dispatch,sessionId,request,onChanged}){
 
 export function RelatedWork({dispatch,sessionId,session,onOpenChat,expectedWorkspace,onScopeReady,scopeInvalid=false}){
  const visit=useRef(0),openingRef=useRef(false),sectionRef=useRef(null),refreshFocus=useRef(null);
+ const resultReads=useRef(new Map());
+ const [resultErrors,setResultErrors]=useState(()=>new Map());
  const [review,setReview]=useState(false);
  const [opening,setOpening]=useState(null);
  const [refreshing,setRefreshing]=useState(false);
@@ -172,7 +198,7 @@ export function RelatedWork({dispatch,sessionId,session,onOpenChat,expectedWorks
   if(focused?.visit===visit.current&&sectionRef.current?.contains(focused.element)&&document.activeElement===document.body)focused.element.focus({preventScroll:true});
  },[refreshing]);
  const refresh=async()=>{
-  const current=++visit.current;setError('');setRefreshing(true);
+  const current=++visit.current;setError('');resultReads.current.clear();setResultErrors(new Map());setRefreshing(true);
   refreshFocus.current=sectionRef.current?.contains(document.activeElement)?{visit:current,element:document.activeElement}:null;
   // Keep the verified view mounted while checking again. Unmounting discards
   // child acknowledgments and disclosure state after their own save/refresh.
@@ -195,10 +221,42 @@ export function RelatedWork({dispatch,sessionId,session,onOpenChat,expectedWorks
  };
  useEffect(()=>{setInspected({});setOriginal(null);setContext({requests:[]});setItems([]);setNext(null);setError('');refresh().catch(error=>{if(visit.current===current)setError(error.message)});const current=visit.current;return()=>{visit.current++}},[sessionId,expectedWorkspace]);
  const more=async()=>{const current=visit.current;try{const response=await dispatch('coordination.list',{workspace:context.workspace,offset:next,limit:20,includeWorkers:false},{feedback:false});if(current!==visit.current)return;setItems(previous=>[...new Map([...previous,...response.result.items].map(row=>[row.target.sessionId,row])).values()]);setNext(response.result.nextOffset??null)}catch(error){if(current===visit.current)setError(error.message)}};
- const inspectResult=async requestId=>{const current=visit.current;try{const value=await dispatch('coordination.result',{requestId},{feedback:false});if(current!==visit.current)return;setInspected(previous=>({...previous,[requestId]:value.result}))}catch(error){if(current===visit.current)setError(error.message)}};
+ const inspectResult=async requestId=>{
+  const current=visit.current,read=Symbol();
+  resultReads.current.set(requestId,read);
+  const isCurrent=()=>current===visit.current&&resultReads.current.get(requestId)===read;
+  try{
+   const value=await dispatch('coordination.result',{requestId},{feedback:false});
+   if(!isCurrent())return;
+   const result=value?.result;
+   if(value?.accepted!==true||!result||typeof result!=='object'||Array.isArray(result)||result.receipt?.requestId!==requestId)
+    throw Error(value?.error||'The exact result could not be read. Try inspecting it again.');
+   setInspected(previous=>({...previous,[requestId]:result}));
+   setResultErrors(previous=>{
+    if(!previous.has(requestId))return previous;
+    const next=new Map(previous);next.delete(requestId);return next;
+   });
+  }catch(error){
+   if(isCurrent())setResultErrors(previous=>new Map(previous).set(requestId,error.message));
+  }finally{
+   if(isCurrent())resultReads.current.delete(requestId);
+  }
+ };
  // Only exact messages linked by these requests use the broader owned-history read.
  // Workspace discovery and awareness keep their existing scope.
- const reveal=async(sid,messageId)=>{const current=visit.current;try{const response=await dispatch('coordination.read',{sessionId:sid,messageId,scope:'all',textLimit:4000},{feedback:false});if(current!==visit.current)return;setOriginal(response.result.message)}catch(error){if(current===visit.current)setError(error.message)}};
+ const reveal=async(opener,sid,messageId)=>{
+  const current=visit.current;
+  try{
+   const response=await dispatch('coordination.read',{sessionId:sid,messageId,scope:'all',textLimit:4000},{feedback:false});
+   if(current!==visit.current)return;
+   setOriginal({message:response.result.message,opener,sessionId,expectedWorkspace,visit:current});
+  }catch(error){if(current===visit.current)setError(error.message)}
+ };
+ const closeOriginal=event=>{
+  if(original?.sessionId===sessionId&&original.expectedWorkspace===expectedWorkspace&&original.visit===visit.current)
+   returnToDetailOpener(event,original.opener);
+  setOriginal(null);
+ };
  const openArtifact=async(requestId,reference,responseRevision)=>{
   const [path,expectedSha256]=reference.split(/@sha256:/);
   try{const value=await dispatch('canvas.openFile',{sessionId,workspace:context.workspace,path,expectedSha256,referenceRequestId:requestId,...(responseRevision?{referenceResponseRevision:responseRevision}:{})});if(value.result?.status!=='opened')setError(value.result?.message||'The referenced artifact is unavailable.')}catch(error){setError(error.message)}
@@ -221,6 +279,7 @@ export function RelatedWork({dispatch,sessionId,session,onOpenChat,expectedWorks
  return <section ref={sectionRef} className="a-coordination-related" aria-label="Workspace work overview" inert={refreshing}>
   <p>See what is happening around this chat. Inspecting keeps your conversation and draft in place.</p>
   {error&&<p role="alert">{error}</p>}
+  {[...resultErrors].map(([requestId,message])=><p key={requestId} role="alert">{message}</p>)}
   <button className="a-link" onClick={()=>refresh().catch(error=>setError(error.message))}>Refresh workspace work</button>
   {(!expectedWorkspace||(!scopeInvalid&&context.workspace===expectedWorkspace))&&<>
   <details onToggle={event=>{if(event.target===event.currentTarget)setReview(event.currentTarget.open)}}><summary>Review before continuing</summary>{review&&<WorkspaceReview key={'review:'+sessionId} dispatch={dispatch} sessionId={sessionId} workspace={context.workspace} requests={context.requests} onOpenChat={onOpenChat} onShowSection={showSection}/>}</details>
@@ -240,18 +299,18 @@ export function RelatedWork({dispatch,sessionId,session,onOpenChat,expectedWorks
   </details>
   <details><summary>Exact requests, messages and saved results</summary>
   <p className="a-caption">Inspect retained evidence explicitly. Qualification links a report to a completed turn; inspect artifacts independently.</p>
-  {original&&<article aria-label="Original message"><strong>{original.role} · {original.sessionId}</strong><p style={{whiteSpace:'pre-wrap'}}>{original.text}</p>{original.truncated&&<small>Bounded excerpt; original retained.</small>}<button className="a-link" onClick={()=>setOriginal(null)}>Close original message</button></article>}
+  {original?.message&&<article aria-label="Original message"><strong>{original.message.role} · {original.message.sessionId}</strong><p style={{whiteSpace:'pre-wrap'}}>{original.message.text}</p>{original.message.truncated&&<small>Bounded excerpt; original retained.</small>}<button className="a-link" onClick={closeOriginal}>Close original message</button></article>}
   {context.requests.map(row=>{const result=inspected[row.requestId],receipt=result?.receipt||row,response=[receipt.response,receipt.terminalOutcome].filter(Boolean).sort((a,b)=>(b.outcomeRevision||0)-(a.outcomeRevision||0))[0];return <article key={row.requestId} data-request-id={row.requestId}>
    <small>{row.senderSessionId===sessionId?'Sent to':'Received from'} {requestName(row)} · {row.delivery}</small><details><summary>Request identity</summary><code>{row.requestId}</code></details>
    <button className="a-link" onClick={()=>inspectResult(row.requestId)}>Inspect exact result</button>
-   <button className="a-link" onClick={()=>reveal(row.target.sessionId,row.messageId)}>Open submitted message</button>
+   <button key={keyOfMessage(row.target.sessionId,row.messageId)} className="a-link" onClick={event=>reveal(event.currentTarget,row.target.sessionId,row.messageId)}>Open submitted message</button>
    <RequestReturnState state={result?.returnState}/>
    <RequestCancellation dispatch={dispatch} sessionId={sessionId} request={receipt} onChanged={refresh}/>
    {response&&<div data-part="exact-result"><p>Result: {response.status} · {response.outcome} · {response.qualified?'Qualified terminal evidence':'Not qualified'}</p><p>{response.text}</p>{response.detail&&<p role="alert">{response.detail}</p>}
-    {response.terminalMessageId&&response.status==='sealed'&&<button className="a-link" data-message-id={response.terminalMessageId} onClick={()=>reveal(row.target.sessionId,response.terminalMessageId)}>Open exact terminal message</button>}
+    {response.terminalMessageId&&response.status==='sealed'&&<button key={keyOfMessage(row.target.sessionId,response.terminalMessageId)} className="a-link" data-message-id={response.terminalMessageId} onClick={event=>reveal(event.currentTarget,row.target.sessionId,response.terminalMessageId)}>Open exact terminal message</button>}
     <ResultFileStatus response={response}/>
     {(response.references||[]).map(reference=>{const artifact=response.artifacts?.find(item=>item.reference===reference);return <p key={reference}><code>{reference}</code>{artifact&&<small> · {artifact.status==='retained'?'Exact version saved':artifact.detail||artifact.status}</small>}{((!artifact&&!response.artifactVerification)||artifact?.status==='retained')&&/^[^@\n]+@sha256:[a-f0-9]{64}$/.test(reference)&&!reference.includes('://')&&<button className="a-link" onClick={()=>openArtifact(row.requestId,reference,response.responseRevision)}>Open referenced artifact</button>}{artifact?.status==='retained'&&<a className="a-link" href={'/api/outputs/'+artifact.outputId+'/content'} download>Download saved version</a>}</p>})}
-    {(response.messageIds||[]).map(messageId=><button key={messageId} className="a-link" onClick={()=>reveal(row.target.sessionId,messageId)}>Open evidence message {messageId}</button>)}
+    {(response.messageIds||[]).map(messageId=><button key={keyOfMessage(row.target.sessionId,messageId)} className="a-link" onClick={event=>reveal(event.currentTarget,row.target.sessionId,messageId)}>Open evidence message {messageId}</button>)}
    </div>}{result?.revisions?.some(item=>item.responseRevision!==receipt.response?.responseRevision)&&<details>
     <summary>Earlier replies</summary>
     {result.revisions.filter(item=>item.responseRevision!==receipt.response?.responseRevision).map(item=><div key={item.responseRevision} data-response-revision={item.responseRevision}>

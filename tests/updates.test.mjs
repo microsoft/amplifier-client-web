@@ -1062,9 +1062,16 @@ test('a changed component occurrence or uncertain response never approves the ne
   const newer={...updates,currentStatus:{...updates.currentStatus,failureDisposition:{...updates.currentStatus.failureDisposition,
    dispositionOccurrence:'f'.repeat(64),occurrences:2}}};
   await renderAct(async()=>root.update(React.createElement(UpdateDiagnostics,{state:state(newer),act})));
+  assert.equal(root.root.findByProps({'data-action':'updates.failureDisposition'}).props.disabled,true);
+  await renderAct(async()=>root.root.findByProps({'data-action':'updates.failureDisposition'}).props.onClick());
+  assert.deepEqual(calls,[],'A stale component confirmation is fenced locally, even if its handler is invoked');
+  assert.ok(root.root.findAllByProps({role:'status'}).some(node=>node.children.join('').includes('newer occurrence')));
+  await renderAct(async()=>root.root.findAllByType('button').find(button=>button.children.includes('Cancel')).props.onClick());
+  await renderAct(async()=>root.root.findAllByType('button').find(button=>button.children.includes('Mark as reviewed')).props.onClick());
+  assert.equal(root.root.findByProps({'data-action':'updates.failureDisposition'}).props.disabled,false);
   await renderAct(async()=>root.root.findByProps({'data-action':'updates.failureDisposition'}).props.onClick());
   assert.equal(calls.length,1);
-  assert.equal(calls[0].args.expectedOccurrence,updates.currentStatus.failureDisposition.dispositionOccurrence);
+  assert.equal(calls[0].args.expectedOccurrence,newer.currentStatus.failureDisposition.dispositionOccurrence);
   assert.match(root.root.findByProps({role:'alert'}).children.join(''),/not confirmed/);
   assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,1);
   await renderAct(async()=>root.update(React.createElement(UpdateDiagnostics,{state:state(newer),act})));

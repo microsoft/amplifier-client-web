@@ -16,7 +16,7 @@ export function peerSummary(rows){
   unknown&&`${unknown} ${unknown===1?'update':'updates'}`].filter(Boolean).join(' · ');
 }
 
-const attentionPhases=new Set(['error','failed','cancelled','interrupted','stopped','blocked','needs_input','awaiting_approval']);
+const attentionPhases=new Set(['error','failed','cancelled','interrupted','stopped','blocked','needs_input','awaiting_approval','outcome_unknown']);
 function routineWork(row,turns){
  return row.kind==='work'&&!row.interim&&!row.voiceWork&&row.items?.length&&row.items.every(item=>{
   const turn=turns.get(item.turnId);

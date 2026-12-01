@@ -5,6 +5,7 @@ import {MediaReporter} from '../src/media-reporter.js';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {isNavigationAction} from '../src/conversation-navigation.js';
+import {captureReviewMutation} from '../src/api.js';
 
 test('finite loops end without allocating another frame and never autoplay',async()=>{
  let callback,closed=0,calls=0;
@@ -394,13 +395,17 @@ test('actual App Settings-leaving guard cancels GIF admission visibly without a 
  assert.ok(start>=0&&end>start);let confirmations=0,requests=0;
  const dispatch=runInNewContext(`${source.slice(start,end)} },[acceptState,handleEffects,awaitState]);\ndispatch`,{
   useCallback:fn=>fn,acceptState(){},handleEffects(){},awaitState(){},
-  deliveryAuthentication:{current:0},
-  isNavigationAction,isCapabilityCardAction,archiveRevision:{current:0},canvasInputRevision:{current:0},
+  // The extracted App dispatch closes over its real review classifier and
+  // latest client snapshot before it reaches the Settings-leaving guard.
+  deliveryAuthentication:{current:0},captureReviewMutation,latest:{current:{client:{}}},
+  layoutStarts:{current:{resume(){},begin:()=>null}},serverState:{current:null},clientResume:()=>null,layoutChoice:{current:null},pendingView:{current:{apply:state=>state}},
+  isNavigationAction,isCapabilityCardAction,archiveRevision:{current:0},canvasInputRevision:{current:0},canvasFileNavigation:{current:0},
   settingsNavigation:{current:{hasUnsaved:()=>true,confirmClose:async()=>{confirmations++;return false}}},
   request:()=>{requests++;assert.fail('Cancelled Settings navigation issued a host command')}
  });
  const component=openGifClosure(dispatch);
  await component.render().openGif();
+ assert.doesNotMatch(JSON.stringify(component.hooks.writes),/is not defined/,'The App VM must reach the Settings guard, not catch a missing fixture dependency');
  assert.equal(confirmations,1);assert.equal(requests,0);
  assert.ok(component.hooks.writes.some(row=>row.value==='Settings changes were kept.'));
 });

@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
 import {Copy,Download} from 'lucide-react';
 import {request} from './api.js';
 
@@ -11,6 +11,7 @@ function ExportReview({session,state,act}){
  const [first,setFirst]=useState(rows[0]?.id||''),[last,setLast]=useState(rows.at(-1)?.id||'');
  const [preview,setPreview]=useState(null),[reading,setReading]=useState(false),[error,setError]=useState('');
  const generation=useRef(0);
+ const previewId=useId();
  useEffect(()=>()=>{generation.current++},[]);
  const report=state.view?.conversationExport,current=report?.sessionId===session.id?report:null;
  const busy=reading||current?.status==='pending';
@@ -48,9 +49,10 @@ function ExportReview({session,state,act}){
    {Object.entries({includeExecution:'Include work summaries (status, counts and duration)',includeTimestamps:'Include message timestamps',includeReferenceIds:'Include attachment and artifact identifiers'}).map(([key,label])=><label key={key} style={{display:'block'}}><input type="checkbox" checked={metadata[key]} disabled={busy} onChange={event=>change(()=>setMetadata({...metadata,[key]:event.target.checked}))}/>{label}</label>)}
    <p className="a-caption">Work summaries cover retained records. Tool inputs, outputs, hidden instructions and private reasoning are excluded.</p>
   </details>
-  <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={busy} onClick={review}>{reading?'Preparing preview…':preview?'Refresh preview':'Preview Markdown'}</button>
+  <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={busy} aria-controls={preview?previewId:undefined} onClick={review}>{reading?'Preparing preview…':preview?'Refresh preview':'Preview Markdown'}</button>
   </div><details><summary>More formats</summary><button type="button" className="a-link" data-action="session.export" disabled={busy} onClick={()=>act('session.export',{id:session.id})}>Export JSON</button></details>
-  {preview&&<section aria-label="Conversation export preview">
+  <p role="status">{reading?'Preparing preview…':preview?`Preview ready: ${preview.summary.messageCount} messages. Review the Markdown below before copying or downloading.`:''}</p>
+  {preview&&<section id={previewId} aria-label="Conversation export preview">
    <p>{preview.summary.messageCount} messages · {preview.summary.bytes.toLocaleString()} bytes · {preview.summary.attachmentCount} attachment references · {preview.summary.artifactCount} artifact references</p>
    <p className="a-caption">Captured {new Date(preview.capturedAt).toLocaleString()}. Copy and download use this exact preview, even if the conversation continues.</p>
    {preview.summary.omissions.map(item=><p className="a-caption" key={item}>{item}</p>)}

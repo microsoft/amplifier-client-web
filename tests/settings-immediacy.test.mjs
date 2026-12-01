@@ -120,6 +120,42 @@ test('capability diagnostics distinguish unconfirmed scope, pending read, failur
  assert.match(render({scope:'local',items:[]},{phase:'error'}),/Configuration diagnostics are unavailable/);
 });
 
+test('AI diagnostics use a local disclosure but errors and review cues remain outside it',()=>{
+ const render=state=>renderToStaticMarkup(React.createElement(ConfigurationDiagnostics,{scope:'global',state,act:()=>{},disclosure:true}));
+ const html=render({registry:{diagnostics:{scope:'global',items:[]}}});
+ assert.match(html,/<details class="a-everyday-disclosure"><summary>Connection troubleshooting<\/summary>/);
+ assert.doesNotMatch(html,/<details[^>]*\sopen/);
+ assert.ok(html.indexOf('Refresh capability diagnostics')>html.indexOf('<summary>'));
+ for(const state of [
+  {actionStatus:{'modules.diagnostics':{phase:'error',error:'Fixture diagnostic read failed'}}},
+  {actionStatus:{'modules.reconcile':{phase:'error',error:'Fixture reconciliation failed'}}},
+ ]){
+  const result=render(state);
+  assert.ok(result.indexOf('role="alert"')<result.indexOf('<details'),'failures cannot be hidden in the disclosure');
+ }
+ const row={id:'off',sourceScope:'global',revision:'one',module:'tool-example',state:'disabled',canReconcile:true,message:'Retained Off'};
+ const review=render({registry:{diagnostics:{scope:'global',items:[row]}}});
+ assert.ok(review.indexOf('1 retained capability preference')<review.indexOf('<details'),'review cue is visible without expanding diagnostics');
+ assert.match(review,/Use composed policy for new chats/,'the reviewed recovery control remains available');
+ const ordinary=renderToStaticMarkup(React.createElement(AIConnections,{state:{setup:{providersLoadedAt:1,providers:[]}},act:()=>{},navigate:()=>{}}));
+ assert.match(ordinary,/<summary>Connection troubleshooting<\/summary>/);
+});
+
+test('notification choices follow their dependency and phone setup chooses the topic before subscribing',()=>{
+ const html=renderToStaticMarkup(React.createElement(NotificationSettings,{state:{},act:()=>{}}));
+ assert.ok(html.indexOf('On this device')<html.indexOf('Questions &amp; approvals'));
+ assert.ok(html.indexOf('1. Choose a topic')<html.indexOf('2. Subscribe on your phone'));
+ const phoneStart=html.indexOf('<summary>Set up phone notifications');
+ assert.ok(html.indexOf('Include a response preview')<phoneStart,'shared preview privacy preference must not be buried in phone-only setup');
+ for(const id of ['notify-desktop','notify-needs-input','notify-completion-badge','notify-preview']){
+  const tag=html.match(new RegExp('<input[^>]*id="'+id+'"[^>]*>'))?.[0];
+  assert.ok(tag,id);assert.match(tag,/aria-labelledby=/);assert.match(tag,/aria-describedby=/);
+ }
+ assert.match(html,/never answers or approves/);
+ assert.match(html,/Anyone with access to the topic can read its notifications/);
+ assert.match(html,/not background push delivery/);
+});
+
 test('diagnostic scope change and refresh recover from a failed read without exposing stale reconciliation',async()=>{
  const calls=[],row={id:'legacy-image-off',module:'tool-image',sourceScope:'local',sourceKey:'image_generation.mode',revision:'a'.repeat(64),state:'disabled',canReconcile:true,message:'Retained Off'};
  let scope='global',state={registry:{diagnostics:{scope:'global',items:[]}}},renderer;
@@ -188,7 +224,7 @@ test('notification toggle writes one preference without committing or clearing p
   assert.deepEqual(calls,[['notifications.save',{patch:{desktop:false}}]]);
   assert.equal(toggle('On this device').props.checked,false);checkDraft();
   await complete('ready',{desktop:false});checkDraft();
-  const decision='Questions and approval requests on this device';
+  const decision='Questions & approvals';
   assert.equal(toggle(decision).props.checked,false);
   await act(()=>toggle(decision).props.onChange({target:{checked:true}}));
   assert.deepEqual(calls.at(-1),['notifications.save',{patch:{needsInput:true}}]);

@@ -44,14 +44,11 @@ try{
  });
  await page.goto(vite.resolvedUrls.local[0]);
  const row=page.locator('[data-message-id="input"]'),status=row.locator('.a-input-status');
- await expect(status).toHaveAttribute('data-input-phase','received');
- assert.doesNotMatch(await status.innerText(),/Working|Read /);
- await status.locator('summary').click();await expect(status).toContainText('Model inclusion and execution are not yet confirmed');
+ await expect(row).toBeVisible();await expect(status).toHaveCount(0);
  const composer=page.getByRole('textbox',{name:'Message Amplifier'});await composer.fill('Another thought while working');
  input.inputStatus={version:1,inputId:'one',phase:'working',basis:'execution',startedAt:now-42,updatedAt:now};
- await emit();await expect(status).toHaveAttribute('data-input-phase','working');
- await expect(status.locator('.a-input-duration')).toContainText(/0:4|0:5|1:/);
- await expect(status.locator('summary')).toHaveAccessibleName(/^Working.*Observed elapsed time \d+:\d{2}.*Status observed /);
+ await emit();await expect(status).toHaveCount(0);
+ await expect(row.locator('.a-input-duration')).toHaveCount(0);
  await expect(composer).toHaveDraft('Another thought while working');
  await page.screenshot({path:artifact+'/status-desktop.png'});
  for(const width of [390,320]){
@@ -61,17 +58,19 @@ try{
   assert.ok((await button.boundingBox()).height>=44);
   await page.screenshot({path:artifact+`/status-mobile-${width}.png`});
  }
- for(const phase of ['waiting','done','failed','unknown']){
+ for(const phase of ['included','queued','waiting','done','unknown']){
   input.inputStatus={...input.inputStatus,phase,endedAt:now,reason:phase==='waiting'?'Waiting for background work.':undefined};
-  await emit();await expect(status).toHaveAttribute('data-input-phase',phase);
+  await emit();await expect(status).toHaveCount(0);
  }
+ input.inputStatus={...input.inputStatus,phase:'failed',reason:'Synthetic request failure.'};
+ await emit();await expect(status).toHaveAttribute('data-input-phase','failed');
  // Correction survives reload; no synthetic session-idle/ambient busy inference.
  input.inputStatus={...input.inputStatus,phase:'done'};await emit();await page.reload();
- await expect(page.locator('[data-message-id="input"] .a-input-status')).toHaveAttribute('data-input-phase','done');
+ await expect(page.locator('[data-message-id="input"] .a-input-status')).toHaveCount(0);
  assert.equal(await page.evaluate(()=>window.fixtureNotifications.length),0);
  // The host's bounded native transcript rows are display-only, but an exact
- // native binding can carry authoritative saved observations (never a live clock).
- const saved={id:'native-window:working',role:'user',displayOnly:true,nativeInputId:'saved',text:'Saved exact request.',inputStatus:{version:1,inputId:'saved',phase:'working',basis:'execution_observed',startedAt:now-100,updatedAt:now-58}};
+ // native binding can carry actionable saved failure details, never success prose.
+ const saved={id:'native-window:failed',role:'user',displayOnly:true,nativeInputId:'saved',text:'Saved exact request.',inputStatus:{version:1,inputId:'saved',phase:'failed',basis:'execution_observed',startedAt:now-100,updatedAt:now-58,reason:'Saved fixture request failed.'}};
  const controls=[
   ['no-evidence',{inputStatus:undefined,delivery:{status:'accepted'}}],
   ['no-receipt',{inputStatus:undefined}],
@@ -86,21 +85,20 @@ try{
  ].map(([name,patch])=>({...saved,...patch,id:'native-window:'+name}));
  const finished={...saved,id:'native-window:done',nativeInputId:'finished',inputStatus:{...saved.inputStatus,inputId:'finished',phase:'done',endedAt:now-50}};
  state.sessions[0].messages=[input,saved,finished,...controls];await emit();
- const savedRow=page.locator('[data-message-id="native-window:working"]'),savedStatus=savedRow.locator('.a-input-status');
+ const savedRow=page.locator('[data-message-id="native-window:failed"]'),savedStatus=savedRow.locator('.a-input-status');
  const checkSaved=async()=>{
-  await expect(savedStatus).toHaveAttribute('data-input-phase','working');
-  await expect(savedStatus.locator('summary > [aria-live="polite"][aria-atomic="true"]')).toHaveText('Working last observed · saved history');
-  await expect(savedStatus.locator('.a-input-duration')).toHaveText(' · 0:42');
-  await expect(savedStatus.locator('summary')).toHaveAccessibleName(/^Working last observed · saved history.*Observed elapsed time 0:42.*Status observed /);
-  await expect(page.locator('[data-message-id="native-window:done"] .a-input-status')).toHaveAttribute('data-input-phase','done');
-  await expect(page.locator('[data-message-id="native-window:done"] .a-input-duration')).toHaveText(' · 0:50');
+  await expect(savedStatus).toHaveAttribute('data-input-phase','failed');
+  await expect(savedStatus.locator('summary > [aria-live="polite"][aria-atomic="true"]')).toHaveText('Turn failed');
+  await expect(savedStatus.locator('.a-input-duration')).toHaveCount(0);
+  await expect(savedStatus.locator('summary')).toHaveAccessibleName(/^Turn failed.*Status observed /);
+  await expect(page.locator('[data-message-id="native-window:done"] .a-input-status')).toHaveCount(0);
   for(const control of controls)await expect(page.locator(`[data-message-id="${control.id}"] .a-input-status`)).toHaveCount(0);
   await expect(savedRow.getByRole('button',{name:'Copy message as Markdown'})).toHaveCount(1);
   await expect(savedRow.getByRole('button',{name:/Edit message|Fork conversation|Reply to|React to/})).toHaveCount(0);
  };
  await checkSaved();
- const summary=savedStatus.locator('summary'),explanation='Execution observed for this exact input, not proof that the model read or understood it.';
- const detail=savedStatus.getByText(explanation,{exact:true});
+ const summary=savedStatus.locator('summary'),explanation='Saved fixture request failed.';
+ const detail=savedStatus.locator('.a-input-status-detail');
  await summary.focus();
  for(const key of ['Enter','Space']){
   await expect(detail).toBeHidden();assert.ok(!(await savedStatus.ariaSnapshot()).includes(explanation));
@@ -135,7 +133,7 @@ try{
  await emit();await expect.poll(()=>page.evaluate(()=>window.fixtureNotifications.length)).toBe(2);
  assert.deepEqual(await page.evaluate(()=>({hidden:document.hidden,selected:window.amplifier.getState().selectedSessionId,target:window.fixtureNotifications[1].options.data.sessionId,body:window.fixtureNotifications[1].options.body})),{hidden:true,selected:'chat',target:'chat',body:'Amplifier needs your input.'});
  await expect(messages).toHaveAttribute('data-session-id','chat');
- await expect(status).toHaveAttribute('data-input-phase','done'); // Notification arrived before foreground/render.
+ await expect(status).toHaveCount(0); // Notification arrived before foreground/render.
  await emit();assert.equal(await page.evaluate(()=>window.fixtureNotifications.length),2);
  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'))});
  await expect(status).toHaveAttribute('data-input-phase','failed');
@@ -150,7 +148,7 @@ try{
  await page.reload();await expect(page.locator('[data-part="app"]')).toBeVisible();
  assert.equal(await page.evaluate(()=>window.fixtureNotifications.length),0); // Existing attention is not replayed on opening.
  assert.deepEqual(errors,[]);
- await writeFile(artifact+'/input-status-browser.json',JSON.stringify({passed:true,widths:[1280,390,320],cases:['receipt-not-read','unrelated-busy','observed-timer','summary-accessible-phase-and-elapsed','keyboard-enter-space-disclosure','accessible-explanation-expanded-only','disclosure-focus-retained','draft-while-working','status-corrections','reload','touch-targets','native-saved-exact-evidence','native-saved-frozen-timer','native-saved-terminal','native-saved-no-fallback','native-saved-unbound-ambiguous-conflict','native-saved-malformed-evidence','native-saved-observation-peer-excluded','native-saved-copy-only','native-saved-reload','opt-in-decision-notice','no-replay-on-opt-in','visible-selected-chat-suppressed','no-replay-on-hiding','hidden-selected-chat-notice-before-render','generic-decision-body-with-preview','dedup','no-replay-on-foreground-or-reload','click-is-navigation-only','no-execution-or-approval'],calls,errors},null,2));
+ await writeFile(artifact+'/input-status-browser.json',JSON.stringify({passed:true,widths:[1280,390,320],cases:['quiet-host-receipt','quiet-execution-observations','quiet-included-done-unknown','actionable-failure','keyboard-enter-space-failure-disclosure','failure-explanation-expanded-only','disclosure-focus-retained','draft-while-working','status-corrections','reload','touch-targets','native-saved-exact-failure','native-saved-no-timer','native-saved-quiet-terminal','native-saved-no-fallback','native-saved-unbound-ambiguous-conflict','native-saved-malformed-evidence','native-saved-observation-peer-excluded','native-saved-copy-only','native-saved-reload','opt-in-decision-notice','no-replay-on-opt-in','visible-selected-chat-suppressed','no-replay-on-hiding','hidden-selected-chat-notice-before-render','generic-decision-body-with-preview','dedup','no-replay-on-foreground-or-reload','click-is-navigation-only','no-execution-or-approval'],actionNames:calls.map(call=>call.action),pageErrorCount:errors.length},null,2));
  console.log('Input status browser passed (synthetic peer, no provider or push).');
 }catch(error){
  await writeFile(artifact+'/input-status-failure.json',JSON.stringify({error:String(error.stack||error),calls,errors,

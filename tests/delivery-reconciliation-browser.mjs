@@ -292,7 +292,8 @@ try{
  state.sessions[0].messages=[message('stale-sending')];await emit();
  const sendingRead=await readFor('chat','stale-sending');
  await answer(sendingRead,receipt(sendingRead,'sending',{message:'The prior read observed sending.'}));
- await expect(row('stale-sending').getByText('The prior read observed sending.',{exact:true})).toBeVisible();
+ await expect(row('stale-sending').getByRole('status').filter({hasText:'Sending…'})).toBeVisible();
+ await expect(row('stale-sending').getByText('The prior read observed sending.',{exact:true})).toHaveCount(0);
  state.sessions[0].messages[0].delivery={status:'unknown'};await emit();
  const sendingCount=recoveryCalls().length;
  await page.evaluate(()=>window.fixtureTransport.disconnect());

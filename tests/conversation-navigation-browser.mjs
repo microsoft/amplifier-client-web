@@ -153,7 +153,7 @@ try{
  await expect.poll(()=>conversation.evaluate(el=>el.clientWidth)).toBeLessThan(961);
  await expect(rail).toBeHidden();
  await pane.evaluate(el=>{el.scrollTop=(el.scrollHeight-el.clientHeight)/2;el.dispatchEvent(new Event('scroll'))});
- const latest=page.getByRole('button',{name:'Jump to latest messages'});await expect(latest).toBeVisible();
+ const latest=page.getByRole('button',{name:'End & follow',exact:true});await expect(latest).toBeVisible();
  // The compact composer keeps model and Advanced bundle controls in one panel.
  // Reopen for each control. The compact layout need not overlap Latest;
  // when it does, keep the original intersection hit test. Always hit-test

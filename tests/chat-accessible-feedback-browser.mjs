@@ -1,0 +1,60 @@
+import {createServer} from 'vite';
+import {chromium,expect} from '@playwright/test';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+const dir=process.env.AMPLIFIER_TEST_ARTIFACTS||'/tmp/chat-accessible-feedback';
+await mkdir(dir,{recursive:true});
+let vite,browser,page;const errors=[],cases=[];
+try{
+ vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0,hmr:false}});await vite.listen();
+ browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),args:['--disable-dev-shm-usage',...(process.env.UNIFIED_BROWSER_SINGLE_PROCESS?['--no-zygote','--single-process','--disable-gpu']:[])]});
+ page=await browser.newPage({viewport:{width:1000,height:900}});page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/feedback-fixture',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><title>Chat feedback fixture</title></head><body><div id="root"></div><script type="module" src="/tests/chat-accessible-feedback-fixture.jsx"></script></body></html>'}));
+ await page.route('**/frozen-feedback',route=>route.fulfill({json:{content:'# Exact synthetic export'}}));
+ await page.goto(vite.resolvedUrls.local[0]+'feedback-fixture');
+ await page.getByRole('button',{name:'Inspect saved memory',exact:true}).click();
+ await page.getByRole('button',{name:'Read original source',exact:true}).focus();await page.keyboard.press('Enter');
+ const source=page.getByRole('region',{name:'Verified source',exact:true});
+ await expect(source).toBeVisible();await expect(source).toContainText('Original synthetic picnic statement');
+ assert.equal(await page.getByText('Find past work',{exact:true}).evaluate(e=>e.parentElement.open),false);
+ cases.push('Memory source is a visible named region while Find past work stays closed; keyboard activation.');
+ await page.evaluate(()=>window.feedbackFixture.show('export'));
+ await page.evaluate(()=>window.feedbackFixture.hold=true);
+ await page.getByRole('button',{name:'Preview Markdown',exact:true}).click();
+ await expect(page.getByRole('status')).toHaveText('Preparing preview…');
+ await page.getByRole('textbox',{name:'Unrelated draft',exact:true}).focus();
+ await page.evaluate(()=>{window.feedbackFixture.hold=false;window.feedbackFixture.release()});
+ await expect(page.getByRole('status')).toContainText('Preview ready: 2 messages');
+ await expect(page.getByRole('textbox',{name:'Unrelated draft',exact:true})).toBeFocused();
+ await expect(page.getByRole('textbox',{name:'Reviewed Markdown',exact:true})).toHaveValue('# Exact synthetic export');
+ await page.getByRole('button',{name:'Copy Markdown',exact:true}).click();
+ assert.deepEqual(await page.evaluate(()=>window.feedbackFixture.calls.at(-1)),{action:'session.exportDeliver',args:{id:'fixture-chat',snapshotId:'exact-fixture',destination:'clipboard'}});
+ cases.push('Export preparation/readiness announced without focus theft; exact reviewed snapshot delivery.');
+ await page.evaluate(()=>window.feedbackFixture.show('message'));
+ const copy=page.getByRole('button',{name:'Copy message as Markdown',exact:true});
+ await copy.focus();await page.keyboard.press('Enter');
+ await expect(page.getByRole('status')).toHaveText('Copied Markdown');
+ assert.equal(await page.evaluate(()=>window.feedbackFixture.copied),'Exact **synthetic Markdown**');
+ await page.evaluate(()=>window.feedbackFixture.copyFailure=true);await copy.click();
+ await expect(page.getByRole('alert')).toContainText('Clipboard permission denied');await expect(page.getByRole('status')).toHaveCount(0);
+ await page.evaluate(()=>window.feedbackFixture.copyFailure=false);await copy.click();
+ await expect(page.getByRole('status')).toHaveText('Copied Markdown');await expect(page.getByRole('alert')).toHaveCount(0);
+ cases.push('Local message copy keyboard success, denied clipboard, cleared stale success, and recovery.');
+ for(const width of [390,320]){
+  await page.setViewportSize({width,height:900});
+  await page.evaluate(width=>window.feedbackFixture.show('export',`viewport-${width}`),width);
+  await page.getByRole('button',{name:'Preview Markdown',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Conversation export preview',exact:true})).toBeVisible();
+  const size=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,width:innerWidth}));assert.ok(size.scroll<=size.width+1,JSON.stringify(size));
+  await page.addStyleTag({content:'body *{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important} p{margin-bottom:2em!important}'});
+  const spaced=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,width:innerWidth}));assert.ok(spaced.scroll<=spaced.width+1,JSON.stringify(spaced));
+  await expect(page.getByRole('button',{name:'Download Markdown',exact:true})).toBeVisible();
+  await page.screenshot({path:`${dir}/export-${width}.png`,mask:[page.locator('input,textarea,[contenteditable],[data-private],[data-part=provider-key-preview]')]});
+  cases.push(`Synthetic production export at ${width}px, spacing overrides: no document horizontal overflow and delivery control reachable.`);
+ }
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({synthetic:true,cases,passed:cases.length,pageErrors:errors}));
+ await writeFile(`${dir}/result.json`,JSON.stringify({synthetic:true,cases,passed:cases.length,pageErrors:errors},null,2));
+ await page.close();
+}catch(error){console.error(JSON.stringify({failure:error.message,cases,pageErrors:errors,visible:page?await page.locator('body').innerText().catch(()=>'unavailable'):null}));throw error}
+finally{await browser?.close();await vite?.close()}

@@ -80,7 +80,7 @@ test('worker source observation is explicit, read-only, and does not certify ins
  const disclosures=root.root.findAllByProps({className:'a-workspace-review-disclosure'});
  assert.equal(disclosures.length,3);
  for(const disclosure of disclosures){
-  const body=disclosure.findAllByProps({className:'a-workspace-review-body'}).find(node=>node.parent===disclosure);
+  const body=disclosure.findAll(node=>node.type==='div'&&/\ba-workspace-review-body\b/.test(node.props.className||'')).find(node=>node.parent===disclosure);
   assert.ok(body,'each expanded level has one scoped child body');
   assert.equal(disclosure.props.onToggle,undefined,'local native disclosure never reissues provenance');
  }

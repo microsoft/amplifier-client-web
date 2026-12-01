@@ -3,67 +3,192 @@ export function composerExpanded({draft='',attachments=[],quote=null}={}){
  return !!quote||attachments.length>0||draft.includes('\n')||draft.length>80;
 }
 
-/** Reserve readable conversation space after ALL non-editor rows, not just vh. */
-export function quoteComposerHeightBudget({viewportHeight,contentBottom,messagesTop,messagesBottom,composerBottom,composerMarginBottom=0,editorHeight}){
- const chrome=composerBottom+composerMarginBottom-messagesBottom-editorHeight;
- return Math.max(44,Math.min(400,viewportHeight*.35,Math.floor(contentBottom-messagesTop-chrome-80)));
+/** Fit the mounted selection popup, including its link form and validation text.
+ * Geometry only: never move focus, scroll a control into view or edit selection.
+ */
+export function observeComposerToolbar(element,anchor){
+ const win=element.ownerDocument.defaultView,viewport=win.visualViewport;
+ let disposed=false;
+ const position=()=>{
+  if(disposed)return;
+  const width=viewport?.width??win.innerWidth,height=viewport?.height??win.innerHeight;
+  const left=(viewport?.offsetLeft||0)+8,top=(viewport?.offsetTop||0)+8;
+  element.style.maxWidth=`${Math.max(0,width-16)}px`;
+  element.style.maxHeight=`${Math.max(0,height-16)}px`;
+  const bounds=element.getBoundingClientRect();
+  element.style.left=`${Math.max(left,Math.min(anchor.left,left+width-16-bounds.width))}px`;
+  element.style.top=`${Math.max(top,Math.min(anchor.top,top+height-16-bounds.height))}px`;
+ };
+ position();
+ const resize=new win.ResizeObserver(position);resize.observe(element,{box:'border-box'});
+ win.addEventListener('resize',position);viewport?.addEventListener('resize',position);viewport?.addEventListener('scroll',position);
+ return()=>{disposed=true;resize.disconnect();win.removeEventListener('resize',position);viewport?.removeEventListener('resize',position);viewport?.removeEventListener('scroll',position)};
 }
 
-function quoteComposerMaxHeight(element){
+/** All values are border-box pixels in the conversation panel, never global vh.
+ * Aim for 75% reading space, relax to 2/3 for three lines + chrome. If those
+ * cannot coexist, the form scrolls. Very large type/short panels may use up to
+ * half just to fit three lines, never to expand attachment or control chrome.
+ */
+export function composerHeightBudget({panelHeight,reservedHeight=0,chromeHeight=0,outsideHeight=0,lineHeight=24,editorInsets=20}){
+ const threeLines=Math.ceil(lineHeight*3+editorInsets);
+ const hardLimit=Math.max(0,Math.floor(panelHeight/2-reservedHeight-outsideHeight));
+ const preferred=Math.max(panelHeight/4,Math.min(panelHeight/3,chromeHeight+threeLines+outsideHeight));
+ const readingSpacePossible=hardLimit>=44;
+ const formMaxHeight=Math.max(0,Math.floor(readingSpacePossible
+  ?Math.min(hardLimit,Math.max(preferred-outsideHeight,Math.min(threeLines,hardLimit)))
+  // Sibling notices leave less than one usable control in the protected half. Keep a
+  // control-sized scrollport reachable rather than silently clipping the form.
+  :Math.min(44,Math.max(0,panelHeight-reservedHeight-outsideHeight))));
+ const fittingLines=Math.max(0,Math.floor((formMaxHeight-editorInsets)/lineHeight));
+ const editorMinHeight=fittingLines>=3?threeLines:fittingLines>=2?Math.ceil(lineHeight*2+editorInsets):formMaxHeight;
+ const editorMaxHeight=Math.max(editorMinHeight,formMaxHeight-chromeHeight);
+ return {formMaxHeight,editorMinHeight,editorMaxHeight,minimumLines:Math.min(3,fittingLines),
+  chromeScroll:chromeHeight+editorMinHeight>formMaxHeight,readingSpacePossible};
+}
+
+export function composerOverflow({scrollTop=0,scrollHeight=0,clientHeight=0}){
+ const overflow=scrollHeight-clientHeight>1;
+ return {above:overflow&&scrollTop>1,below:overflow&&scrollHeight-clientHeight-Math.max(0,scrollTop)>1};
+}
+
+function updateComposerOverflow(element){
+ const {above,below}=composerOverflow(element),host=element.closest?.('.a-markdown-composer-host');
+ if(host){host.dataset.overflowAbove=String(above);host.dataset.overflowBelow=String(below);}
+}
+
+const number=value=>Number.parseFloat(value)||0;
+const panelCaps=new WeakMap(),panelCapProperty='--a-composer-visible-panel-height';
+function setComposerPanelCap(conversation,element,value){
+ let cap=panelCaps.get(conversation);
+ if(!cap){
+  cap={previous:conversation.style.getPropertyValue(panelCapProperty),priority:conversation.style.getPropertyPriority?.(panelCapProperty)||''};
+  panelCaps.set(conversation,cap);
+ }
+ cap.owner=element;cap.applied=value;
+ if(conversation.style.getPropertyValue(panelCapProperty)!==value)conversation.style.setProperty(panelCapProperty,value);
+}
+function releaseComposerPanelCap(conversation,element){
+ const cap=conversation&&panelCaps.get(conversation);
+ if(!cap||cap.owner!==element)return;
+ // A form-less question editor never owns this cap. A replacement main editor
+ // or another owner changing the style must not lose its value on old cleanup.
+ if(conversation.style.getPropertyValue(panelCapProperty)===cap.applied){
+  if(cap.previous)conversation.style.setProperty(panelCapProperty,cap.previous,cap.priority);
+  else conversation.style.removeProperty(panelCapProperty);
+ }
+ panelCaps.delete(conversation);
+}
+function revealComposerCaret(element){
+ const doc=element.ownerDocument,selection=doc?.getSelection?.();
+ if(doc?.activeElement!==element||!selection?.focusNode||!element.contains(selection.focusNode))return;
+ // Geometry only. Do not replace the DOM selection or dispatch an edit (in
+ // particular during native composition). Native scrollports retain the caret.
+ const range=doc.createRange();
+ range.setStart(selection.focusNode,selection.focusOffset);range.collapse(true);
+ const reveal=scrollport=>{
+  const caret=range.getBoundingClientRect(),box=scrollport.getBoundingClientRect();
+  if(!caret.height||!box.height)return;
+  if(caret.bottom>box.bottom)scrollport.scrollTop+=caret.bottom-box.bottom;
+  else if(caret.top<box.top)scrollport.scrollTop-=box.top-caret.top;
+ };
+ reveal(element);
+ const form=element.closest?.('.a-composer');if(form)reveal(form);
+}
+
+function composerPanelBudget(element,lineHeight,editorInsets){
  const conversation=element.closest?.('.a-conversation'),form=element.closest?.('.a-composer');
  const messages=conversation?.querySelector('.a-messages'),win=element.ownerDocument?.defaultView;
- if(!win||!form||!messages||!element.getClientRects().length)return 'min(400px, 35dvh)';
- const conversationBox=conversation.getBoundingClientRect(),editorBox=element.getBoundingClientRect();
- if(!conversationBox.height||!editorBox.height)return 'min(400px, 35dvh)';
- const style=win.getComputedStyle(conversation),formStyle=win.getComputedStyle(form);
- const number=value=>Number.parseFloat(value)||0,viewport=win.visualViewport;
- const viewportHeight=viewport?.height||win.innerHeight,viewportBottom=(viewport?.offsetTop||0)+viewportHeight;
- const contentBottom=Math.min(conversationBox.bottom-number(style.borderBottomWidth)-number(style.paddingBottom),viewportBottom);
- const messageBox=messages.getBoundingClientRect();
- const limit=quoteComposerHeightBudget({viewportHeight,contentBottom,messagesTop:messageBox.top,messagesBottom:messageBox.bottom,
-  composerBottom:form.getBoundingClientRect().bottom,composerMarginBottom:number(formStyle.marginBottom),editorHeight:editorBox.height});
- return `${limit}px`;
+ if(!win||!form||!messages||!element.getClientRects().length)return null;
+ const viewport=win.visualViewport,viewportBottom=(viewport?.offsetTop||0)+(viewport?.height||win.innerHeight);
+ // The OS keyboard can shrink only the visual viewport, not the shell's layout
+ // viewport. Cap this panel locally so its bottom controls do not stay beneath it.
+ const visibleHeight=`${Math.max(0,viewportBottom-conversation.getBoundingClientRect().top)}px`;
+ setComposerPanelCap(conversation,element,visibleHeight);
+ const box=conversation.getBoundingClientRect(),style=win.getComputedStyle(conversation);
+ const top=Math.max(box.top+number(style.borderTopWidth)+number(style.paddingTop),viewport?.offsetTop||0);
+ const bottom=Math.min(box.bottom-number(style.borderBottomWidth)-number(style.paddingBottom),viewportBottom);
+ if(bottom<=top)return null;
+ // A transcript wrapper may be inserted by the shell; do not depend on its name
+ // or on the messages' current (possibly already squeezed) top/bottom positions.
+ let messageRow=messages;
+ while(messageRow.parentElement&&messageRow.parentElement!==conversation)messageRow=messageRow.parentElement;
+ const rows=[...conversation.children].filter(row=>win.getComputedStyle(row).position!=='absolute'&&win.getComputedStyle(row).position!=='fixed'&&row.getClientRects().length);
+ const margins=row=>{const s=win.getComputedStyle(row);return number(s.marginTop)+number(s.marginBottom);};
+ const reservedHeight=rows.filter(row=>row!==form&&row!==messageRow).reduce((sum,row)=>sum+row.getBoundingClientRect().height+margins(row),0)
+  +Math.max(0,rows.length-1)*number(style.rowGap)+margins(messageRow)+Math.max(0,messageRow.getBoundingClientRect().height-messages.getBoundingClientRect().height);
+ // Temporarily remove only our form bound to measure ALL natural chrome,
+ // including wrapped controls, attachments and notices. Never touch editor DOM.
+ const scrollTop=form.scrollTop;
+ form.style.maxHeight='none';
+ const chromeHeight=Math.max(0,form.getBoundingClientRect().height-element.getBoundingClientRect().height);
+ const budget=composerHeightBudget({panelHeight:bottom-top,reservedHeight,chromeHeight,outsideHeight:margins(form),lineHeight,editorInsets});
+ form.style.maxHeight=`${budget.formMaxHeight}px`;
+ form.dataset.minimumLines=String(budget.minimumLines);
+ form.dataset.chromeScroll=String(budget.chromeScroll);
+ form.dataset.readingSpacePossible=String(budget.readingSpacePossible);
+ form.scrollTop=scrollTop;
+ return budget;
 }
 
 /** Re-measure after any draft update, including agent-origin updates. */
 export function resizeComposer(element){
  if(!element)return;
- // Measure before changing the bound. Subtracting the current editor height
- // keeps this stable even after messages reach their padding floor/overflow.
- const maxHeight=element.querySelector?.('[data-quote-instance]')?quoteComposerMaxHeight(element):'180px';
- element.style.minHeight='44px';
+ const style=element.ownerDocument?.defaultView?.getComputedStyle(element);
+ const lineHeight=number(style?.lineHeight)||number(style?.fontSize)*1.5||24;
+ const editorInsets=style?number(style.paddingTop)+number(style.paddingBottom)+number(style.borderTopWidth)+number(style.borderBottomWidth):20;
+ const budget=composerPanelBudget(element,lineHeight,editorInsets);
+ const minimum=budget?.editorMinHeight??lineHeight*3+editorInsets,maximum=budget?.editorMaxHeight??minimum;
+ const minHeight=`${minimum}px`,maxHeight=`${maximum}px`;
+ if(element.style.minHeight!==minHeight)element.style.minHeight=minHeight;
  if(element.style.maxHeight!==maxHeight)element.style.maxHeight=maxHeight;
- element.style.height='auto';
  // Rich text blocks size naturally; only textareas need scrollHeight sizing.
- if(element.hasAttribute?.('contenteditable')){element.style.overflowY='auto';return;}
- const height=Math.max(44,Math.min(180,element.scrollHeight));
- element.style.height=`${height}px`;
- element.style.overflowY=element.scrollHeight>180?'auto':'hidden';
- element.style.resize='none';
+ element.style.overflowY='auto';
+ if(!element.hasAttribute?.('contenteditable')){
+  element.style.height='auto';
+  element.style.height=`${Math.max(minimum,Math.min(maximum,element.scrollHeight+editorInsets-(style?number(style.paddingTop)+number(style.paddingBottom):20)))}px`;
+  element.style.resize='none';
+ }
+ revealComposerCaret(element);
+ updateComposerOverflow(element);
 }
 
 /** Layout-only changes (font size, uploads, Latest, notices) also consume space. */
 export function observeComposerLayout(element){
  const conversation=element?.closest?.('.a-conversation'),win=element?.ownerDocument?.defaultView;
- if(!conversation||!win?.ResizeObserver||!win?.MutationObserver)return ()=>{};
+ if(!win?.ResizeObserver||!win?.MutationObserver)return ()=>{};
+ const form=element.closest?.('.a-composer');
  let frame=null,disposed=false;
  const schedule=()=>{
   if(disposed||frame!==null)return;
   frame=win.requestAnimationFrame(()=>{frame=null;if(!disposed)resizeComposer(element)});
  };
  const resize=new win.ResizeObserver(schedule),children=new Set();
- resize.observe(conversation);resize.observe(element);
+ if(conversation)resize.observe(conversation);
+ resize.observe(element);
  const sync=()=>{
-  const next=new Set(conversation.children);
+  const next=new Set([...(conversation?.children||[]),...(form?.querySelectorAll('*')||[])].filter(child=>child!==element&&!element.contains(child)));
   for(const child of children)if(!next.has(child)){resize.unobserve(child);children.delete(child)}
   for(const child of next)if(!children.has(child)){children.add(child);resize.observe(child)}
   schedule();
  };
- const mutation=new win.MutationObserver(sync);
- // Observe only row additions/removals, not transcript streaming or own styles.
- mutation.observe(conversation,{childList:true});sync();
+ const mutation=new win.MutationObserver(records=>{
+  if(records.some(record=>!element.contains(record.target)))sync();else schedule();
+ });
+ // Ignore transcript streaming and our own styles. Nested composer chrome can
+ // change without changing the already-capped form's border-box dimensions.
+ if(conversation)mutation.observe(conversation,{childList:true});
+ if(form)mutation.observe(form,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','hidden']});
+ // A capped long editor need not change its border-box when inherited type
+ // changes. Observe appearance-bearing ancestors, not our own inline bounds.
+ const typography=new win.MutationObserver(schedule);
+ for(let ancestor=conversation;ancestor;ancestor=ancestor.parentElement)typography.observe(ancestor,{attributes:true,attributeFilter:['style','class']});
+ sync();
+ const overflow=()=>updateComposerOverflow(element);
+ element.addEventListener('scroll',overflow,{passive:true});
+ element.ownerDocument?.fonts?.addEventListener('loadingdone',schedule);
  win.addEventListener('resize',schedule);win.visualViewport?.addEventListener('resize',schedule);win.visualViewport?.addEventListener('scroll',schedule);
- return()=>{disposed=true;resize.disconnect();mutation.disconnect();if(frame!==null)win.cancelAnimationFrame(frame);win.removeEventListener('resize',schedule);win.visualViewport?.removeEventListener('resize',schedule);win.visualViewport?.removeEventListener('scroll',schedule)};
+ return()=>{disposed=true;resize.disconnect();mutation.disconnect();typography.disconnect();element.removeEventListener('scroll',overflow);element.ownerDocument?.fonts?.removeEventListener('loadingdone',schedule);releaseComposerPanelCap(conversation,element);if(frame!==null)win.cancelAnimationFrame(frame);win.removeEventListener('resize',schedule);win.visualViewport?.removeEventListener('resize',schedule);win.visualViewport?.removeEventListener('scroll',schedule)};
 }
 
 /** Content wins over voice/Stop; a pending upload must never become a voice launch. */

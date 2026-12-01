@@ -1,0 +1,15 @@
+#amp-one .a-disclosure-with-rail{position:relative}
+#amp-one .a-disclosure-with-rail>.a-disclosure-rail{
+ position:absolute;inset-block:0;inset-inline-start:-5px;
+ width:12px;min-width:0;max-width:12px;height:auto;min-height:0;
+ margin:0;padding:0;border:0;border-radius:0;background:transparent;
+ cursor:pointer;
+}
+#amp-one .a-disclosure-rail:is(:hover,:focus-visible)::after{
+ content:"";position:absolute;inset-block:0;inset-inline-start:4px;
+ border-inline-start:2px solid var(--a-accent);
+ pointer-events:none;
+}
+@media(forced-colors:active){
+ #amp-one .a-disclosure-rail:is(:hover,:focus-visible)::after{border-color:Highlight}
+}

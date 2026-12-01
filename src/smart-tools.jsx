@@ -32,7 +32,7 @@ function useEditor(state, act) {
   // its list/detail layout before paint so scroll restoration sees that route's content.
   useLayoutEffect(() => {if (shared) {current.current = {...defaults, ...shared}; setEditor(current.current);}}, [shared]);
   const edit = patch => {const next = {...current.current, ...patch}; current.current = next; setEditor(next); act('view.update', {patch:{smartToolsEditor:next}});};
-  return [editor, edit];
+  return [editor, edit, current];
 }
 
 function operationFor(operations, action, target={}) {
@@ -91,34 +91,60 @@ function collectArguments(schema, values, raw, json) {
   }
   const result = {};
   for (const [name, field] of Object.entries(schema.properties)) {
+    const label = field.title || title(name);
+    const invalid = message => {throw Object.assign(new Error(message), {field:name});};
     let value = values[name] ?? (field.default == null ? '' : field.enum || typeof field.default === 'object' ? pretty(field.default) : String(field.default));
-    if (value === '') {if (schema.required?.includes(name)) throw new Error(`${field.title || title(name)} is required.`); continue;}
+    if (value === '') {if (schema.required?.includes(name)) invalid(`${label} is required.`); continue;}
     if (field.enum) value = JSON.parse(value);
     else if (field.type === 'boolean') value = value === 'true';
     else if (field.type === 'integer' || field.type === 'number') {
       value = Number(value);
-      if (!Number.isFinite(value) || field.type === 'integer' && !Number.isInteger(value)) throw new Error(`${field.title || title(name)} must be ${field.type === 'integer' ? 'a whole number' : 'a number'}.`);
-    } else if (field.type === 'object' || field.type === 'array' || field.oneOf || field.anyOf || field.$ref || Array.isArray(field.type)) value = JSON.parse(value);
+      if (!Number.isFinite(value) || field.type === 'integer' && !Number.isInteger(value)) invalid(`${label} must be ${field.type === 'integer' ? 'a whole number' : 'a number'}.`);
+    } else if (field.type === 'object' || field.type === 'array' || field.oneOf || field.anyOf || field.$ref || Array.isArray(field.type)) {
+      const expected = ['object','array'].includes(field.type) ? `a JSON ${field.type}` : 'valid JSON';
+      try {value = JSON.parse(value);} catch {invalid(`${label} must be ${expected}. Your input is kept.`);}
+      if (field.type === 'object' && (!value || typeof value !== 'object' || Array.isArray(value)) || field.type === 'array' && !Array.isArray(value)) invalid(`${label} must be ${expected}. Your input is kept.`);
+    }
     result[name] = value;
   }
   return result;
 }
 
-function SchemaFields({schema, values, edit}) {
+function SchemaFields({schema, values, edit, error}) {
   return Object.entries(schema.properties || {}).map(([name, field]) => {
-    const id = `smart-tool-field-${name}`, label = field.title || title(name), required = schema.required?.includes(name);
+    const id = `smart-tool-field-${name}`, label = field.title || title(name), required = !!schema.required?.includes(name);
     const complex = field.type === 'object' || field.type === 'array' || field.oneOf || field.anyOf || field.$ref || Array.isArray(field.type);
     const defaultValue = field.default == null ? '' : field.enum || complex ? pretty(field.default) : String(field.default);
     const value = values[name] ?? defaultValue;
-    const common = {id, value, 'data-action':'view.update', onChange:event => edit({...values, [name]:event.target.value}), 'aria-describedby':field.description ? id+'-hint' : undefined};
-    return <div className="a-smart-field" key={name}><label htmlFor={id}>{label}{required && <span className="a-smart-required">Required</span>}</label>{field.enum ? <select {...common}><option value="">{required ? 'Choose…' : 'Tool default'}</option>{field.enum.map((choice,index) => <option key={index} value={JSON.stringify(choice)}>{typeof choice === 'string' ? choice : JSON.stringify(choice)}</option>)}</select> : field.type === 'boolean' ? <select {...common}><option value="">{required ? 'Choose…' : 'Tool default'}</option><option value="true">Yes</option><option value="false">No</option></select> : complex ? <textarea {...common} className="a-json-editor" spellCheck={false} placeholder={field.type === 'array' ? '[]' : '{}'}/> : field.type === 'number' || field.type === 'integer' ? <input {...common} type="number" step={field.type === 'integer' ? '1' : 'any'} min={field.minimum} max={field.maximum}/> : <textarea {...common} rows={2} placeholder={field.examples?.[0] == null ? '' : String(field.examples[0])}/>}{field.description && <p id={id+'-hint'} className="a-caption">{field.description}</p>}</div>;
+    const hint = [field.description, complex && !field.enum ? `Enter ${field.type === 'array' ? 'a JSON array, for example [].' : field.type === 'object' ? 'a JSON object, for example {}.' : 'valid JSON.'}` : ''].filter(Boolean).join(' ');
+    const common = {id, value, required, 'aria-required':required, 'aria-invalid':error?.field===name||undefined, 'data-action':'view.update', onChange:event => edit({...values, [name]:event.target.value}), 'aria-describedby':[hint ? id+'-hint' : '', error?.field===name ? 'smart-tool-argument-error' : ''].filter(Boolean).join(' ')||undefined};
+    return <div className="a-smart-field" key={name}><label htmlFor={id}>{label}{required && <span className="a-smart-required">Required</span>}</label>{field.enum ? <select {...common}><option value="">{required ? 'Choose…' : 'Tool default'}</option>{field.enum.map((choice,index) => <option key={index} value={JSON.stringify(choice)}>{typeof choice === 'string' ? choice : JSON.stringify(choice)}</option>)}</select> : field.type === 'boolean' ? <select {...common}><option value="">{required ? 'Choose…' : 'Tool default'}</option><option value="true">Yes</option><option value="false">No</option></select> : complex ? <textarea {...common} className="a-json-editor" spellCheck={false} placeholder={field.type === 'array' ? '[]' : '{}'}/> : field.type === 'number' || field.type === 'integer' ? <input {...common} type="number" step={field.type === 'integer' ? '1' : 'any'} min={field.minimum} max={field.maximum}/> : <textarea {...common} rows={2} placeholder={field.examples?.[0] == null ? '' : String(field.examples[0])}/>}{hint && <p id={id+'-hint'} className="a-caption">{hint}</p>}</div>;
   });
 }
 
+function formValues(schema, parsed) {
+  if (Object.keys(parsed).some(key => !Object.hasOwn(schema.properties,key))) throw new Error('These arguments include extra properties. Keep the JSON editor to preserve them.');
+  const values=Object.fromEntries(Object.entries(parsed).map(([key,value]) => {
+    const field=schema.properties[key];
+    const json=field.enum||['object','array'].includes(field.type)||field.oneOf||field.anyOf||field.$ref||Array.isArray(field.type);
+    return [key,json?JSON.stringify(value):String(value)];
+  }));
+  const collected=collectArguments(schema,values,false,'{}');
+  if(Object.keys(collected).length!==Object.keys(parsed).length||Object.keys(parsed).some(key=>JSON.stringify(parsed[key])!==JSON.stringify(collected[key]))) throw new Error('These arguments cannot be shown in form fields without changing them. Keep the JSON editor to preserve your input.');
+  return values;
+}
+
 export function SmartToolsSettings({state, act, simple=false, navigateSettings}) {
-  const [editor, edit] = useEditor(state, act);
+  const [editor, edit, currentEditor] = useEditor(state, act);
   const firstVisit=useRef(false);
-  const [local, setLocal] = useState(null), [error, setError] = useState(''), [opening, setOpening] = useState(null);
+  const [local, setLocal] = useState(null), [error, setError] = useState(''), [opening, setOpening] = useState(null), [removing, setRemoving] = useState(null);
+  const [argumentError, setArgumentError] = useState(null), argumentForm = useRef(null);
+  useEffect(() => {setArgumentError(null);}, [editor.page, editor.serverId, editor.toolName]);
+  useEffect(() => {
+    if (!argumentError) return;
+    const id = argumentError.field ? `smart-tool-field-${argumentError.field}` : 'smart-tool-json';
+    argumentForm.current?.querySelectorAll('input,select,textarea').forEach(control => {if(control.id===id||control.id==='smart-tool-json')control.focus();});
+  }, [argumentError]);
   const smart = state.smartTools || {}, servers = list(smart.servers), catalog = list(smart.catalog), installations = list(smart.installations).filter(row=>!row.supersededBy&&!row.stagedFrom), operations = list(smart.operations);
   const server = servers.find(item => item.id === editor.serverId);
   const tools = list(server?.tools).filter(item => (item._meta?.ui?.visibility || ['model','app']).includes('model')), selectedTool = tools.find(item => item.name === editor.toolName);
@@ -131,6 +157,16 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
     catch (caught) {setLocal({action, status:'failed', error:caught.message, target:args}); return null;}
   };
   const navigate = (page, patch={}) => {setError('');setLocal(null);edit({page,catalogReview:false,catalogInstalling:false,returnPage:page==='source'&&editor.page==='catalog'?'catalog':null,...patch});};
+  useEffect(() => {
+    if (!removing) return;
+    // Acceptance is not completion. Stay with the connection until the shared
+    // configuration confirms its removal, without navigating a newer editor.
+    // Layout synchronization may already have selected another shared editor in
+    // this same update, before the rendered editor closure has caught up.
+    const selected = currentEditor.current;
+    if (selected.page !== 'server' || selected.serverId !== removing.id) {setRemoving(null); return;}
+    if (removing.accepted && !servers.some(item => item.id === removing.id)) {setRemoving(null); navigate('home');}
+  }, [removing, servers, editor.page, editor.serverId]);
   const connection = {...defaults.connection, ...editor.connection};
   const editConnection = patch => edit({connection:{...connection,...patch}});
   const activeOperation = [...operations].reverse().find(working);
@@ -286,7 +322,12 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
       {server.catalogState === 'stale' && <ResultNotice phase="neutral" message="Tool definitions need a refresh before another call."/>}<button type="button" className="a-link" data-action="smartTools.discover" disabled={anyPending || !['connected','ready'].includes(server.status)} onClick={() => run('smartTools.discover',{id:server.id,refresh:true})}>Refresh tool definitions</button><OperationNotice operation={operation('smartTools.discover',{id:server.id})}/>
       {tools.length > 4 && toolFilter}<div className="a-smart-list">{shownTools.map(item => <button type="button" key={item.name} className="a-smart-list-row" data-action="view.update" onClick={() => {navigate('tool',{toolName:item.name,values:{},raw:false,json:'{}'});if(server.catalogState!=='stale')run('smartTools.schemas',{id:server.id,names:[item.name],catalogRevision:server.catalogRevision});}}><Code2/><span><strong>{item.title || item.annotations?.title || title(item.name)}</strong><small>{item.description || item.name}</small>{item._meta?.ui?.resourceUri && <small className="a-smart-view-label">Interactive canvas view</small>}</span><ChevronRight/></button>)}</div>
       {!tools.length && <p className="a-smart-empty">Connect to discover the tools supplied by this server.</p>}
-      <div className="a-dialog-actions"><button type="button" className="a-link a-danger" disabled={anyPending} data-action="smartTools.remove" onClick={async () => {if(await run('smartTools.remove',{id:server.id}))navigate('home');}}><Trash2/>Remove connection</button></div><p className="a-caption">Removing a connection keeps the installed package and the tool’s saved work.</p>
+      <div className="a-dialog-actions"><button type="button" className="a-link a-danger" disabled={anyPending} data-action="smartTools.remove" onClick={async () => {
+        const request = {id:server.id,accepted:false};
+        setRemoving(request);
+        const receipt = await run('smartTools.remove',{id:server.id});
+        setRemoving(current => current === request ? receipt ? {...request,accepted:true} : null : current);
+      }}><Trash2/>Remove connection</button></div><p className="a-caption">Removing a connection keeps the installed package and the tool’s saved work.</p>
     </ActivityRegion>}
 
     {editor.page === 'tool' && server && !tool && <ResultNotice phase="neutral" message="This tool is no longer in the server’s tool list. Reconnect to discover its current tools."/>}
@@ -295,9 +336,10 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
       {tool._meta?.ui?.resourceUri && <div className="a-dialog-actions"><button type="button" className="a-soft" data-action="smartTools.open" disabled={anyPending} onClick={openView}><ExternalLink/>Open interactive view</button></div>}
       <OperationNotice operation={operation('smartTools.open',{id:server.id,tool:tool.name})} busyMessage="Opening the canvas view…"/>
       {!schemaReady && <><p>Load the current tool fields before making a call.</p><button type="button" className="a-soft" data-action="smartTools.schemas" disabled={anyPending || server.catalogState==='stale'} onClick={() => run('smartTools.schemas',{id:server.id,names:[tool.name],catalogRevision:server.catalogRevision})}>Load tool fields</button></>}<OperationNotice operation={operation('smartTools.schemas',{id:server.id})}/>
-      {schemaReady && <form id="smart-tool-form" onSubmit={event => {event.preventDefault();try {const args=collectArguments(toolSchema,editor.values,editor.raw,editor.json);run('smartTools.call',{id:server.id,name:tool.name,arguments:args,catalogRevision:server.catalogRevision});} catch(caught) {setError(caught.message);}}}>
-        {!rawOnly && !editor.raw ? <SchemaFields schema={toolSchema} values={editor.values} edit={values => edit({values})}/> : <><label htmlFor="smart-tool-json">Tool arguments (JSON)</label><textarea id="smart-tool-json" className="a-json-editor" value={editor.json} spellCheck={false} data-action="view.update" onChange={event => edit({json:event.target.value})}/></>}
-        {!rawOnly && <button type="button" className="a-link a-smart-advanced" data-action="view.update" aria-expanded={editor.raw} onClick={() => {try {if(editor.raw){const parsed=collectArguments(toolSchema,{},true,editor.json);if(Object.keys(parsed).some(key => !Object.hasOwn(toolSchema.properties,key)))throw new Error('These arguments include extra properties. Keep the JSON editor to preserve them.');const values=Object.fromEntries(Object.entries(parsed).map(([key,value]) => [key,toolSchema.properties?.[key]?.enum || typeof value === 'object' ? JSON.stringify(value) : String(value)]));edit({raw:false,values});}else {let value;try{value=collectArguments({...toolSchema,required:[]},editor.values,false,'{}');}catch {value={};}edit({raw:true,json:pretty(value)});}setError('');} catch(caught){setError(caught.message);}}}>{editor.raw ? 'Use form fields' : 'Edit arguments as JSON'}</button>}
+      {schemaReady && <form id="smart-tool-form" ref={argumentForm} onSubmit={event => {event.preventDefault();try {const args=collectArguments(toolSchema,editor.values,editor.raw,editor.json);setArgumentError(null);run('smartTools.call',{id:server.id,name:tool.name,arguments:args,catalogRevision:server.catalogRevision});} catch(caught) {setArgumentError(caught);}}}>
+        {argumentError && <p id="smart-tool-argument-error" role="alert">{argumentError.message}</p>}
+        {!rawOnly && !editor.raw ? <SchemaFields schema={toolSchema} values={editor.values} error={argumentError} edit={values => {setArgumentError(null);edit({values});}}/> : <><label htmlFor="smart-tool-json">Tool arguments (JSON)</label><textarea id="smart-tool-json" className="a-json-editor" value={editor.json} spellCheck={false} aria-invalid={!!argumentError||undefined} aria-describedby={argumentError?'smart-tool-argument-error':undefined} data-action="view.update" onChange={event => {setArgumentError(null);edit({json:event.target.value});}}/></>}
+        {!rawOnly && <button type="button" className="a-link a-smart-advanced" data-action="view.update" aria-expanded={editor.raw} onClick={() => {try {if(editor.raw){const parsed=collectArguments(toolSchema,{},true,editor.json);edit({raw:false,values:formValues({...toolSchema,required:[]},parsed)});}else {const value=collectArguments({...toolSchema,required:[]},editor.values,false,'{}');edit({raw:true,json:pretty(value)});}setArgumentError(null);} catch(caught){setArgumentError(caught);}}}>{editor.raw ? 'Use form fields' : 'Edit arguments as JSON'}</button>}
         <SettingsActions><button type="submit" form="smart-tool-form" className="a-primary" data-operation-pending={working(callOperation)||undefined} aria-busy={working(callOperation)||undefined} data-action="smartTools.call" disabled={anyPending || !['connected','ready'].includes(server.status)}><Play/>Run tool</button></SettingsActions>
       </form>}<ActivityRegion name="smart-tool-result" busy={working(callOperation)}><OperationNotice operation={callOperation} busyMessage="Running the tool…"/><ToolResult operation={callResult}/></ActivityRegion>
     </>}

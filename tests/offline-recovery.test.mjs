@@ -5,9 +5,11 @@ import assert from 'node:assert/strict';
 const script=readFileSync(new URL('../public/pwa.js',import.meta.url),'utf8');
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 class Target {
- constructor(){this.events=new Map()}
+ constructor(){this.events=new Map();this.attributes=new Map()}
  addEventListener(name,fn){this.events.set(name,[...(this.events.get(name)||[]),fn])}
  emit(name){for(const fn of this.events.get(name)||[])fn()}
+ setAttribute(name,value){this.attributes.set(name,value)}
+ getAttribute(name){return this.attributes.get(name)}
 }
 function harness({offline=true,path='/',fetcher=async()=>{throw Error('offline')}}={}){
  const window=new Target(),document=new Target(),retry=new Target(),status={},origin={};
@@ -37,7 +39,8 @@ test('only identified healthy host and available HTML entry trigger navigation',
  for(const path of ['/','/login','/offline.html']){
   const h=harness({path,fetcher:async url=>url==='/api/health'?health():html()});await flush();
   assert.deepEqual(h.navigation,[path==='/login'?'/login':'/']);assert.equal(h.calls.length,2);assert.equal(h.timers.size,0);
-  assert.equal(h.retry.disabled,true);
+  assert.equal(h.retry.getAttribute('aria-disabled'),'true');
+  assert.equal(h.retry.getAttribute('aria-busy'),'false');
  }
  for(const fetcher of [async()=>({ok:true,json:async()=>({ok:true,app:'another-service'})}),async url=>url==='/api/health'?health():{ok:false}]){
   const h=harness({fetcher});await flush();assert.equal(h.navigation.length,0);assert.equal(h.timers.size,1);
@@ -45,8 +48,16 @@ test('only identified healthy host and available HTML entry trigger navigation',
 });
 test('hung request is aborted and concurrent wake events cannot multiply probes',async()=>{
  const h=harness({fetcher:(_url,{signal})=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted'))))});
- h.window.emit('online');h.window.emit('pageshow');h.retry.emit('click');assert.equal(h.calls.length,1);assert.equal(h.retry.disabled,true);
- h.fire(5000);await flush();assert.equal(h.calls[0].options.signal.aborted,true);assert.equal(h.retry.disabled,false);assert.equal(h.timers.size,1);
+ h.window.emit('online');h.window.emit('pageshow');h.retry.emit('click');assert.equal(h.calls.length,1);
+ assert.equal(h.retry.getAttribute('aria-disabled'),'true');assert.equal(h.retry.getAttribute('aria-busy'),'true');
+ h.fire(5000);await flush();assert.equal(h.calls[0].options.signal.aborted,true);assert.equal(h.timers.size,1);
+ assert.equal(h.retry.getAttribute('aria-disabled'),'false');assert.equal(h.retry.getAttribute('aria-busy'),'false');
+});
+test('clicks during a scheduled check neither duplicate it nor reset backoff',async()=>{
+ const h=harness();await flush();h.fire(2000);
+ h.retry.emit('click');h.retry.emit('click');await flush();
+ assert.equal(h.calls.length,2);
+ assert.deepEqual([...h.timers.values()].map(timer=>timer.delay),[4000]);
 });
 test('hidden and pagehide suspend retries; restored foreground probes again',async()=>{
  const h=harness();await flush();h.document.hidden=true;h.document.emit('visibilitychange');assert.equal(h.timers.size,0);

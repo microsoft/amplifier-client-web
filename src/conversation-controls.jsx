@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {X,Copy,RefreshCw} from 'lucide-react';
 import './conversation-controls.css';
 import {readItems} from './attention';
@@ -12,22 +12,51 @@ function recoveryUnsafe(session){
  return ['working','running','starting','stopping'].includes(session.status)||session.configurationBusy||(session.workers||[]).some(worker=>['queued','starting','running','working','stopping'].includes(worker.status));
 }
 
-export function ConversationName({session,act,details=true}){
+export function ConversationName({session,act,details=true,active=true}){
  const [name,setName]=useState(session.title||''),[saving,setSaving]=useState(false),[error,setError]=useState('');
  const dirty=useRef(false),inFlight=useRef(false);
+ const nameInput=useRef(null),saveFocus=useRef(null);
  const automatic=session.autoName??(session.titleSource!=='manual'&&session.nativeNameSource!=='manual');
  const naming=session.naming?.status==='working';
  const [autoChoice,setAutoChoice]=useState(automatic);
  useEffect(()=>setAutoChoice(automatic),[automatic]);
  useEffect(()=>{if(!dirty.current)setName(session.title||'')},[session.title]);
+ useLayoutEffect(()=>()=>saveFocus.current?.release(),[active,session.id]);
+ useLayoutEffect(()=>{
+  const focus=saveFocus.current,input=nameInput.current;
+  if(saving||!focus?.confirmed)return;
+  focus.release();
+  // A disabled submitter (or name field on implicit submit) can drop focus
+  // to the body. Recover only after the field is enabled in this same visit.
+  if(active&&input?.isConnected&&input.ownerDocument.activeElement===input.ownerDocument.body&&
+   input.getClientRects().length&&!input.closest('[hidden],[inert]'))input.focus();
+ });
  async function save(event){
   event.preventDefault();if(inFlight.current||!name.trim())return;
+  const doc=event.currentTarget.ownerDocument;
+  const ownsFocus=doc.activeElement===nameInput.current||doc.activeElement===event.nativeEvent.submitter;
+  if(active&&ownsFocus){
+   const signals=['focusin','pointerdown','keydown'];
+   const focus={confirmed:false,release(){
+    for(const type of signals)doc.removeEventListener(type,focus.release,true);
+    doc.defaultView.removeEventListener('blur',focus.release);
+    if(saveFocus.current===focus)saveFocus.current=null;
+   }};
+   saveFocus.current=focus;
+   // Install after the initiating key/pointer event has reached the form.
+   for(const type of signals)doc.addEventListener(type,focus.release,true);
+   doc.defaultView.addEventListener('blur',focus.release);
+  }
   inFlight.current=true;setSaving(true);setError('');
   try{
    const result=await act('session.rename',{id:session.id,title:name.trim()});
    if(!result||result.accepted===false)throw Error('Could not save the name. Your edit is kept.');
+   if(result.accepted===true&&saveFocus.current)saveFocus.current.confirmed=true;
    dirty.current=false;setName(name.trim());
-  }catch(error){setError(error.message)}finally{inFlight.current=false;setSaving(false)}
+  }catch(error){setError(error.message)}finally{
+   if(!saveFocus.current?.confirmed)saveFocus.current?.release();
+   inFlight.current=false;setSaving(false)
+  }
  }
  async function namingAction(args){
   if(inFlight.current)return;inFlight.current=true;setSaving(true);setError('');
@@ -35,7 +64,7 @@ export function ConversationName({session,act,details=true}){
   try{const result=await act('session.naming',{id:session.id,...args});if(!result||result.accepted===false)throw Error('Could not update chat naming.');}
   catch(error){setAutoChoice(automatic);setError(error.message)}finally{inFlight.current=false;setSaving(false)}
  }
- return <><form onSubmit={save} aria-busy={saving||naming}><label htmlFor="session-title">Chat name</label><div className="a-chat-name-row"><input id="session-title" value={name} disabled={saving} required maxLength={200} onChange={event=>{dirty.current=true;setName(event.target.value);setError('')}}/><label className="a-chat-name-auto"><input type="checkbox" aria-label="Automatic chat naming" data-action="session.naming" checked={autoChoice} disabled={saving} onChange={event=>namingAction({automatic:event.target.checked})}/>Auto</label><button type="button" className="a-icon" aria-label="Regenerate chat name" title="Generate a name from this conversation" data-action="session.naming" disabled={saving||naming||name!==session.title} onClick={()=>namingAction({regenerate:true})}><RefreshCw className={naming?'a-name-spinning':undefined}/></button></div><div className="a-dialog-actions"><button type="submit" className="a-soft" data-action="session.rename" disabled={saving||!name.trim()||name===session.title}>{saving?'Saving…':'Save name'}</button></div>{naming&&<p role="status">Generating chat name…</p>}{(error||session.naming?.error)&&<p role="alert" className="a-danger">{error||session.naming.error}</p>}</form>{details&&<ConversationDetails key={session.id} session={session} act={act}/>}</>;
+ return <><form onSubmit={save} aria-busy={saving||naming}><label htmlFor="session-title">Chat name</label><div className="a-chat-name-row"><input ref={nameInput} id="session-title" value={name} disabled={saving} required maxLength={200} onChange={event=>{dirty.current=true;setName(event.target.value);setError('')}}/><label className="a-chat-name-auto"><input type="checkbox" aria-label="Automatic chat naming" data-action="session.naming" checked={autoChoice} disabled={saving} onChange={event=>namingAction({automatic:event.target.checked})}/>Auto</label><button type="button" className="a-icon" aria-label="Regenerate chat name" title="Generate a name from this conversation" data-action="session.naming" disabled={saving||naming||name!==session.title} onClick={()=>namingAction({regenerate:true})}><RefreshCw className={naming?'a-name-spinning':undefined}/></button></div><div className="a-dialog-actions"><button type="submit" className="a-soft" data-action="session.rename" disabled={saving||!name.trim()||name===session.title}>{saving?'Saving…':'Save name'}</button></div>{naming&&<p role="status">Generating chat name…</p>}{(error||session.naming?.error)&&<p role="alert" className="a-danger">{error||session.naming.error}</p>}</form>{details&&<ConversationDetails key={session.id} session={session} act={act}/>}</>;
 
 }
 
@@ -128,8 +157,9 @@ export function ConversationDetails({session,act,focused=false,open}){
 
 }
 
-export function ContextDegradationNotice({session}){
- const [dismissed,setDismissed]=useState(()=>new Map());
+export function ContextDegradationNotice({session,dismissalState}){
+ const localDismissal=useState(()=>new Map());
+ const [dismissed,setDismissed]=dismissalState||localDismissal;
  const sessionId=session?.id,turnId=session?.contextDegradation?.turnId;
  if(!sessionId||typeof turnId!=='string'||!turnId||dismissed.get(sessionId)===turnId)return null;
  const message='Some earlier context was left out to keep this turn moving.';

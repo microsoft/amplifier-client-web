@@ -2,7 +2,7 @@ import {readComposerDraft} from './composer-test-helpers.mjs';
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
 // Real UI with explicitly controlled admission, lost replies, and server updates.
 import {createServer} from 'vite';
-import {chromium} from '@playwright/test';
+import {chromium,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{navPinned:true},sessions:[{id:'chat',title:'Saved conversation',sessionKind:'root',workspace:'/fixture',workspaceId:'project',status:'idle',historyManaged:true,historyLoaded:true,messages:[],workers:[]}],workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],selectedSessionId:'chat',selectedWorkspaceId:'project',setup:{providers:[{id:'fixture',module:'provider-fixture',config:{default_model:'fixture-model'}}],providersLoadedAt:1,providersWorkspace:'/fixture'},canvas:{open:false}};
@@ -27,7 +27,7 @@ const chat=()=>state.sessions.find(s=>s.id===state.selectedSessionId);
 async function emit(){state.revision++;await page.evaluate(state=>window.emitState(state),shell.state())}
 async function received(item,text=item.body.args.text){const message={id:'server-'+item.body.id,inputId:item.body.id,role:'user',text,createdAt:Date.now()/1000,delivery:{status:'accepted'}};chat().messages.push(message);state.revision++;await item.route.fulfill({json:{accepted:true,delivery:'accepted',state:shell.state()}})}
 try{
- vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),cacheDir:fileURLToPath(new URL('../.vite-outbox-fixture',import.meta.url)),server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});await vite.listen();
+ vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),cacheDir:fileURLToPath(new URL('../output/vite-outbox-fixture',import.meta.url)),server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});await vite.listen();
  browser=await chromium.launch({headless:true,args:process.env.CHROMIUM_SINGLE_PROCESS==='1'?['--single-process','--no-zygote']:[]});page=await browser.newPage({viewport:{width:1280,height:900}});page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{window.fixtureClipboard=navigator.clipboard});
  await page.addInitScript(installFixtureEvents);
@@ -247,6 +247,10 @@ try{
  await page.waitForFunction(id=>JSON.parse(sessionStorage.getItem('amplifier.messageOutbox.v1')).find(row=>row.commandId===id)?.status==='unknown',lostRejection.body.id);
  assert.deepEqual(rejectionReceipt.body,lostRejection.body,'Refused original replay preserves the complete original payload and witness');
  assert.equal(await page.getByRole('button',{name:'Retry',exact:true}).count(),0,'A refused retry does not prove the earlier uncertain attempt never ran');
+ const lostBubble=page.locator(`[data-input-id="${lostRejection.body.id}"]`);
+ await expect(lostBubble.getByRole('button',{name:'Retry original submission',exact:true})).toHaveCount(0);
+ await lostBubble.getByRole('button',{name:'Check delivery',exact:true}).click();
+ assert.equal(calls.filter(c=>c.action==='conversation.send'&&c.id===lostRejection.body.id).length,2,'A fresh check is read-only');
  await page.getByRole('button',{name:'Retry original submission',exact:true}).click();
  await page.getByRole('button',{name:'Send this message again',exact:true}).click();
  const rejectedRetry=await next();assert.deepEqual(rejectedRetry.body,lostRejection.body);await received(rejectedRetry);
@@ -271,7 +275,10 @@ try{
  deferredDelivery.add(lost.body.id);await page.reload();await composer().waitFor();
  const checked=await nextDelivery(lost.body.id);assert.equal(checked.body.args.inputId,lost.body.id);assert.notEqual(checked.client,lost.client,'Reload has a new client identity');
  await page.getByRole('button',{name:'Checking…',exact:true}).waitFor();
- deferredDelivery.delete(lost.body.id);await deliveryReply(checked,'sending',{message:'The original send is still in progress.'});await page.getByRole('button',{name:'Check delivery',exact:true}).waitFor();
+ deferredDelivery.delete(lost.body.id);await deliveryReply(checked,'sending',{message:'The original send is still in progress.'});
+ const checkingBubble=page.locator(`[data-input-id="${lost.body.id}"]`);
+ await expect(checkingBubble.getByText('Sending…',{exact:true})).toHaveCount(1);
+ await expect(checkingBubble.getByRole('button',{name:/Check delivery|Retry|Send again/})).toHaveCount(0);
  chat().messages.push({id:'late',inputId:lost.body.id,role:'user',text:lost.body.args.text,delivery:{status:'accepted'}});await emit();
  await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('amplifier.messageOutbox.v1')).length===0);assert.equal(await page.getByText('Delivery uncertain',{exact:true}).count(),1);assert.equal(calls.filter(c=>c.action==='conversation.send'&&c.id===lost.body.id).length,1,'Check did not resubmit');
  const editText='  Edit the last input — e\u0301\nKeep\tspacing.  \n',savedHistory=JSON.stringify(chat().messages);
@@ -331,20 +338,24 @@ assert.equal(fork.body.action,'message.edit');assert.equal(fork.body.args.mode,'
  assert.equal(Object.hasOwn(capturedCorrection,'expectedGenerationId'),false);assert.equal(Object.hasOwn(capturedCorrection,'allowNextTurn'),false);
  const steered={id:'steered',inputId:correction.body.id,role:'user',text:correction.body.args.text,delivery:{status:'accepted'},steering:{generationId:'original-run',disposition:'queued'}};
  chat().messages.push(steered);state.revision++;await correction.route.fulfill({json:{accepted:true,delivery:'accepted',steering:steered.steering,state:shell.state()}});
- await page.getByText('Received by the active run; waiting for its next step…',{exact:true}).waitFor();
+ await page.getByText('Sending…',{exact:true}).waitFor();
+ assert.equal(await page.locator(`[data-input-id="${correction.body.id}"]`).getByRole('button',{name:'Check delivery',exact:true}).count(),0);
+ steered.steering.disposition='unknown';await emit();
  deferredDelivery.add(correction.body.id);await page.getByRole('button',{name:'Check delivery',exact:true}).click();const steeringCheck=await nextDelivery(correction.body.id);
  deferredDelivery.delete(correction.body.id);await deliveryReply(steeringCheck,'accepted',{steering:steered.steering});
- steered.steering.disposition='applied';await emit();await page.getByText('Added to the active run’s context',{exact:true}).waitFor();
+ steered.steering.disposition='applied';await emit();
+ await expect(page.locator(`[data-input-id="${correction.body.id}"] .a-message-delivery`)).toHaveCount(0);
  assert.equal(calls.filter(c=>c.id===correction.body.id).length,1,'Steering updates and checks never resend');
  // The same ordinary Send also renders native receipts without treating host
  // acceptance or provider pending as successor application.
  steered.steering={generationId:'actual-owner-run',mode:'native',phase:'sent',disposition:'sending'};await emit();
- await page.getByText('Sending live direction…',{exact:true}).waitFor();
+ await page.getByText('Sending…',{exact:true}).waitFor();
  steered.steering.disposition='queued';steered.steering.phase='accepted';await emit();
- await page.getByText('Accepted; applying live direction…',{exact:true}).waitFor();
+ await page.getByText('Sending…',{exact:true}).waitFor();
  assert.equal(await page.getByText('Live direction applied to the successor response',{exact:true}).count(),0);
- steered.steering.phase='pending';await emit();await page.getByText('Accepted; queued at the provider until a successor response can start…',{exact:true}).waitFor();
- steered.steering.phase='applied';steered.steering.disposition='applied';await emit();await page.getByText('Live direction applied to the successor response',{exact:true}).waitFor();
+ steered.steering.phase='pending';await emit();await page.getByText('Sending…',{exact:true}).waitFor();
+ steered.steering.phase='applied';steered.steering.disposition='applied';await emit();
+ await expect(page.locator(`[data-input-id="${correction.body.id}"] .a-message-delivery`)).toHaveCount(0);
  assert.equal(calls.filter(c=>c.id===correction.body.id).length,1,'Native phase changes do not replay Send');
  await page.screenshot({path:'/tmp/amplifier-steering-applied.png'});
 
@@ -360,7 +371,8 @@ assert.equal(fork.body.action,'message.edit');assert.equal(fork.body.args.mode,'
  assert.equal(retried.body.args.expectedConfigurationRevision,8);assert.equal(retried.body.args.text,boundary.body.args.text);
  assert.equal(retried.body.args.sessionId,boundary.body.args.sessionId);assert.deepEqual(retried.body.args.attachmentIds,boundary.body.args.attachmentIds);
  await received(retried);
- chat().messages.at(-1).steering={disposition:'next_turn'};await emit();await page.getByText('Received for the next turn',{exact:true}).waitFor();
+ chat().messages.at(-1).steering={disposition:'next_turn'};await emit();
+ await expect(page.locator(`[data-input-id="${retried.body.id}"] .a-message-delivery`)).toHaveCount(0);
  chat().status='idle';chat().collaborationGeneration.terminal=true;await emit();
  // Normal completion changes the run, not the Stop epoch: held Send remains
  // ordinary conversation intent with no generation anchor.
@@ -427,21 +439,36 @@ assert.equal(fork.body.action,'message.edit');assert.equal(fork.body.args.mode,'
  await page.evaluate(({key,entry})=>sessionStorage.setItem(key,JSON.stringify([entry])),
   {key:'amplifier.messageOutbox.v1',entry:legacy});
  await page.reload();await composer().waitFor();
- for(const contradiction of [true,false]){
-  await page.getByRole('button',{name:'Retry original submission',exact:true}).click();
-  await page.getByRole('button',{name:'Send this message again',exact:true}).evaluate(node=>{
-   const propsKey=Object.keys(node).find(key=>key.startsWith('__reactProps$'));
-   window.retainedLegacyRetry=node[propsKey].onClick;
-  });
+ const awayFromLegacy=async()=>{
   state.sessions=[{id:'other',title:'Other selected chat',sessionKind:'root',workspace:'/fixture',workspaceId:'project',
    status:'idle',historyManaged:true,historyLoaded:true,messages:[],workers:[]}];state.selectedSessionId='other';await emit();
   await page.waitForFunction(()=>window.amplifier.getState().selectedSessionId==='other'&&!window.amplifier.getState().sessions.some(row=>row.id==='chat'));
-  await page.evaluate(()=>{void window.retainedLegacyRetry()});
+  await expect(page.locator('[data-input-id="legacy-original"]')).toHaveCount(0);
+ };
+ const returnToLegacy=async()=>{
+  state.sessions=[originalChat];state.selectedSessionId=originalSelection;await emit();await composer().waitFor();
+ };
+ await page.getByRole('button',{name:'Retry original submission',exact:true}).click();
+ await page.getByRole('button',{name:'Send this message again',exact:true}).evaluate(node=>{
+  const propsKey=Object.keys(node).find(key=>key.startsWith('__reactProps$'));
+  window.retainedLegacyRetry=node[propsKey].onClick;
+ });
+ await awayFromLegacy();
+ await page.evaluate(()=>window.retainedLegacyRetry());
+ assert.equal(calls.filter(row=>row.action==='conversation.send'&&row.id===legacy.commandId).length,0,'An unmounted confirmation cannot authorize a retry');
+ assert.equal((await outbox()).find(row=>row.id===legacy.id)?.status,'unknown');
+ await returnToLegacy();
+ for(const contradiction of [true,false]){
+  await page.getByRole('button',{name:'Retry original submission',exact:true}).click();
+  await page.getByRole('button',{name:'Send this message again',exact:true}).click();
   const replay=await next();
   assert.equal(replay.body.id,legacy.commandId);assert.equal(replay.body.args.sessionId,'chat');
   assert.equal(Object.hasOwn(replay.body.args,'expectedSource'),false);
   assert.equal(Object.hasOwn(replay.body.args,'expectedConfigurationRevision'),false);
   assert.deepEqual(replay.body.args,{sessionId:'chat',text:legacy.text,attachmentIds:[],via:'chat',preserveDraft:true});
+  // Once POST began in the reviewed visit, a late receipt still needs to be
+  // checked against its captured target after the transcript unmounts.
+  await awayFromLegacy();
   if(contradiction){
    const response=shell.state();
    response.sessions.push({...originalChat,workspace:'/contradictory-source',messages:[]});response.revision+=100;
@@ -454,9 +481,9 @@ assert.equal(fork.body.action,'message.edit');assert.equal(fork.body.args.mode,'
    await replay.route.fulfill({json:{accepted:true,delivery:'accepted',state:shell.state()}});
    await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('amplifier.messageOutbox.v1')).length===0);
   }
-  state.sessions=[originalChat];state.selectedSessionId=originalSelection;await emit();await composer().waitFor();
+  await returnToLegacy();
  }
- assert.equal(calls.filter(row=>row.action==='conversation.send'&&row.id===legacy.commandId).length,2,'Only two explicit retained callbacks submit, without automatic resend');
+ assert.equal(calls.filter(row=>row.action==='conversation.send'&&row.id===legacy.commandId).length,2,'Only the two current explicit confirmations submit, without automatic resend');
  // Omission tolerance is for replaying an unknown original, not constructing
  // fresh intent from a known rejection with defaulted source/config/Stop.
  const omittedFailed={...legacy,id:'omitted-failed',commandId:'rejected-original',status:'failed',expectedSource:{workspace:'/fixture',nativeIdentity:'chat'},expectedConfigurationRevision:8,expectedInterruptionRevision:4};
@@ -467,9 +494,10 @@ assert.equal(fork.body.action,'message.edit');assert.equal(fork.body.args.mode,'
  });
  state.sessions=[{id:'other',title:'Other selected chat',sessionKind:'root',workspace:'/fixture',workspaceId:'project',status:'idle',historyManaged:true,historyLoaded:true,messages:[],workers:[]}];state.selectedSessionId='other';await emit();
  await page.waitForFunction(()=>window.amplifier.getState().selectedSessionId==='other'&&!window.amplifier.getState().sessions.some(row=>row.id==='chat'));
+ await expect(page.locator('[data-input-id="rejected-original"]')).toHaveCount(0);
  const sendsBefore=calls.filter(call=>call.action==='conversation.send').length;
  await page.evaluate(()=>window.retainedFailedRetry());
- await page.getByText('Open the original chat before retrying this unsent message. Its saved submission was kept.',{exact:true}).waitFor();
+ await expect(page.getByText('Open the original chat before retrying this unsent message. Its saved submission was kept.',{exact:true})).toHaveCount(0);
  assert.equal(calls.filter(call=>call.action==='conversation.send').length,sendsBefore,'Retained failed callback cannot send a new unwitnessed command');
  assert.deepEqual(await outbox(),[omittedFailed],'Rejected payload/identity/preconditions remain exact');
  state.sessions=[originalChat];state.selectedSessionId=originalSelection;await emit();

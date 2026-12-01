@@ -12,7 +12,6 @@ import {build} from 'esbuild';
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 const require=createRequire(new URL('../package.json',import.meta.url));
 const stubs={
- './settings-layout':`import React from 'react';export const SettingsLayoutContext=React.createContext({active:true});`,
  './settings-ui':`export const FileDrop=()=>null;`,
  './working-label':`export const WorkingLabel=({children})=>children;`,
  './theme-presentation':`export const useThemeScheme=scheme=>scheme==='dark'?'dark':'light';`,
@@ -934,11 +933,14 @@ for(const activeScope of ['shared','client']){
    const advanced=renderer.root.findByProps({className:'a-appearance-more'});
    assert.equal(advanced.type,'details');assert.equal(advanced.props.open,undefined);
    const advancedRows=advanced.findAll(node=>typeof node.props['data-appearance-preference']==='string').map(node=>node.props['data-appearance-preference']);
-   assert.deepEqual(new Set(advancedRows),new Set(['layout','decorations','interfaceDetail','conversationStatus','collapseInterimReplies','workStartView','planPlacement','executionDetail','executionVisibility','executionMetrics']));
+   assert.deepEqual(new Set(advancedRows),new Set(['layout','conversationStatus','collapseInterimReplies','workStartView','planPlacement','executionDetail','executionVisibility','executionMetrics']));
    assert.equal(advanced.findAllByProps({className:'a-appearance-saved'}).length,1);
    assert.equal(advanced.findAllByProps({className:'a-appearance-import'}).length,1);
    const outside=renderer.root.findAll(node=>typeof node.props['data-appearance-preference']==='string'&&!advancedRows.includes(node.props['data-appearance-preference'])).map(node=>node.props['data-appearance-preference']);
-   assert.deepEqual(outside,['appearanceId','scheme','density','accent']);
+   assert.deepEqual(outside,['appearanceId','scheme','density','interfaceDetail','decorations','accent'],'Everyday readability and distraction choices do not require Advanced.');
+   const detail=renderer.root.findByProps({'aria-label':'Interface detail'});
+   assert.deepEqual(detail.findAllByType('option').map(textContent),['Focused','Balanced','Detailed']);
+   assert.match(textContent(renderer.root.findByProps({'data-appearance-preference':'interfaceDetail'})),/essential actions/i);
    assert.equal(renderer.root.findAllByProps({'data-appearance-motion':true}).length,1);
    assert.equal(advanced.findAllByProps({'data-appearance-motion':true}).length,0);
    assert.equal(advanced.props.onToggle,undefined,'Native disclosure has no write handler');

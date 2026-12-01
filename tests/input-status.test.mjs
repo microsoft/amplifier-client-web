@@ -71,6 +71,19 @@ test('timer starts only at observed execution and stops on terminal or disconnec
  assert.equal(statusLabel({phase:'done'}),'Turn finished');
 });
 
+test('ordinary successful and non-actionable execution observations render no message status or disclosure',async()=>{
+ for(const phase of ['received','working','included','queued','waiting','done','unknown']){
+  for(const connected of [true,false])for(const current of [true,false]){
+   const row=phase==='received'?message:{...message,inputStatus:{version:1,inputId:'one',phase,basis:'observed',startedAt:100,updatedAt:142}};
+   const before=structuredClone(row);let root;
+   await act(async()=>{root=create(React.createElement(InputStatus,{message:row,connected,current}))});
+   assert.equal(root.toJSON(),null,`${phase}/${connected}/${current}`);
+   assert.deepEqual(row,before);
+   await act(async()=>root.unmount());
+  }
+ }
+});
+
 test('exact request-local failure details remain available without replay or current chat error state',async()=>{
  const failure={category:'provider',summary:'This request failed.',guidance:'Check the selected model.',errorType:'ProviderError',generationId:'generation-one',inputId:'one',exceptionChain:[{type:'ProviderError'}]};
  const row={...message,inputStatus:{version:1,inputId:'one',generationId:'generation-one',phase:'failed',basis:'generation',failure}};

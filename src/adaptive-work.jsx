@@ -18,11 +18,21 @@ function WorkCard({chat,kind,state,act,hero=false,compact=false}){
  const title=useChatTitle(chat).title,activity=activityFor(chat,state),now=useActivityClock();
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const receipts=unreadChatItems(state,chat.id);
+ const receiptKey=JSON.stringify(receipts.map(row=>[row.id,row.fingerprint])),reviewOwner=useRef(null),currentReceipts=useRef(receiptKey);
+ currentReceipts.current=receiptKey;
+ useEffect(()=>{setError('')},[receiptKey]);
+ useEffect(()=>()=>{reviewOwner.current=null},[]);
  const at=chat.recentActivityAt||chat.navigationActivityAt||chat.createdAt,time=relativeActivity(at,now);
+ const validTime=typeof at==='number'&&Number.isFinite(at)&&at>0&&Number.isFinite(new Date(at*1000).getTime());
  const verb=workAction(kind,activity);
- async function review(){if(!receipts.length||busy)return;setBusy(true);setError('');try{await readItems(act,receipts)}catch(error){setError(error.message)}finally{setBusy(false)}}
+ async function review(){if(!receipts.length||reviewOwner.current)return;
+  const owner={key:receiptKey};reviewOwner.current=owner;setBusy(true);setError('');try{
+  const response=await readItems(act,receipts);
+  if(response?.accepted!==true)throw Error(response?.error||'The read state could not be confirmed. Your response is kept.');
+ }catch(error){if(reviewOwner.current===owner&&currentReceipts.current===owner.key)setError(error.message)}
+ finally{if(reviewOwner.current===owner){reviewOwner.current=null;setBusy(false)}}}
  return <article className={'a-work-card'+(hero?' is-hero':'')+(compact?' is-compact':'')} data-session-id={chat.id} data-kind={kind}>
-  <div className="a-work-card-meta"><span>{chat.location?.kind==='managed'?'No workspace':chat.workspaceName||'Workspace'}</span>{at>0&&<time dateTime={new Date(at*1000).toISOString()} title={'Last activity: '+time.long}>Updated {time.short==='now'?'just now':time.short+' ago'}</time>}</div>
+  <div className="a-work-card-meta"><span>{chat.location?.kind==='managed'?'No workspace':chat.workspaceName||'Workspace'}</span>{validTime&&<time dateTime={new Date(at*1000).toISOString()} title={'Last activity: '+time.long}>Updated {time.short==='now'?'just now':time.short+' ago'}</time>}</div>
   <button className="a-work-card-open" type="button" onClick={()=>act('session.select',{id:chat.id})} data-action="session.select"><h3>{title}</h3>{chat.description&&<p>{chat.description}</p>}<span className={'a-work-card-cta'+(hero?' a-primary':'')}>{verb}<ArrowRight size={16}/></span></button>
   <div className="a-work-card-foot"><span className="a-work-status" data-kind={activity.kind}><i/>{activity.kind==='idle'?'Saved conversation':activity.label}</span>{receipts.length>0&&<button type="button" disabled={busy} aria-label={'Mark response reviewed: '+title} onClick={review}>{busy?'Saving…':'Mark read'}<CheckCircle2 size={14}/></button>}</div>
   {error&&<p role="alert">{error}</p>}
@@ -44,6 +54,15 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
  const focusStorageKey=workspaceId?'amplifier.work-focus.v1:'+identity:undefined;
  const [search,setSearch]=useState(query),timer=useRef(null),pendingSearch=useRef(null),flush=useRef(null),searchInput=useRef(null);
  const [focusCursor,setFocusCursor]=useState(()=>readFocusCursor(globalThis.window,focusStorageKey)),focusPending=useRef(null),focusRestore=useRef(null);
+ useEffect(()=>{
+  if(typeof document==='undefined'||typeof window==='undefined')return;
+  const cancel=()=>{focusRestore.current=null};
+  const moved=event=>{if(focusRestore.current&&event.target!==focusRestore.current.owner)cancel()};
+  document.addEventListener('pointerdown',cancel,true);document.addEventListener('focusin',moved,true);
+  window.addEventListener('blur',cancel);document.addEventListener('visibilitychange',cancel);
+  return()=>{cancel();document.removeEventListener('pointerdown',cancel,true);document.removeEventListener('focusin',moved,true);
+   window.removeEventListener('blur',cancel);document.removeEventListener('visibilitychange',cancel)};
+ },[]);
  useEffect(()=>{setSearch(query)},[query]);useEffect(()=>()=>flush.current?.(),[]);
  const patch=values=>workspaceId?onWorkspaceView(values):act('view.update',{patch:values});
  const requestedQuery=workspaceId?JSON.stringify(workspaceChatQuery(view,workspaceId)):null;
@@ -70,14 +89,14 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
  // Search/page loading must not disable a click as the search field blurs.
  // Creation needs the confirmed project, not a matching page of search results.
  const canStart=!!context&&!context.unavailable&&(scope==='all'||scope==='managed'||!!workspace?.path);
- const newChat=()=>{if(canStart)return nav.newChat(scope==='all'||scope==='managed'?{location:{kind:'managed'}}:{workspaceId:workspace.id,workspace:workspace.path,location:{kind:'workspace'}})};
+ const newChat=event=>{if(canStart)return nav.newChat(scope==='all'||scope==='managed'?{location:{kind:'managed'}}:{workspaceId:workspace.id,workspace:workspace.path,location:{kind:'workspace'}},event)};
  function pageGroup(kind,limit,{featured=false,compact=false}={}){
   const page=pages[kind];if(!page)return null;
   const items=limit?page.items.slice(0,limit):page.items;
   return <section className="a-work-group" key={kind} data-group={kind} aria-label={groups[kind].title}><div className="a-work-group-heading"><h2>{groups[kind].title}</h2>{kind!=='idle'&&<span>{page.total}</span>}{limit&&page.total>limit&&<button type="button" aria-label={'See all '+groups[kind].title.toLowerCase()} onClick={()=>setFilter(kind)}>{kind==='idle'?'Browse saved chats':'See all'}<ArrowRight size={14}/></button>}</div>
    <div className="a-work-group-items">{items.map((chat,index)=><WorkCard key={chat.id} chat={chat} kind={kind} state={stateForCards} act={act} compact={compact||featured&&index>0}/>)}</div>
    {!page.total&&<p className="a-work-empty">{groups[kind].empty}</p>}
-   {!limit&&page.pages>1&&<div className="a-work-pagination"><button type="button" disabled={!page.index} onClick={()=>patch({workHomePages:{...view.workHomePages,[kind]:page.index-1}})}>Previous</button><span>{page.start+1}–{page.end} of {page.total}</span><button type="button" disabled={page.index+1>=page.pages} onClick={()=>patch({workHomePages:{...view.workHomePages,[kind]:page.index+1}})}>Next</button></div>}
+   {!limit&&page.pages>1&&<div className="a-work-pagination"><button type="button" aria-disabled={!page.index||undefined} onClick={()=>{if(page.index)patch({workHomePages:{...view.workHomePages,[kind]:page.index-1}})}}>Previous</button><span>{page.start+1}–{page.end} of {page.total}</span><button type="button" aria-disabled={page.index+1>=page.pages||undefined} onClick={()=>{if(page.index+1<page.pages)patch({workHomePages:{...view.workHomePages,[kind]:page.index+1}})}}>Next</button></div>}
   </section>;
  }
  const focusKey=JSON.stringify([scope,view.workHomeScope||'all',query,view.navAge||'all']);
@@ -94,19 +113,27 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
   }
   if(!ready||!focusMode||!focus)return;
   // Do not overwrite the destination cursor while a page request is settling.
-  if(focusPending.current?.key!==focusKey)focusRestore.current=null;
+  if(focusPending.current?.key!==focusKey||focusPending.current?.kind!==focusKind)focusRestore.current=null;
   if(focusPending.current?.key===focusKey&&focusPending.current.page!==(view.workHomePages?.[focusKind]||0))return;
   focusPending.current=null;
   const next={key:focusKey,kind:focusKind,...focus};
   if(JSON.stringify(next)!==JSON.stringify(focusCursor))rememberFocus(next);
-  if(focusRestore.current){pane.current?.querySelector(`[data-focus-move="${focusRestore.current}"]`)?.focus();focusRestore.current=null}
+  if(focusRestore.current){
+   const {direction,owner}=focusRestore.current,active=document.activeElement;
+   // The old paging button can disappear during the read. Restore only while
+   // that gesture still owns focus, never after the user moved to Search/Display.
+   if(active===owner||active===document.body&&!owner?.isConnected)
+    pane.current?.querySelector(`[data-focus-move="${direction}"]`)?.focus();
+   focusRestore.current=null;
+  }
  },[ready,focusMode,focusKey,focusKind,focus?.page,focus?.index,focus?.id]);
  const moveFocus=(direction,restart=false)=>{
   const next=restart?{page:0,index:0,id:focusPage.index===0?focusPage.items[0]?.id:null}:stepFocus(focusPage,focus,direction);
   if(!next)return;
   rememberFocus({key:focusKey,kind:focusKind,...next});
   if(next.page!==focusPage.index){
-   focusPending.current={key:focusKey,page:next.page};focusRestore.current=direction>0?'next':'previous';
+   focusPending.current={key:focusKey,kind:focusKind,page:next.page};
+   focusRestore.current={direction:direction>0?'next':'previous',owner:document.activeElement};
    patch({workHomePages:{...view.workHomePages,[focusKind]:next.page}});
   }
  };
@@ -123,7 +150,7 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
    {!ready&&!model.state.navigationResourcePending?.workHome&&<p role="status">Loading your work…</p>}
    {ready&&value.unavailable?<p role="alert">This workspace is unavailable. {!pinnedScope&&<button type="button" onClick={()=>chooseScope('all')}>Show all work</button>}</p>:ready&&<>
     {filters}
-    {!total?<div className="a-home-welcome"><Inbox size={32}/><h2>{query?'No matching work.':'A fresh place to begin.'}</h2><p>{query?'Try another phrase or a different scope.':'Bring a question, an idea, or a project. You can organize it as it grows.'}</p><button type="button" className="a-primary" onClick={()=>query?changeSearch(''):newChat()}>{query?'Clear search':'Start a chat'}<ArrowRight/></button></div>:
+    {!total?<div className="a-home-welcome"><Inbox size={32}/><h2>{query?'No matching work.':'A fresh place to begin.'}</h2><p>{query?'Try another phrase or a different scope.':'Bring a question, an idea, or a project. You can organize it as it grows.'}</p><button type="button" className="a-primary" onClick={event=>query?changeSearch(''):newChat(event)}>{query?'Clear search':'Start a chat'}<ArrowRight/></button></div>:
      focusMode?<div className="a-home-focus"><div className="a-focus-caption"><h2>{groups[focusKind].title}</h2>{focusPage.total>1&&<button type="button" onClick={()=>patch({workHomeView:'brief',workHomeFilter:focusKind})}>See all {focusPage.total}<ArrowRight size={15}/></button>}</div>{focusChat?<><WorkCard key={focusChat.id} chat={focusChat} kind={focusKind} state={stateForCards} act={act} hero/>
       {focusPage.total>1&&<FocusNavigation position={focusPage.start+focus.index+1} total={focusPage.total} previousDisabled={!focusPage.start&&!focus.index} onPrevious={()=>moveFocus(-1)} onNext={()=>moveFocus(1,lastFocus)} nextLabel={lastFocus?'Start again':'Next'} name={focusChat.title}/>}
 </>:<p className="a-work-empty">{groups[focusKind].empty}</p>}

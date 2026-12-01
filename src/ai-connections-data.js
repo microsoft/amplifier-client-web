@@ -8,7 +8,7 @@ const providerLabels=[...aiServices,
  {module:'provider-ollama',name:'Ollama'},
  {module:'provider-vllm',name:'vLLM'},
 ];
-export const knownProviders=Object.keys(providerSources).map(module=>({...providerLabels.find(row=>row.module===module),module,source:providerSources[module]}));
+export const knownProviders=Object.keys(providerSources).map(module=>({name:module,...providerLabels.find(row=>row.module===module),module,source:providerSources[module]}));
 export function aiService(module){return aiServices.find(s=>s.module===module)||{module,name:module?.replace(/^provider-/,'')||'AI service',auth:'key'};}
 export function setupOperation(state,action,id){return state.setup?.operations?.[action+':'+id];}
 export function setupPending(operation){return ['working','pending','queued'].includes(operation?.phase);}

@@ -31,7 +31,8 @@ for(const field of ['request','response'])test(`${field} expiry is explicit UTC 
   assert.equal(expired.findAllByType('button').length,0);
   assert.equal(root.root.findAllByProps({className:'a-link a-execution-request-toggle'}).length,0);
   assert.doesNotMatch(text(root),/STALE DIAGNOSTIC|Open recording settings|Waiting for|Download (?:full|partial)? ?recorded/);
-  assert.equal(buttons(root,'Download selected metrics').length,1,'Expiry does not remove independent usage exports');
+  assert.equal(root.root.findAllByProps({'aria-label':'Model call usage'}).length,1,'Expiry does not remove displayed usage');
+  assert.doesNotMatch(text(root),/Copy selected metrics|Download selected metrics/);
   assert.equal(calls.length,0);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=fetchBefore}
 });

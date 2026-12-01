@@ -18,6 +18,7 @@ test('scope switches remove metrics but do not disclose excluded fields',async()
  const presentation={executionVisibility:{step:false,turn:true},executionMetrics:['outputTokens','costUsd','elapsedSeconds']};
  await act(async()=>{root=create(details('step',presentation))});assert.equal(root.toJSON(),null);
  await act(async()=>root.update(details('turn',presentation)));assert.match(text(),/Output tokens/);assert.match(text(),/Elapsed seconds/);assert.ok(!text().includes('Input tokens'));assert.ok(!text().includes('Reasoning tokens'));
+ assert.doesNotMatch(text(),/Copy selected metrics|Download selected metrics|a-metric-export/);
  await act(async()=>root.update(details('turn',{...presentation,executionMetrics:['reasoningTokens']})));assert.match(text(),/Unavailable/);assert.ok(!text().includes('$0.5'));
 });
 test('usage details attribute normalized costs to the provider integration',async()=>{

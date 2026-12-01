@@ -105,25 +105,57 @@ export function StarterSettings({state,act,dispatch=act,navigate}){
 
 export function WorkspaceReadiness({state,act,workspaceId}){
  const workspace=state.workspaces?.find(row=>row.id===(workspaceId||state.selectedWorkspaceId)),projected=workspace?.setup;
- const [error,setError]=useState(''),[busy,setBusy]=useState(false),[observed,setObserved]=useState(null);
- const visit=useRef(0),busyRef=useRef(false);
- useEffect(()=>{visit.current++;busyRef.current=false;setBusy(false);setError('');setObserved(null);return()=>{visit.current++}},[workspace?.id]);
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false),[observed,setObserved]=useState(null),[,refreshHolds]=useState(0);
+ const visit=useRef(0),busyRef=useRef(false),retryHolds=useRef(new Map()),mounted=useRef(false);
+ const setupKey=JSON.stringify([workspace?.id,projected?.id]),inspectionRequired=retryHolds.current.has(setupKey),retryPending=!!retryHolds.current.get(setupKey)?.pending;
+ const holdRetry=(required,revision)=>{
+  if(required){
+   const record=retryHolds.current.get(setupKey)||{revision:-1,pending:false};
+   record.revision=Math.max(record.revision,revision);retryHolds.current.set(setupKey,record);
+  }
+  else retryHolds.current.delete(setupKey);
+  refreshHolds(value=>value+1);
+ };
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
+ // A projection gap/replacement ends read interest, not an earlier setup's
+ // unconfirmed retry. Keep its identity and revision floor for this mount.
+ useEffect(()=>{visit.current++;busyRef.current=false;setBusy(false);setError('');setObserved(null);return()=>{visit.current++}},[workspace?.id,projected?.id]);
  // The command receipt can precede its subscription projection. Keep the
  // newest exact setup observation, scoped to this workspace, for explicit Retry.
  const setup=observed&&projected&&observed.workspaceId===workspace?.id&&observed.setup.id===projected.id&&observed.setup.revision>projected.revision?observed.setup:projected;
  const perform=async action=>{
-  if(busyRef.current||!setup)return;
+  const held=retryHolds.current.get(setupKey),isRetry=action==='workspace.setup.retry';
+  if(busyRef.current||!setup||held?.pending||isRetry&&held)return;
+  // Bind mutation ownership before dispatch. Leaving the read projection cannot
+  // open another retry, even before the original response reaches this mount.
+  const retryRecord=isRetry?{revision:setup.revision,pending:true}:null;
+  if(retryRecord)retryHolds.current.set(setupKey,retryRecord);
   busyRef.current=true;setBusy(true);setError('');const current=visit.current,owner=workspace.id;
   try{
    const value=await run(act,action,{workspaceId:owner,...(action==='workspace.setup.retry'?{expectedRevision:setup.revision}:{})});
+   const valid=value?.id===setup.id&&Number.isInteger(value.revision)&&value.revision>=Math.max(setup.revision,retryHolds.current.get(setupKey)?.revision??-1);
+   if(retryRecord&&valid)retryRecord.revision=value.revision;
    if(current!==visit.current)return;
    if(action==='workspace.setup.reconcile'&&value?.inspectionStatus!=='complete')throw Error('Inspection is not confirmed. Inspect retained imports again before retrying setup.');
-   if(value?.id!==setup.id||!Number.isInteger(value.revision))throw Error('The setup observation changed. Inspect this workspace again.');
+   if(!valid)throw Error('The setup observation changed. Inspect this workspace again.');
    setObserved({workspaceId:owner,setup:value});
-  }catch(err){if(current===visit.current)setError(err.message)}
-  finally{if(current===visit.current){busyRef.current=false;setBusy(false)}}
+   holdRetry(false);
+  }catch(err){if(current===visit.current){
+   // A lost/invalid retry receipt cannot license a fresh retry. A confirmed
+   // read-only inspection of this same setup is the existing recovery route.
+   const refused=err.accepted===false&&err.status>=400&&err.status<500&&err.status!==408;
+   if(action==='workspace.setup.reconcile'||!refused)holdRetry(true,setup.revision);
+   else holdRetry(false);
+   setError(err.message);
+  }}
+  finally{
+   // Settle only this mutation's ownership, regardless of current presentation.
+   // A departed retry keeps its inspection hold even after a late response.
+   if(retryRecord){retryRecord.pending=false;if(mounted.current)refreshHolds(value=>value+1)}
+   if(current===visit.current){busyRef.current=false;setBusy(false)}
+  }
  };
  const retry=()=>perform('workspace.setup.retry'),inspect=()=>perform('workspace.setup.reconcile');
  if(!setup)return null;
- return <section className="a-workspace-setup" aria-label="Workspace readiness"><h3>{setup.starter?.name||'Workspace'} setup</h3><p role="status">{setup.status==='ready'?'Ready to work':setup.status==='pending'||setup.status==='running'?'Preparing workspace…':'Some setup steps need attention. Successful work is retained.'}</p>{setup.error&&<p role="alert">{setup.error}</p>}<ul>{setup.rootGit&&<li>Local workspace Git: {setup.rootGit.status}{setup.rootGit.note&&' · '+setup.rootGit.note}</li>}{setup.files?.map(row=><li key={row.path}>{row.path}: {row.status}</li>)}{setup.repositories?.map(row=><li key={row.directory}><strong>{row.directory}</strong>: {row.status}{row.sha&&' · '+row.sha.slice(0,8)}{row.error&&<p>{row.error}</p>}</li>)}</ul>{['partial','failed','interrupted'].includes(setup.status)&&<><button type="button" disabled={busy} onClick={inspect}>Inspect retained imports</button><button type="button" disabled={busy} onClick={retry}>Retry unfinished setup</button></>}{error&&<p role="alert">{error}</p>}<p className="a-caption">No existing repository was updated or merged. Workspace files and chat history are retained.</p></section>;
+ return <section className="a-workspace-setup" aria-label="Workspace readiness"><h3>{setup.starter?.name||'Workspace'} setup</h3><p role="status">{setup.status==='ready'?'Ready to work':setup.status==='pending'||setup.status==='running'?'Preparing workspace…':'Some setup steps need attention. Successful work is retained.'}</p>{setup.error&&<p role="alert">{setup.error}</p>}<ul>{setup.rootGit&&<li>Local workspace Git: {setup.rootGit.status}{setup.rootGit.note&&' · '+setup.rootGit.note}</li>}{setup.files?.map(row=><li key={row.path}>{row.path}: {row.status}</li>)}{setup.repositories?.map(row=><li key={row.directory}><strong>{row.directory}</strong>: {row.status}{row.sha&&' · '+row.sha.slice(0,8)}{row.error&&<p>{row.error}</p>}</li>)}</ul>{['partial','failed','interrupted'].includes(setup.status)&&<><button type="button" disabled={busy||retryPending} onClick={inspect}>Inspect retained imports</button><button type="button" disabled={busy||inspectionRequired} onClick={retry}>Retry unfinished setup</button></>}{error&&<p role="alert">{error}</p>}{inspectionRequired&&<p role="status">{retryPending?'The original setup retry is awaiting a response. Returning here does not cancel it.':'Inspect retained imports and confirm the original setup before retrying. No setup request was repeated.'}</p>}<p className="a-caption">No existing repository was updated or merged. Workspace files and chat history are retained.</p></section>;
 }

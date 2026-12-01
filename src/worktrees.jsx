@@ -30,15 +30,16 @@ function WorktreeMoveReceipt({row,sessionId,act}){
  </article>;
 }
 export function WorktreeControls({session,act}){
- const [repositoryPath,setRepositoryPath]=useState(''),[ref,setRef]=useState('HEAD'),[branch,setBranch]=useState(''),[carry,setCarry]=useState(false),[path,setPath]=useState(''),[busy,setBusy]=useState(false);
+ const [repositoryPath,setRepositoryPath]=useState(''),[ref,setRef]=useState('HEAD'),[branch,setBranch]=useState(''),[carry,setCarry]=useState(false),[path,setPath]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const storageKey='amplifier-checkout-change:'+session.id;
  const [pending,setPending]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch{return null}});
  const retain=value=>{setPending(value);try{value?sessionStorage.setItem(storageKey,JSON.stringify(value)):sessionStorage.removeItem(storageKey)}catch{}};
  const relocate=async(action,args)=>{if(busy)return;const request=pending||{action,args:{sessionId:session.id,...args},id:crypto.randomUUID()};retain(request);setBusy(true);try{const response=await act(request.action,request.args,{id:request.id});if(response?.accepted)retain(null)}finally{setBusy(false)}};
- const run=async(action,args={})=>{setBusy(true);try{return await act(action,{sessionId:session.id,...args})}finally{setBusy(false)}};
+ const run=async(action,args={})=>{setBusy(true);setError('');try{const result=await act(action,{sessionId:session.id,...args});if(result?.accepted!==true)throw Error(result?.error||'No confirmed response. Inspect the saved checkout status before trying again.');return result}catch(e){setError(e.message||'The checkout result could not be confirmed. Inspect its saved status.')}finally{setBusy(false)}};
  const inspected=(session.worktreeInspection?.repositorySelection||'')===repositoryPath.trim()?session.worktreeInspection:null,working=session.workingDirectory||session.workspace;
  const handoff=id=>run('worktree.handoff',{id,expectedExecutionRevision:session.executionRevision||0});
  return <section className="a-settings-section" aria-label="Task worktrees" data-part="worktrees"><h3>Task execution folder</h3><p>Run this task in a separate Git checkout while keeping its saved conversation, voice history, artifacts and settings in their original home.</p><dl><dt>Saved history and settings home</dt><dd className="a-state-view">{session.workspace}</dd><dt>Execution host</dt><dd data-part="execution-host">{inspected?.executionHost?.label||session.executionHost?.label||'Inspect to identify this local host'}</dd><dt>Execution folder</dt><dd className="a-state-view" data-part="execution-directory">{working}</dd></dl>
+ {error&&<p role="alert">{error}</p>}
  {pending&&<p role="status">A checkout change has no confirmed response. <button className="a-link" disabled={busy} onClick={()=>relocate()}>Check the same checkout change</button> <button className="a-link" disabled={busy} onClick={()=>retain(null)}>Dismiss retry</button></p>}
  <details><summary>Select a repository within this workspace</summary><label htmlFor="worktree-repository">Repository folder</label><input id="worktree-repository" value={repositoryPath} onChange={e=>setRepositoryPath(e.target.value)} placeholder="Leave blank for the execution folder"/><p className="a-caption">For a workspace containing several repositories, enter one repository folder. Creating its checkout keeps the conversation in place and does not configure imports or dependencies.</p></details>
  <button className="a-soft" disabled={busy} data-action="worktree.inspect" onClick={()=>run('worktree.inspect',repositoryPath.trim()?{repositoryPath:repositoryPath.trim()}:{})}>Inspect repository</button>

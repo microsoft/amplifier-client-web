@@ -27,19 +27,20 @@ export class VoiceVisualClient {
  url(operation){return `/api/${this.scope}/visual/${operation}`}
  target(voice){return {sessionId:voice.sessionId,callId:this.scope==='voice'?voice.id:null}}
  state(patch){this.value={...this.value,...patch};this.onState(this.value)}
- active(callId){const voice=this.getVoice();return voice?.status==='connected'&&voice.id===callId}
+ active(callId){const voice=this.getVoice();return this.connected!==false&&voice?.status==='connected'&&voice.id===callId}
  async choose() {
   const voice=this.getVoice();
-  if(voice?.status!=='connected'||!voice.id)throw Error(this.scope==='voice'?'Connect a voice call before choosing a screen source.':'Open a conversation before choosing a screen source.');
+  if(!voice?.id||!this.active(voice.id))throw Error(this.scope==='voice'?'Connect a voice call before choosing a screen source.':'Open a conversation before choosing a screen source.');
   if(!this.media?.getDisplayMedia)throw Error('Screen capture is unavailable in this browser. Use a desktop browser on localhost or HTTPS.');
-  this.stop();const generation=this.generation;this.state({status:'choosing',error:null});
+  this.stop();const generation=this.generation;
+  const pending=this.pendingChoice={id:voice.id};this.state({status:'choosing',error:null});
   try {
    // Must run synchronously from a user click; an agent cannot open this picker.
    const stream=await this.media.getDisplayMedia({video:{width:{ideal:1280},height:{ideal:1280}},audio:false});
    if(generation!==this.generation||!this.active(voice.id)){stream.getTracks().forEach(t=>t.stop());throw Error('The chat or call changed while choosing a source.');}
    this.stream=stream;const track=stream.getVideoTracks()[0];
    if(!track)throw Error('The selected source has no video track.');
-   track.addEventListener('ended',()=>{if(generation===this.generation)this.stop()});
+   track.addEventListener('ended',()=>{if(generation===this.generation&&this.stream===stream&&this.stream.getVideoTracks()[0]===track)this.stop()});
    const video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;this.video=video;
    await video.play();
    if(generation!==this.generation||!this.active(voice.id))throw Error('The chat or call ended while preparing the source.');
@@ -48,11 +49,15 @@ export class VoiceVisualClient {
    if(generation!==this.generation||!this.active(voice.id)){await this.request(this.url('revoke'),{method:'POST',body:{grantId:grant.id}}).catch(()=>{});throw Error('The chat or call changed; source permission was discarded.');}
    this.grant=grant;this.state({status:'ready',source,grantId:grant.id});
   } catch(error){if(generation===this.generation){this.stop();this.state({status:'error',error:error.name==='NotAllowedError'?'Screen permission was not granted.':error.message})}throw error}
+  finally{if(this.pendingChoice===pending)this.pendingChoice=null}
  }
  sync(voice,connected,serverVisual) {
-  const identity=this.getVoice()?.id;
+  this.connected=connected;const identity=this.getVoice()?.id;
   if(this.scope==='computer'&&this.lastIdentity!==undefined&&this.lastIdentity!==identity){this.stop();this.state({capturedAt:null})}
   this.lastIdentity=identity;
+  // A browser picker can be pending before any grant exists. Disconnect
+  // and identity changes retire that attempt too; reconnect never restores it.
+  if(this.pendingChoice&&(!connected||!this.active(this.pendingChoice.id)))this.stop();
   if(this.grant&&(!connected||!this.active(this.grant?.callId||this.grant?.sessionId||voice?.id)||this.grant&&(serverVisual?.available===false||serverVisual?.id&&serverVisual.id!==this.grant.id)))this.stop();
   if(this.grant&&serverVisual?.lastCapture?.grantId===this.grant.id&&serverVisual.lastCapture.capturedAt!==this.value?.capturedAt)this.state({capturedAt:serverVisual.lastCapture.capturedAt});
  }
@@ -76,7 +81,7 @@ export class VoiceVisualClient {
   } catch(error){if(generation===this.generation)this.state({error:error.message});await this.request(this.url('complete'),{method:'POST',body:{...target,error:error.message}}).catch(()=>{});}
  }
  stop(){
-  ++this.generation;const grant=this.grant;this.grant=null;
+  ++this.generation;this.pendingChoice=null;const grant=this.grant;this.grant=null;
   this.stream?.getTracks().forEach(t=>t.stop());this.stream=null;
   if(this.video){this.video.pause();this.video.srcObject=null;this.video=null}
   this.state({status:'idle',source:null,grantId:null,capturedAt:null});

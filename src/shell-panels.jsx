@@ -75,12 +75,13 @@ export function SessionHistoryControls({session,messages=session?.messages,act,o
 }
 
 export {A2UISurface} from './a2ui';
-export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSurface,permissionHistoryCurrent=()=>false}){
+export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSurface,captureFileFocus,permissionHistoryCurrent=()=>false}){
  const settings=!!state.view?.settingsCanvas;
  const canvas=state.canvas||{},view=state.view||{},draft=view.canvasDraft||{},layout=usePanelLayout(state,act),panel=useRef(null),actRef=useRef(act);
  actRef.current=act;
  const [controlsHost,setControlsHost]=useState(null),[actionsHost,setActionsHost]=useState(null),overviewRef=useRef(null);
  const contentRef=useRef(null),readerRef=useRef(null),inspectorRef=useRef(null),controlsInvoker=useRef(null),controlsFocus=useRef(null),controlsRestore=useRef(null);
+ const submitClick=useRef(null),fileOpenIntent=useRef(null),documentFocus=useRef(null),[,commitFileFocus]=useState(0);
  const [detailsOverlay,setDetailsOverlay]=useState(true);
  const [overviewDraft,setOverviewDraft]=useCanvasOverviewState(state),overviewState={...state,view:{...view,canvasDraft:overviewDraft}};
  const sectionChange=next=>setOverviewDraft({sections:next.sections});
@@ -96,6 +97,49 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  const overview=showingOverview(state);
  const visible=!suppressed&&!!state.selectedSessionId&&!!canvas.open,covered=visible&&controls&&detailsOverlay;
  const navigation=useCanvasNavigation(panel,visible),navigationMenu=useRef(null);
+ const {selectedSessionId,selectedWorkspaceId}=state;
+ useLayoutEffect(()=>{if(!visible||settings||state.navigationPending||view.panel)fileOpenIntent.current=null},[visible,settings,state.navigationPending,view.panel,selectedSessionId,selectedWorkspaceId]);
+ useLayoutEffect(()=>{
+  const intent=fileOpenIntent.current;
+  if(!intent)return;
+  if(!intent.isCurrent()||intent.sessionId!==selectedSessionId||intent.workspaceId!==selectedWorkspaceId){fileOpenIntent.current=null;return}
+  if(!intent.result||intent.form.isConnected||state.revision<intent.stateRevision)return;
+  const {id,revision}=intent.result;
+  const ready=visible&&!overview&&!settings&&document.activeElement===document.body&&
+     canvas.id===id&&canvas.sessionId===selectedSessionId&&canvas.workspaceId===selectedWorkspaceId&&
+     resourceView?.resourceId===id&&resourceView.latestVersion===revision;
+  // Opening the file can widen Canvas. Let Auto choose its committed mode
+  // before focusing a control that the resize might immediately replace.
+  if(ready&&navigation.measure())return;
+  fileOpenIntent.current=null;
+  if(ready)documentFocus.current?.(id);
+ });
+ const noteFileSubmitClick=event=>{
+  // Implicit Enter in the path field and native submit-button activation both
+  // click the submit button. Preserve the browser's submit and validation.
+  if(!event.nativeEvent.isTrusted||event.detail!==0||event.nativeEvent.pointerType)return;
+  const click={button:event.currentTarget};submitClick.current=click;
+  // A native event can drain microtasks before running its submit default.
+  setTimeout(()=>{if(submitClick.current===click)submitClick.current=null},0);
+ };
+ const openWorkspaceFile=async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,click=submitClick.current;
+  submitClick.current=null;fileOpenIntent.current=null;
+  const keyboard=click&&event.nativeEvent.submitter===click.button&&form.contains(document.activeElement);
+  const request=act('canvas.show',{kind:draft.kind||'auto',path:draft.path||'',sessionId:selectedSessionId});
+  const isCurrent=keyboard&&captureFileFocus?.();
+  if(!isCurrent)return;
+  const intent={form,sessionId:selectedSessionId,workspaceId:selectedWorkspaceId,isCurrent};fileOpenIntent.current=intent;
+  const receipt=await request.catch(()=>null);
+  if(fileOpenIntent.current!==intent)return;
+  const result=receipt?.result;
+  if(!isCurrent()||receipt?.accepted!==true||result?.presentation!=='canvas'||!result.id||!Number.isInteger(result.revision)){
+   fileOpenIntent.current=null;return;
+  }
+  intent.result=result;intent.stateRevision=receipt.stateRevision??receipt.state?.revision??0;
+  commitFileFocus(value=>value+1);
+ };
  useEffect(()=>{
   const dismiss=event=>{const menu=navigationMenu.current;if(menu?.open&&!menu.contains(event.target))menu.open=false};
   document.addEventListener('pointerdown',dismiss);return()=>document.removeEventListener('pointerdown',dismiss);
@@ -188,7 +232,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
 
   {!focused&&!layout.overlay&&<PaneResizer layout={layout} pane="canvas"/>}
   <div className="a-canvas-chrome">
-   <header className="a-canvas-head"><CanvasTabs state={state} act={act} dispatch={dispatch} overview={overview} compact={navigation.mode==='compact'} onInteraction={navigation.interaction} onOverview={()=>patch(act,{settingsCanvas:false,canvasControlsExpanded:false,canvasDraft:{...draft,library:true,open:false,browser:false}})}/>
+   <header className="a-canvas-head"><CanvasTabs state={state} act={act} dispatch={dispatch} overview={overview} compact={navigation.mode==='compact'} documentFocusRef={documentFocus} onInteraction={navigation.interaction} onOverview={()=>patch(act,{settingsCanvas:false,canvasControlsExpanded:false,canvasDraft:{...draft,library:true,open:false,browser:false}})}/>
     <details ref={navigationMenu} className="a-canvas-more" onBlur={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false}}><summary aria-label="More canvas options" title="More canvas options"><MoreHorizontal/></summary><div className="a-canvas-more-menu"><label>Navigation<select aria-label="Canvas navigation" value={navigation.preference} onChange={event=>navigation.choose(event.target.value)}><option value="auto">Auto</option><option value="tabs">Tabs</option><option value="compact">Compact</option></select></label><p className="a-caption">Auto uses tabs when this pane is wide and tall. Your choice stays on this browser.</p><button type="button" className="a-soft" onClick={()=>{navigationMenu.current.open=false;openControls()}}>Canvas details</button></div></details>
     <button type="button" className="a-icon" aria-label={focused?'Exit canvas focus':'Focus canvas'} aria-pressed={focused} data-action="view.update" onClick={()=>patch(act,{canvasFocused:!focused})}>{focused?<Minimize2/>:<Maximize2/>}</button>
    </header>
@@ -222,7 +266,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
     <header className="a-canvas-inspector-head"><h2 id="canvas-details-title">Canvas details</h2><button type="button" className="a-icon" aria-label="Close canvas details" onClick={closeControls}><X/></button></header>
     <div className="a-canvas-location"><ShellSlot name="canvas.toolbar"><button type="button" className="a-soft" aria-label="Open a website in canvas" aria-expanded={!!draft.browser} onClick={()=>changeDraft({browser:!draft.browser,open:false})}><Globe/>Website</button><button type="button" className="a-soft" aria-label="Open a file in canvas" aria-expanded={!!draft.open} onClick={()=>changeDraft({open:!draft.open,browser:false})}><FolderOpen/>File</button></ShellSlot></div>
     {draft.browser&&<BrowserAddress state={state} act={act}/>}
-    {draft.open&&<form className="a-canvas-file-form" onSubmit={e=>{e.preventDefault();act('canvas.show',{kind:draft.kind||'auto',path:draft.path||''})}}><label htmlFor="canvas-file-path">File in this workspace</label><PathField id="canvas-file-path" value={draft.path||''} onChange={path=>changeDraft({path})} state={state} act={act} placeholder="README.md or a full path"/><div className="a-canvas-file-actions"><select aria-label="Canvas file format" value={draft.kind||'auto'} data-action="view.update" onChange={e=>changeDraft({kind:e.target.value})}><option value="auto">Detect automatically</option><option value="html">HTML</option><option value="babylon">3D · Babylon.js</option><option value="mermaid">Mermaid</option><option value="dot">Graphviz DOT</option><option value="json">JSON</option><option value="jsonl">JSONL</option><option value="text">Text</option><option value="markdown">Markdown</option><option value="code">Code</option><option value="image">Image</option></select><button type="submit" className="a-primary" data-action="canvas.show" disabled={!draft.path?.trim()}>Open file<ChevronRight/></button></div></form>}
+    {draft.open&&<form className="a-canvas-file-form" onSubmit={openWorkspaceFile}><label htmlFor="canvas-file-path">File in this workspace</label><PathField id="canvas-file-path" value={draft.path||''} onChange={path=>changeDraft({path})} state={state} act={act} placeholder="README.md or a full path"/><div className="a-canvas-file-actions"><select aria-label="Canvas file format" value={draft.kind||'auto'} data-action="view.update" onChange={e=>changeDraft({kind:e.target.value})}><option value="auto">Detect automatically</option><option value="html">HTML</option><option value="babylon">3D · Babylon.js</option><option value="mermaid">Mermaid</option><option value="dot">Graphviz DOT</option><option value="json">JSON</option><option value="jsonl">JSONL</option><option value="text">Text</option><option value="markdown">Markdown</option><option value="code">Code</option><option value="image">Image</option></select><button type="submit" className="a-primary" data-action="canvas.show" disabled={!draft.path?.trim()} onClick={noteFileSubmitClick}>Open file<ChevronRight/></button></div></form>}
     <div ref={setControlsHost} data-part="canvas-view-controls" hidden={!!draft.library||!hasContent}/>
    </aside>
   </div>

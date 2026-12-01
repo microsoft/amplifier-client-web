@@ -18,6 +18,14 @@ export function useSettingsCompact(root){
  return compact;
 }
 
+// CSS lets the compact, short Appearance page scroll as a whole. Everywhere
+// else the inner content still owns scrolling and its navigation history.
+export function settingsScrollOwner(content){
+ if(content?.ownerDocument?.defaultView?.getComputedStyle(content).overflowY==='visible')
+  return content.closest('.a-settings-experience')||content;
+ return content;
+}
+
 export function useSettingsViewport(root,compact){
  useEffect(()=>{
   const overlay=root.current?.closest('.a-overlay'),viewport=window.visualViewport;
@@ -31,10 +39,12 @@ export function useSettingsViewport(root,compact){
    frame=requestAnimationFrame(()=>{
     const input=document.activeElement;
     if(!root.current?.contains(input)||!input.matches('input,textarea,select'))return;
-    const content=input.closest('.a-settings-content');if(!content)return;
-    const field=input.getBoundingClientRect(),area=content.getBoundingClientRect();
-    if(field.bottom>area.bottom-16)content.scrollTop+=field.bottom-area.bottom+16;
-    else if(field.top<area.top+16)content.scrollTop+=field.top-area.top-16;
+    // The gallery reveals the whole card, not the hidden radio's 1px box.
+    if(input.matches('.a-appearance-radio-input'))return;
+    const owner=settingsScrollOwner(input.closest('.a-settings-content'));if(!owner)return;
+    const field=input.getBoundingClientRect(),area=owner.getBoundingClientRect();
+    if(field.bottom>area.bottom-16)owner.scrollTop+=field.bottom-area.bottom+16;
+    else if(field.top<area.top+16)owner.scrollTop+=field.top-area.top-16;
    });
   };
   update();viewport.addEventListener('resize',update);viewport.addEventListener('scroll',update);root.current.addEventListener('focusin',update);
@@ -43,7 +53,7 @@ export function useSettingsViewport(root,compact){
  },[compact]);
 }
 
-export function useSettingsHistory({compact,trail,view,act,close,body,navigationRef,confirmClose=()=>Promise.resolve(true),hasUnsaved=()=>false}){
+export function useSettingsHistory({compact,trail,view,act,close,body,heading,navigationRef,confirmClose=()=>Promise.resolve(true),hasUnsaved=()=>false}){
  const latest=useRef(null),session=useRef(null),scrolls=useRef(new Map()),lastKey=useRef(null),scrollRestore=useRef(false),pendingRestore=useRef(null);
  const [confirming,setConfirming]=useState(false),closePending=useRef(false);
  latest.current={trail,view,act,close,confirmClose};
@@ -51,6 +61,7 @@ export function useSettingsHistory({compact,trail,view,act,close,body,navigation
  // The scroll position belongs to the navigation level, not to every state update.
  useEffect(()=>{
   const reset=visit.current!==view.settingsRootVisit;visit.current=view.settingsRootVisit;
+  const desktopHeading=compact?null:heading?.current;
   lastKey.current=key;scrollRestore.current=true;
   const restore={key,reviewTarget:null};pendingRestore.current=restore;
   const frame=requestAnimationFrame(()=>{
@@ -58,9 +69,16 @@ export function useSettingsHistory({compact,trail,view,act,close,body,navigation
    // Explicit Review already scrolled its chosen editor into view. Only this
    // pending navigation restore yields, while that exact target still has focus.
    const review=target?.isConnected&&target.ownerDocument.activeElement===target;
-   if(body.current){
-    if(review)scrolls.current.set(key,body.current.scrollTop);
-    else body.current.scrollTop=reset?0:scrolls.current.get(key)||0;
+   const owner=settingsScrollOwner(body.current);
+   if(owner){
+    if(review)scrolls.current.set(key,owner.scrollTop);
+    else{
+     owner.scrollTop=reset?0:scrolls.current.get(key)||0;
+     // Desktop orientation lives inside the scrollport. History may restore
+     // below the heading; reveal it only while it still owns the focus.
+     if(desktopHeading&&desktopHeading.ownerDocument.activeElement===desktopHeading&&owner.contains(desktopHeading)&&
+      desktopHeading.getBoundingClientRect().top<owner.getBoundingClientRect().top)owner.scrollTop=0;
+    }
    }
    if(pendingRestore.current===restore)pendingRestore.current=null;
    scrollRestore.current=false;
@@ -68,7 +86,11 @@ export function useSettingsHistory({compact,trail,view,act,close,body,navigation
   return()=>{cancelAnimationFrame(frame);if(pendingRestore.current===restore)pendingRestore.current=null};
  },[key,view.settingsRootVisit]);
  const preserveReviewScroll=target=>{if(pendingRestore.current?.key===key)pendingRestore.current.reviewTarget=target};
- const rememberScroll=()=>{if(body.current&&!scrollRestore.current)scrolls.current.set(lastKey.current,body.current.scrollTop);};
+ const rememberScroll=event=>{
+  if(scrollRestore.current)return;
+  const owner=settingsScrollOwner(body.current);
+  if(owner&&(!event||event.currentTarget===owner))scrolls.current.set(lastKey.current,owner.scrollTop);
+ };
  useLayoutEffect(()=>{
   if(!compact||typeof window==='undefined')return;
   const marker=history.state?.amplifierSettings;

@@ -3,12 +3,12 @@ import {createPortal} from 'react-dom';
 import {Link,Bold,Italic,Code,Strikethrough} from 'lucide-react';
 import 'prosemirror-view/style/prosemirror.css';
 import {EditorView} from 'prosemirror-view';
-import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,composerClipboard,composerFormat,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark} from './markdown-composer.js';
+import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,composerClipboard,composerFormat,composerMarkAvailable,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark} from './markdown-composer.js';
 import {composerReturnEvents,composingReturn} from './composer-return.js';
 import {ComposerReturnHelp,useComposerReturn} from './composer-return-preference.jsx';
 import {quoteNodeView,refreshQuoteControls} from './composer-quote-view.js';
 import {clipboardPaste} from './clipboard-paste';
-import {resizeComposer,observeComposerLayout} from './composer';
+import {resizeComposer,observeComposerLayout,observeComposerToolbar} from './composer';
 import './composer-formatting.css';
 import {insertComposerSuggestion} from './markdown-composer.js';
 import {suggestionText,suggestionEditorEmpty,plainSuggestionTab} from './transcript-suggestion.js';
@@ -16,9 +16,9 @@ import './transcript-suggestion.css';
 
 const quoteCount=doc=>{let count=0;doc.forEach(node=>{if(node.type.name==='reference')count++;});return count;};
 
-export function MarkdownComposer({value,document:documentValue,onChange,onSend,onFiles,onReveal,onQuoteRemoved,quoteApi,disabled=false,readOnly=false,pasteDisabled=false,editorRef,returnHelpId:providedReturnHelpId,suggestion=null,onSuggestionSupersede,onComposing}){
+export function MarkdownComposer({value,document:documentValue,onChange,onSend,onFiles,onReveal,onQuoteRemoved,quoteApi,disabled=false,readOnly=false,pasteDisabled=false,editorRef,returnHelpId:providedReturnHelpId,ariaLabel='Message Amplifier',suggestion=null,onSuggestionSupersede,onComposing}){
  const host=useRef(null),editor=useRef(null),latest=useRef(null),published=useRef(value),publishedDocument=useRef(documentValue);
- const toolbar=useRef(null),refresh=useRef(()=>{}),dismissed=useRef(null);
+ const toolbar=useRef(null),refresh=useRef(()=>{}),dismissed=useRef(null),toolbarFocusRequested=useRef(null);
  const insertionMode=useRef('caret');
  const composing=useRef(false),epoch=useRef(0),[editorEpoch,setEditorEpoch]=useState(0),previewId=useId(),suggestionPreview=useRef(null),acceptance=useRef(null),[validatingSuggestion,setValidatingSuggestion]=useState(false);
  const suggestionVisible=()=>{
@@ -49,8 +49,17 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  };
  const {mode:returnMode}=useComposerReturn(),ownReturnHelpId=useId(),returnHelpId=providedReturnHelpId??ownReturnHelpId;
  const [selection,setSelection]=useState(null),[linkOpen,setLinkOpen]=useState(false),[link,setLink]=useState(''),[linkError,setLinkError]=useState('');
+ useLayoutEffect(()=>{
+  if(selection&&toolbar.current)return observeComposerToolbar(toolbar.current,selection);
+ },[selection,linkOpen,linkError]);
+ useLayoutEffect(()=>{
+  const request=toolbarFocusRequested.current,view=editor.current;
+  if(!selection||!request)return;
+  toolbarFocusRequested.current=null;
+  if(view?.hasFocus()&&request.doc===view.state.doc&&request.from===view.state.selection.from&&request.to===view.state.selection.to)toolbar.current?.querySelector('button:not(:disabled),select')?.focus();
+ },[selection]);
  const openLink=()=>{
-  const view=editor.current;if(!view||view.state.selection.empty||!composerSelectionEditable(view.state)||view.state.selection.$from.parent.type.spec.code)return;
+  const view=editor.current;if(!view||view.state.selection.empty||!composerMarkAvailable(view.state,'link'))return;
   let href='';view.state.doc.nodesBetween(view.state.selection.from,view.state.selection.to,node=>{const mark=node.marks.find(mark=>mark.type.name==='link');if(mark)href=mark.attrs.href;});
   setLink(href);setLinkError('');setLinkOpen(true);
  };
@@ -61,7 +70,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const view=new EditorView(host.current,{
    state:composerState(latest.current.value,documentValue),editable,clipboardTextSerializer:composerClipboard,
    nodeViews:{reference:(node,view,getPos)=>quoteNodeView(node,view,getPos,()=>latest.current)},
-   attributes:{role:'textbox','aria-label':'Message Amplifier','aria-multiline':'true','aria-describedby':returnHelpId,enterkeyhint:'enter','data-action':'view.update','data-private':'true','data-view-label':'Message Amplifier',class:'a-markdown-composer',spellcheck:'true'},
+   attributes:{role:'textbox','aria-label':ariaLabel,'aria-multiline':'true','aria-describedby':returnHelpId,enterkeyhint:'enter','data-action':'view.update','data-private':'true','data-view-label':ariaLabel,class:'a-markdown-composer',spellcheck:'true'},
    dispatchTransaction(transaction){
     const before=view.state.doc;view.updateState(view.state.apply(transaction));
     if(transaction.docChanged){invalidateSuggestion('editor-change');published.current=composerMarkdown(view.state.doc);publishedDocument.current=composerDocument(view.state.doc,!!publishedDocument.current);latest.current.onChange(published.current,publishedDocument.current);
@@ -74,6 +83,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    },
    handleKeyDown(view,event){
     if(!editable()||composingReturn(view,event))return false;
+    if(!(event.altKey&&event.key==='F10'))toolbarFocusRequested.current=null;
     if(acceptance.current&&(plainSuggestionTab(event)||event.key==='Enter')){event.preventDefault();return true}
     const candidate=latest.current.suggestion;
     if(candidate&&suggestionEditorEmpty(view.state.doc)&&candidate.available()){
@@ -84,7 +94,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     if(moveComposerBoundary(view,event)){event.preventDefault();return true;}
     if(event.key==='Escape'&&!view.state.selection.empty){dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);return true;}
     if(event.altKey&&event.key==='F10'&&!view.state.selection.empty){
-     event.preventDefault();refresh.current();requestAnimationFrame(()=>toolbar.current?.querySelector('button:not(:disabled),select')?.focus());return true;
+     event.preventDefault();toolbarFocusRequested.current={doc:view.state.doc,from:view.state.selection.from,to:view.state.selection.to};refresh.current();return true;
     }
     if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'&&!view.state.selection.empty){event.preventDefault();openLink();return true;}
     // PM admits exact DOM relays after its composition guard/flush. Other Enter
@@ -154,25 +164,27 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const update=()=>{
    const {from,to,empty}=view.state.selection,key=from+':'+to;
    const focused=view.hasFocus()||toolbar.current?.contains(document.activeElement);
-   if(empty||!editable()||!focused||!composerSelectionEditable(view.state)||dismissed.current===key){setSelection(null);if(empty||!focused)setLinkOpen(false);return;}
+   if(empty||!editable()||!focused||!composerSelectionEditable(view.state)||dismissed.current===key){toolbarFocusRequested.current=null;setSelection(null);if(empty||!focused)setLinkOpen(false);return;}
    const a=view.coordsAtPos(from),b=view.coordsAtPos(to),bounds=view.dom.getBoundingClientRect();
-   if(b.bottom<bounds.top||a.top>bounds.bottom){setSelection(null);return;}
-   setSelection({...composerFormat(view.state),left:Math.max(8,Math.min(Math.max(a.left,bounds.left),window.innerWidth-Math.min(330,window.innerWidth-16)-8)),top:Math.max(8,Math.min(Math.max(a.top,bounds.top)-52,window.innerHeight-160))});
+   if(b.bottom<bounds.top||a.top>bounds.bottom){toolbarFocusRequested.current=null;setSelection(null);return;}
+   setSelection({...composerFormat(view.state),left:Math.max(a.left,bounds.left),top:Math.max(a.top,bounds.top)-52});
   };
   const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(update);};
+  const cancelToolbarFocus=event=>{if(event.type==='pointerdown'||!(event.altKey&&event.key==='F10'))toolbarFocusRequested.current=null;};
   refresh.current=()=>{dismissed.current=null;schedule();};
   const resizeObserver=new ResizeObserver(schedule);resizeObserver.observe(view.dom);
   document.addEventListener('selectionchange',schedule);document.addEventListener('focusin',schedule);
+  document.addEventListener('pointerdown',cancelToolbarFocus,true);document.addEventListener('keydown',cancelToolbarFocus,true);
   window.addEventListener('resize',schedule);window.addEventListener('scroll',schedule,true);
   view.dom.dataset.empty=String(!latest.current.value);
   resizeComposer(view.dom);
   const stopLayout=observeComposerLayout(view.dom);
-  return()=>{alive=false;acceptance.current=null;latest.current.onComposing?.(false);stopLayout();view.dom.removeEventListener('focus',remember);if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('focusin',schedule);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
+  return()=>{alive=false;acceptance.current=null;latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
  },[]);
  useLayoutEffect(()=>{
   const view=editor.current;if(!view)return;
   if(disabled||readOnly)invalidateSuggestion('editor-uneditable');
-  view.setProps({editable:()=>!disabled&&!readOnly,attributes:{...view.props.attributes,'aria-describedby':returnHelpId}});
+  view.setProps({editable:()=>!disabled&&!readOnly,attributes:{...view.props.attributes,'aria-describedby':returnHelpId,'aria-label':ariaLabel,'data-view-label':ariaLabel}});
   view.dom.setAttribute('aria-disabled',String(disabled));view.dom.setAttribute('aria-readonly',String(readOnly));view.dom.setAttribute('aria-busy',String(readOnly));
   // Do not rebuild selection or undo history for our own autosave echoes.
   if((value!==published.current||JSON.stringify(documentValue??null)!==JSON.stringify(publishedDocument.current??null))&&!view.composing){
@@ -180,18 +192,18 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    view.dom.dataset.empty=String(!value);resizeComposer(view.dom);
   }
   refresh.current();
- },[value,documentValue,disabled,readOnly,returnHelpId]);
+ },[value,documentValue,disabled,readOnly,returnHelpId,ariaLabel]);
  const dismiss=()=>{const view=editor.current;dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);view.focus();};
  const mark=name=>toggleComposerMark(editor.current,name);
  const ghost=suggestion&&suggestion.available()&&!disabled&&!readOnly&&!composing.current&&editor.current&&suggestionEditorEmpty(editor.current.state.doc)&&suggestionText(suggestion.text)?suggestion:null;
  return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} data-suggestion-validating={validatingSuggestion}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-label">Suggested message · not sent</span><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span><button type="button" className="a-link" aria-label="Use suggested message" aria-describedby={previewId} aria-busy={validatingSuggestion} aria-disabled={validatingSuggestion} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost,editorEpoch)}>{validatingSuggestion?'Checking suggestion…':<>Use suggestion <kbd>Tab</kbd></>}</button></div>}</div>{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{selection&&!disabled&&!readOnly&&createPortal(
   <div className="a-composer-format" ref={toolbar} style={{left:selection.left,top:selection.top}} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dismiss();}}}>
    <div role="toolbar" aria-label="Format selected text" className="a-composer-format-row">
-    <button type="button" aria-label="Link" disabled={selection.literal} title="Link (Ctrl/⌘ K)" aria-pressed={selection.link} onMouseDown={e=>e.preventDefault()} onClick={openLink}><Link size={18}/></button>
-    <button type="button" aria-label="Bold" disabled={selection.literal} title="Bold (Ctrl/⌘ B)" aria-pressed={selection.bold} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strong')}><Bold size={18}/></button>
-    <button type="button" aria-label="Italic" disabled={selection.literal} title="Italic (Ctrl/⌘ I)" aria-pressed={selection.italic} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('em')}><Italic size={18}/></button>
-    <button type="button" aria-label="Inline code" disabled={selection.literal} title="Inline code (Ctrl/⌘ `)" aria-pressed={selection.code} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('code')}><Code size={18}/></button>
-    <button type="button" aria-label="Strikethrough" disabled={selection.literal} title="Strikethrough (Ctrl/⌘ Shift X)" aria-pressed={selection.strike} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strike')}><Strikethrough size={18}/></button>
+    <button type="button" aria-label="Link" disabled={!selection.available.link} title="Link (Ctrl/⌘ K)" aria-pressed={selection.link} onMouseDown={e=>e.preventDefault()} onClick={openLink}><Link size={18}/></button>
+    <button type="button" aria-label="Bold" disabled={!selection.available.strong} title="Bold (Ctrl/⌘ B)" aria-pressed={selection.bold} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strong')}><Bold size={18}/></button>
+    <button type="button" aria-label="Italic" disabled={!selection.available.em} title="Italic (Ctrl/⌘ I)" aria-pressed={selection.italic} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('em')}><Italic size={18}/></button>
+    <button type="button" aria-label="Inline code" disabled={!selection.available.code} title="Inline code (Ctrl/⌘ `)" aria-pressed={selection.code} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('code')}><Code size={18}/></button>
+    <button type="button" aria-label="Strikethrough" disabled={!selection.available.strike} title="Strikethrough (Ctrl/⌘ Shift X)" aria-pressed={selection.strike} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strike')}><Strikethrough size={18}/></button>
     <select aria-label="Text style" value={selection.block} onChange={e=>formatComposerBlock(editor.current,e.target.value)}>
      {selection.block==='table'?<option value="table" disabled>Table</option>:<>
       <option value="text">Text</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="h4">Heading 4</option><option value="h5">Heading 5</option><option value="h6">Heading 6</option><option value="ordered_list">Numbered list</option><option value="bullet_list">Bulleted list</option><option value="task_list">Task list</option><option value="blockquote">Block quote</option><option value="code_block">Code block</option>

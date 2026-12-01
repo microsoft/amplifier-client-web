@@ -1,0 +1,340 @@
+{
+  "schemaVersion": 1,
+  "frozenInputSha256": "9591b5d54c16f6ce133fdc5fda13918f2794ab0b7e16e3c89540869015c6e703",
+  "baseMapSha256": "2f52534e72de0aae164964f5f8a48b542f9632a33aa30feb0d91623162c2e751",
+  "oracleAddendumSha256": "7ea93ecde1f5c886febcff0f422710522a19c6beeb806708625ffe9ca94f7f70",
+  "source": "adb88f38975321c05fba4e5733c46e541d6a0f80",
+  "selectionRule": "G08 only,current-visible-control,base NOT_RUN through accepted childClassIndexes",
+  "selectedClasses": [
+    {
+      "basePointer": "/surfaces/14/classes/0",
+      "id": "runtime.task::DERIVED::current-visible-control::1",
+      "surface": "runtime.task",
+      "label": "Loadcurrenttask"
+    },
+    {
+      "basePointer": "/surfaces/14/classes/4",
+      "id": "runtime.task::DERIVED::current-visible-control::5",
+      "surface": "runtime.task",
+      "label": "Saveobjective-constraints-correction"
+    },
+    {
+      "basePointer": "/surfaces/14/classes/5",
+      "id": "runtime.task::DERIVED::current-visible-control::6",
+      "surface": "runtime.task",
+      "label": "Pause-Resume-Block-Complete evidence"
+    },
+    {
+      "basePointer": "/surfaces/14/classes/6",
+      "id": "runtime.task::DERIVED::current-visible-control::7",
+      "surface": "runtime.task",
+      "label": "Pending-unavailable/host-ownerABA"
+    },
+    {
+      "basePointer": "/surfaces/15/classes/4",
+      "id": "runtime.goal-mode::DERIVED::current-visible-control::5",
+      "surface": "runtime.goal-mode",
+      "label": "SavedtaskhideslegacyGoal"
+    },
+    {
+      "basePointer": "/surfaces/16/classes/1",
+      "id": "runtime.budget::DERIVED::current-visible-control::2",
+      "surface": "runtime.budget",
+      "label": "Token-USD-warningbounds"
+    },
+    {
+      "basePointer": "/surfaces/16/classes/2",
+      "id": "runtime.budget::DERIVED::current-visible-control::3",
+      "surface": "runtime.budget",
+      "label": "Unknownpolicy-estimates/Save"
+    },
+    {
+      "basePointer": "/surfaces/16/classes/3",
+      "id": "runtime.budget::DERIVED::current-visible-control::4",
+      "surface": "runtime.budget",
+      "label": "Receiptnext-quota"
+    },
+    {
+      "basePointer": "/surfaces/16/classes/4",
+      "id": "runtime.budget::DERIVED::current-visible-control::5",
+      "surface": "runtime.budget",
+      "label": "Stalerevision-readOnly"
+    },
+    {
+      "basePointer": "/surfaces/16/classes/5",
+      "id": "runtime.budget::DERIVED::current-visible-control::6",
+      "surface": "runtime.budget",
+      "label": "New singleflight/aria/strictnaturalHTTPpending"
+    },
+    {
+      "basePointer": "/surfaces/17/classes/1",
+      "id": "runtime.context::DERIVED::current-visible-control::2",
+      "surface": "runtime.context",
+      "label": "Belowpriorinputwarning"
+    },
+    {
+      "basePointer": "/surfaces/17/classes/5",
+      "id": "runtime.context::DERIVED::current-visible-control::6",
+      "surface": "runtime.context",
+      "label": "Acceptedclear/providerfailure"
+    },
+    {
+      "basePointer": "/surfaces/18/classes/4",
+      "id": "runtime.direct-tool::DERIVED::current-visible-control::5",
+      "surface": "runtime.direct-tool",
+      "label": "Result-error-emptycatalog"
+    },
+    {
+      "basePointer": "/surfaces/18/classes/5",
+      "id": "runtime.direct-tool::DERIVED::current-visible-control::6",
+      "surface": "runtime.direct-tool",
+      "label": "ArtifactRuntime dependency-importerrors"
+    },
+    {
+      "basePointer": "/surfaces/19/classes/0",
+      "id": "runtime.module-config::DERIVED::current-visible-control::1",
+      "surface": "runtime.module-config",
+      "label": "Load-refreshplan"
+    },
+    {
+      "basePointer": "/surfaces/19/classes/5",
+      "id": "runtime.module-config::DERIVED::current-visible-control::6",
+      "surface": "runtime.module-config",
+      "label": "Unknown-newrevision-remount"
+    },
+    {
+      "basePointer": "/surfaces/19/classes/6",
+      "id": "runtime.module-config::DERIVED::current-visible-control::7",
+      "surface": "runtime.module-config",
+      "label": "CustombundleNameDescription Save"
+    },
+    {
+      "basePointer": "/surfaces/20/classes/3",
+      "id": "runtime.worktrees::DERIVED::current-visible-control::4",
+      "surface": "runtime.worktrees",
+      "label": "Movehome-archive-restore-remove"
+    },
+    {
+      "basePointer": "/surfaces/20/classes/4",
+      "id": "runtime.worktrees::DERIVED::current-visible-control::5",
+      "surface": "runtime.worktrees",
+      "label": "Checksame-Dismiss"
+    },
+    {
+      "basePointer": "/surfaces/21/classes/4",
+      "id": "runtime.portability::DERIVED::current-visible-control::5",
+      "surface": "runtime.portability",
+      "label": "Sourcechanged-lateowner"
+    },
+    {
+      "basePointer": "/surfaces/22/classes/0",
+      "id": "runtime.schedules::DERIVED::current-visible-control::1",
+      "surface": "runtime.schedules",
+      "label": "Create-Refresh-Checksaved"
+    },
+    {
+      "basePointer": "/surfaces/22/classes/1",
+      "id": "runtime.schedules::DERIVED::current-visible-control::2",
+      "surface": "runtime.schedules",
+      "label": "Fourrepeat-sevenweekdays"
+    },
+    {
+      "basePointer": "/surfaces/22/classes/2",
+      "id": "runtime.schedules::DERIVED::current-visible-control::3",
+      "surface": "runtime.schedules",
+      "label": "Continue-new/title-turns"
+    },
+    {
+      "basePointer": "/surfaces/22/classes/3",
+      "id": "runtime.schedules::DERIVED::current-visible-control::4",
+      "surface": "runtime.schedules",
+      "label": "Purpose2-misfire2-notify3"
+    },
+    {
+      "basePointer": "/surfaces/22/classes/7",
+      "id": "runtime.schedules::DERIVED::current-visible-control::8",
+      "surface": "runtime.schedules",
+      "label": "Unknowncreate-update/remountlookup"
+    },
+    {
+      "basePointer": "/surfaces/22/classes/8",
+      "id": "runtime.schedules::DERIVED::current-visible-control::9",
+      "surface": "runtime.schedules",
+      "label": "PauseCancel/runreconcileevidence"
+    },
+    {
+      "basePointer": "/surfaces/23/classes/4",
+      "id": "runtime.automation-hub::DERIVED::current-visible-control::5",
+      "surface": "runtime.automation-hub",
+      "label": "Owningchat/Create"
+    },
+    {
+      "basePointer": "/surfaces/23/classes/5",
+      "id": "runtime.automation-hub::DERIVED::current-visible-control::6",
+      "surface": "runtime.automation-hub",
+      "label": "Acknowledgedresume/stale-foreignowner"
+    },
+    {
+      "basePointer": "/surfaces/24/classes/2",
+      "id": "runtime.readiness::DERIVED::current-visible-control::3",
+      "surface": "runtime.readiness",
+      "label": "Capabilityabsent/pending-ownerchange"
+    },
+    {
+      "basePointer": "/surfaces/25/classes/0",
+      "id": "runtime.storage::DERIVED::current-visible-control::1",
+      "surface": "runtime.storage",
+      "label": "3kinds-label120/Create"
+    },
+    {
+      "basePointer": "/surfaces/25/classes/1",
+      "id": "runtime.storage::DERIVED::current-visible-control::2",
+      "surface": "runtime.storage",
+      "label": "Ownershipaccess-deniedoldallocation"
+    },
+    {
+      "basePointer": "/surfaces/25/classes/2",
+      "id": "runtime.storage::DERIVED::current-visible-control::3",
+      "surface": "runtime.storage",
+      "label": "Refresh-More25cursor"
+    },
+    {
+      "basePointer": "/surfaces/25/classes/3",
+      "id": "runtime.storage::DERIVED::current-visible-control::4",
+      "surface": "runtime.storage",
+      "label": "Retireexactrevision"
+    },
+    {
+      "basePointer": "/surfaces/25/classes/4",
+      "id": "runtime.storage::DERIVED::current-visible-control::5",
+      "surface": "runtime.storage",
+      "label": "UnknownChecksame-Dismiss-remount"
+    },
+    {
+      "basePointer": "/surfaces/25/classes/5",
+      "id": "runtime.storage::DERIVED::current-visible-control::6",
+      "surface": "runtime.storage",
+      "label": "Storagedeniedpredispatch"
+    },
+    {
+      "basePointer": "/surfaces/26/classes/0",
+      "id": "runtime.environments::DERIVED::current-visible-control::1",
+      "surface": "runtime.environments",
+      "label": "Setup-finish-reconcile-interruptedcleanup"
+    },
+    {
+      "basePointer": "/surfaces/26/classes/2",
+      "id": "runtime.environments::DERIVED::current-visible-control::3",
+      "surface": "runtime.environments",
+      "label": "Queueindependent-command-Cancel"
+    },
+    {
+      "basePointer": "/surfaces/26/classes/5",
+      "id": "runtime.environments::DERIVED::current-visible-control::6",
+      "surface": "runtime.environments",
+      "label": "Full-files/export/protected-failedcleanup"
+    },
+    {
+      "basePointer": "/surfaces/26/classes/6",
+      "id": "runtime.environments::DERIVED::current-visible-control::7",
+      "surface": "runtime.environments",
+      "label": "Originalremovalpages/Checksame"
+    },
+    {
+      "basePointer": "/surfaces/27/classes/2",
+      "id": "runtime.test-runners::DERIVED::current-visible-control::3",
+      "surface": "runtime.test-runners",
+      "label": "Allow-Cancelpartial"
+    },
+    {
+      "basePointer": "/surfaces/27/classes/3",
+      "id": "runtime.test-runners::DERIVED::current-visible-control::4",
+      "surface": "runtime.test-runners",
+      "label": "MissingSSH-controllerinvalid"
+    },
+    {
+      "basePointer": "/surfaces/27/classes/4",
+      "id": "runtime.test-runners::DERIVED::current-visible-control::5",
+      "surface": "runtime.test-runners",
+      "label": "Advancedcount0-inherit-GiB-ABA"
+    },
+    {
+      "basePointer": "/surfaces/28/classes/2",
+      "id": "coordination.panel::DERIVED::current-visible-control::3",
+      "surface": "coordination.panel",
+      "label": "Watch8-first100/RefreshStop"
+    },
+    {
+      "basePointer": "/surfaces/28/classes/3",
+      "id": "coordination.panel::DERIVED::current-visible-control::4",
+      "surface": "coordination.panel",
+      "label": "Recap-diagnosticcursor"
+    },
+    {
+      "basePointer": "/surfaces/28/classes/4",
+      "id": "coordination.panel::DERIVED::current-visible-control::5",
+      "surface": "coordination.panel",
+      "label": "Noassignment-foreignscope-error"
+    },
+    {
+      "basePointer": "/surfaces/29/classes/5",
+      "id": "coordination.assignment::DERIVED::current-visible-control::6",
+      "surface": "coordination.assignment",
+      "label": "StartStopResume/Checksame"
+    },
+    {
+      "basePointer": "/surfaces/30/classes/2",
+      "id": "coordination.tasks::DERIVED::current-visible-control::3",
+      "surface": "coordination.tasks",
+      "label": "AddEdit-prerequisitecycle"
+    },
+    {
+      "basePointer": "/surfaces/30/classes/3",
+      "id": "coordination.tasks::DERIVED::current-visible-control::4",
+      "surface": "coordination.tasks",
+      "label": "ClaimReleaseReassignCancel"
+    },
+    {
+      "basePointer": "/surfaces/30/classes/4",
+      "id": "coordination.tasks::DERIVED::current-visible-control::5",
+      "surface": "coordination.tasks",
+      "label": "Reportcomplete-Use reviewed-longreport"
+    },
+    {
+      "basePointer": "/surfaces/30/classes/5",
+      "id": "coordination.tasks::DERIVED::current-visible-control::6",
+      "surface": "coordination.tasks",
+      "label": "Checksame-Discard"
+    },
+    {
+      "basePointer": "/surfaces/31/classes/2",
+      "id": "coordination.requests::DERIVED::current-visible-control::3",
+      "surface": "coordination.requests",
+      "label": "QueuedWithdraw-admittedCancel-Checkagain"
+    },
+    {
+      "basePointer": "/surfaces/31/classes/3",
+      "id": "coordination.requests::DERIVED::current-visible-control::4",
+      "surface": "coordination.requests",
+      "label": "Followup-Interrupt-privateunknown"
+    },
+    {
+      "basePointer": "/surfaces/31/classes/4",
+      "id": "coordination.requests::DERIVED::current-visible-control::5",
+      "surface": "coordination.requests",
+      "label": "Originalterminal-artifactversions/replies"
+    },
+    {
+      "basePointer": "/surfaces/33/classes/5",
+      "id": "coordination.integration::DERIVED::current-visible-control::6",
+      "surface": "coordination.integration",
+      "label": "Failedcommand-invalidtimeout/unknowncollect"
+    },
+    {
+      "basePointer": "/surfaces/34/classes/3",
+      "id": "coordination.review::DERIVED::current-visible-control::4",
+      "surface": "coordination.review",
+      "label": "Foreignscope-narrowkeyboard"
+    }
+  ]
+}

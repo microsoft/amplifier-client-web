@@ -1,6 +1,12 @@
 import {useEffect,useRef,useState} from 'react';
 
 export function isFileDrag(data){return Array.from(data?.types||[]).includes('Files')||!!data?.files?.length}
+// Capture handlers run before a nested editor. Question-owned intake must decide
+// even when locked/loading; it must never fall back to the ordinary chat draft.
+export const questionFileDropTarget=event=>{
+ const owner=event.target?.closest?.('[data-question-compose]');
+ return !!owner&&event.currentTarget.contains(owner);
+};
 export function dropFiles(data){
  if(!isFileDrag(data))return [];
  const items=Array.from(data.items||[]).filter(item=>item.kind==='file');
@@ -23,10 +29,11 @@ export function useChatFileDrop({ownerKey,enabled,onFiles,onError}){
  const blocked=()=>!enabled||!!document.querySelector('dialog[open],.a-overlay [role="dialog"]');
  // React portals retain their logical ancestry but are not chat drop targets.
  const inside=e=>e.currentTarget.contains(e.target);
- const enter=e=>{if(!inside(e)||!isFileDrag(e.dataTransfer))return;e.preventDefault();if(blocked()){clear();return;}depth.current++;setActive(true)};
- const over=e=>{if(!inside(e)||!isFileDrag(e.dataTransfer))return;e.preventDefault();e.dataTransfer.dropEffect=blocked()?'none':'copy';if(!blocked())setActive(true);else clear()};
+ const enter=e=>{if(questionFileDropTarget(e)){clear();return;}if(!inside(e)||!isFileDrag(e.dataTransfer))return;e.preventDefault();if(blocked()){clear();return;}depth.current++;setActive(true)};
+ const over=e=>{if(questionFileDropTarget(e)){clear();return;}if(!inside(e)||!isFileDrag(e.dataTransfer))return;e.preventDefault();e.dataTransfer.dropEffect=blocked()?'none':'copy';if(!blocked())setActive(true);else clear()};
  const leave=e=>{if(!inside(e)||!isFileDrag(e.dataTransfer)&&!depth.current)return;depth.current=Math.max(0,depth.current-1);if(!depth.current||e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget))clear()};
  const drop=e=>{
+  if(questionFileDropTarget(e)){clear();return;}
   if(!inside(e)||!isFileDrag(e.dataTransfer))return;
   e.preventDefault();e.stopPropagation();clear();
   if(blocked()){onError('Attachments are unavailable in this view. Close the dialog or select an editable chat.');return;}

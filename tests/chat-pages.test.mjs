@@ -7,6 +7,42 @@ const server=await createServer({server:{middlewareMode:true,hmr:false},appType:
 const {ChatPages}=await server.ssrLoadModule('/src/chat-pages.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>server.close());
+const text=node=>typeof node==='string'?node:(node?.children||[]).map(text).join('');
+const inside=(node,ancestor)=>{for(let parent=node.parent;parent;parent=parent.parent)if(parent===ancestor)return true;return false};
+for(const failed of [false,true])test(`native ${failed?'failed':'healthy'} chat keeps ordinary facts outside its closed technical disclosure`,async()=>{
+ const calls=[],opened=[],session={id:'synthetic-record',runtimeSessionId:'synthetic-runtime',status:failed?'error':'idle',createdAt:1700000000,workspace:'/synthetic/workspace',bundle:'synthetic:bundle',
+  ...(failed?{failure:{category:'provider',summary:'Synthetic service unavailable',guidance:'Review the saved problem before continuing.'},error:'Synthetic recorded failure'}:{})};
+ const act=async(name,args)=>{calls.push({name,args});return {accepted:true,result:name==='session.inspect'?{historyDirectory:'/synthetic/history',executionDirectory:'/synthetic/execution'}:{}}};
+ let root;
+ try{
+  await renderAct(async()=>{root=create(React.createElement(ChatPages,{page:'session-details',state:{view:{}},session,act,open:page=>opened.push(page)}))});
+  const info=root.root.findByProps({className:'a-chat-info'});
+  const locations=info.findAllByType('details').find(node=>text(node.findByType('summary'))==='Locations & identifiers');
+  assert.equal(locations.props.open,undefined,'The existing native disclosure stays closed by default');
+  const copies=info.findAll(node=>node.type==='button'&&/^Copy /.test(node.props['aria-label']||''));
+  for(const label of ['session id','app record id','history folder on disk','execution folder']){
+   assert.ok(inside(copies.find(node=>node.props['aria-label']==='Copy '+label),locations),label+' remains copyable inside the disclosure');
+  }
+  assert.match(text(locations),/synthetic-runtime/);assert.match(text(locations),/synthetic-record/);
+  assert.ok(inside(info.findAllByType('dt').find(node=>text(node)==='Bundle'),locations));
+  for(const label of ['Status','Created'])assert.ok(!inside(info.findAllByType('dt').find(node=>text(node)===label),locations));
+  assert.ok(!inside(copies.find(node=>node.props['aria-label']==='Copy workspace / saved settings home'),locations));
+  assert.ok(!inside(info.findAllByType('summary').find(node=>text(node)==='Questions & answers'),locations));
+  assert.ok(!inside(info.findByType((await server.ssrLoadModule('/src/conversation-usage.jsx')).ConversationUsage),locations));
+  const access=info.findAllByType('button').find(node=>text(node)==='Access & approvals');
+  assert.ok(!inside(access,locations));await renderAct(async()=>access.props.onClick());assert.deepEqual(opened,['chat-write-files']);
+  if(failed){
+   const failure=info.findByProps({'aria-label':'Recorded error details'});
+   assert.ok(!inside(failure,locations));assert.match(text(failure),/Synthetic service unavailable/);assert.match(text(failure),/Review the saved problem before continuing/);
+  }else assert.equal(info.findAllByProps({'aria-label':'Recorded error details'}).length,0);
+  assert.equal(calls.filter(call=>call.name==='session.inspect').length,1);
+  assert.ok(!calls.some(call=>call.name==='canvas.show'||call.name==='context.inspect'),'No request inspection is opened by rendering Info');
+  const inspect=locations.findAllByType('button').find(node=>text(node)==='Inspect last observed model request');
+  await renderAct(async()=>inspect.props.onClick());
+  assert.deepEqual(calls.filter(call=>call.name==='canvas.show'),[{name:'canvas.show',args:{kind:'context-inspector',sessionId:'synthetic-record'}}]);
+  assert.ok(!calls.some(call=>call.name==='context.inspect'),'The existing opener only requests navigation; it does not read request bodies');
+ }finally{await renderAct(async()=>root?.unmount())}
+});
 test('external chat info retains distinct identities and never inspects native history',async()=>{
  const calls=[],session={id:'host-chat',status:'idle',workspace:'/project',externalAgent:{id:'remote',label:'Project assistant',sessionId:'remote-session'}};
  let root;

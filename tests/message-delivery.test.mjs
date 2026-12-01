@@ -17,12 +17,17 @@ async function fixture(saved=true){
  await act(async()=>{root=create(React.createElement(MessageDelivery,{message,session,delivery:{status:'unknown'},localDelivery:saved?null:{commandId:'original'},dispatch,retry}))});
  return {root,calls,retryCalls,session};
 }
-for(const [disposition,label] of Object.entries({queued:'Received by the active run; waiting for its next step',applied:'Added to the active run’s context',held:'Message not delivered',next_turn:'Received for the next turn',unknown:'Steering delivery could not be confirmed'})){
+for(const [disposition,label] of Object.entries({sending:'Sending…',queued:'Sending…',applied:null,held:'Not sent',next_turn:null,unknown:'Steering delivery could not be confirmed'})){
  test(`steering ${disposition} stays distinct from ordinary delivery and never offers resend`,async()=>{
   const message={id:'m',inputId:'correction',role:'user',text:'Pause',steering:{generationId:'run',disposition}};
   let root;
   await act(async()=>{root=create(React.createElement(MessageDelivery,{message,session:{id:'chat',status:'idle',messages:[message]},delivery:disposition==='applied'?null:{status:'unknown'},dispatch:async()=>({result:{steering:message.steering}})}))});
-  assert.ok(JSON.stringify(root.toJSON()).includes(label));
+  if(label)assert.ok(JSON.stringify(root.toJSON()).includes(label));
+  else assert.equal(root.toJSON(),null);
+  if(['sending','queued'].includes(disposition)){
+   assert.equal(text(root.toJSON()),'Sending…');
+   assert.equal(button(root,'Check delivery'),undefined);
+  }
   assert.doesNotMatch(JSON.stringify(root.toJSON()),/Send again|Retry|Send this message again/);
   await act(async()=>root.unmount());
  });
@@ -41,11 +46,12 @@ test('another browser can check saved delivery and confirm one explicit resend',
     assert.doesNotMatch(JSON.stringify(root.toJSON()),/Delivery not confirmed|Not sent/);
  assert.equal(retryCalls.length,0);await act(async()=>root.unmount());
 });
-for(const [phase,label] of Object.entries({sent:'Sending live direction',accepted:'Accepted; applying live direction',pending:'Accepted; queued at the provider',applied:'Live direction applied to the successor response'})){
+for(const [phase,label] of Object.entries({sent:'Sending…',accepted:'Sending…',pending:'Sending…',applied:null})){
  test(`native ${phase} is not presented as app-held boundary input`,async()=>{
   const message={id:'m',inputId:'direction',steering:{generationId:'run',mode:'native',phase,disposition:phase==='applied'?'applied':'queued'}};
   let root;await act(async()=>{root=create(React.createElement(MessageDelivery,{message,session:{id:'chat',status:'working',messages:[message]}}))});
-  assert.match(JSON.stringify(root.toJSON()),new RegExp(label));
+  if(label)assert.equal(text(root.toJSON()),label);
+  else assert.equal(root.toJSON(),null);
   assert.doesNotMatch(JSON.stringify(root.toJSON()),/waiting for its next step|Added to the active run|Send again|Retry/);
   await act(async()=>root.unmount());
  });
@@ -72,12 +78,12 @@ test('known startup failure retries only the saved identity and preserves histor
  assert.doesNotMatch(JSON.stringify(root.toJSON()),/could repeat that work/);
  await act(async()=>root.unmount());
 });
-test('a pending input shows preparation rather than sending while the chat warms',async()=>{
+test('a pending input shows only Sending while the chat warms',async()=>{
  const message={id:'m',inputId:'original',role:'user',text:'Request'};let root;
  for(const session of [{status:'starting'},{status:'working',activity:{phase:'runtime-setup'}}]){
   await act(async()=>{root=create(React.createElement(MessageDelivery,{message,session,delivery:{status:'sending'}}))});
-  assert.match(JSON.stringify(root.toJSON()),/Preparing chat/);
-  assert.doesNotMatch(JSON.stringify(root.toJSON()),/Sending|Send again|Retry/);
+  assert.equal(text(root.toJSON()),'Sending…');
+  assert.doesNotMatch(JSON.stringify(root.toJSON()),/Preparing chat|Send again|Retry/);
   await act(async()=>root.unmount());
  }
 });
@@ -114,6 +120,36 @@ test('exact accepted check removes stale warning without a message in the visibl
  await act(async()=>button(root,'Check delivery').props.onClick());
  assert.doesNotMatch(JSON.stringify(root.toJSON()),/Delivery not confirmed|Not sent|Send again/);
  assert.deepEqual(calls,[{action:'conversation.delivery',args:{sessionId:'chat',inputId:'original'}}]);
+ await act(async()=>root.unmount());
+});
+
+test('checked steering success stays quiet when acknowledgement retires only its local overlay',async()=>{
+ const message={inputId:'overlay-retirement',role:'user',delivery:{status:'unknown'},steering:{disposition:'unknown'}};
+ const localDelivery={commandId:message.inputId,status:'unknown',closed:false,error:'Old local timeout'};
+ const props={message,session:{id:'overlay-retirement-chat',status:'idle',messages:[message]},localDelivery,delivery:localDelivery,
+  dispatch:async(action,args)=>({accepted:true,result:{...args,delivery:'accepted',steering:{disposition:'applied'}}})};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ assert.equal(root.toJSON(),null);
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,localDelivery:null,delivery:message.delivery})));
+ assert.equal(root.toJSON(),null);
+ // A new explicit host delivery/steering outcome is not overlay retirement.
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,localDelivery:null,delivery:{status:'held'},
+  message:{...message,delivery:{status:'held'},steering:{disposition:'held'}}})));
+ assert.match(text(root.toJSON()),/Not sent/);
+ await act(async()=>root.unmount());
+});
+
+for(const local of [true,false])test(`checked held preserves eligible ${local?'close':'dismiss'} controls without retry`,async()=>{
+ const message={inputId:'checked-held',role:'user'};
+ const props={message,session:{id:'checked-held-chat',status:'idle',messages:local?[]:[message]},delivery:{status:'unknown'},
+  localDelivery:local?{commandId:message.inputId,status:'unknown'}:null,
+  dispatch:async(action,args)=>({accepted:true,result:{...args,delivery:'held',message:'Synthetic retained without sending'}})};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ assert.match(text(root.toJSON()),/Not sent/);
+ assert.ok(button(root,local?'Close delivery item':'Dismiss warning'));
+ assert.equal(button(root,'Send again'),undefined);assert.equal(button(root,'Retry'),undefined);
  await act(async()=>root.unmount());
 });
 for(const status of ['sending','queued','queued_for_update','accepted']){
@@ -155,11 +191,26 @@ test('exact positive check retires only matching outbox and a late error cannot 
  assert.deepEqual(api.entries.map(row=>row.id),['two']);
  await act(async()=>root.unmount());delete globalThis.sessionStorage;
 });
-test('a check reporting active sending cannot be dismissed while the original frame is uncertain',async()=>{
+test('a check reporting active sending is concise and cannot be dismissed while the original frame is uncertain',async()=>{
  let root;
  await act(async()=>{root=create(React.createElement(MessageDelivery,{message:{inputId:'input'},session:{id:'chat'},delivery:{status:'unknown'},dispatch:async()=>({accepted:true,result:{sessionId:'chat',inputId:'input',delivery:'sending',message:'Still in progress'}})}))});
  await act(async()=>button(root,'Check delivery').props.onClick());
+ assert.equal(text(root.toJSON()),'Sending…');
  assert.equal(button(root,'Dismiss warning'),undefined);
+ await act(async()=>root.unmount());
+});
+
+for(const checkedStatus of ['unknown','queued','accepted'])for(const status of ['sending','queued_for_update','held','failed'])test(
+ `new source ${status} supersedes a retained ${checkedStatus} passive check`,async()=>{
+ const props={message:{inputId:'freshness'},session:{id:'freshness-chat',status:'idle'},delivery:{status:'unknown'},
+  dispatch:async(action,args)=>({accepted:true,result:{...args,delivery:checkedStatus}})};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,delivery:{status,reason:'New source evidence'}})));
+ if(status==='sending')assert.equal(text(root.toJSON()),'Sending…');
+ else if(status==='queued_for_update')assert.equal(text(root.toJSON()),'Saved · waiting for the app update. You do not need to send it again.');
+ else assert.match(text(root.toJSON()),/Not sent/);
+ assert.equal(button(root,'Send again'),undefined);
  await act(async()=>root.unmount());
 });
 test('pending delivery check survives remount without collapse, duplicate request or cross-chat borrowing',async()=>{
@@ -264,14 +315,15 @@ for(const [status,disposition] of [['failed','held'],['held','held'],['unknown',
  });
 }
 for(const disposition of ['applied','next_turn']){
-test(`a closed steering overlay hides only unresolved warnings, not late ${disposition} evidence`,async()=>{
+test(`a closed steering overlay stays quiet after late confirmed ${disposition} evidence`,async()=>{
  const message={inputId:'closed-steering',steering:{disposition:'held',reason:'No active native owner'}};
  const props={message,session:{id:'closed-chat',status:'idle'},delivery:{status:'unknown'},
   localDelivery:{commandId:message.inputId,status:'unknown',closed:true}};
  let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
  assert.equal(root.toJSON(),null);
  await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:{...message,steering:{disposition}}})));
- assert.match(text(root.toJSON()),disposition==='applied'?/Added to the active run/:/Received for the next turn/);
+ assert.equal(root.toJSON(),null);
+ assert.equal(props.localDelivery.status,'unknown','Rendering must not acknowledge the retained overlay');
  await act(async()=>root.unmount());
 });
 }
@@ -297,7 +349,7 @@ test(`an explicit steering check supersedes stale warning with ${disposition} ev
   dispatch:async(action,args)=>{calls.push({action,args});return {accepted:true,result:{...args,delivery:'accepted',steering:{disposition},message:'Received. Nothing resent.'}}}};
  let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
  await act(async()=>button(root,'Check delivery').props.onClick());
- assert.match(text(root.toJSON()),disposition==='applied'?/Added to the active run/:/Received for the next turn/);
+ assert.equal(root.toJSON(),null);
  assert.doesNotMatch(text(root.toJSON()),/could not be confirmed|Dismiss warning|Retry|Send again/);
  assert.deepEqual(calls,[{action:'conversation.delivery',args:{sessionId:'checked-chat',inputId:'checked-steering'}}]);
  await act(async()=>root.unmount());delete globalThis.sessionStorage;
@@ -322,25 +374,33 @@ for(const checkedDisposition of ['unknown','queued']){
    dispatch:async(action,args)=>{calls.push({action,args});return {accepted:true,result:{...args,delivery:checkedDisposition,steering:{disposition:checkedDisposition,reason:'Checked evidence'}}}}};
   let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
   await act(async()=>button(root,'Check delivery').props.onClick());
-  assert.match(text(root.toJSON()),/Checked evidence/);
+  if(checkedDisposition==='unknown')assert.match(text(root.toJSON()),/Checked evidence/);
+  else assert.equal(text(root.toJSON()),'Sending…');
   await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:{...message,steering:{disposition,reason:'New evidence'}}})));
-  assert.match(text(root.toJSON()),/New evidence/);assert.doesNotMatch(text(root.toJSON()),/Checked evidence/);
-  if(disposition==='held')assert.ok(button(root,'Dismiss warning'));
-  else {assert.equal(button(root,'Dismiss warning'),undefined);assert.equal(button(root,'Check delivery'),undefined)}
+  assert.doesNotMatch(text(root.toJSON()),/Checked evidence/);
+  if(disposition==='held'){assert.match(text(root.toJSON()),/New evidence/);assert.ok(button(root,'Dismiss warning'))}
+  else assert.equal(root.toJSON(),null);
+  if(disposition!=='held'){assert.equal(button(root,'Dismiss warning'),undefined);assert.equal(button(root,'Check delivery'),undefined)}
   assert.equal(calls.length,1);await act(async()=>root.unmount());
  });
  }
 }
 for(const disposition of ['sending','queued']){
  for(const checkedDisposition of ['unknown','held']){
- test(`an explicit ${checkedDisposition} check cannot hide source steering ${disposition}`,async()=>{
+ test(`a late ${checkedDisposition} check cannot hide newer source steering ${disposition}`,async()=>{
   for(const localDelivery of [null,{commandId:'guarded-steering',status:'unknown',closed:true}]){
-   const message={inputId:'guarded-steering',steering:{disposition}};
+   let finish;
+   const message={inputId:'guarded-steering',steering:{disposition:'unknown'}};
    const props={message,session:{id:'guarded-chat'},delivery:{status:'unknown'},localDelivery,
-    dispatch:async(action,args)=>({accepted:true,result:{...args,delivery:checkedDisposition,steering:{disposition:checkedDisposition}}})};
+    dispatch:async(action,args)=>new Promise(resolve=>{finish=()=>resolve({accepted:true,result:{...args,delivery:checkedDisposition,steering:{disposition:checkedDisposition}}})})};
    let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
-   await act(async()=>button(root,'Check delivery').props.onClick());
-   assert.notEqual(root.toJSON(),null);
+   // Reopen for the explicit read, then restore the closed overlay while the
+   // source acquires newer pending evidence. No Check control on normal pending.
+   if(localDelivery)await act(async()=>root.update(React.createElement(MessageDelivery,{...props,localDelivery:{...localDelivery,closed:false}})));
+   let running;await act(async()=>{running=button(root,'Check delivery').props.onClick()});
+   await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:{...message,steering:{disposition}}})));
+   await act(async()=>{finish();await running});
+   assert.equal(text(root.toJSON()),'Sending…');
    assert.equal(button(root,'Dismiss warning'),undefined);assert.equal(button(root,'Close delivery item'),undefined);
    await act(async()=>root.unmount());
   }
@@ -354,6 +414,20 @@ test('a generic accepted check cannot hide an exact active steering input',async
  let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
  await act(async()=>button(root,'Check delivery').props.onClick());
  assert.notEqual(root.toJSON(),null);assert.equal(button(root,'Dismiss warning'),undefined);
+ await act(async()=>root.unmount());
+});
+
+test('a generic accepted check cannot hide newer explicit held steering without application evidence',async()=>{
+ let finish;
+ const props={message:{inputId:'held-accepted',steering:{disposition:'unknown'}},
+  session:{id:'held-accepted-chat',status:'idle'},delivery:{status:'accepted'},
+  dispatch:async(action,args)=>new Promise(resolve=>{finish=()=>resolve({accepted:true,result:{...args,delivery:'accepted'}})})};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ let running;await act(async()=>{running=button(root,'Check delivery').props.onClick()});
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:{...props.message,steering:{disposition:'held',reason:'Explicit not applied'}}})));
+ await act(async()=>{finish();await running});
+ assert.match(text(root.toJSON()),/Not sent/);assert.match(text(root.toJSON()),/Explicit not applied/);
+ assert.equal(button(root,'Retry'),undefined);assert.equal(button(root,'Send again'),undefined);
  await act(async()=>root.unmount());
 });
 
@@ -444,5 +518,107 @@ test('an accepted later copy explains an old stopped send without resending it',
   assert.equal(text(root.root).includes('Retry'),!matched);
   assert.equal(text(root.root).includes('Open Shared tasks'),false);
  }
+ await act(async()=>root.unmount());
+});
+
+for(const local of [true,false])test(`not_saved check retains ${local?'close':'dismiss'} without claiming delivery or inventing saved retry`,async()=>{
+ const calls=[],closes=[],retries=[],message={inputId:'not-saved-escape',role:'user',text:'Synthetic retained submission'};
+ const localDelivery=local?{commandId:message.inputId,status:'unknown'}:null;
+ const props={message,session:{id:'not-saved-chat',status:'idle',messages:local?[]:[message]},delivery:{status:'unknown'},localDelivery,
+  dispatch:async(action,args)=>{calls.push(action);return {accepted:true,result:{...args,delivery:'not_saved'}}},
+  retry:async row=>retries.push(row),discard:row=>closes.push(row)};
+ const before=structuredClone(props.session);let root;
+ await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ assert.match(text(root.toJSON()),/Delivery not confirmed/);
+ assert.ok(button(root,local?'Close delivery item':'Dismiss warning'));
+ assert.equal(button(root,'Send again'),undefined,'No saved-only retry after not_saved');
+ if(local){
+  assert.ok(button(root,'Retry original submission'),'Retained local payload keeps its explicit original-identity route');
+  await act(async()=>button(root,'Close delivery item').props.onClick());assert.deepEqual(closes,[message]);
+ }else{
+  assert.equal(button(root,'Retry original submission'),undefined);
+  await act(async()=>button(root,'Dismiss warning').props.onClick());
+  assert.equal(root.root.findByType('details').props.open,false);
+ }
+ assert.deepEqual(calls,['conversation.delivery']);assert.deepEqual(retries,[]);
+ assert.deepEqual(props.session,before);
+ await act(async()=>root.unmount());
+});
+
+for(const [name,patch] of [
+ ['held',{delivery:{status:'held'}}],
+ ['sending',{delivery:{status:'sending'}}],
+ ['queued',{delivery:{status:'queued'}}],
+ ['update-queued',{delivery:{status:'queued_for_update'}}],
+ ['unknown-steering',{steering:{disposition:'unknown'}}],
+ ['queued-steering',{steering:{disposition:'queued'}}],
+ ['held-steering',{steering:{disposition:'held'}}],
+ ['applied-steering',{steering:{disposition:'applied'}}],
+ ['allowance',{recoveryAllowance:{offerId:'new-grant',additionalCalls:1}}],
+ ['scope',{recovery:{scope:'new-source',connection:'host'}}],
+ ['blocked',{session:{configurationBusy:true}}],
+])test(`open retry confirmation is invalidated by ${name}; current and retained handlers cannot resend`,async()=>{
+ const calls=[],message={inputId:'confirm-transition',role:'user',text:'Synthetic saved request'};
+ const session={id:'confirm-transition-chat',status:'idle',messages:[message]};
+ const props={message,session,delivery:{status:'unknown'},
+  dispatch:async(action,args)=>{calls.push({action,args});return {accepted:true,result:{...args,delivery:action==='conversation.delivery'?'unknown':'accepted'}}}};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ const open=button(root,'Send again').props.onClick;
+ await act(async()=>open());
+ const oldResend=button(root,'Send this message again').props.onClick;
+ const next={...props,...(patch.delivery?{delivery:patch.delivery}:{}),
+  message:{...message,...(patch.steering?{steering:patch.steering}:{}),...(patch.recoveryAllowance?{recoveryAllowance:patch.recoveryAllowance}:{})},
+  session:{...session,...patch.session},...(patch.recovery?{recovery:patch.recovery}:{})};
+ await act(async()=>root.update(React.createElement(MessageDelivery,next)));
+ assert.equal(button(root,'Send this message again'),undefined);
+ // Retained event closures are not fresh consent under a new source/scope.
+ await act(async()=>{open();await oldResend()});
+ assert.ok(calls.every(call=>call.action==='conversation.delivery'),'Scope remount may passively check but never replays');
+ assert.equal(button(root,'Send this message again'),undefined);
+ // Returning to unknown does not resurrect old intent; a new exact check and
+ // a new explicit confirmation are required.
+ await act(async()=>root.update(React.createElement(MessageDelivery,props)));
+ assert.equal(button(root,'Send this message again'),undefined);
+ const beforeFreshCheck=calls.length;
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ await act(async()=>button(root,'Send again').props.onClick());
+ await act(async()=>button(root,'Send this message again').props.onClick());
+ assert.deepEqual(calls.slice(beforeFreshCheck).map(call=>call.action),['conversation.delivery','conversation.retry']);
+ assert.deepEqual(calls.at(-1).args,{sessionId:session.id,inputId:message.inputId,confirmUncertain:true});
+ await act(async()=>root.unmount());
+});
+
+test('a retained confirmed-negative Retry handler is fenced by newer held evidence too',async()=>{
+ const calls=[],message={inputId:'failed-to-held',role:'user'};
+ const props={message,session:{id:'failed-held-chat',status:'idle',messages:[message]},delivery:{status:'failed'},
+  dispatch:async action=>{calls.push(action);return {result:{delivery:'accepted'}}}};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ const retry=button(root,'Retry').props.onClick;
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,delivery:{status:'held'}})));
+ await act(async()=>retry());
+ assert.deepEqual(calls,[]);assert.match(text(root.toJSON()),/Not sent/);
+ await act(async()=>root.unmount());
+});
+
+test('a new pending passive check invalidates open confirmation and its retained resend handler',async()=>{
+ const calls=[],message={inputId:'confirm-check',role:'user'};let finish;
+ const props={message,session:{id:'confirm-check-chat',status:'idle',messages:[message]},delivery:{status:'unknown'},
+  dispatch:async(action,args)=>{
+   calls.push(action);
+   if(calls.length===2)return new Promise(resolve=>{finish=()=>resolve({accepted:true,result:{...args,delivery:'unknown'}})});
+   return {accepted:true,result:{...args,delivery:'unknown'}};
+  }};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ await act(async()=>button(root,'Send again').props.onClick());
+ const oldResend=button(root,'Send this message again').props.onClick;
+ let checking;await act(async()=>{checking=button(root,'Check delivery').props.onClick()});
+ assert.equal(button(root,'Send this message again'),undefined);
+ await act(async()=>oldResend());assert.deepEqual(calls,['conversation.delivery','conversation.delivery']);
+ await act(async()=>{finish();await checking});
+ assert.equal(button(root,'Send this message again'),undefined);
+ assert.ok(button(root,'Send again'),'A new explicit confirmation is still possible after the check');
  await act(async()=>root.unmount());
 });

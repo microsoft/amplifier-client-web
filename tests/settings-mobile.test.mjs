@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {settingsPatch,settingsSections,settingsParent} from '../src/settings-navigation.js';
 import {settingsTrail,settingsBaseNavigation,mergeSettingsNavigation,settingsIndexPatch} from '../src/settings-mobile.js';
 test('mobile navigation preserves current editor drafts and resets only navigation flags',()=>{
@@ -43,4 +44,19 @@ test('routing order drafts cannot index a replaced or shortened candidate set',(
  }
  assert.equal(currentRoutingOrder(choices,'general',{...draft,ids:['0','0']}),false);
  assert.equal(currentRoutingOrder(choices,'fast',draft),false);assert.equal(choices[0].config.custom,'keep');
+});
+
+test('the unsaved-settings guard has a viewport-bounded local scroller for enlarged text',async()=>{
+ const css=await readFile(new URL('../src/settings-experience.css',import.meta.url),'utf8');
+ const overlay=css.match(/\.a-settings-draft-overlay\{([^}]+)\}/)?.[1];
+ const confirm=css.match(/\.a-settings-draft-confirm\{([^}]+)\}/)?.[1];
+ assert.ok(overlay);assert.ok(confirm);
+ assert.match(overlay,/grid-template:\s*minmax\(0,1fr\) \/ minmax\(0,1fr\)/,'Percent height resolves against a bounded grid track');
+ assert.match(overlay,/min-height:0/,'The grid track may shrink below prompt content');
+ assert.match(confirm,/box-sizing:border-box/,'The height limit includes prompt padding and border');
+ assert.match(confirm,/min-height:0/);
+ assert.match(confirm,/max-height:100%/,'Use the overlay content box, not a second hard-coded viewport inset');
+ assert.match(confirm,/overflow:auto/,'Native focus can reveal all three choices without shrinking text');
+ assert.match(confirm,/overscroll-behavior:contain/);
+ // Structural guard only: the existing native enlarged-text case owns acceptance.
 });

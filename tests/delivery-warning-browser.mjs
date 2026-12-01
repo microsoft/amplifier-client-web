@@ -104,7 +104,7 @@ try{
  const held={...structuredClone(message),delivery:{status:'failed'},steering:{generationId:'old-run',disposition:'held',reason:'No active native owner is available for anchored steering.'}};
  const steeringBefore=structuredClone(held);
  state.sessions[0].messages=[held];state.sessions[0].status='working';state.sessions[0].execution={currentTurnId:'unrelated-input'};await emit();
- await expect(original()).toContainText('Message not delivered. The run ended or could not accept steering.');
+ await expect(original()).toContainText('Not sent. The run ended or could not accept the message.');
  const dismiss=()=>original().getByRole('button',{name:'Dismiss warning',exact:true});
  await expect(dismiss()).toBeEnabled();await dismiss().focus();await dismiss().press('Enter');
  await expect(original().locator('summary')).toBeVisible();
@@ -132,7 +132,8 @@ try{
  held.delivery={status:'unknown'};
  for(const disposition of ['sending','queued']){
   held.steering={disposition};await emit();await expect(dismiss()).toHaveCount(0);
-  await expect(original().getByRole('button',{name:'Check delivery',exact:true})).toBeVisible();
+  await expect(original().getByText('Sending…',{exact:true})).toHaveCount(1);
+  await expect(original().getByRole('button',{name:'Check delivery',exact:true})).toHaveCount(0);
  }
  // Explicit unknown check spans remount and reports late success, not stale text.
  held.steering={disposition:'unknown',reason:'Fixture unknown steering receipt'};await emit();
@@ -150,14 +151,14 @@ try{
  const steeringCheck=pending.shift();
  await steeringCheck.route.fulfill({json:{accepted:true,result:{sessionId:'chat',inputId:'original',source:steeringCheck.source,delivery:'accepted',steering:{disposition:'applied'},message:'Received. Nothing resent.'},state:shell.state()}});
  holdChecks=false;
- await expect(original()).toContainText('Added to the active run’s context');
+ await expect(original().locator('.a-message-delivery')).toHaveCount(0);
  await expect(original()).not.toContainText('Steering delivery could not be confirmed');
  await expect(original().locator('details.a-delivery-warning')).toHaveCount(0);
  await expect(original().getByRole('button',{name:/Retry|Send again|Send this message again/})).toHaveCount(0);
  held.delivery={status:'accepted'};
  for(const disposition of ['applied','next_turn']){
   held.steering={disposition};await emit();await page.reload();
-  await expect(original()).toContainText(disposition==='applied'?'Added to the active run’s context':'Received for the next turn');
+  await expect(original().locator('.a-message-delivery')).toHaveCount(0);
   await expect(dismiss()).toHaveCount(0);await expect(original().locator('details.a-delivery-warning')).toHaveCount(0);
  }
  // A saved steering row can still carry the earlier local unknown overlay.
@@ -179,12 +180,12 @@ try{
  await expect(original().getByText(/No active native owner/)).toBeVisible();
  await original().getByRole('button',{name:'Close delivery item',exact:true}).click();
  held.delivery={status:'accepted'};held.steering={disposition:'applied'};await emit();
- await expect(original()).toContainText('Added to the active run’s context');
+ await expect(original().locator('.a-message-delivery')).toHaveCount(0);
  await expect.poll(async()=>(await outbox()).length).toBe(0);
  assert.deepEqual(calls.slice(beforeCloseCalls).filter(c=>c.action.startsWith('conversation.')),[]);
  assert.equal(calls.slice(steeringStart).filter(c=>c.action==='conversation.delivery').length,1);
  assert.deepEqual(effects(),[]);
- await writeFile(artifact+'/steering-result.json',JSON.stringify({passed:true,sourceMessage:steeringBefore,checks:1,effects:effects(),dismissRemountReloadRestore:true,unrelatedWorkDismissible:true,exactActiveAndQueuedGuarded:true,lateAppliedVisible:true,localCloseReopenPreservesPayload:true},null,2));
+ await writeFile(artifact+'/steering-result.json',JSON.stringify({passed:true,checks:1,effectCount:effects().length,dismissRemountReloadRestore:true,unrelatedWorkDismissible:true,exactActiveAndQueuedGuarded:true,lateAppliedQuiet:true,localCloseReopenPreservesPayload:true},null,2));
  // Preserve the distinct window-independent acknowledgement proof with a
  // populated outbox; the saved-only dismissal scenario above has no overlay.
  state.sessions[0].messages=[structuredClone(message)];state.sessions[0].status='idle';delete state.sessions[0].execution;

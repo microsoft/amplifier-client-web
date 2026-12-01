@@ -80,13 +80,15 @@ export function SuggestionSettings({state,act,navigate,verified=true}){
   <div className="a-suggestion-account" data-part="suggestion-saved-choice"><div><strong>{selected?.displayName||selected?.label||selected?.name||config?.provider||'Choose an AI connection'}</strong><p>{config?.model||'Choose a model'}</p>{config?.provider&&!selected&&<p className="a-caption">Saved connection is not currently available. No other account will be used.</p>}</div><button type="button" className="a-link" disabled={!scope||setupBusy||saving||!config} onClick={()=>setSetup({scope,epoch:identity.current.epoch,preferenceRevision:state.settings?.suggestedMessagesRevision??0,token:crypto.randomUUID(),change:true})}>Change</button></div>
   <ConversationDisclosure/>
   <p className="a-caption">Your On/Off choice syncs across this installation owner’s clients, not other hosts. {enabled?'On is saved, not a guarantee of a suggestion. Close Settings to check this eligible chat.':'Suggestions are off.'}</p>
-  {!ready&&!setup&&<button type="button" className="a-primary" disabled={!scope||saving||!config} onClick={()=>toggle(true)}>Set up suggested messages</button>}
-  {setupBusy&&<button type="button" className="a-link" disabled={saving} onClick={()=>toggle(false)}>Keep suggestions off</button>}
+  <div className="a-suggestion-actions">
+   {!ready&&!setup&&<button type="button" className="a-primary" disabled={!scope||saving||!config} onClick={()=>toggle(true)}>Set up suggested messages</button>}
+   {setupBusy&&<button type="button" className="a-link" disabled={saving} onClick={()=>toggle(false)}>Keep suggestions off</button>}
+   <button type="button" className="a-link" onClick={()=>navigate('suggestion-advanced')}>Advanced settings</button>
+  </div>
   {!config&&<SuggestionSetupUnavailable data={data}/>}
   {setup?.scope===scope&&setup.epoch===identity.current.epoch&&<div role="group" aria-label="Set up suggested messages"><h4>Set up suggested messages</h4>
    <SuggestionSetup state={state} act={act} navigate={navigate} verified={verified} compact enableOnSave={!setup.change} onBusy={setSetupBusy} onSaved={(result,receipt)=>setup.change?setSetup(null):finish(result,setup.token,receipt)} onCancel={()=>setSetup(null)}/>
   </div>}
-  <button type="button" className="a-link" onClick={()=>navigate('suggestion-advanced')}>Advanced settings</button>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  </section>;
 }

@@ -153,7 +153,7 @@ test('composer focus is one-use and requires exact explicit selection commit',()
  const token=nav.beginFocus(before,'b',{interaction,desktop:true});
  assert.equal(nav.claimFocus(state('b'),{interaction,editable:true}),false,'Optimistic selection is not commitment');
  nav.settleFocus(token,true);
- assert.equal(nav.claimFocus(state('b'),{interaction,editable:true}),true);
+ assert.equal(nav.claimFocus(state('b'),{interaction,editable:true}),'editor');
  assert.equal(nav.claimFocus(state('b'),{interaction,editable:true}),false,'SSE/render repeats do not steal focus');
 });
 test('newer selection, rejection, user interaction and unsafe surfaces revoke pending focus',()=>{
@@ -169,5 +169,22 @@ test('newer selection, rejection, user interaction and unsafe surfaces revoke pe
   if(scenario==='readonly')editable=false;
   if(scenario==='navigation')after.navigationPending=true;
   assert.equal(nav.claimFocus(after,{interaction:current,editable}),false,scenario);
+ }
+});
+
+test('draft focus requires a positive receipt for the same unsent draft and authentication',()=>{
+ const before=state('a'),interaction={},authentication=1;
+ const frame={...state(null),attachmentDraftId:'draft-1',view:{workSurface:'chat'}};
+ for(const [scenario,expected] of [['editor','editor'],['heading','heading'],['wrong-draft',false],['wrong-auth',false],
+  ['stale-receipt',false],['missing-receipt',false],['pending',false],['canvas',false]]){
+  const nav=createConversationNavigation();
+  const token=nav.beginFocus(before,null,{interaction,authentication,draftTarget:scenario==='heading'?'heading':'editor'});
+  const focus={interaction,authentication:scenario==='wrong-auth'?2:authentication,editable:scenario!=='heading',heading:true};
+  assert.equal(nav.claimFocus(frame,focus),false);
+  nav.settleFocus(token,true,scenario==='stale-receipt'?before:scenario==='missing-receipt'?null:frame);
+  const current=scenario==='wrong-draft'?{...frame,attachmentDraftId:'draft-2'}:
+   scenario==='pending'?{...frame,draftNavigationPending:true}:scenario==='canvas'?{...frame,view:{...frame.view,canvasFocused:true}}:frame;
+  assert.equal(nav.claimFocus(current,focus),expected,scenario);
+  assert.equal(nav.claimFocus(frame,focus),false,'Never defer/replay a consumed focus intent');
  }
 });

@@ -1,0 +1,198 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'vite';
+import {chromium,expect} from '@playwright/test';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+
+// Actual Chromium DOM on a private ephemeral loopback, synthetic producer.
+// There is no Unified API, installer, provider, real-data cleanup or backup.
+test('U05-DOM finite storage/history inert loopback packet',async()=>{
+ const root=fileURLToPath(new URL('../',import.meta.url)),checkpoints=[],calls=[],errors=[];
+ const evidence=process.env.AMPLIFIER_TEST_ARTIFACTS;
+ let vite,browser,page,failure=null;
+ const policy={revision:4,enabled:false,keepDays:14,maxUnusedBytes:0,workspaceArchiveKeepDays:null,operationOutputKeepDays:null};
+ const node=(label,rows,extra={})=>({label,rows,bytes:16384,scanId:'u05-scan',scanning:false,measuredAt:100,...extra});
+ const tree={
+  overview:node('Storage',[{id:'workspaces',label:'Workspace folders',bytes:8192},{id:'backups',label:'Private backups',bytes:4096},{id:'runtime',label:'Runtime',bytes:4096}]),
+  workspaces:node('Workspaces',Array.from({length:17},(_,index)=>({id:`w${index}`,label:`Project ${String(index).padStart(2,'0')}`,bytes:(17-index)*100,directory:true,workspaceId:`workspace-${index}`}))),
+  'workspaces:w0':node('Project 00',[{id:'nested',label:'Nested folder',path:'nested',bytes:500,directory:true}],{workspaceId:'workspace-0',path:'/fixture/project-00'}),
+  'workspaces:w0:nested':node('Nested folder',[{id:'file',label:'Retained file',bytes:500}],{path:'/fixture/project-00/nested'}),
+  backups:node('Backups',[{id:'newest',label:'Newest private backup',backupId:'newest',protected:true,bytes:4096},{id:'old',label:'Older private backup',backupId:'older',bytes:2048}]),
+  runtime:node('Runtime',[{id:'live',label:'Current runtime',protected:true,bytes:4096,measurementNote:'Active runtime retained'}],{incomplete:true}),
+ };
+ const workspaceReview={token:'workspace-token',path:'/fixture/project-00',managed:true,description:'Synthetic workspace review',inventory:{fileBytes:8192,fileCount:9},chatCount:3};
+ const backupReview={token:'older-token',path:'/fixture/older-private-backup',description:'Synthetic older backup review',inventory:{fileBytes:2048,fileCount:2}};
+ const preview={policy,unusedFileBytes:4096,selectedFileBytes:2048,protectedFileBytes:1024,protectedMeasurementComplete:false,complete:false,measurementNote:'Finite synthetic batch',rows:[{kind:'component',id:'old',label:'Eligible unused component',fileBytes:2048,reason:'not in use'}],protectedCount:1,protected:[{kind:'runtime',id:'live',label:'Active runtime',reason:'worker still uses it'}]};
+ async function mount(mode,config={}){
+  if(page)calls.push(...await page.evaluate(()=>window.u05Calls));
+  const serial=await page.evaluate(({mode,config})=>window.u05Mount(mode,config),{mode,config});
+  await page.waitForFunction(serial=>window.u05Mounted===serial,serial);
+ }
+ async function mark(id,expected){
+  checkpoints.push({id,expected,observed:'PASS',tier:'actual Chromium DOM / synthetic action producer'});
+ }
+ try{
+  vite=await createServer({configFile:false,root,cacheDir:root+'output/.vite-u05',server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom','react-dom/client','react/jsx-dev-runtime']},plugins:[{name:'u05-finite-entry',configureServer(server){
+   server.middlewares.use('/u05-fixture',(_req,res)=>{res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body><main id="root"></main><script type="module" src="/@vite/client"></script><script type="module" src="/tests/u05-storage-fixture.jsx"></script></body></html>')});
+  }}]});
+  await vite.listen();
+  browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,headless:true,args:['--disable-dev-shm-usage']});
+  page=await browser.newPage({viewport:{width:1100,height:900}});
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/api/**',route=>route.abort('blockedbyclient'));
+  await page.goto(vite.resolvedUrls.local[0]+'u05-fixture');await page.waitForFunction(()=>!!window.u05Mount);
+
+  await mount('storage',{tree,workspaceReview,backupReview});
+  await page.getByRole('button',{name:'Workspace folders'}).click();
+  await expect(page.locator('.a-storage-items > li')).toHaveCount(5);
+  await page.getByRole('button',{name:'Show more (12 remaining)'}).click();
+  await expect(page.locator('.a-storage-items > li')).toHaveCount(15);
+  await page.getByRole('button',{name:'Show more (2 remaining)'}).click();
+  await expect(page.locator('.a-storage-items > li')).toHaveCount(17);
+  await mark('U05-B01','category + bounded 5/15/17 item disclosure');
+  await page.getByRole('searchbox',{name:'Filter storage'}).fill('Project 16');
+  await expect(page.locator('.a-storage-items > li')).toHaveCount(1);
+  await page.getByRole('searchbox',{name:'Filter storage'}).fill('');
+  await page.getByRole('combobox',{name:'Sort storage'}).selectOption('name');
+  await expect(page.locator('.a-storage-items > li').first()).toContainText('Project 00');
+  await page.getByRole('button',{name:'Show items I can review for cleanup'}).click();
+  await expect(page.getByRole('button',{name:'Show all items'})).toHaveAttribute('aria-pressed','true');
+  await mark('U05-B02','filter/name sort/cleanup toggle preserve navigation');
+  await page.getByRole('button',{name:'Project 00',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Project 00'})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Storage navigation'})).toContainText('StorageWorkspacesProject 00');
+  await page.getByRole('button',{name:'Nested folder',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Nested folder'})).toBeVisible();
+  await expect(page.getByText('Retained file',{exact:true})).toBeVisible();
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.inspect').at(-1).args),{category:'workspaces',rootId:'w0',path:'nested',progressive:true,fromScanId:'u05-scan'});
+  const readsBeforeReturn=await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.inspect').length);
+  await page.getByRole('navigation',{name:'Storage navigation'}).getByRole('button',{name:'Storage',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Storage on this host'})).toBeVisible();
+  assert.equal(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.inspect').length),readsBeforeReturn);
+  await mark('U05-B03','root breadcrumb returns cached overview');
+
+  await page.getByRole('button',{name:'Private backups'}).click();
+  await expect(page.locator('.a-storage-items > li').first()).toContainText('Newest backup · kept');
+  await expect(page.locator('.a-storage-items > li').first().getByRole('button',{name:/Review cleanup/})).toHaveCount(0);
+  await page.getByRole('button',{name:'Review cleanup for Older private backup'}).click();
+  await page.getByRole('button',{name:'Review backup contents'}).click();
+  await expect(page.getByRole('region',{name:'Backup cleanup'})).toContainText('/fixture/older-private-backup');
+  await page.getByRole('button',{name:'Permanently delete backup'}).click();
+  await expect(page.getByRole('alert')).toContainText('fixture refuses effects');
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.find(c=>c.action==='storage.backupDelete').args),{id:'older',confirmationToken:'older-token'});
+  await mark('U05-B04','newest backup protected; older preview exact token explicit refusal');
+
+  await mount('workspace',{workspaceReview});
+  await page.getByRole('button',{name:'Review workspace file cleanup'}).click();
+  await page.getByRole('textbox',{name:'Confirm workspace folder path'}).fill('/fixture/project-00/');
+  await expect(page.getByRole('button',{name:'Permanently delete workspace files'})).toBeDisabled();
+  await page.getByRole('textbox',{name:'Confirm workspace folder path'}).fill('/fixture/project-00');
+  await page.getByRole('button',{name:'Permanently delete workspace files'}).click();
+  await expect(page.getByRole('alert')).toContainText('fixture refuses effects');
+  await expect(page.getByRole('button',{name:'Permanently delete workspace files'})).toHaveCount(0);
+  await mark('U05-B05','exact path required and refusal invalidates token');
+
+  await mount('storage',{tree:{...tree,overview:{...tree.overview,scanning:true,incomplete:true}}});
+  await expect(page.getByRole('status').filter({hasText:'Measuring sizes'})).toBeVisible();
+  await page.getByRole('button',{name:'Runtime',exact:false}).click();
+  await expect(page.getByText('Totals are lower bounds',{exact:false})).toBeVisible();
+  await mark('U05-B06','progressive category navigation and incomplete measurement caution');
+  await mount('storage',{measurementError:true});
+  await expect(page.getByRole('alert').filter({hasText:'measurement error'})).toBeVisible();
+  await page.getByRole('button',{name:'Refresh storage'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.inspect').length)).toBe(2);
+  await mark('U05-B07','measurement error permits read-only refresh');
+
+  const evidencePage={recordedBytes:4096,accountedCount:1,unaccountedCount:1,pageSize:2,note:'Synthetic page',items:[{position:1,id:'test-A',label:'Retained test A',totalBytes:4096,sourceBytes:1024,workspaceBytes:2048,resultBytes:1024,workspaceAvailability:'expired'}],nextBefore:'before-test-A'};
+  await mount('storage',{tree,evidence:evidencePage,earlierEvidence:{...evidencePage,items:[],nextBefore:null}});
+  await page.getByRole('button',{name:'Review saved test sizes'}).click();
+  await expect(page.getByText('incomplete size records.',{exact:false})).toBeVisible();
+  await page.getByText('Retained test A',{exact:false}).click();
+  await expect(page.getByText('Temporary workspace copy expired',{exact:false})).toBeVisible();
+  await page.getByRole('button',{name:'Show earlier tests'}).click();
+  await expect(page.getByText('No saved test size records in this page.')).toBeVisible();
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.evidence').map(c=>c.args)),[{}, {before:'before-test-A'}]);
+  await mark('U05-B08','saved evidence incomplete/expired/earlier-page exact cursor');
+
+  await mount('cleanup',{preview});
+  await page.getByRole('button',{name:'Review unused copies'}).click();
+  await expect(page.getByText('The inspection was limited.',{exact:false})).toBeVisible();
+  await page.getByText('What stays protected (1)').click();
+  await expect(page.getByText('Active runtime: worker still uses it')).toBeVisible();
+  await page.getByRole('button',{name:'Clean unused copies now'}).click();
+  await expect(page.getByRole('alert')).toContainText('fixture refuses effects');
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.find(c=>c.action==='storage.cleanup.run').args),{expectedRevision:4});
+  await mark('U05-B09','eligible/limited/protected preview exact run revision refused');
+  await mount('cleanup',{preview:{...preview,policy:{...policy,revision:3}}});
+  await page.getByRole('button',{name:'Review unused copies'}).click();
+  await expect(page.getByRole('button',{name:'Clean unused copies now'})).toBeDisabled();
+  await mark('U05-B10','stale preview policy disables run');
+  await mount('cleanup',{unknownAction:'storage.cleanup.applyPreset'});
+  await page.getByRole('button',{name:'Use seven-day temporary test cleanup'}).click();
+  await expect(page.getByRole('button',{name:'Check the same request'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Use 30-day operation output cleanup'})).toBeDisabled();
+  const original=await page.evaluate(()=>window.u05Calls.find(c=>c.action==='storage.cleanup.applyPreset'));
+  assert.equal(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.applyPreset').length),1);
+  await page.getByRole('button',{name:'Check the same request'}).click();
+  await expect.poll(()=>page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.applyPreset').length)).toBe(2);
+  const checked=await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.applyPreset').at(-1));
+  assert.deepEqual(checked,original);
+  await mark('U05-B11','unknown preset freezes new edits and explicit check preserves request ID');
+
+  await mount('history');
+  for(const [name,content,expected] of [['empty.jsonl',' ',/empty/],['wrong.txt','x',/JSON or JSONL/]]){
+   await page.locator('input[type=file]').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(content)});
+   await expect(page.getByRole('alert')).toContainText(expected);
+  }
+  assert.equal(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='history.importFile').length),0);
+  await mark('U05-B12','empty and wrong-extension imports stop before producer');
+  await page.getByRole('textbox',{name:'Conversation title (optional)'}).fill(' Trial ');
+  await page.getByText('Advanced import options',{exact:true}).click();
+  await page.getByRole('textbox',{name:'Bundle override (optional)'}).fill(' inert ');
+  for(const [name,content,format] of [['broken.json','{"messages":[','json'],['partial.jsonl','{"role":"user"}\n{"role":','jsonl']]){
+   await page.locator('input[type=file]').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(content)});
+   await expect.poll(()=>page.evaluate(()=>window.u05Calls.filter(c=>c.action==='history.importFile').at(-1)?.args.format)).toBe(format);
+   assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='history.importFile').at(-1).args),{content,format,title:'Trial',bundle:'inert'});
+   await expect(page.getByRole('alert')).toContainText('parser refused malformed transcript');
+  }
+  await mark('U05-B13','malformed JSON and partial JSONL exact bytes forwarded; authoritative refusal shown');
+
+  await mount('reset');
+  await expect(page.getByRole('button',{name:'Preview selected reset'})).toBeDisabled();
+  await page.getByRole('checkbox',{name:'Clear downloaded bundle and module caches'}).check();
+  await page.getByRole('button',{name:'Preview selected reset'}).click();
+  await page.getByRole('textbox',{name:'Type RESET to apply this selection'}).fill('reset');
+  await expect(page.getByRole('button',{name:'Apply selected reset'})).toBeDisabled();
+  await page.getByRole('textbox',{name:'Type RESET to apply this selection'}).fill('RESET');
+  await page.getByRole('button',{name:'Apply selected reset'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='maintenance.reset').map(c=>c.args)),[{parts:['cache']},{parts:['cache'],apply:true,confirmation:'RESET'}]);
+  await page.getByRole('checkbox',{name:'Rebuild installed runtime'}).check();
+  await expect(page.getByRole('button',{name:'Apply selected reset'})).toHaveCount(0);
+  await mark('U05-B14','reset exact word + matching parts preview, selection change invalidates apply; request recorded and synthetic producer returned refusal (no host effect)');
+
+  await mount('repair',{state:{maintenance:{phase:'backing-up',detail:'Synthetic interrupted backup',backup:'/fixture/never-created-private-backup'}}});
+  await expect(page.getByText('Backups contain credentials and are not encrypted.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('previous backup did not finish');
+  await page.getByRole('button',{name:'Create full backup',exact:true}).click();
+  await page.getByRole('button',{name:'Repair runtime',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>['maintenance.backup','maintenance.repair'].includes(c.action)).map(c=>({action:c.action,args:c.args}))),[{action:'maintenance.backup',args:{}},{action:'maintenance.repair',args:{}}]);
+  await expect(page.getByRole('button',{name:'Confirm installation repair',exact:true})).toHaveCount(0);
+  await mark('U05-B15','private backup warning/interrupted status/runtime repair advertised; missing install capability no confirm');
+  await mount('repair',{state:{maintenance:{installationRepair:{}}}});
+  await page.getByRole('button',{name:'Preview installation repair',exact:true}).click();
+  await expect(page.getByText('U05 installation source unavailable',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Confirm installation repair',exact:true})).toHaveCount(0);
+  await mark('U05-B16','advertised installation repair unsupported preview cannot confirm');
+  assert.deepEqual(errors,[]);
+ }catch(error){failure=String(error.stack||error);throw error}
+ finally{
+  if(page)try{calls.push(...await page.evaluate(()=>window.u05Calls))}catch{}
+  try{
+   if(evidence){
+    await mkdir(evidence,{recursive:true});
+    await writeFile(evidence+'/browser-receipt.json',JSON.stringify({scope:'finite inert client DOM, not actual server/runtime qualification',passed:!failure,failure,checkpoints,calls,errors,blocked:['actual destructive deletion/reset/backup/retention','actual installation/runtime repair','hardware/accounts/assistive technology']},null,2)+'\n');
+   }
+  }finally{try{await browser?.close()}finally{await vite?.close()}}
+ }
+});

@@ -54,3 +54,41 @@ test('saved tests distinguish verified results-only exports from complete totals
   assert.deepEqual(root.root.findAllByType('summary').map(text),['Fully accounted · 3.0 KB','Results only · 0 B in results','Incomplete · Unavailable']);
  }finally{await act(async()=>root?.unmount())}
 });
+
+test('cleanup validation explains correction, preserves blank drafts and prevents an invalid save',async()=>{
+ let root;const calls=[];
+ globalThis.sessionStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
+ const text=node=>node.children.filter(c=>typeof c==='string').join('').trim();
+ const field=label=>root.root.findAllByType('label').find(node=>text(node)===label).findByType('input');
+ const button=label=>root.root.findAllByType('button').find(node=>text(node)===label);
+ try{
+  await act(async()=>root=create(React.createElement(StorageCleanupSettings,{act:async(name,args)=>{calls.push([name,args]);return {accepted:true,result:{policy}}}})));
+  for(const [label,values] of [
+   ['Keep unused copies for days',['','-1','0.5','3651']],
+   ['Size target for unused copies (GiB)',['','-1','100000000000']],
+  ]){
+   for(const value of values){
+    await act(async()=>field(label).props.onChange({target:{value}}));
+    assert.equal(field(label).props['aria-invalid'],true);
+    assert.match(root.root.findByProps({id:field(label).props['aria-describedby']}).children.join(''),/Enter/);
+    if(value==='')assert.equal(field(label).props.value,'','empty size is not rendered as zero');
+    assert.equal(button('Save cleanup settings').props.disabled,true);
+    await act(async()=>button('Save cleanup settings').props.onClick());
+    assert.deepEqual(calls.map(([name])=>name),['storage.cleanup.read']);
+   }
+   await act(async()=>field(label).props.onChange({target:{value:'0'}}));
+   assert.equal(field(label).props['aria-invalid'],undefined,'zero duration/size remains supported');
+  }
+  for(const [toggle,label] of [['Expire temporary test workspace copies','Keep temporary test workspaces for days'],['Expire saved operation output','Keep operation output for days']]){
+   await act(async()=>field(toggle).props.onChange({target:{checked:true}}));
+   for(const value of ['','0','1.5','3651']){
+    await act(async()=>field(label).props.onChange({target:{value}}));
+    assert.equal(field(label).props['aria-invalid'],true);
+   }
+   await act(async()=>field(label).props.onChange({target:{value:'3650'}}));
+   assert.equal(field(label).props['aria-invalid'],undefined);
+   await act(async()=>field(toggle).props.onChange({target:{checked:false}}));
+  }
+  assert.equal(root.root.findAllByProps({role:'alert'}).length,0);
+ }finally{await act(async()=>root?.unmount())}
+});

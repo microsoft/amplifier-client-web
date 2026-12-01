@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "frozenBeforeExecution": true,
+  "source": "37c3f97f6f47b5014a5dd9e6b6029fd0fcb4fefe",
+  "domainSHA256": "cb8562cdd2a8026ee48fa9b87008d0106878b09e01dfa461c66273e400b60c1f",
+  "tier": "Production owning components + ConfigurationBoundary + production API request + actual loopback HTTP/native EventSource delta producer; Chromium native DOM, accessible names/descriptions, named keyboard paths. Not full App/actual server/provider/AT/pixel qualification.",
+  "width": 390,
+  "cases": [
+    ["AI-W01", "G-AI-WIZARD", "Loading/empty/refused list; Retry exact read; Connect AI semantic start, builtin selection and custom advanced destination; no save or inference."],
+    ["AI-W02", "G-AI-WIZARD", "Environment/GitHub CLI/private credential choices, exact inert save arguments, producer completion/error, failed check and retry. No real credential use."],
+    ["AI-W03", "G-AI-WIZARD", "Optional-key custom endpoint invalid/valid gating; Back preserves private editor through real dirty Keep and late credential metadata; no shared key publication."],
+    ["AI-W04", "G-AI-WIZARD", "Preferred chat excludes disabled/decision-only; exact ids/expectedIds and scope, refusal retains list; remove refusal then matching producer completion returns list."],
+    ["AI-W05", "G-AI-WIZARD", "Saved connection -> literal catalog -> exact model -> Finish setup matching operation -> Return to chat; no test/naming/send."],
+    ["AI-S01", "G-SIGNIN-STATES", "Starting/waiting code absent; native Tab/Enter Cancel local recorder, busy prevents action."],
+    ["AI-S02", "G-SIGNIN-STATES", "Clipboard denial -> manual fallback, named code readonly selected on focus; native copy retry; safe link attributes, no external navigation."],
+    ["AI-S03", "G-SIGNIN-STATES", "Completed/expired/denied/cancelled exact status/alert and native Retry; zero real OAuth."],
+    ["AI-S04", "G-SIGNIN-STATES", "Unsafe URLs absent; active/departed code changes copy only active new code; no repeated unchanged code."],
+    ["AI-S05", "G-SIGNIN-STATES", "Codex versus plan selector + remote-host guide keyboard disclosure; connected permission missing distinct from enabled plan; local Enable callback and Got it welcome acknowledgement; usage URL."],
+    ["AI-P01", "G-PROVIDER-SCHEMA-COMPOSITION", "Current a4 editor captured enum choices/default/unknownsaved and nullable boolean inherit/on/off; accessible descriptions, exact structured JSON reflection."],
+    ["AI-P02", "G-PROVIDER-SCHEMA-COMPOSITION", "Captured model conditional field shown for known model, absent for unknown and blank; text placeholder/default/custom base URL, preserved draft."],
+    ["AI-P03", "G-PROVIDER-SCHEMA-COMPOSITION", "Advanced invalid JSON/object shapes disable Save; nested valid JSON -> exact refused narrow save; retained text/model after refusal; no fresh schema/catalog call."],
+    ["AI-P04", "G-PROVIDER-SCHEMA-COMPOSITION", "Global and workspace project/local scope exact public dispatch ownership; preference-order move/cancel/refused save and remove refusal."],
+    ["AI-P05", "G-PROVIDER-SCHEMA-COMPOSITION", "Literal missing schema/error + retry refusal; empty/error/unavailable model catalog preserves saved/exact draft; cost warning remains; no real catalog refresh."],
+    ["AI-M01", "G-CONNECTION-MODEL-DETAIL", "Discovered model search and known/unknown exact ID; empty/error catalog, read-only pricing unavailable, saved selection retained."],
+    ["AI-M02", "G-CONNECTION-MODEL-DETAIL", "Named model pricing region input/output/cache and modifiers associations; native Enter details; no editable pricing inputs."],
+    ["AI-M03", "G-CONNECTION-MODEL-DETAIL", "Account checks/change/refresh/full settings exact intents; disabled connection check unavailable; decision-only has preferences, no chat/test control."],
+    ["AI-M04", "G-CONNECTION-MODEL-DETAIL", "Explicit test cost/no-chat warning; held HTTP ACK disables duplicate; foreign operation cannot settle; matching refused producer result restores control; immediate refusal visible. Plan test disabled; no actual provider requests."]
+  ],
+  "reuse": [
+    "E-PROVIDER-A4 immutable 2 cases/4 variants exact setup and ConfigurationBoundary hashes: reuse queue/refusal causal proof, do not rerun full campaign.",
+    "E-MODEL-UNIT ok9..16 default effort explicit none/inherit on unchanged AI modules: reuse, not a new all-model test.",
+    "Maintained focused ai-connection-actions/provider-interactions/chatgpt-sign-in suites may supplement at exact source; not substitute for browser keyboard/HTTP assertions."
+  ],
+  "limits": ["All mutation targets are synthetic in-memory recorder only; no live host, provider, catalog/schema API, OAuth, secret, paid request, global preference, output retention, upload/archive, cleanup, I01, push/merge/release.", "No whole Settings/App/all-model/all-pricing cross-product or actual AT claim."]
+}

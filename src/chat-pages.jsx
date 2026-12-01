@@ -38,21 +38,23 @@ const groups=[
  ['chat-computer','Screen sharing','Share a window for guidance without computer control','computer'],
 ];
 function Info({session,state,act,open,questionReviewState}){
- const [report,setReport]=useState(null),[error,setError]=useState('');
- useEffect(()=>{let alive=true;act('session.inspect',{id:session.id}).then(response=>{
+ const [report,setReport]=useState(null),[error,setError]=useState(''),[reading,setReading]=useState(true);
+ useEffect(()=>{let alive=true;setReading(true);act('session.inspect',{id:session.id}).then(response=>{
   if(!alive)return;
   if(response?.accepted===false)throw Error(response.error||'Could not read locations.');
   setReport(response?.result||null);
- }).catch(error=>{if(alive)setError(error.message)});return()=>{alive=false}},[session.id]);
+ }).catch(error=>{if(alive)setError(error.message)}).finally(()=>{if(alive)setReading(false)});return()=>{alive=false}},[session.id]);
  const identity=sessionIdentity(session);
  return <div className="a-chat-info">
-  <CopyDetail label="Session ID" value={identity}/>
   {(session.failure||session.error||session.moduleFailures?.length>0)&&<ConversationFailure session={session}/>}
-  <dl className="a-chat-facts"><div><dt>Status</dt><dd>{session.status}</dd></div>{session.createdAt&&<div><dt>Created</dt><dd>{new Date(session.createdAt*1000).toLocaleString()}</dd></div>}{session.bundle&&<div><dt>Bundle</dt><dd>{session.bundle}</dd></div>}</dl>
+  <dl className="a-chat-facts"><div><dt>Status</dt><dd>{session.status}</dd></div>{session.createdAt&&<div><dt>Created</dt><dd>{new Date(session.createdAt*1000).toLocaleString()}</dd></div>}</dl>
   {session.workspace&&<CopyDetail label="Workspace / saved settings home" value={session.workspace}/>}
-  <button type="button" className="a-link" onClick={()=>openContextInspector(act,session)}>Inspect last observed model request</button>
   <details><summary>Call receipts &amp; provider quota</summary><CapacityControls session={session} act={act} readOnly/></details>
-  <details><summary>Locations &amp; identifiers</summary>
+  <details aria-busy={reading||undefined}><summary>Locations &amp; identifiers</summary>
+   <CopyDetail label="Session ID" value={identity}/>
+   {session.bundle&&<dl className="a-chat-facts"><div><dt>Bundle</dt><dd>{session.bundle}</dd></div></dl>}
+   <button type="button" className="a-link" onClick={()=>openContextInspector(act,session)}>Inspect last observed model request</button>
+   {reading&&<p role="status">Reading saved locations…</p>}
    {identity!==session.id&&<CopyDetail label="App record ID" value={session.id}/>}
    {report?.historyDirectory&&<CopyDetail label="History folder on disk" value={report.historyDirectory}/>}
    {(report?.executionDirectory||session.workingDirectory||session.workspace)&&<CopyDetail label="Execution folder" value={report?.executionDirectory||session.workingDirectory||session.workspace}/>}
@@ -99,8 +101,8 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
   {page==='chat-context'&&session.failure?.code==='summary_work_paused'&&<RecoveryAllowance key={JSON.stringify([session.id,session.failure.recordedAt,session.failure.inputId,session.interruptionRevision,session.nextMessageRevision])} state={state} session={session} act={dispatch} onApprove={onRecoveryAllowance}/>}
   {show('chat-error')&&<div hidden={page!=='chat-error'}><ConversationDetails key={session.id} session={session} act={dispatch} focused open={open}/>{page==='chat-error'&&<ErrorFeedback state={state} act={dispatch}/>}</div>}
   {show('session-details')&&<div hidden={page!=='session-details'}><Info key={session.id} session={session} state={state} act={dispatch} open={open} questionReviewState={questionReviewState}/></div>}
-  {show('chat-rename')&&<div hidden={page!=='chat-rename'}><ConversationName session={session} act={dispatch} details={false}/></div>}
-  {show('chat-share')&&<div hidden={page!=='chat-share'}><details open><summary>Save to a file</summary><ConversationExport session={session} state={state} act={act}/></details><details><summary>Share a copy</summary><ConversationSharing session={session} act={act}/></details></div>}
+  {show('chat-rename')&&<div hidden={page!=='chat-rename'}><ConversationName session={session} act={dispatch} details={false} active={page==='chat-rename'}/></div>}
+  {show('chat-share')&&<div hidden={page!=='chat-share'}><details open><summary>Save to a file</summary><ConversationExport session={session} state={state} act={act}/></details><details><summary>Share a copy</summary><ConversationSharing session={session} state={state} act={act}/></details></div>}
   {show('chat-help')&&<div hidden={page!=='chat-help'}><Help state={state} act={act} open={open}/></div>}
   {show('chat-memory')&&<div hidden={page!=='chat-memory'}><RecallSettings session={session} act={act}/></div>}
   {show('chat-write-files')&&<div hidden={page!=='chat-write-files'}><AccessMode key={'access-'+session.id} session={session} act={act}/><details><summary>File restrictions when asking for permission</summary><ChatFileAccess key={session.id} state={state} session={session} act={act}/></details></div>}

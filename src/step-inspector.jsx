@@ -9,8 +9,6 @@ import {stepTime} from './model-call-row.js';
 import {ToolDetailStatus,useToolDetail} from './tool-detail';
 import {actionContent,actionHeading} from './execution-content.js';
 import {ModelContent,ToolContent,useExecutionField} from './execution-content.jsx';
-import {MetricsExport} from './execution-observability.jsx';
-import {usageMetrics} from './usage-details.js';
 import {PeerMessage} from './peer-message';
 import {messageTime} from './message-time';
 import './step-inspector.css';
@@ -83,7 +81,6 @@ function ToolDetails({source,nested=false}){
    <p className="a-caption">Related saved records. The app cannot confirm which attempt they belong to.</p>
    {node.savedObservations.map(item=><RelatedRecord key={item.id} node={item}/>)}
   </section>}
-  <MetricsExport scope="step" record={node} metrics={usageMetrics(node.usage)} observedAt={hostNow()}/>
  </>;
 }
 function ModelDetails({node,now,act}){

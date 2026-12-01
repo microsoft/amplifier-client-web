@@ -77,7 +77,7 @@ export function DestinationHistory({history,onVisit,onRecent,disabled=false}){
     const current=open==='recent'&&!history.detached&&sameDestination(row,history.current)&&(row.tab||null)===(history.current?.tab||null),Icon=row.kind==='home'?Home:row.kind==='chat'?MessageCircle:row.kind==='chats'?Search:Folder;
     const detail=[row.kind==='chat'?row.workspaceLabel:row.kind==='workspace'?row.tab:'',duplicates(row.label)&&row.id?row.id:''].filter(Boolean).join(' · ');
     const place=open==='recent',identity=place?destinationKey(row):row.key;
-    return <button type="button" role="menuitem" key={identity} data-visit-key={place?undefined:row.key} data-place-key={place?identity:undefined} data-view-label="Private navigation destination" aria-current={current?'page':undefined} disabled={current} onClick={()=>visit(identity,place)}><Icon/><span><strong>{row.label}</strong>{detail&&<small>{detail}</small>}</span>{current&&<Check/>}</button>;
+    return <button type="button" role="menuitem" key={identity} data-visit-key={place?undefined:row.key} data-place-key={place?identity:undefined} data-view-label="Private navigation destination" aria-current={current?'page':undefined} disabled={current} onClick={()=>visit(identity,place)}><Icon/><span><strong style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{row.label}</strong>{detail&&<small style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{detail}</small>}</span>{current&&<Check/>}</button>;
    })}
    </div>
   </div>}

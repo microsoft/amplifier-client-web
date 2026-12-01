@@ -1,5 +1,5 @@
 import {CanvasControl} from './canvas-controls';
-import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
+import React,{useEffect,useImperativeHandle,useLayoutEffect,useRef,useState} from 'react';
 import {FileText,Globe,Settings,X,ExternalLink,RotateCw,ArrowRight,Library,PanelsTopLeft,ChevronLeft,ChevronRight,ChevronDown} from 'lucide-react';
 import {canvasTabLabels} from './canvas-navigation.js';
 import {filterList} from './list-filter';
@@ -13,7 +13,7 @@ export function closeCanvasDialog(dialog,focus){
  if(dialog?.open)dialog.close();
  requestAnimationFrame(focus);
 }
-export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,compact=false,onInteraction}){
+export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,compact=false,onInteraction,documentFocusRef}){
  const rows=chatArtifacts(state).filter(r=>r.tabOpen),strip=useRef(null),tabs=useRef(null),dialog=useRef(null),trigger=useRef(null);
  const [scrolled,setScrolled]=useState(false),[open,setOpen]=useState(false),[query,setQuery]=useState(''),[error,setError]=useState(''),[pending,setPending]=useState(false);
  const [focusId,setFocusId]=useState(null),selectedId=overview?'overview':state.canvas?.id;
@@ -39,15 +39,29 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
  },[]);
  const tabFocus=focusId==='overview'||rows.some(row=>row.id===focusId)?focusId:selectedId;
  useEffect(()=>{const focused=tabs.current?.querySelector('[role=tab]:focus');setFocusId(focused?focused.dataset.artifactId||'overview':selectedId)},[selectedId,state.selectedSessionId]);
- const focusIntent=useRef(0),dialogGeneration=useRef(0);
+ const focusIntent=useRef(0),dialogGeneration=useRef(0),pendingClose=useRef(null);
  useEffect(()=>{
-  const advance=()=>{focusIntent.current++};
+  const advance=event=>{
+   // Repeating Delete on the same pending close is not a new navigation.
+   // Keep its eventual refusal visible; other keys/targets still own focus.
+   if(event?.key==='Delete'&&pendingClose.current&&(event.target?.closest?.('[role=tab]')?.dataset.artifactId===pendingClose.current||event.target===trigger.current&&current.current.canvas?.id===pendingClose.current))return;
+   focusIntent.current++;
+  };
   document.addEventListener('keydown',advance,true);document.addEventListener('pointerdown',advance,true);
   return()=>{advance();document.removeEventListener('keydown',advance,true);document.removeEventListener('pointerdown',advance,true)};
  },[]);
  const current=useRef(state);current.current=state;
  useCanvasReading(strip,state.selectedSessionId,'tabs',!!state.canvas?.open);
  const reveal=id=>{const node=strip.current,tab=[...(node?.querySelectorAll('[role=tab]')||[])].find(el=>el.dataset.artifactId===id);if(!tab)return;const outer=node.getBoundingClientRect(),inner=(tab.closest?.('.a-canvas-document-entry')||tab).getBoundingClientRect();if(inner.left<outer.left)node.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)node.scrollLeft+=Math.min(inner.left-outer.left,inner.right-outer.right)};
+ const focusDocument=id=>{
+  const target=compactRef.current?trigger.current:[...(strip.current?.querySelectorAll('[role=tab]')||[])].find(el=>el.dataset.artifactId===id);
+  if(!target?.getClientRects().length||target.closest('[inert],[hidden]'))return;
+  if(!compactRef.current){reveal(id);setFocusId(id)}
+  target.focus({preventScroll:true});
+ };
+ useImperativeHandle(documentFocusRef,()=>id=>{
+  if(active?.id===id&&!open&&!dialog.current?.open)focusDocument(id);
+ });
  useLayoutEffect(()=>{if(state.canvas?.open&&!overview){reveal(state.canvas?.id);updateEdges()}},[state.canvas?.id,compact]);
  useLayoutEffect(()=>{
   const node=strip.current;if(!node||!state.canvas?.open||overview)return;
@@ -72,13 +86,13 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
     // The receipt is accepted; its React state commit may follow this frame.
     // The requested tab already exists. Do not gate focus on that later commit.
     if(focusIntent.current!==intent||latest.selectedSessionId!==sessionId||dialog.current?.open||!latest.canvas?.open)return;
-    if(compactRef.current)trigger.current?.focus({preventScroll:true});
-    else{reveal(row.id);[...(strip.current?.querySelectorAll('[role=tab]')||[])].find(el=>el.dataset.artifactId===row.id)?.focus({preventScroll:true})}
+    focusDocument(row.id);
    });
   }catch(err){setError(err.message)}finally{setPending(false)}
  }
  async function remove(row){
   if(pending)return;setPending(true);setError('');
+  pendingClose.current=row.id;
   const sessionId=state.selectedSessionId,workspaceId=state.selectedWorkspaceId,intent=focusIntent.current,generation=dialogGeneration.current,fromDialog=!!dialog.current?.open;
   // The receipt may change selection, but it does not own a later interaction.
   // Fence both errors and deferred focus, including dismiss/reopen of the list.
@@ -95,7 +109,7 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
     else tabs.current?.querySelector('[aria-selected=true]')?.focus({preventScroll:true});
    });
    else setError(String(result?.error?.message||result?.error||'The tab was not closed. Your current view was kept.'));
-  }catch(err){if(ownsInteraction())setError(err.message)}finally{setPending(false)}
+  }catch(err){if(ownsInteraction())setError(err.message)}finally{pendingClose.current=null;setPending(false)}
  }
  const filtered=filterList(rows,query,row=>[row.title,row.kind]);
  const keyboard=event=>{

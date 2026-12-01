@@ -1,10 +1,125 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {request,visibleView} from '../src/api.js';
+import {createQuestionMedia} from '../src/question-compose.js';
+
+test('successful attach exposes only its captured resume identity, without another request or mutable observation',async()=>{
+ const originalFetch=globalThis.fetch,originalStorage=globalThis.sessionStorage;
+ const rows=new Map([['amplifier.clientId','previous-browser']]);let posted=0,finish;
+ try{
+  globalThis.sessionStorage={getItem:key=>rows.get(key)||null,setItem:(key,value)=>rows.set(key,value),removeItem:key=>rows.delete(key)};
+  globalThis.fetch=async(path,options)=>{
+   assert.equal(path,'/api/clients/attach');posted++;
+   const payload=JSON.parse(options.body);assert.ok(payload.resumeClientId);
+   await new Promise(resolve=>finish=resolve);
+   return new Response(JSON.stringify({clientId:payload.clientId,resumedClientId:payload.resumeClientId,hostInstanceId:'fixture-host',historyScope:'fixture-history'}),{headers:{'X-Amplifier-History-Scope':'fixture-history'}});
+  };
+  const api=await import('../src/api.js?question-resume-observation');
+  assert.equal(api.clientResume(),null);
+  const attach=api.attachClient();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(api.clientResume(),null);
+  finish();await attach;
+  assert.equal(api.clientResume(),null,'Attach is not a current stream authentication baseline');
+  api.confirmAuthenticationBaseline({hostInstanceId:'fixture-host',historyScope:'fixture-history'},0);
+  assert.deepEqual(api.clientResume(),{clientId:api.clientId,resumeClientId:'previous-browser',resumedClientId:'previous-browser',questionRecoveryClientId:'previous-browser',hostInstanceId:'fixture-host',historyScope:'fixture-history',generation:0});
+  assert.equal(rows.get('amplifier.clientId'),api.clientId);
+  await api.attachClient();assert.equal(posted,1);
+  assert.ok(Object.isFrozen(api.clientResume()));
+  const next=await import('../src/api.js?question-resume-observation-second-page');
+  const nextAttach=next.attachClient();await new Promise(resolve=>setImmediate(resolve));
+  finish();await nextAttach;
+  next.confirmAuthenticationBaseline({hostInstanceId:'fixture-host',historyScope:'fixture-history'},0);
+  assert.equal(next.clientResume().questionRecoveryClientId,'previous-browser');
+  globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':'other-account'}});
+  await next.request('/api/state');
+  assert.equal(next.clientResume(),null,'Account replacement invalidates the confirmed observation');
+  globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':'fixture-history'}});
+  await next.request('/api/state');
+  const returnedGeneration=next.authenticationBoundary().generation;
+  next.confirmAuthenticationBaseline({hostInstanceId:'fixture-host',historyScope:'fixture-history'},returnedGeneration);
+  assert.equal(next.clientResume().questionRecoveryClientId,'previous-browser');
+  assert.equal(next.clientResume().resumedClientId,null,'Reauthentication is not predecessor migration');
+  globalThis.fetch=async(path,options)=>{
+   const payload=JSON.parse(options.body);
+   return new Response(JSON.stringify({clientId:payload.clientId,resumedClientId:payload.resumeClientId,hostInstanceId:'fixture-host',historyScope:'fixture-history'}),{headers:{'X-Amplifier-History-Scope':'fixture-history'}});
+  };
+  const reloaded=await import('../src/api.js?question-resume-after-reauth');
+  await reloaded.attachClient();reloaded.confirmAuthenticationBaseline({hostInstanceId:'fixture-host',historyScope:'fixture-history'},0);
+  assert.equal(reloaded.clientResume().questionRecoveryClientId,'previous-browser','Reload preserves confirmed namespace after nonzero authentication generation');
+ }finally{globalThis.fetch=originalFetch;globalThis.sessionStorage=originalStorage}
+});
 
 test('commands send structured JSON to same origin and return server receipt',async()=>{
  const original=globalThis.fetch;
  try {globalThis.fetch=async(path,options)=>{assert.equal(path,'/api/actions');assert.equal(options.credentials,'same-origin');assert.equal(options.headers['Content-Type'],'application/json');assert.deepEqual(JSON.parse(options.body),{action:'conversation.send',args:{text:'Hello'}});return new Response(JSON.stringify({accepted:true,revision:4}))};assert.deepEqual(await request('/api/actions',{method:'POST',body:{action:'conversation.send',args:{text:'Hello'}}}),{accepted:true,revision:4});}finally{globalThis.fetch=original}
+});
+
+test('question file read and queued actions reuse the current authentication baseline guard',async()=>{
+ const originalFetch=globalThis.fetch;
+ try{
+  const api=await import('../src/api.js?question-current-auth-guard'),client={id:'browser',hostInstanceId:'host-one',historyScope:'account-one'};
+  const actions=['question.answer','question.attachment.add','question.attachment.remove','question.attachment.list','question.attachment.status'];
+  for(const action of actions){
+   const before=api.captureReviewMutation(action,client);assert.ok(before);
+   assert.throws(()=>api.assertReviewMutationCurrent(before,client),/changed/);
+  }
+  api.confirmAuthenticationBaseline(client,0);
+  const read=api.captureReviewMutation('question.attachment.add',client);
+  api.assertReviewMutationCurrent(read,client);
+  let finish;const fileRead=new Promise(resolve=>finish=resolve);let posts=0;
+  const upload=fileRead.then(()=>{api.assertReviewMutationCurrent(read,client);posts++;});
+  globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':'account-two'}});
+  // Prime initial response scope so replacement crosses the normal API boundary.
+  globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':'account-one'}});
+  await api.request('/api/state');
+  globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':'account-two'}});
+  await api.request('/api/state');finish();
+  await assert.rejects(upload,/changed/);assert.equal(posts,0);
+  const replacement={...client,historyScope:'account-two'},generation=api.authenticationBoundary().generation;
+  const queued=api.captureReviewMutation('question.answer',replacement);
+  assert.throws(()=>api.assertReviewMutationCurrent(queued,replacement),/changed/);
+  api.confirmAuthenticationBaseline(replacement,generation);
+  assert.throws(()=>api.assertReviewMutationCurrent(queued,replacement),/changed/,'late baseline cannot admit an earlier unready gesture');
+  api.assertReviewMutationCurrent(api.captureReviewMutation('question.answer',replacement),replacement);
+  assert.throws(()=>api.assertReviewMutationCurrent(read,replacement),/changed/,'new baseline cannot revive stale queued work');
+ }finally{globalThis.fetch=originalFetch}
+});
+
+test('an attach request alone never adopts an unconfirmed predecessor or another account recovery record',async()=>{
+ const originalFetch=globalThis.fetch,originalStorage=globalThis.sessionStorage;
+ try{
+  const rows=new Map([['amplifier.clientId','requested-but-missing'],['amplifier.questionRecoveryClientId','unscoped-old-id']]);
+  globalThis.sessionStorage={getItem:key=>rows.get(key)||null,setItem:(key,value)=>rows.set(key,value),removeItem:key=>rows.delete(key)};
+  for(const disposition of [undefined,null,'different-client']){
+   const api=await import('../src/api.js?question-no-confirmed-resume='+String(disposition));
+   globalThis.fetch=async()=>new Response(JSON.stringify({clientId:api.clientId,hostInstanceId:'host-one',historyScope:'account-one',...(disposition===undefined?{}:{resumedClientId:disposition})}),{headers:{'X-Amplifier-History-Scope':'account-one'}});
+   await api.attachClient();api.confirmAuthenticationBaseline({hostInstanceId:'host-one',historyScope:'account-one'},0);
+   assert.equal(api.clientResume().resumedClientId,null);
+   assert.equal(api.clientResume().resumeClientId,null);
+   assert.equal(api.clientResume().questionRecoveryClientId,api.clientId);
+  }
+ }finally{globalThis.fetch=originalFetch;globalThis.sessionStorage=originalStorage}
+});
+
+test('an actual question upload controller cannot post a held FileReader after account replacement',async()=>{
+ const originalFetch=globalThis.fetch;
+ try{
+  const api=await import('../src/api.js?question-held-upload-auth'),client={id:'browser',hostInstanceId:'host-one',historyScope:'account-one'};
+  globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':'account-one'}});
+  await api.request('/api/state');api.confirmAuthenticationBaseline(client,0);
+  const captured=api.captureReviewMutation('question.attachment.add',client),scope={host:client.hostInstanceId,client:client.id,historyScope:client.historyScope,authGeneration:0,authenticated:true,sessionId:'chat',questionId:'q',contentRevision:1};
+  let finish;const gate=new Promise(resolve=>finish=resolve),calls=[];
+  const controller=createQuestionMedia({scope,readFile:()=>gate,isCurrent:()=>{
+   try{api.assertReviewMutationCurrent(captured,client);return true}catch{return false}
+  },dispatch:async(action,args)=>{calls.push(action);return {accepted:true,result:{...args,attachments:[]}}}});
+  await controller.load();const upload=controller.add([{name:'synthetic.png',size:70}]);
+  await new Promise(resolve=>setImmediate(resolve));
+  globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':'account-two'}});
+  await api.request('/api/state');finish('synthetic bytes');
+  await upload;
+  assert.deepEqual(calls,['question.attachment.list']);
+  assert.throws(()=>api.assertReviewMutationCurrent(captured,{...client,hostInstanceId:'host-two'}),/changed/);
+ }finally{globalThis.fetch=originalFetch}
 });
 test('server validation errors remain visible and do not report success',async()=>{
  const original=globalThis.fetch;try{globalThis.fetch=async()=>new Response(JSON.stringify({accepted:false,error:'Select a conversation first.'}),{status:400});await assert.rejects(request('/api/actions',{method:'POST',body:{}}),/Select a conversation first/);}finally{globalThis.fetch=original}
@@ -162,5 +277,25 @@ test('history authentication changes invalidate once and ignore older in-flight 
   await assert.rejects(api.request('/api/state'),error=>error.status===401);
   await assert.rejects(api.request('/api/state'),error=>error.status===401);
   assert.deepEqual(changes,['scope-b',null]);
+ }finally{stop();globalThis.fetch=original}
+});
+
+test('review authentication readiness comes only from the current transport baseline',async()=>{
+ const api=await import('../src/api.js?review-auth-baseline'),original=globalThis.fetch;
+ const client={id:'private-browser',historyScope:'account-a',hostInstanceId:'host-a'};
+ let notifications=0;const stop=api.onAuthenticationBaseline(()=>notifications++);
+ try{
+  assert.equal(api.confirmAuthenticationBaseline(client,0),true);
+  globalThis.fetch=async()=>new Response('{"error":"Expired"}',{status:401});
+  await assert.rejects(api.request('/api/state'));
+  const version=api.authenticationBoundary().generation;
+  assert.equal(api.authenticationBoundary().baseline,null);
+  assert.equal(api.confirmAuthenticationBaseline(client,version-1),false);
+  globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':'account-b'}});
+  await api.request('/api/state');
+  assert.equal(api.confirmAuthenticationBaseline(client,version),false,'old account cannot reopen');
+  assert.equal(api.confirmAuthenticationBaseline({...client,historyScope:'account-b'},version),true);
+  assert.equal(notifications,2);
+  assert.equal(api.authenticationBoundary().baseline.scope,'account-b');
  }finally{stop();globalThis.fetch=original}
 });

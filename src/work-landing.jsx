@@ -42,9 +42,9 @@ export function LandingToolbar({mode,onMode,presentation={},actions,onReset,home
  return <>
   <div className="a-home-toolbar"><WorkViewSwitcher value={mode} onChange={onMode}/><div className="a-home-tools">{actions}<button ref={trigger} type="button" className="a-home-settings a-soft" aria-label={label} aria-expanded={open} aria-controls={id} onClick={()=>setOpen(!open)}><SlidersHorizontal/><span>Display</span></button></div></div>
   {open&&<section id={id} className="a-home-preferences" aria-label={label} onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();close()}}}>
-   <div className="a-home-preferences-heading"><strong>Display detail</strong><button type="button" className="a-icon" aria-label={'Close '+label.toLowerCase()} onClick={close}><X/></button></div>
-   <div className="a-home-levels" role="group" aria-label="Appearance detail">{[['minimal','Focused'],['standard','Balanced'],['detailed','Everything']].map(([key,name])=><button type="button" key={key} aria-pressed={level===key} onClick={()=>nav.setPresentation({interfaceDetail:key,executionDetail:key})}>{name}</button>)}</div>
-   <label>Default layout<select aria-label="Starting work view" value={presentation.workStartView||'appearance'} onChange={event=>nav.setPresentation({workStartView:event.target.value})}><option value="appearance">Follow display detail</option>{workViews.map(key=><option key={key} value={key}>{key[0].toUpperCase()+key.slice(1)}</option>)}</select></label>
+   <div className="a-home-preferences-heading"><strong>App display detail</strong><button type="button" className="a-icon" aria-label={'Close '+label.toLowerCase()} onClick={close}><X/></button></div>
+   <div className="a-home-levels" role="group" aria-label="App display detail">{[['minimal','Focused'],['standard','Balanced'],['detailed','Detailed']].map(([key,name])=><button type="button" key={key} aria-pressed={level===key} onClick={()=>nav.setPresentation({interfaceDetail:key,executionDetail:key})}>{name}</button>)}</div>
+   <label>Starting layout for work pages<select aria-label="Starting work view" value={presentation.workStartView||'appearance'} onChange={event=>nav.setPresentation({workStartView:event.target.value})}><option value="appearance">Follow display detail</option>{workViews.map(key=><option key={key} value={key}>{key[0].toUpperCase()+key.slice(1)}</option>)}</select></label>
    <button className="a-link" type="button" onClick={()=>{(onReset||onMode)(startingWorkView(presentation));close()}}>Go to starting view<ArrowRight/></button>
    <p className="a-caption">Layout arranges this page. Display detail controls how much information the app shows.</p>
   </section>}
@@ -54,7 +54,7 @@ export function LandingToolbar({mode,onMode,presentation={},actions,onReset,home
 export function WorkLandingFrame({paneRef,mode,presentation={},title,description,toolbar,children,identity='home',readingKey,ready=true,contentKind='landing'}){
  const own=useRef(null),pane=paneRef||own;
  useLayoutEffect(()=>{if(identity!=='home'&&ready&&pane.current)return rememberHomeScroll(pane.current,readingKey||mode,'amplifier.work-reading.v1:'+identity)},[identity,ready,readingKey,mode]);
- return <div ref={pane} className={'a-adaptive-home'+(identity!=='home'?' a-work-browser':'')} data-view={mode} data-level={presentation.interfaceDetail||presentation.executionDetail||'standard'} data-landing={identity.split(':')[0]} data-content-kind={contentKind} data-part="work-browser"><div className="a-home-content">{toolbar}<div className="a-home-intro"><h1>{title}</h1>{description&&<p>{description}</p>}</div>{children}</div></div>;
+ return <div ref={pane} className={'a-adaptive-home'+(identity!=='home'?' a-work-browser':'')} data-view={mode} data-level={presentation.interfaceDetail||presentation.executionDetail||'standard'} data-landing={identity.split(':')[0]} data-content-kind={contentKind} data-part="work-browser"><div className="a-home-content">{toolbar}<div className="a-home-intro"><h1 tabIndex={-1} data-workspace-editor-fallback>{title}</h1>{description&&<p>{description}</p>}</div>{children}</div></div>;
 }
 
 export function WorkStatusFilters({value='all',counts={},onChange,overview='Overview'}){

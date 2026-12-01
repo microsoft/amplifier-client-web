@@ -19,7 +19,7 @@ export function ExternalAgentSettings({act,navigate=()=>{}}){
  const nameInput=useRef(null),saveButton=useRef(null),editorHeading=useRef(null);
  const request=async(name,args={},meta={})=>{
   const response=await act(name,args,{feedback:false,...meta});
-  if(!response?.accepted)throw Object.assign(Error(response?.error||'The request was not confirmed.'),{status:response?.status});
+  if(!response?.accepted)throw Object.assign(Error(response?.error||'The request was not confirmed.'),{status:response?.status,unconfirmed:response?.unconfirmed});
   return response.result;
  };
  const run=async(work)=>{
@@ -28,7 +28,8 @@ export function ExternalAgentSettings({act,navigate=()=>{}}){
  };
  const load=()=>run(async()=>{const result=await request('externalAgents.list');if(alive.current)setAgents(result.agents)});
  useEffect(()=>{alive.current=true;load();return()=>{alive.current=false}},[]);
- const discard=()=>{setDraft(null);setSaved(null);setRevision(null);setPending(null);setError('')};
+ const clearEditor=()=>{setDraft(null);setSaved(null);setRevision(null);setPending(null);setError('')};
+ const discard=()=>{if(operation.current||pending)return false;clearEditor()};
  const dirty=!!draft&&JSON.stringify(draft)!==JSON.stringify(saved);
  useSettingsDraft('external-agents',{label:'External agent connection',dirty:dirty||!!pending,review:()=>navigate('external-agents'),
   reviewTarget:()=>[nameInput.current,saveButton.current,editorHeading.current],discard});
@@ -42,7 +43,7 @@ export function ExternalAgentSettings({act,navigate=()=>{}}){
   setPending(command);
   try{
    const result=await request(command.name,command.args,{id:command.id});
-   if(alive.current){setAgents(result.agents);discard();setNotice(command.name.endsWith('remove')?'Connection removed. Saved chats are kept.':'Connection saved. Choose it when starting a new chat.')}
+   if(alive.current){setAgents(result.agents);clearEditor();setNotice(command.name.endsWith('remove')?'Connection removed. Saved chats are kept.':'Connection saved. Choose it when starting a new chat.')}
   }catch(e){if(alive.current&&!e.unconfirmed&&e.status>=400&&e.status<500&&e.status!==408)setPending(null);throw e}
  });
  const valid=!!draft?.label.trim()&&!!draft?.command.trim();

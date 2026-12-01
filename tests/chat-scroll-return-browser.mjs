@@ -74,9 +74,9 @@ try {
  await page.evaluate(()=>{controller.dispose();controller=null});
  await page.evaluate(async source=>{const {createChatScroll}=await import('data:text/javascript;base64,'+btoa(source));controller=createChatScroll(pane,following);controller.select('alpha')},source);
  await expect.poll(atStart).toBeCloseTo(16,0);assert.equal(await page.evaluate(()=>following.current),true);
- // Jump-to-latest is explicit and remains a one-time jump.
+ // End & follow is explicit and keeps following stream/layout growth.
  await page.evaluate(()=>controller.reveal());const latest=await top();await page.evaluate(()=>pane.querySelector('.reply').style.height='2400px');
- await page.waitForTimeout(100);assert.equal(await top(),latest);assert.equal(await page.evaluate(()=>following.current),false);
+ await expect.poll(top).toBeGreaterThan(latest);assert.equal(await page.evaluate(()=>following.current),true);
  // A saved anchor may fall outside the loaded history window on a later visit.
  await page.evaluate(()=>controller.submitted('input'));await expect.poll(atStart).toBeCloseTo(16,0);
  await page.evaluate(()=>{controller.select('beta',false);pane.innerHTML=''});
@@ -191,7 +191,8 @@ try {
      if(mode==='wheel')pane.dispatchEvent(new WheelEvent('wheel',{deltaY:-100}));
      if(mode==='touch')pane.dispatchEvent(new Event('touchmove'));
      if(mode==='key')pane.dispatchEvent(new KeyboardEvent('keydown',{key:'PageUp'}));
-     if(mode==='not-submitted')controller.reveal();
+     // An explicit jump retires submitted intent without opting into End & follow.
+     if(mode==='not-submitted')controller.jump('input');
      const boundary=await nativeScroll(()=>{
       if(mode==='external-focus')document.querySelector('#old button').focus();
       else{

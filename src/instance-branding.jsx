@@ -68,7 +68,7 @@ export function InstanceBrandingSettings({state,act,navigate,instanceAccent}){
    <label htmlFor="instance-image">Or upload an icon</label>
    <input id="instance-image" type="file" data-instance-defer-name accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={chooseImage} aria-describedby="instance-image-help"/>
    <p id="instance-image-help" className="a-caption">PNG, JPEG, or WebP, up to 2 MB and 4096 × 4096 pixels. Images are fitted to a square.</p>
-   {image&&<div className="a-dialog-actions"><button type="button" className="a-primary" disabled={busy} onClick={()=>change({image:image.data})}>Use this image</button><button type="button" disabled={busy} onClick={()=>{selection.current++;setImage(null)}}>Cancel image</button></div>}
+   {image&&<div className="a-dialog-actions" data-instance-defer-name><button type="button" className="a-primary" disabled={busy} onClick={()=>change({image:image.data})}>Use this image</button><button type="button" disabled={busy} onClick={()=>{selection.current++;setImage(null)}}>Cancel image</button></div>}
   </div>
   <div className="a-dialog-actions"><button type="button" className="a-soft" data-instance-defer-name disabled={busy} onClick={()=>change({},true)}>Reset name & icon</button><button type="button" className="a-link" onClick={()=>navigate('install-app')}>How to install this app</button></div>
   <p className="a-caption">Your browser controls when an already installed app updates its name or icon. It may take time or require reinstalling the app. Your chats and launch address do not change.</p>

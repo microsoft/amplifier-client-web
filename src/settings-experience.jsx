@@ -6,7 +6,6 @@ import './external-agents.css';
 import {ConfigurationBoundary} from './configuration-scope';
 import {RegistrySettings} from './registry';
 import {StorageSettings} from './storage-settings';
-import {OptimizeStorageSettings} from './optimize-storage-settings';
 import {TestingSettings} from './testing-settings';
 import {createPortal} from 'react-dom';
 import {SetupJourney,AssistedSettingsButton} from './setup-journey';
@@ -32,13 +31,13 @@ import {ComputersSettings} from './computers';
 import {WorkspaceSettings} from './workspace-setup';
 import {StarterSettings} from './workspace-starters';
 import {VoiceSettings,InstallAppSettings} from './settings-personal';
-import {SettingsLayoutContext,useSettingsCompact,useSettingsHistory,useSettingsViewport} from './settings-layout';
+import {SettingsLayoutContext,settingsScrollOwner,useSettingsCompact,useSettingsHistory,useSettingsViewport} from './settings-layout';
 import {settingsTrail,settingsBaseNavigation,mergeSettingsNavigation} from './settings-mobile';
 import {SettingsDraftProvider,useSettingsDrafts} from './settings-drafts';
 import {InstanceBrandingSettings} from './instance-branding.jsx';
 
 const icons={computers:Monitor,ai:Network,'external-agents':Plug,'linked-instances':Link2,privacy:Archive,workspaces:Layers,overview:SlidersHorizontal,appearance:Palette,voice:AudioLines,notifications:Bell,models:Network,bundles:Layers,'smart-tools':Plug,updates:Download,diagnostics:Activity,history:Archive,advanced:Settings};
-export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent}){
+export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError}){
  useEffect(()=>{const legacy=state.view?.settingsExpanded?.find(page=>['conversation','runtime','outputs','publishing','loaded-modules','share-bundle','recall'].includes(page));if(legacy)act('view.update',{patch:{panel:'settings',settingsExpanded:[legacy]}})},[]);
  const shell=useShellContext();
  const extensions=(shell?.data?.resolvedInstances||[]).filter(item=>item.slot==='settings.section');
@@ -61,9 +60,16 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  const compact=useSettingsCompact(root),trail=settingsTrail(state.view,state,sections),route=trail.at(-1),index=compact&&route.key==='index',detail=compact&&trail.length>(settingsParent(page,sections)?3:2);
  useSettingsViewport(root,compact);
  const drafts=useSettingsDrafts({ownerRef:root,scope:JSON.stringify([state.client?.hostInstanceId,session?.id,!!state.view?.settingsCanvas])});
- const navigation=useSettingsHistory({compact,trail,view:state.view||{},act,close,body,navigationRef,confirmClose:drafts.confirmClose,hasUnsaved:drafts.hasUnsaved});
- const navigate=(page,reset=false)=>{navigation.rememberScroll();return act('view.update',{patch:{...mergeSettingsNavigation(state.view||{},settingsBaseNavigation(page,sections)),...(reset?{settingsRootVisit:crypto.randomUUID()}:{})}});};
- useLayoutEffect(()=>{if(!state.view?.settingsRootVisit)return;if(body.current)body.current.scrollTop=0;for(const item of root.current?.querySelectorAll('.a-settings-page-content:not([hidden]) details[open]')||[])item.open=false;},[state.view?.settingsRootVisit]);
+ const navigation=useSettingsHistory({compact,trail,view:state.view||{},act,close,body,heading,navigationRef,confirmClose:drafts.confirmClose,hasUnsaved:drafts.hasUnsaved});
+ const navigate=(page,reset=false)=>{
+  navigation.rememberScroll();
+  const destination=settingsBaseNavigation(page,sections);
+  // Returning to a retained unfinished connection should reveal its work, not
+  // silently put the list in front of it. Explicit Back still owns list entry.
+  if(['ai-connections','overview'].includes(page)&&drafts.hasUnsaved()&&state.view?.aiConnectionEditor?.step!=='list')delete destination.aiConnectionEditor;
+  return act('view.update',{patch:{...mergeSettingsNavigation(state.view||{},destination),...(reset?{settingsRootVisit:crypto.randomUUID()}:{})}});
+ };
+ useLayoutEffect(()=>{if(!state.view?.settingsRootVisit)return;const owner=settingsScrollOwner(body.current);if(owner)owner.scrollTop=0;for(const item of root.current?.querySelectorAll('.a-settings-page-content:not([hidden]) details[open]')||[])item.open=false;},[state.view?.settingsRootVisit]);
  useEffect(()=>{
   // A committed Review can already have focused a visible dirty editor in its
   // layout effect. Page orientation must not replace that deliberate target.
@@ -72,17 +78,13 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
    if(!compact&&body.current)body.current.scrollTop=0;
   }
  },[page,route.key,compact]);
- const help=(headerTarget||!state.view?.settingsCanvas)&&<AssistedSettingsButton state={state} dispatch={dispatch||act} disabled={!(state.setup?.providers||[]).some(p=>p.enabled!==false&&!p.authenticationRequired&&(p.config?.default_model||p.config?.model))} onBeforeStart={drafts.confirmClose} compact={compact}/>;
+ const help=(headerTarget||!state.view?.settingsCanvas)&&<AssistedSettingsButton state={state} dispatch={dispatch||act} disabled={!(state.setup?.providers||[]).some(p=>p.enabled!==false&&p.config?.chat_enabled!==false&&!p.authenticationRequired&&(p.config?.default_model||p.config?.model))} onBeforeStart={drafts.confirmClose} compact={compact} setupRequest={setupRequest} onSetupError={onSetupError}/>;
  const props={state,session,act,navigate};
  // Keep visited editors mounted while the dialog is open. Private fields stay
  // in component memory, never in shared view state, when changing sections.
  const editors=useRef(new Map());
  const family=page=>['ai-connections','overview'].includes(page)?'ai-connections':page==='appearance'?'appearance':['smart-tools','tool-connections'].includes(page)?'smart-tools':['app-bundles','add-bundles','loaded-modules','share-bundle','registries'].includes(page)?'bundles':['notifications','diagnostics','history','permissions','automation','repair','reset'].includes(page)?'maintenance':page;
  const active=family(page);if(!index)editors.current.set(active,page);
- // One retained editor serves both entry points. Never mount two independent
- // recovery owners for the same operation when switching settings pages.
- const optimizePage=useRef(null),optimizeVisible=!index&&['storage','repair'].includes(page);
- if(optimizeVisible)optimizePage.current=page;
  function suggestionEditor(Editor){
   if(!keepSuggestionEditors)return null;
   return <fieldset key={owner} className="a-suggestion-settings-fieldset" disabled={!suggestionsSupported}>
@@ -119,7 +121,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  else content=<MaintenanceSettings {...props}/>;
  return content;
  }
- return <SettingsDraftProvider value={drafts.context}><div ref={root} className="a-settings-experience a-settings-everyday" data-part="settings-experience" data-settings-page={page} data-compact={compact} data-settings-index={index} data-settings-detail={detail} data-settings-route={route.key}>
+ return <SettingsDraftProvider value={drafts.context}><div ref={root} onScroll={navigation.rememberScroll} className="a-settings-experience a-settings-everyday" data-part="settings-experience" data-settings-page={page} data-compact={compact} data-settings-index={index} data-settings-detail={detail} data-settings-route={route.key}>
   <header className="a-settings-mobile-head">
    {index?<span/>:<button type="button" className="a-link" data-action="view.update" aria-label={'Back to '+(trail.at(-2)?.title||'Settings')} onClick={navigation.back}><ArrowLeft/><span>{trail.length>2?'Back':'Settings'}</span></button>}
    <h3 ref={compact?heading:undefined} tabIndex={-1}>{route.title}</h3>
@@ -130,10 +132,9 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
    <header className="a-settings-page-heading"><div><h3 ref={!compact?heading:undefined} tabIndex={-1}>{settingsTitle(page,sections)}</h3></div></header>
    {page!=='storage'&&settingsParent(page,sections)&&<button type="button" className="a-link a-settings-breadcrumb" data-action="view.update" onClick={()=>navigate(settingsParent(page,sections))}><ArrowLeft/>Back to {section.title}</button>}
    {page!=='updates'&&<AttentionReview state={state} act={act} page={page}/>}
-   {page==='ai-connections'&&<SetupJourney state={state} act={act} dispatch={dispatch||act} onBeforeStart={drafts.confirmClose}/>}
+   {page==='ai-connections'&&<SetupJourney state={state} act={act} dispatch={dispatch||act} onBeforeStart={drafts.confirmClose} setupRequest={setupRequest} onSetupError={onSetupError}/>}
    {drafts.count>0&&<p className="a-alert" role="status">You have unsaved settings changes. They are kept while Settings stays open.</p>}
    {state.management?.error&&page!=='add-bundles'&&page!=='updates'&&<div className="a-alert" role="alert">{state.management.error}</div>}
-   {optimizePage.current&&<div hidden={!optimizeVisible}><OptimizeStorageSettings key={state.client?.hostInstanceId} hostId={state.client?.hostInstanceId} sessionId={state.selectedSessionId} act={dispatch||act} active={optimizeVisible} navigate={navigate} page={optimizePage.current}/></div>}
    <>{[...editors.current].map(([key,editorPage])=><SettingsPageContext.Provider key={key} value={editorPage}><SettingsLayoutContext.Provider value={{compact,active:key===active&&!index,footer}}><div className="a-settings-page-content" hidden={key!==active}>{renderPage(editorPage)}</div></SettingsLayoutContext.Provider></SettingsPageContext.Provider>)}</>
   </div>
   {!compact&&headerTarget&&createPortal(help,headerTarget)}

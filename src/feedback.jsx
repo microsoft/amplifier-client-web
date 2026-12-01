@@ -36,7 +36,15 @@ export function FeedbackPanel({state,act}){
   draftEditors.add(editor);
   return()=>{clearTimeout(timer.current);void settleDraft().catch(()=>{}).finally(()=>draftEditors.delete(editor))};
  },[]);
- useEffect(()=>{if(shared&&!dirty.current&&!submitting.current){current.current=shared;setDraft(shared)}},[shared]);
+ useEffect(()=>{
+  if(!shared||dirty.current||submitting.current)return;
+  const changed=JSON.stringify(shared.attachments)!==JSON.stringify(current.current.attachments);
+  current.current=changed?{...shared,confirmExcerpts:false,confirmedExcerpts:[],uploadDestination:null,confirmedFiles:[]}:shared;
+  setDraft(current.current);
+  // The authoritative SSE update can arrive before the compact staging ACK.
+  // Clear consent on that path too, rather than relying on response.state.
+  if(changed){edited.current=true;dirty.current=true;void flush().catch(()=>setError('The updated attachment list could not be saved.'))}
+ },[shared]);
  const requests=state.feedback?.requests||[],pending=draft.pending;
  const result=pending&&requests.find(item=>item.requestId===pending.requestId);
  const shown=pending||draft;
@@ -55,7 +63,7 @@ export function FeedbackPanel({state,act}){
   if(!dirty.current)return;
   const value=current.current;
   const job=act('view.update',{patch:{feedbackDraft:value}});saving.current=job;
-  try{const result=await job;if(!result||result.accepted===false)throw Error('The draft could not be saved.');if(current.current===value)dirty.current=false}
+  try{const result=await job;if(result?.accepted!==true)throw Error('The draft could not be saved.');if(current.current===value)dirty.current=false}
   finally{saving.current=null}
   if(dirty.current)return flush();
  }
@@ -198,7 +206,7 @@ export function FeedbackDiagnostics({state,act,requestId,device,downloadable=fal
   loading.current=true;setBusy(true);setError('');
   try{
    const response=await act('feedback.diagnostics',requestId?{requestId}:{deviceDiagnostics:device||feedbackDiagnostics(state),...(failureContext?{failureContext}:{})});
-   if(!response?.result)throw Error('Unavailable');
+   if(response?.accepted===false||!response?.result||typeof response.result!=='object'||Array.isArray(response.result))throw Error('Unavailable');
    if(alive.current&&owner.current===captured){setResult({owner:captured,value:response.result});loaded.current=true}
   }catch{if(alive.current&&owner.current===captured)setError('Diagnostics could not be loaded. Try Refresh.')}
   finally{loading.current=false;if(alive.current)setBusy(false)}
@@ -212,7 +220,7 @@ export function FeedbackDiagnostics({state,act,requestId,device,downloadable=fal
   {error&&<p role="alert">{error}</p>}
   {current&&(current.diagnostics?<pre className="a-state-view">{JSON.stringify(current.diagnostics,null,2)}</pre>:<p>No diagnostics were saved with this submission.</p>)}
   <button type="button" className="a-soft" data-action="feedback.diagnostics" disabled={busy} onClick={()=>void load()}>Refresh diagnostics</button>
-  {downloadable&&current?.diagnostics&&<div className="a-dialog-actions"><button type="button" className="a-soft" onClick={async()=>{try{await navigator.clipboard.writeText(JSON.stringify(current.diagnostics,null,2));setNotice('Diagnostics copied')}catch{setError('Clipboard unavailable. Select the report above and copy it.')}}}>Copy report</button><button type="button" className="a-soft" onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(current.diagnostics,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='amplifier-diagnostics.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setNotice('Report saved')}}>Save report</button></div>}
+  {downloadable&&current?.diagnostics&&<div className="a-dialog-actions"><button type="button" className="a-soft" onClick={async()=>{try{await navigator.clipboard.writeText(JSON.stringify(current.diagnostics,null,2));setNotice('Diagnostics copied')}catch{setError('Clipboard unavailable. Select the report above and copy it.')}}}>Copy report</button><button type="button" className="a-soft" onClick={()=>{let url;setNotice('');setError('');try{url=URL.createObjectURL(new Blob([JSON.stringify(current.diagnostics,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='amplifier-diagnostics.json';link.click();setNotice('Report download started.')}catch{setError('Download unavailable. Select the report above and copy it.')}finally{if(url)setTimeout(()=>URL.revokeObjectURL(url),1000)}}}>Save report</button></div>}
   {notice&&<p role="status">{notice}</p>}
  </details>;
 }

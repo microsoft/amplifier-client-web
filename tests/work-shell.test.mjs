@@ -187,7 +187,7 @@ test('hidden main browser leaves controllers and saved edits intact without read
  const scopedHost={...host,getSnapshot:()=>current};
  const shell={composition:{instances:[{id:'chats',package:'builtin.chats'}]},hostFor:()=>scopedHost};
  const main=renderToStaticMarkup(render(React.createElement(WorkSurface,{shell,state:{view:{workSurface:'chat'}},act:host.dispatch})));
- assert.match(main,/hidden=""/);assert.match(main,/Keep this edit/);
+ assert.match(main,/hidden=""/);assert.doesNotMatch(main,/a-nav-form|Keep this edit/);
  assert.doesNotMatch(main,/a-work-browser-heading|aria-label="Search chats"|workspace-resources/);
  assert.equal(current.view.workspaceDraft.name,'Keep this edit');
 });
@@ -532,11 +532,12 @@ test('browsing headers have no return control with or without a retained chat',(
 const filesState=()=>({selectedSessionId:'original',selectedWorkspaceId:'b',sessions:[{id:'original',title:'Research notes',workspace:'/research'}],
  view:{workSurface:'workspace',workWorkspaceId:'b',workWorkspaceTab:'files'},
  locationListing:{controlId:'workspace-files-b',path:'/research',entries:[{name:'plan.md',path:'/research/plan.md',directory:false}]}});
-async function filesFixture(result){
+async function filesFixture(result,list=()=>({accepted:true})){
  const calls=[];let state=filesState(),finish,root;
  const dispatch=async(name,args)=>{
   calls.push([name,args]);
   if(name==='canvas.openFile')return result?result:new Promise(resolve=>{finish=resolve});
+  if(name==='locations.list')return list(args);
   return {accepted:true};
  };
  const element=()=>React.createElement(WorkspaceFiles,{workspace,state,act:dispatch});
@@ -545,6 +546,68 @@ async function filesFixture(result){
   change:async patch=>{state={...state,...patch};await act(async()=>root.update(element()))},
   settle:async value=>{await act(async()=>finish(value))}};
 }
+for(const disposition of ['refused','rejected','pending'])test('WorkspaceFiles Parent ignores a stale root listing after child list '+disposition,async()=>{
+ let finish;
+ const fixture=await filesFixture(undefined,args=>{
+  if(args.path!=='/research/docs')return {accepted:true};
+  if(disposition==='refused')return {accepted:false,error:'Child not readable'};
+  if(disposition==='rejected')throw Error('Child not readable');
+  return new Promise(resolve=>{finish=resolve});
+ });
+ const listing={...filesState().locationListing,parent:'/',truncated:true};
+ listing.entries=[...listing.entries,{name:'docs',path:'/research/docs',directory:true}];
+ const parent=()=>fixture.root.root.findByProps({'aria-label':'Parent folder'});
+ try{
+  await fixture.change({locationListing:listing});
+  assert.equal(parent().props.disabled,true);
+  const folder=fixture.root.root.findAllByType('button').find(node=>node.findAllByType('span').some(span=>span.children.includes('docs')));
+  await act(async()=>folder.props.onClick());
+  assert.equal(fixture.root.root.findByType('code').children.join(''),'/research/docs');
+  assert.equal(fixture.root.root.findAllByProps({className:'a-work-file-row'}).length,0,'Mismatched root rows stay hidden');
+  assert.equal(parent().props.disabled,false);
+  if(disposition==='pending')assert.ok(fixture.root.root.findAllByProps({role:'status'}).some(node=>node.children.includes('Loading files…')));
+  else assert.deepEqual(fixture.root.root.findByProps({role:'alert'}).children,['Child not readable']);
+  await act(async()=>parent().props.onClick());
+  assert.deepEqual(fixture.calls,[
+   ['locations.list',{controlId:'workspace-files-b',path:'/research',directoriesOnly:false}],
+   ['locations.list',{controlId:'workspace-files-b',path:'/research/docs',directoriesOnly:false}],
+   ['locations.list',{controlId:'workspace-files-b',path:'/research',directoriesOnly:false}],
+  ],'Parent requests the workspace root, never the stale root listing parent');
+  assert.equal(fixture.root.root.findByType('code').children.join(''),'/research');
+  assert.equal(parent().props.disabled,true);
+  assert.equal(fixture.root.root.findAllByProps({className:'a-work-file-row'}).length,2);
+  if(finish)await act(async()=>finish({accepted:false,error:'Obsolete child failure'}));
+  assert.equal(fixture.root.root.findAllByProps({role:'alert'}).length,0);
+ }finally{await act(async()=>fixture.root.unmount())}
+});
+
+test('WorkspaceFiles matching nested Parent preserves its listed parent and named file opening',async()=>{
+ const fixture=await filesFixture(),base=filesState().locationListing;
+ const folder=()=>fixture.root.root.findAllByType('button').find(node=>node.findAllByType('span').some(span=>span.children.includes('docs')));
+ const parent=()=>fixture.root.root.findByProps({'aria-label':'Parent folder'});
+ const file={name:'notes.md',path:'/research/docs/notes.md',directory:false};
+ try{
+  await fixture.change({locationListing:{...base,entries:[{name:'docs',path:'/research/docs',directory:true}]}});
+  await act(async()=>folder().props.onClick());
+  const docs={...base,path:'/research/docs',parent:'/research',entries:[file,{name:'docs',path:'/research/docs/nested',directory:true}]};
+  await fixture.change({locationListing:docs});
+  await act(async()=>folder().props.onClick());
+  await fixture.change({locationListing:{...base,path:'/research/docs/nested',parent:'/research/docs',entries:[]}});
+  await act(async()=>parent().props.onClick());
+  assert.equal(fixture.calls.at(-1)[1].path,'/research/docs','A matching nested listing does not fall back to the root');
+  await fixture.change({locationListing:docs});
+  await act(async()=>{fixture.button().props.onClick();parent().props.onClick();folder().props.onClick()});
+  assert.equal(parent().props.disabled,true);
+  assert.equal(fixture.root.root.findByType('code').children.join(''),'/research/docs');
+  assert.deepEqual(fixture.calls.at(-1),['canvas.openFile',{sessionId:'original',workspace:'/research',path:file.path,showConversation:true}]);
+  await fixture.settle({accepted:true,result:{status:'opened'}});
+  assert.equal(parent().props.disabled,false);
+  await act(async()=>parent().props.onClick());
+  assert.equal(fixture.calls.at(-1)[1].path,'/research');
+  assert.equal(fixture.calls.filter(([name])=>name==='session.select'||name==='view.update').length,0);
+ }finally{await act(async()=>fixture.root.unmount())}
+});
+
 test('file preview names its captured destination in one host command with no follow-up navigation',async()=>{
  const fixture=await filesFixture();
  assert.ok(fixture.button().findByType('small').children.includes('Open in “Research notes”'));

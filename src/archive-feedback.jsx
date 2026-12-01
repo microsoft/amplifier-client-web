@@ -3,9 +3,17 @@ import {Archive,ArchiveRestore,X} from 'lucide-react';
 import {createNoticeExpiry} from './notice-expiry.js';
 
 export const ArchiveContext=createContext(null);
+export const ArchiveRowFocus=createContext(null);
 export function ArchiveButton({chat,archived=false,children,...props}){
  const archive=useContext(ArchiveContext),busy=archive?.pending.includes(chat.id),blocked=archive?.pending.length>0;
- return <button type="button" {...props} data-action={archived?'session.restore':'session.archive'} aria-disabled={blocked||undefined} aria-busy={busy||undefined} onClick={()=>{if(!blocked)archive.run(chat,!archived)}}>{archived?<ArchiveRestore/>:<Archive/>}{busy?'Saving…':children|| (archived?'Restore':'Archive')}</button>;
+ const capture=useContext(ArchiveRowFocus);
+ return <button type="button" {...props} data-action={archived?'session.restore':'session.archive'} aria-disabled={blocked||undefined} aria-busy={busy||undefined} onClick={event=>{
+  if(blocked)return;
+  const button=event?.currentTarget;
+  if(capture&&event.nativeEvent.isTrusted&&event.detail===0&&button.ownerDocument.activeElement===button&&button.matches(':focus-visible'))
+   capture(chat.id,!archived);
+  archive.run(chat,!archived);
+ }}>{archived?<ArchiveRestore/>:<Archive/>}{busy?'Saving…':children|| (archived?'Restore':'Archive')}</button>;
 }
 export function ArchiveNotice({value}){
  const expiry=useRef(null),region=useRef(null);

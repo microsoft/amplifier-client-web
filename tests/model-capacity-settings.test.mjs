@@ -44,7 +44,7 @@ test('lost acknowledgement survives reopen and retries the identical save',async
 
 test('stale edits are retained and cannot overwrite a newer observed revision',async()=>{
  let root,read=0;
- const act=async(action)=>{if(action.endsWith('read'))return {accepted:true,result:read++?{...initial,revision:1,maxWaitingCalls:400}:initial};const error=Error('Settings changed');error.status=409;throw error};
+ const act=async(action)=>{if(action.endsWith('read'))return {accepted:true,result:read++?{...initial,revision:1,maxWaitingCalls:400}:initial};throw Object.assign(Error('Settings changed'),{status:409,accepted:false,requestPath:'/api/actions'})};
  await renderAct(async()=>{root=create(React.createElement(ModelCapacitySettings,{act}))});
  await edit(root,'model-capacity-max-waiting','300');await renderAct(async()=>button(root,'Save model-capacity settings').props.onClick());
  assert.equal(storage.size,0);await renderAct(async()=>button(root,'Reload saved settings').props.onClick());

@@ -1,0 +1,566 @@
+{
+  "kind": "ACTUAL_NAMED_DTU_ADVERTISED_METADATA_ONLY",
+  "origin": "https://192.168.1.6:8467",
+  "build": {
+    "version": "0.3.3",
+    "id": "8596a44c50bd67fc"
+  },
+  "staticIndexSHA256": "8cc892e88b17b969091c08c0bc9f526951d17c8e1b5cc92301a463c216e70318",
+  "staticScriptReference": "/assets/app-BEIFzFRg.js",
+  "loadedScript": false,
+  "totalCatalogCount": 594,
+  "actions": [
+    {
+      "name": "operations.submit",
+      "description": "Start an owned command through the existing shell approval path. Keep requestId stable when retrying; unknown requests never replay. questionIds binds only work depending on those exact answers.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "requestId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "command": {
+            "type": "string",
+            "maxLength": 65536
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "pty": {
+            "type": "boolean"
+          },
+          "questionIds": {
+            "type": "array",
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "requestId",
+          "command"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "operations.write",
+      "description": "Write input to the exact owned process through existing shell approvals. Raw input also requires the trusted mount policy. Keep requestId stable; uncertain input is never automatically retried.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "requestId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "stdin": {
+            "type": "string",
+            "maxLength": 65536
+          },
+          "closeStdin": {
+            "type": "boolean"
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "id",
+          "requestId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "operations.request",
+      "description": "Read the saved admission or input receipt without replaying it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "requestId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "requestId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "operations.list",
+      "description": "Read observed operations for a conversation without selecting or running it. Existing Smart Tool receipts and workers share this view.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "operations.status",
+      "description": "Read durable operation status and actual completion evidence; unknown outcomes are never inferred as success.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "operations.read",
+      "description": "Read bounded durable output by cursor. A gap explicitly identifies missing or expired evidence.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 100000
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "operations.wait",
+      "description": "Wait for an actual change to the observed operation. Does not start, resume, cancel or replay work.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 4096,
+            "maximum": 100000
+          },
+          "afterRevision": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "operations.cancel",
+      "description": "Request cancellation of an owned live process through existing shell hooks/approvals. A request is not proof of cancellation; read the observed final state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kernels.list",
+      "description": "Read saved computation kernels without starting or resuming a runtime.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kernels.status",
+      "description": "Read a saved kernel and generation; a restart never restores variables or replays cells.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kernelId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cellId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "kernelId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kernels.create",
+      "description": "Create a Python or Node child process under existing execution permissions. Variables live only in its current owned generation.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "language": {
+            "enum": [
+              "python",
+              "node"
+            ]
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "language"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kernels.execute",
+      "description": "Submit exact code through execution approval; returns a durable cell operation ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kernelId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cellId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16000
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
+          "questionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "maxItems": 20,
+            "uniqueItems": true
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "kernelId",
+          "generation",
+          "code"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kernels.interrupt",
+      "description": "Control the exact owned generation through execution approval. Reset requires confirmed termination before creating fresh state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kernelId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cellId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "kernelId",
+          "generation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kernels.reset",
+      "description": "Control the exact owned generation through execution approval. Reset requires confirmed termination before creating fresh state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kernelId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cellId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "kernelId",
+          "generation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kernels.close",
+      "description": "Control the exact owned generation through execution approval. Reset requires confirmed termination before creating fresh state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kernelId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cellId": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nativeProject": {
+            "type": "string",
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "sessionId",
+          "kernelId",
+          "generation"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "requests": [
+    {
+      "method": "GET",
+      "path": "/login",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/login",
+      "status": 303
+    },
+    {
+      "method": "GET",
+      "path": "/build.json",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/actions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/",
+      "status": 200
+    }
+  ],
+  "effects": {
+    "normalDisposableLoginOnly": true,
+    "clientAttach": 0,
+    "appJSExecuted": 0,
+    "actionPOST": 0,
+    "fullAppState": 0,
+    "actualOperationsOrKernelsRun": 0
+  },
+  "limitations": [
+    "TLS uses exact parent-established isolated target with unverified certificate context; no new TLS/CA qualification.",
+    "Build/static index fetched, script not loaded or rendered. Catalog does not prove runtime/tool/provider availability."
+  ]
+}

@@ -97,7 +97,15 @@
 #amp-one .a-block-copy-control.is-compact:hover .a-block-copy-notice:not(:empty),#amp-one .a-block-copy-control.is-compact:focus-within .a-block-copy-notice:not(:empty),#amp-one .a-block-copy-control.is-compact[data-feedback=error] .a-block-copy-notice{opacity:1}
 #amp-one .a-copy-frame>blockquote{margin:0;padding:16px 52px 16px 16px}
 #amp-one .a-copy-frame:has(>blockquote),#amp-one .a-copy-frame:has(>.a-table-scroll){border:0;border-radius:0;background:transparent}
-#amp-one .a-copy-frame>.a-table-scroll th:last-child{padding-right:52px}
+/* Keep Copy outside the scroll viewport, not in the last header's intrinsic
+   width. A short table stays short; wide tables scroll below a fixed control. */
+#amp-one .a-copy-frame:has(>.a-table-scroll){width:fit-content;padding-inline-end:56px;min-height:52px}
+#amp-one .a-copy-frame>.a-table-scroll{margin:0}
+#amp-one .a-copy-frame:has(>.a-table-scroll)>.a-block-copy-control{position:static}
+#amp-one .a-copy-frame:has(>.a-table-scroll)>.a-block-copy-control button{position:absolute;top:4px;inset-inline-end:4px;width:44px;height:44px;min-width:44px;min-height:44px}
+/* Anchor feedback to the frame, not a tiny button: even a short RTL table's
+   denial notice stays within its own width instead of extending off screen. */
+#amp-one .a-copy-frame:has(>.a-table-scroll)>.a-block-copy-control .a-block-copy-notice{right:auto;inset-inline-end:0;top:100%;max-width:100%}
 #amp-one .a-copy-frame>.a-canvas-result{padding:16px 52px 16px 16px}
 #amp-one .a-copy-frame>pre,#amp-one .a-copy-frame>.a-canvas-code-block{margin:0;border:0;border-radius:inherit;padding:16px 52px 16px 16px;background:transparent}
 @media(pointer:coarse){#amp-one .a-copy-frame>.a-block-copy-control .a-icon{width:44px;height:44px}#amp-one .a-copy-frame>pre{padding-right:60px}}

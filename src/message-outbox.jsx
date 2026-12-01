@@ -1,4 +1,4 @@
-import React,{useCallback,useRef,useState} from 'react';
+import React,{useCallback,useId,useLayoutEffect,useRef,useState} from 'react';
 const key='amplifier.messageOutbox.v1';
 export function readOutbox(storage){
  try{return JSON.parse(storage?.getItem(key)||'[]').filter(row=>row&&typeof row.id==='string'&&typeof row.commandId==='string'&&(row.sessionId===null||typeof row.sessionId==='string')&&typeof row.text==='string'&&Array.isArray(row.attachmentIds)&&row.attachmentIds.every(id=>typeof id==='string')&&['sending','failed','unknown'].includes(row.status)).map(row=>({...row,status:row.status==='sending'?'unknown':row.status}));}catch{return []}
@@ -19,12 +19,27 @@ export function outboxMessages(messages,entries,sessionId,scope,queuedItems=[]){
 }
 export function ClosedDeliveryItems({entries,sessionId,scope,reopen}){
  const closed=entries.filter(row=>row.closed&&row.sessionId===(sessionId??null)&&outboxMatches(row,scope));
- return !!closed.length&&<details className="a-delivery-warning"><summary>Closed delivery items ({closed.length})</summary>
+ const buttons=useRef(new Map()),pendingFocus=useRef(null),emptyFocus=useRef(null),descriptionId=useId();
+ const [emptyContext,setEmptyContext]=useState(null);
+ useLayoutEffect(()=>{
+  if(emptyContext&&(emptyContext.scope!==scope||emptyContext.sessionId!==sessionId||
+    closed.length>0&&!pendingFocus.current))setEmptyContext(null);
+  const pending=pendingFocus.current;if(!pending||closed.some(row=>row.id===pending.id))return;
+  pendingFocus.current=null;
+  if(pending.scope!==scope||pending.sessionId!==sessionId||document.activeElement!==document.body)return;
+  const target=buttons.current.get(pending.next)||buttons.current.get(pending.previous)||emptyFocus.current;
+  target?.focus({preventScroll:true});
+ });
+ if(!closed.length)return emptyContext?.scope===scope&&emptyContext?.sessionId===sessionId?
+  <p ref={emptyFocus} tabIndex={-1} role="status">All closed delivery items reopened. Nothing was sent again.</p>:null;
+ return <details className="a-delivery-warning"><summary>Closed delivery items ({closed.length})</summary>
   <p>Kept in this browser tab. Closing does not confirm delivery or cancel work. Reopening does not resend.</p>
-  {closed.map(row=><div key={row.id}><p style={{whiteSpace:'pre-wrap'}}>{row.text}</p>
+  {closed.map((row,index)=><div key={row.id}><p id={descriptionId+'-'+index} style={{whiteSpace:'pre-wrap'}}>{row.text}</p>
    {!!row.attachments?.length&&<ul>{row.attachments.map(file=><li key={file.id}>{file.name}</li>)}</ul>}
    <p>{row.status==='failed'?'Not sent':'Delivery unconfirmed'} · Closed by you</p>
-   <button type="button" className="a-link" onClick={()=>reopen(row.id)}>Reopen delivery item</button>
+   <button type="button" className="a-link" aria-describedby={descriptionId+'-'+index}
+    ref={node=>{if(node)buttons.current.set(row.id,node);else buttons.current.delete(row.id)}}
+    onClick={()=>{pendingFocus.current={id:row.id,next:closed[index+1]?.id,previous:closed[index-1]?.id,scope,sessionId};if(closed.length===1)setEmptyContext({scope,sessionId});reopen(row.id)}}>Reopen delivery item</button>
   </div>)}
  </details>;
 }
