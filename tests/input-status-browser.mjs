@@ -37,7 +37,7 @@ try{
   const body=route.request().postDataJSON();calls.push(body);
   if(body.action==='message.edit'){
    assert.deepEqual(body.args,{sessionId:'chat',messageId:'input',text:input.text,mode:'current'});
-   assert.ok(Number.isSafeInteger(body.expectedRevision));assert.ok(body.id&&body.id!==input.inputId);
+   assert.equal(Object.hasOwn(body,'expectedRevision'),false);assert.ok(body.id&&body.id!==input.inputId);
    if(retryResult==='refused')return route.fulfill({status:409,json:{accepted:false,error:'The conversation changed. Review it before trying again.'}});
    if(retryResult==='delayed')await new Promise(resolve=>releaseRetry=resolve);
    state.sessions[0].status='working';
@@ -83,6 +83,7 @@ try{
  await retry.focus();await retry.press('Enter');
  const confirm=row.getByRole('button',{name:'Retry message',exact:true});
  await expect(confirm).toBeVisible();assert.equal(calls.filter(call=>call.action==='message.edit').length,0);
+ await emit();await expect(confirm).toBeVisible(); // Unrelated publication does not dismiss confirmation.
  await confirm.focus();await confirm.press('Escape');await expect(confirm).toHaveCount(0);await expect(retry).toBeFocused();
  await retry.press('Enter');await confirm.focus();await confirm.press('Enter');
  await expect(row).toContainText('The conversation changed');
@@ -192,7 +193,7 @@ try{
  await page.reload();await expect(page.locator('[data-part="app"]')).toBeVisible();
  assert.equal(await page.evaluate(()=>window.fixtureNotifications.length),0); // Existing attention is not replayed on opening.
  assert.deepEqual(errors,[]);
- await writeFile(artifact+'/input-status-browser.json',JSON.stringify({passed:true,widths:[1280,390,320],cases:['quiet-host-receipt','quiet-execution-observations','quiet-included-done-unknown','actionable-failure','visible-retry','retry-confirmation-before-effect','retry-escape','retry-refusal-no-auto-resend','retry-exact-edit-envelope','retry-preserves-draft','retry-keyboard-focus-and-next-tab','retry-delayed-result-keeps-newer-focus','retry-clean-replacement','cancel-response-label','keyboard-enter-space-failure-disclosure','failure-explanation-expanded-only','disclosure-focus-retained','draft-while-working','status-corrections','reload','touch-targets','native-saved-exact-failure','native-saved-no-timer','native-saved-quiet-terminal','native-saved-no-fallback','native-saved-unbound-ambiguous-conflict','native-saved-malformed-evidence','native-saved-observation-peer-excluded','native-saved-copy-only','native-saved-reload','opt-in-decision-notice','no-replay-on-opt-in','visible-selected-chat-suppressed','no-replay-on-hiding','hidden-selected-chat-notice-before-render','generic-decision-body-with-preview','dedup','no-replay-on-foreground-or-reload','click-is-navigation-only','only-explicit-restart'],actionNames:calls.map(call=>call.action),pageErrorCount:errors.length},null,2));
+ await writeFile(artifact+'/input-status-browser.json',JSON.stringify({passed:true,widths:[1280,390,320],cases:['quiet-host-receipt','quiet-execution-observations','quiet-included-done-unknown','actionable-failure','visible-retry','retry-confirmation-before-effect','retry-confirmation-survives-unrelated-publication','retry-escape','retry-refusal-no-auto-resend','retry-exact-edit-envelope','retry-preserves-draft','retry-keyboard-focus-and-next-tab','retry-delayed-result-keeps-newer-focus','retry-clean-replacement','cancel-response-label','keyboard-enter-space-failure-disclosure','failure-explanation-expanded-only','disclosure-focus-retained','draft-while-working','status-corrections','reload','touch-targets','native-saved-exact-failure','native-saved-no-timer','native-saved-quiet-terminal','native-saved-no-fallback','native-saved-unbound-ambiguous-conflict','native-saved-malformed-evidence','native-saved-observation-peer-excluded','native-saved-copy-only','native-saved-reload','opt-in-decision-notice','no-replay-on-opt-in','visible-selected-chat-suppressed','no-replay-on-hiding','hidden-selected-chat-notice-before-render','generic-decision-body-with-preview','dedup','no-replay-on-foreground-or-reload','click-is-navigation-only','only-explicit-restart'],actionNames:calls.map(call=>call.action),pageErrorCount:errors.length},null,2));
  console.log('Input status browser passed, including explicit confirmed Retry, clean replacement and Cancel response (synthetic peer, no provider or push).');
 }catch(error){
  await writeFile(artifact+'/input-status-failure.json',JSON.stringify({error:String(error.stack||error),calls,errors,

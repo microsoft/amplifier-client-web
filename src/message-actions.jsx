@@ -80,11 +80,12 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  const failed=inputStatus(m);
  // This is an explicitly confirmed restart through the existing edit owner,
  // not continuation of the failed attempt. Keep the shortcut on the latest
- // failed input and fence newer content with the captured host revision.
- const retryable=statusCurrent&&connected&&state.selectedSessionId===session.id&&Number.isSafeInteger(state.revision)&&
+ // failed input and bind confirmation to its content, not unrelated updates.
+ const retryable=statusCurrent&&connected&&state.selectedSessionId===session.id&&
   !!m.id&&!!m.inputId&&failed?.phase==='failed'&&!m.displayOnly&&!external&&!session.externalAgent&&!quoted&&!delivery&&
   session.messages?.at(-1)?.id===m.id;
- const retrySource=JSON.stringify([editSource,state.revision,statusCurrent,connected,failed?.generationId,failed?.phase,session.messages?.at(-1)?.id]);
+ const retrySource=JSON.stringify([editSource,statusCurrent,connected,failed?.generationId,failed?.phase,session.messages?.at(-1)?.id,
+  m.attachments,m.replyTo,session.workspace,session.location?.kind,session.runtimeSessionId||session.nativeIdentity||session.id]);
  const retryWitness=useRef(null);retryWitness.current=retrySource;
  const editOwner=useRef({key:editSource}),editRead=useRef(null),mounted=useRef(true),messageBody=useRef(null);
  const editButton=useRef(null),cancelFocus=useRef(null);
@@ -163,7 +164,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
    const original=m.textDetail?await readDetail(m.textDetail):m.text;
    if(!mounted.current||retryWitness.current!==captured)throw Error('The conversation changed. Review it before trying again.');
    const result=await pendingEdit.run(id=>dispatch('message.edit',{sessionId:session.id,messageId:m.id,text:original,mode:'current'},
-    {id,expectedRevision:revision}),{host:state.client?.hostInstanceId,client:state.client?.id,
+    {id}),{host:state.client?.hostInstanceId,client:state.client?.id,
     historyScope:state.client?.historyScope||state.client?.hostInstanceId,sessionId:session.id,workspace:session.workspace||null,
     locationKind:session.location?.kind||'workspace',nativeIdentity:session.runtimeSessionId||session.nativeIdentity||session.id,
     messageId:m.id,mode:'current',revision});

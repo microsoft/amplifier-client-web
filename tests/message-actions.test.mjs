@@ -28,7 +28,7 @@ test('Retry is visible beside only the current latest failed input without later
  const html=render();
  assert.match(html,/<\/details><button[^>]*data-action="message.edit"[^>]*aria-description="Run this message again"[^>]*>Retry<\/button>/);
  for(const patch of [
-  {statusCurrent:false},{connected:false},{state:{...fixture.state,revision:undefined}},{state:{...fixture.state,selectedSessionId:'elsewhere'}},
+  {statusCurrent:false},{connected:false},{state:{...fixture.state,selectedSessionId:'elsewhere'}},
   {message:{...fixture.message,displayOnly:true,nativeInputId:fixture.message.inputId}},
   {message:{...fixture.message,inputOrigin:'peer'}},{message:{...fixture.message,replyTo:{version:2,segments:[]}}},
   {session:{...fixture.session,externalAgent:{id:'external'}}},
@@ -39,7 +39,7 @@ test('Retry is visible beside only the current latest failed input without later
  assert.match(render({working:true}),/aria-description="Run this message again"[^>]*disabled/);
 });
 
-test('explicit Retry reuses current edit owner with the captured revision and one new command identity',async()=>{
+test('explicit Retry reuses ordinary edit admission with one new command identity',async()=>{
  const fixture=failedRetryFixture('once'),before=JSON.stringify(fixture),calls=[];let finish,root,focus=0;
  await act(async()=>{root=create(React.createElement(MessageEntry,{...fixture,captureRetryFocus:()=>()=>focus++,dispatch:(...args)=>{calls.push(args);return new Promise(resolve=>finish=resolve)}}))});
  await act(async()=>retryButton(root).props.onClick());
@@ -48,7 +48,7 @@ test('explicit Retry reuses current edit owner with the captured revision and on
  await act(async()=>{const button=confirmRetry(root);first=button.props.onClick({currentTarget:{}});void button.props.onClick({currentTarget:{}})});
  assert.equal(calls.length,1);
  assert.deepEqual(calls[0].slice(0,2),['message.edit',{sessionId:'retry-chat',messageId:fixture.message.id,text:fixture.message.text,mode:'current'}]);
- assert.equal(calls[0][2].expectedRevision,17);
+ assert.deepEqual(Object.keys(calls[0][2]),['id']);
  assert.ok(calls[0][2].id&&calls[0][2].id!==fixture.message.inputId);
  assert.equal(retryButton(root).props.disabled,true);
  await act(async()=>{finish({accepted:true});await first});
@@ -75,17 +75,38 @@ test('uncertain Retry stays fenced across row remount until the existing edit re
  await act(async()=>root.unmount());
 });
 
-test('new host state invalidates restart confirmation and an old confirmation handler cannot resend',async()=>{
- const fixture=failedRetryFixture('stale'),calls=[];let root;
+test('unrelated host publication keeps confirmation usable with ordinary current edit admission',async()=>{
+ const fixture=failedRetryFixture('unrelated'),calls=[];let root;
  const props={...fixture,dispatch:async(...args)=>{calls.push(args);return {accepted:true}}};
  await act(async()=>{root=create(React.createElement(MessageEntry,props))});
  await act(async()=>retryButton(root).props.onClick());
- const stale=confirmRetry(root).props.onClick;
- await act(async()=>root.update(React.createElement(MessageEntry,{...props,state:{...fixture.state,revision:18}})));
- assert.equal(confirmRetry(root),undefined);
- await act(async()=>stale({currentTarget:{}}));
- assert.deepEqual(calls,[]);
+ await act(async()=>root.update(React.createElement(MessageEntry,{...props,state:{...fixture.state,revision:18,updates:{checkedAt:100}}})));
+ assert.ok(confirmRetry(root));
+ await act(async()=>confirmRetry(root).props.onClick({currentTarget:{}}));
+ assert.equal(calls.length,1);assert.deepEqual(Object.keys(calls[0][2]),['id']);
  await act(async()=>root.unmount());
+});
+
+test('changed message, failed generation, native target or later content invalidates Retry and stale handlers',async()=>{
+ const fixture=failedRetryFixture('stale');
+ for(const change of [
+  {message:{...fixture.message,text:'A different request'}},
+  {message:{...fixture.message,attachments:[{id:'different-file'}]}},
+  {message:{...fixture.message,inputStatus:{...fixture.message.inputStatus,generationId:'new-failure'}}},
+  {session:{...fixture.session,runtimeSessionId:'different-native-session'}},
+  {session:{...fixture.session,messages:[fixture.message,{id:'later',role:'assistant',text:'New content'}]}},
+ ]){
+  const calls=[];let root;
+  const props={...fixture,dispatch:async(...args)=>{calls.push(args);return {accepted:true}}};
+  await act(async()=>{root=create(React.createElement(MessageEntry,props))});
+  await act(async()=>retryButton(root).props.onClick());
+  const stale=confirmRetry(root).props.onClick;
+  await act(async()=>root.update(React.createElement(MessageEntry,{...props,...change})));
+  assert.equal(confirmRetry(root),undefined);
+  await act(async()=>stale({currentTarget:{}}));
+  assert.deepEqual(calls,[]);
+  await act(async()=>root.unmount());
+ }
 });
 test('ordinary execution observations stay quiet in historical and disconnected presentation',()=>{
  const message={id:'u',role:'user',inputId:'one',inputStatus:{version:1,inputId:'one',phase:'working',basis:'execution_observed',startedAt:100,updatedAt:142}};
