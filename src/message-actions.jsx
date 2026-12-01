@@ -2,6 +2,7 @@ import {messageTime} from './message-time';
 import {MessageInteractions,QuoteCard,QuotedDocument,AssistantReactions} from './message-interactions';
 import {MessageDelivery} from './message-delivery';
 import {InputStatus} from './input-status.jsx';
+import {inputStatus} from './input-status.js';
 import {deliveryRecovery} from './pending-delivery-checks';
 import {readDetail} from './conversation-detail';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
@@ -59,10 +60,11 @@ export function StreamingMessage({session,state,embedded=false}){
   <article className="a-message a-assistant" data-stream-id={message.id}>{session.externalAgent&&<p className="a-message-attribution">{externalAgentLabel(session,session.externalAgent.activeAgentId||session.externalAgent.id)}</p>}{body}</article>;
 }
 
-export function MessageEntry({message:m,session,state,connected=true,statusCurrent=true,act,stamp,working,forkTurn,pausedChat,retry,discard,dispatch=act,expandedObservation=false,newest=false,omitMedia=false,workEmbedded=false}){
+export function MessageEntry({message:m,session,state,connected=true,statusCurrent=true,act,stamp,working,forkTurn,pausedChat,retry,discard,dispatch=act,captureRetryFocus,expandedObservation=false,newest=false,omitMedia=false,workEmbedded=false}){
  const [loadingEdit,setSaving]=useState(false),[readingEdit,setReadingEdit]=useState(false),[localCopied,setLocalCopied]=useState(false),[copying,setCopying]=useState(false),[detailError,setDetailError]=useState(''),edit=state.view?.messageEdit,editing=edit?.sessionId===session.id&&edit?.messageId===m.id;
  const pendingEdit=usePendingMessageEdit(JSON.stringify([state.client?.hostInstanceId,state.client?.id,session.id,m.inputId||m.commandId||m.id]),setDetailError),saving=loadingEdit||readingEdit||pendingEdit.pending&&!pendingEdit.unconfirmed;
  const [text,setText]=useState(editing?edit.text:''),pendingText=useRef(null),submitting=useRef(false),copyGeneration=useRef(0);
+ const [retryConfirmation,setRetryConfirmation]=useState(null);
  useEffect(()=>{setLocalCopied(false);setCopying(false);return()=>{copyGeneration.current++}},[session.id,m.id]);
  useEffect(()=>{if(!editing){pendingText.current=null;return}if(pendingText.current===null||edit.text===pendingText.current){setText(edit.text||'');pendingText.current=null}},[editing,edit?.text]);
  const date=m.timestampKnown!==false&&Number.isFinite(m.createdAt)?messageTime(m.createdAt):null;
@@ -75,6 +77,15 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  const external=m.role==='user'&&!!(m.attribution?.caption||['agent','peer','scheduler'].includes(m.inputOrigin)||m.via==='peer'||m.via==='schedule');
  const editIdentity=JSON.stringify([state.client?.hostInstanceId,state.client?.id,state.client?.historyScope,state.selectedSessionId,session.id,m.id,m.inputId||m.commandId,m.textDetail||m.text]);
  const editSource=JSON.stringify([editIdentity,blocked,quoted,delivery?.status,external,session.externalAgent,m.displayOnly,m.role,edit]);
+ const failed=inputStatus(m);
+ // This is an explicitly confirmed restart through the existing edit owner,
+ // not continuation of the failed attempt. Keep the shortcut on the latest
+ // failed input and fence newer content with the captured host revision.
+ const retryable=statusCurrent&&connected&&state.selectedSessionId===session.id&&Number.isSafeInteger(state.revision)&&
+  !!m.id&&!!m.inputId&&failed?.phase==='failed'&&!m.displayOnly&&!external&&!session.externalAgent&&!quoted&&!delivery&&
+  session.messages?.at(-1)?.id===m.id;
+ const retrySource=JSON.stringify([editSource,state.revision,statusCurrent,connected,failed?.generationId,failed?.phase,session.messages?.at(-1)?.id]);
+ const retryWitness=useRef(null);retryWitness.current=retrySource;
  const editOwner=useRef({key:editSource}),editRead=useRef(null),mounted=useRef(true),messageBody=useRef(null);
  const editButton=useRef(null),cancelFocus=useRef(null);
  const editorRef=useCallback(node=>{
@@ -144,6 +155,23 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
   catch(error){setDetailError(error.message)}
   finally{submitting.current=false;setSaving(false)}
  };
+ const retryFailed=async event=>{
+  if(!retryable||retryConfirmation!==retrySource||retryWitness.current!==retrySource||editLocked||submitting.current||pendingEdit.isPending())return;
+  const captured=retrySource,revision=state.revision,restoreFocus=captureRetryFocus?.(event.currentTarget);
+  submitting.current=true;setSaving(true);setDetailError('');
+  try{
+   const original=m.textDetail?await readDetail(m.textDetail):m.text;
+   if(!mounted.current||retryWitness.current!==captured)throw Error('The conversation changed. Review it before trying again.');
+   const result=await pendingEdit.run(id=>dispatch('message.edit',{sessionId:session.id,messageId:m.id,text:original,mode:'current'},
+    {id,expectedRevision:revision}),{host:state.client?.hostInstanceId,client:state.client?.id,
+    historyScope:state.client?.historyScope||state.client?.hostInstanceId,sessionId:session.id,workspace:session.workspace||null,
+    locationKind:session.location?.kind||'workspace',nativeIdentity:session.runtimeSessionId||session.nativeIdentity||session.id,
+    messageId:m.id,mode:'current',revision});
+   if(result?.accepted!==true)throw Error(result?.error||'The retry could not be started. Your message is kept.');
+   restoreFocus?.();
+  }catch(error){if(mounted.current)setDetailError(error.message)}
+  finally{submitting.current=false;if(mounted.current)setSaving(false)}
+ };
  if(m.observation)return null;
  if(isPeerMessage(m))return <PeerMessage message={m} session={session} state={state} act={act} dispatch={dispatch} date={date} label={label} attribution={attribution} newest={newest}/>;
  const voiceWork=isVoiceWorkMessage(m);
@@ -163,7 +191,10 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
   {participantAttribution&&<p className="a-message-attribution">{participantAttribution}</p>}
   {attribution&&<p className="a-message-attribution">{attribution}</p>}
   {/* Execution failures stay actionable; MessageDelivery alone owns pending delivery. */}
-  {!editing&&<InputStatus message={m} act={act} sessionId={session.id} state={state}/>}
+  {!editing&&<InputStatus message={m} act={act} sessionId={session.id} state={state}
+   onRetry={retryable?()=>{if(!editLocked&&!submitting.current&&!pendingEdit.isPending())setRetryConfirmation(retrySource)}:undefined}
+   retryDisabled={editLocked} retrying={saving} retryConfirmation={retryable&&retryConfirmation===retrySource}
+   onConfirmRetry={retryFailed} onCancelRetry={()=>setRetryConfirmation(null)}/>}
   {!editing&&<div className="a-message-actions" data-delivery-problem={!!delivery||undefined}>
    <button type="button" className="a-icon" title="Copy as Markdown" aria-label="Copy message as Markdown" data-action="message.copy" disabled={copying} data-operation-pending={copying||undefined} aria-busy={copying||undefined} onClick={async()=>{if(!session.externalAgent&&!localDelivery&&!m.displayOnly){await act('message.copy',{sessionId:session.id,messageId:m.id});return}const ticket=++copyGeneration.current;setCopying(true);setLocalCopied(false);setDetailError('');try{await navigator.clipboard.writeText(m.textDetail?await readDetail(m.textDetail):m.text);if(ticket===copyGeneration.current)setLocalCopied(true)}catch(error){if(ticket===copyGeneration.current)setDetailError(error.message)}finally{if(ticket===copyGeneration.current)setCopying(false)}}}>{copied?.status==='ready'||localCopied?<Check/>:<Copy/>}</button>
    {!session.externalAgent&&!localDelivery&&!m.displayOnly&&['user','assistant'].includes(m.role)&&<MessageInteractions message={m} sessionId={session.id} dispatch={dispatch}/>}

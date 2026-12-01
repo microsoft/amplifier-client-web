@@ -398,7 +398,7 @@ async function appearanceRegression({page,scenario,readState,emit,stopGuard}){
  const reading=await scroll(pane);
  assert.ok(reading.top<bottom.top-200);
  const latest=page.getByRole('button',{name:'End & follow',exact:true});
- const stop=page.getByRole('button',{name:'Stop response',exact:true});
+ const stop=page.getByRole('button',{name:'Cancel response',exact:true});
  proof.controls={progress:await usable(page.locator('.a-live-activity')),
   stop:await usable(stop,{button:true}),latest:await usable(latest,{button:true})};
  await expect(page.locator('.a-live-activity strong')).not.toBeEmpty();

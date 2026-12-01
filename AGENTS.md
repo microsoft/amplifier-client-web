@@ -28,6 +28,17 @@ design for ordinary information workers and consumers, with familiar labels,
 accessible controls and low cognitive load. UX is like golf: fewer strokes win,
 without losing authority, feedback or recovery.
 
+Start with the outcome the person needs and trace the existing owner before
+adding a control or another path. Make the next useful action clear where the
+problem appears, and simplify that same path instead of adding parallel state
+or orchestration. Accepted input, running work and completed effects are distinct.
+Optional agent lifecycle controls follow the shared
+[Agent Instance contract](https://github.com/microsoft/amplifier-constellation/blob/main/contracts/agent-instance.md)
+and negotiated capabilities; a label or transport reconnect cannot invent them.
+Keep current failure feedback concise with a useful next action. Once a retry
+replaces it or succeeds, remove the old problem from the ordinary view; retained
+diagnostics belong behind deliberate inspection, not persistent warning piles.
+
 For keyboard navigation that removes its trigger, check the destination and
 the next Tab in the real scroll container. Exercise delayed results after
 moving focus again; the newer focus must win. Check the focus outline as

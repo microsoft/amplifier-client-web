@@ -270,7 +270,7 @@ try{
  state.sessions[0].messages=[message('older-stop-read'),message('newer-running-input',{status:'accepted'})];
  await emit();
  const stopRead=await readFor('chat','older-stop-read');
- const stopButton=page.getByRole('button',{name:'Stop response',exact:true});
+ const stopButton=page.getByRole('button',{name:'Cancel response',exact:true});
  await expect(stopButton).toBeVisible();await expect(stopButton).toBeEnabled();
  await expect(checking('older-stop-read')).toBeDisabled();
  await stopButton.click();

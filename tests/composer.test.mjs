@@ -49,7 +49,8 @@ test('an empty composer ends voice before stopping background work, otherwise of
   assert.equal(action.action,'call.end');assert.equal(action.disabled,voiceStatus==='ending');assert.equal(action.icon,'cancel');
  }
  const stop=composerPrimaryAction({responseActive:true});
- assert.equal(stop.action,'conversation.stop');assert.equal(stop.disabled,false);assert.equal(stop.icon,'cancel');
+ assert.equal(stop.action,'conversation.stop');assert.equal(stop.label,'Cancel response');assert.equal(stop.disabled,false);assert.equal(stop.icon,'cancel');
+ assert.equal(composerPrimaryAction({responseActive:true,stopping:true}).label,'Cancelling response…');
  assert.equal(composerPrimaryAction({responseActive:true,stopping:true}).disabled,true);
  for(const voiceStatus of ['idle','ended','error'])assert.equal(composerPrimaryAction({voiceStatus}).action,'call.start');
 });
