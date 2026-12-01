@@ -19,8 +19,9 @@ try{
  vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),resolve:{preserveSymlinks:true},
   server:{host:'127.0.0.1',port:0,hmr:false}});
  await vite.listen();
- browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',
-  args:['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']});
+ browser=await chromium.launch({headless:true,
+  ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),
+  args:process.env.CHROMIUM_SINGLE_PROCESS==='1'?['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']:['--disable-dev-shm-usage']});
  const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
  page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
  await page.addInitScript(installFixtureEvents);

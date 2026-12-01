@@ -121,7 +121,9 @@ try{
    report.forbidden.push(req.method+' '+u.pathname);return json(res,{error:'Unplanned route blocked'},403);
   }catch(e){report.forbidden.push('producer:'+e.message);if(!res.headersSent)json(res,{error:'Literal producer refused invalid request'},500);else res.end();}
  })}}]});await vite.listen();origin=new URL(vite.resolvedUrls.local[0]).origin;
- browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox','--single-process','--no-zygote','--disable-dev-shm-usage']});context=await browser.newContext();
+ browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),args:process.env.CHROMIUM_SINGLE_PROCESS==='1'?['--no-sandbox','--single-process','--no-zygote','--disable-dev-shm-usage']:['--disable-dev-shm-usage']});
+ // Playwright's own Chromium asks for this before a page may write the clipboard.
+ context=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
  await context.addInitScript(()=>{
   if(!new URLSearchParams(location.search).has('wco'))return;
   const overlay=new EventTarget();let rect={x:0,y:0,width:innerWidth-80,height:48};overlay.visible=true;overlay.getTitlebarAreaRect=()=>rect;

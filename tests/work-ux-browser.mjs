@@ -18,8 +18,9 @@ try{
   server:{host:'127.0.0.1',port:0,hmr:false},
   optimizeDeps:{entries:['tests/fixtures/work-ux.jsx'],include:['react','react-dom','react-dom/client','lucide-react']}});
  await vite.listen();
- browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',
-  args:['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']});
+ browser=await chromium.launch({headless:true,
+  ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),
+  args:process.env.CHROMIUM_SINGLE_PROCESS==='1'?['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']:['--disable-dev-shm-usage']});
  const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce',colorScheme:'light'});
  page.setDefaultTimeout(6000);
  page.on('pageerror',error=>report.pageErrors.push(error.message));
