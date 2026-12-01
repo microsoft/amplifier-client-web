@@ -7,7 +7,7 @@ import {createServer} from 'vite';
 
 const server=await createServer({server:{host:'127.0.0.1',middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {UpdateSettings}=await server.ssrLoadModule('/src/updates.jsx');
-const {diagnosticReceipt,reconciledFailure}=await server.ssrLoadModule('/src/update-diagnostics.jsx');
+const {diagnosticReceipt,reconciledFailure,UpdateDiagnostics,UpdateIssueSummary}=await server.ssrLoadModule('/src/update-diagnostics.jsx');
 test.after(()=>server.close());
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
@@ -1021,4 +1021,80 @@ test('action-required recovery does not bypass genuine live work, queued effects
    }finally{await renderAct(async()=>root?.unmount())}
   }
  }
+});
+
+function reviewableComponentFailure(){
+ const failure={id:'a'.repeat(32),attemptId:'b'.repeat(32),kind:'ecosystem',phase:'ecosystem-compatibility',status:'failed',at:1};
+ const failureDisposition={id:'updates:failure:ecosystem:'+'c'.repeat(64),dispositionOccurrence:'d'.repeat(64),occurrences:1};
+ return {phase:'checked',error:null,diagnostics:{attemptId:'e'.repeat(32),lastFailure:failure,events:[failure]},
+  currentStatus:{status:'action-required',title:'Application updated; earlier component issue needs review',detail:'The working components were kept.',
+   actionRequired:true,action:'diagnostics',selectedFailure:failure,failureDisposition}};
+}
+
+test('reviewing a component issue requires explicit confirmation of the host-selected occurrence',async()=>{
+ const updates=reviewableComponentFailure(),before=structuredClone(updates),calls=[];
+ let root;
+ try{
+  const act=async(name,args)=>{calls.push({name,args});return {accepted:true,result:{status:'acknowledged-uncertainty',recoveryVerified:false}}};
+  await renderAct(async()=>{root=create(React.createElement(UpdateDiagnostics,{state:state(updates),act}))});
+  const trigger=root.root.findAllByType('button').find(button=>button.children.includes('Mark as reviewed'));
+  assert.ok(trigger);assert.deepEqual(calls,[]);
+  await renderAct(async()=>trigger.props.onClick());
+  assert.match(JSON.stringify(root.toJSON()),/The failed attempt stays in update details, and recovery remains unverified/);
+  assert.deepEqual(calls,[]);
+  await renderAct(async()=>root.root.findByProps({'data-action':'updates.failureDisposition'}).props.onClick());
+  assert.deepEqual(calls,[{name:'updates.failureDisposition',args:{id:updates.currentStatus.failureDisposition.id,
+   expectedOccurrence:updates.currentStatus.failureDisposition.dispositionOccurrence,disposition:'acknowledged-uncertainty'}}]);
+  assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,0);
+  assert.deepEqual(updates,before);
+ }finally{await renderAct(async()=>root?.unmount())}
+ const withoutTarget={...updates,currentStatus:{...updates.currentStatus,failureDisposition:undefined}};
+ assert.doesNotMatch(renderToStaticMarkup(React.createElement(UpdateDiagnostics,{state:state(withoutTarget),act:()=>{}})),/Mark as reviewed/);
+});
+
+test('a changed component occurrence or uncertain response never approves the newer notice',async()=>{
+ const updates=reviewableComponentFailure(),calls=[];
+ let root;
+ try{
+  const act=async(name,args)=>{calls.push({name,args});return {accepted:true}};
+  await renderAct(async()=>{root=create(React.createElement(UpdateDiagnostics,{state:state(updates),act}))});
+  await renderAct(async()=>root.root.findAllByType('button').find(button=>button.children.includes('Mark as reviewed')).props.onClick());
+  const newer={...updates,currentStatus:{...updates.currentStatus,failureDisposition:{...updates.currentStatus.failureDisposition,
+   dispositionOccurrence:'f'.repeat(64),occurrences:2}}};
+  await renderAct(async()=>root.update(React.createElement(UpdateDiagnostics,{state:state(newer),act})));
+  await renderAct(async()=>root.root.findByProps({'data-action':'updates.failureDisposition'}).props.onClick());
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].args.expectedOccurrence,updates.currentStatus.failureDisposition.dispositionOccurrence);
+  assert.match(root.root.findByProps({role:'alert'}).children.join(''),/not confirmed/);
+  assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,1);
+  await renderAct(async()=>root.update(React.createElement(UpdateDiagnostics,{state:state(newer),act})));
+  assert.equal(calls.length,1,'Publication is observation, not another confirmation');
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('the exact host-reviewed failure stays only in diagnostics across later current states',()=>{
+ const updates=reviewableComponentFailure(),original=structuredClone(updates.diagnostics.lastFailure);
+ updates.diagnostics.failureDispositions=[{id:'receipt',at:2,target:updates.currentStatus.failureDisposition.id,
+  occurrence:updates.currentStatus.failureDisposition.dispositionOccurrence,occurrences:1,
+  status:'acknowledged-uncertainty',recoveryVerified:false,firstFailure:original,latestFailure:original}];
+ for(const status of ['current','available','working','action-required']){
+  const currentStatus={status,title:'Current update state',detail:'Current operation details',actionRequired:status==='action-required',
+   reviewedFailureId:original.id};
+  const observed={...updates,phase:status==='working'?'checking':'checked',currentStatus};
+  const view={maintenanceDraft:{updateDiagnosticsExpanded:true}};
+  const html=renderToStaticMarkup(React.createElement(UpdateDiagnostics,{state:{...state(observed),view},act:()=>{}}));
+  assert.doesNotMatch(html,/class="a-update-failure|Last update issue|Previous update issue resolved|This is a different update attempt|Mark as reviewed/);
+  assert.equal(renderToStaticMarkup(React.createElement(UpdateIssueSummary,{state:state(observed)})),'');
+  assert.deepEqual(JSON.parse(diagnosticReceipt(observed.diagnostics)).lastFailure,original);
+  assert.match(html,/Sanitized receipt/);
+  assert.match(html,/Reviewed component notices/);
+  assert.match(html,/Reviewed; recovery unverified/);
+  assert.doesNotMatch(render(observed),/Reviewed component notices|Reviewed; recovery unverified|Closed notices/);
+  assert.deepEqual(observed.diagnostics.lastFailure,original);
+ }
+ const newFailure={...original,id:'1'.repeat(32),at:2};
+ const later={...updates,diagnostics:{...updates.diagnostics,lastFailure:newFailure},
+  currentStatus:{status:'action-required',reviewedFailureId:original.id}};
+ assert.match(renderToStaticMarkup(React.createElement(UpdateDiagnostics,{state:state(later),act:()=>{}})),/Last update issue/);
+ assert.match(renderToStaticMarkup(React.createElement(UpdateIssueSummary,{state:state(later)})),/Last update did not finish/);
 });

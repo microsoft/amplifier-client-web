@@ -175,6 +175,17 @@ test('explicit disposition freezes the reviewed occurrence; read and new arrival
  const history=render(FailureDispositions,{state:{updates:{diagnostics:{failureDispositions:[{id:'receipt',at:1,target:item.id,occurrences:2}]}}}});
  assert.match(history,/Closed with recovery unverified/);assert.doesNotMatch(history,/Succeeded/);
 });
+test('reviewed component notices retain their domain and unverified outcome in history',()=>{
+ const state={updates:{diagnostics:{failureDispositions:[{
+  id:'receipt',at:1,target:'updates:failure:ecosystem:'+'a'.repeat(64),occurrences:1,
+  status:'acknowledged-uncertainty',recoveryVerified:false,
+ }]}}};
+ assert.equal(render(FailureDispositions,{state}),'','A reviewed component failure must not become a new persistent notice');
+ const history=render(FailureDispositions,{state,componentOnly:true});
+ assert.match(history,/Component update/);
+ assert.match(history,/Reviewed; recovery unverified/);
+ assert.doesNotMatch(history,/Application update|Succeeded|role="alert"/);
+});
 test('unreadable disposition acknowledgements keep confirmation open without replay or verified recovery',async()=>{
  const original=globalThis.fetch;
  try{
