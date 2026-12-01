@@ -38,7 +38,8 @@ test('an accepted request cannot invent pause; repeated clicks stay on one comma
   await act(async()=>button(root).props.onClick(event));assert.equal(calls.length,1);
   assert.equal(button(root).props['aria-disabled'],true);assert.equal(button(root).props.children,'Requesting pause…');
   gate.resolve(receipt(...calls[0],'paused'));await act(async()=>pending);
-  assert.equal(button(root).props['data-action'],'conversation.pause');assert.equal(button(root).props['aria-disabled'],true);
+  assert.equal(button(root).props['data-action'],'conversation.pause');assert.equal(button(root).props['aria-label'],'Check pause status');
+  assert.equal(button(root).props['aria-disabled'],false);
   await update(root,paused(),dispatch);assert.equal(button(root).props.children,'Resume');assert.equal(button(root).props['aria-disabled'],false);
   assert.match(calls[0][2].id,/^[a-f0-9-]+$/);
  }finally{await close(root)}
@@ -53,6 +54,54 @@ test('uncertain response offers only deliberate observation with the same comman
   await act(async()=>button(root).props.onClick(event));assert.equal(calls.length,2);
   assert.deepEqual(calls[1],calls[0]);assert.equal(button(root).props.children,'Check status');
  }finally{await close(root)}
+});
+
+for(const kind of ['pause','resume'])test(`lost ${kind} reply remains observable after its public transition`,async()=>{
+ const gate=deferred(),calls=[],dispatch=(...args)=>{
+  calls.push(args);return calls.length===1?gate.promise:Promise.resolve({...receipt(...args,'unknown'),result:{...receipt(...args,'unknown').result,epoch:'original-epoch'}});
+ };let root;
+ try{
+  root=await mount(kind==='pause'?working():paused(),dispatch);let pending;
+  await act(async()=>{pending=button(root).props.onClick(event)});
+  await update(root,paused(kind==='pause'?'pausing':'resuming'),dispatch);
+  assert.equal(button(root).props['aria-disabled'],true);
+  gate.reject(Error('Reply lost after admission'));await act(async()=>pending);
+  assert.equal(button(root).props['aria-label'],`Check ${kind} status`);assert.equal(button(root).props['aria-disabled'],false);
+  await update(root,{...paused(kind==='pause'?'pausing':'resuming'),title:'Another publication'},dispatch);
+  assert.equal(calls.length,1);
+  await act(async()=>button(root).props.onClick(event));assert.equal(calls.length,2);assert.deepEqual(calls[1],calls[0]);
+  const replacement=paused(kind==='pause'?'pausing':'resuming');replacement.executionSuspension.epoch='new-epoch';
+  await update(root,replacement,dispatch);assert.equal(button(root).props['aria-disabled'],true);
+  await act(async()=>button(root).props.onClick(event));assert.equal(calls.length,2);
+ }finally{await close(root)}
+});
+
+test('a completed or superseded reply leaves a passive status check until the projection settles',async()=>{
+ for(const state of ['paused','superseded']){
+  const calls=[],dispatch=async(...args)=>{calls.push(args);return {...receipt(...args,state),result:{...receipt(...args,state).result,completed:true}}};let root;
+  try{
+   root=await mount(working(),dispatch);await act(async()=>button(root).props.onClick(event));
+   assert.equal(button(root).props['aria-label'],'Check pause status');assert.equal(button(root).props['aria-disabled'],false);
+   assert.equal(button(root).props['data-action'],'conversation.pause');
+   assert.equal(root.root.findByType('span').props.children,state==='paused'?'Waiting for response status.':'This request is no longer current.');
+   await act(async()=>button(root).props.onClick(event));assert.deepEqual(calls[1],calls[0]);
+   await update(root,paused(),dispatch);assert.equal(button(root).props.children,'Resume');
+  }finally{await close(root)}
+ }
+});
+
+test('a source or generation change cannot inherit an uncertain command',async()=>{
+ for(const field of ['workspace','workingDirectory','nativeIdentity','runtimeSessionId','executionRevision','interruptionRevision','generationId','runtimeOwnerId']){
+  const calls=[],dispatch=async(...args)=>{calls.push(args);throw Error('Unknown')};let root;
+  try{
+   root=await mount(working(),dispatch);await act(async()=>button(root).props.onClick(event));
+   const next=paused('pausing');
+   if(['generationId','runtimeOwnerId'].includes(field)){next.execution.turns[0][field]='next';if(field==='generationId')next.executionSuspension.generationId='next'}
+   else{next[field]=['executionRevision','interruptionRevision'].includes(field)?4:'changed';if(field==='interruptionRevision')next.executionSuspension.interruptionRevision=4}
+   await update(root,next,dispatch);assert.equal(button(root).props['aria-disabled'],true);
+   await act(async()=>button(root).props.onClick(event));assert.equal(calls.length,1);
+  }finally{await close(root)}
+ }
 });
 
 test('Resume remains a request; a changed generation or Stop discards late outcome',async()=>{

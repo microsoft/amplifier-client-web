@@ -37,7 +37,10 @@ try{
    const result={accepted:true,commandId:body.id,commandAction:body.action,result:{sessionId:'chat',generationId:session.execution.turns[0].generationId,
     interruptionRevision:body.args.interruptionRevision,epoch:body.args.epoch||'epoch',state:'unknown',completed:false}};
    if(mode==='lost')return route.abort('failed');
-   if(mode==='hold')await new Promise(resolve=>pending=()=>{result.result.state='requested';resolve()});
+   if(mode==='hold'||mode==='hold-lost'){
+    const lose=mode==='hold-lost';await new Promise(resolve=>pending=()=>{result.result.state='requested';resolve()});
+    if(lose)return route.abort('failed');
+   }
    return route.fulfill({json:result});
   }
   if(body.action==='conversation.stop'){
@@ -72,13 +75,16 @@ try{
  await expect(controls).toHaveCount(0);pending();pending=null;await emit();
  await expect(controls).toHaveCount(0);await expect(composer).toHaveDraft('A draft stays here.');
  checks.push('Cancel overtakes pending Resume; late reply cannot restore the stopped response or erase the draft.');
- running();await emit();mode='lost';await pause.click();await expect(controls.locator('button:not([data-action="conversation.stop"])')).toHaveAccessibleName('Check pause status');
+ running();await emit();mode='hold-lost';await pause.click();await expect.poll(()=>typeof pending).toBe('function');
+ suspension('pausing');await emit();pending();pending=null;
+ await expect(controls.locator('button:not([data-action="conversation.stop"])')).toHaveAccessibleName('Check pause status');
+ await expect(controls.getByRole('button',{name:'Check pause status'})).toBeEnabled();
  const lost=originalActions().at(-1);await emit();assert.equal(originalActions().length,3);
  mode='observe';await controls.getByRole('button',{name:'Check pause status'}).click();
  await expect.poll(()=>originalActions().length).toBe(4);assert.deepEqual(originalActions().at(-1),lost);
  suspension('paused');session.executionSuspensionSupported=false;await emit();await expect(resume).toBeVisible();
  const beforeReload=originalActions().length;await page.reload();await expect(resume).toBeVisible();assert.equal(originalActions().length,beforeReload);
- checks.push('Unknown receipt requires explicit same-ID status observation; cold paused reload never sends Resume.');
+ checks.push('A lost reply after the pausing projection keeps explicit same-ID status observation; cold paused reload never sends Resume.');
  for(const width of [1280,390,320]){
   await page.setViewportSize({width,height:900});await expect(resume).toBeVisible();
   const bounds=await resume.boundingBox(),cancel=page.getByRole('button',{name:'Cancel response',exact:true}),cancelBounds=await cancel.boundingBox();
