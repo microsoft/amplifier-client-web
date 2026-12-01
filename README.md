@@ -85,22 +85,19 @@ still current and send only the changed surroundings. A changed page arrives
 normally. A fresh connection starts with a complete snapshot. This optimization
 stores no chat text in browser storage and does not change loading older messages.
 
-## Pause and continue a response
+## Cancel a response
 
-An active native agent that supports saved execution offers **Pause** beside the
-message box. **Resume** continues that same response after the host confirms it is
-paused, including after reconnecting. A pending pause leaves the draft and steering
-available. **Cancel response** still ends the work; **Retry** remains a separate,
-explicit action for a failed message. Pausing a task's future automatic work is
-also a separate control.
+**Cancel response** ends current work, including a response retained in a paused
+state by an earlier client. **Retry** remains a separate, explicit action for a
+failed message. There are no response Pause or Resume controls.
 
-The host owns pause, runtime retention and resume. The browser neither stores a
-checkpoint nor resumes work on reload. If a command's reply is lost, **Check status**
-observes its original command ID without repeating native control. Unsupported
-agents and runtimes do not show Pause. Run `node tests/conversation-execution-browser.mjs`
-for the rendered synthetic HTTP/SSE journey, separate from actual host and provider
-qualification. Unified's integration owner must select and release this client with
-the matching `conversation.pause` / `conversation.resume` actions.
+The host keeps its pause/resume lifecycle for safe updates and shutdown. Opening
+or reconnecting the browser never resumes an earlier user pause. Explicitly
+sending to a stopped assignment or releasing held queued messages remains a
+separate choice; those actions do not resume a suspended native response.
+Run `node tests/conversation-execution-browser.mjs` for the rendered synthetic
+HTTP/SSE journey, separate from actual host and provider qualification. Unified's
+integration owner selects, qualifies and releases this client.
 
 ## Suggested messages
 

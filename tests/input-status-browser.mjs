@@ -14,11 +14,11 @@ const state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true}
 // chat picker and request its unrelated catalog instead of testing navigation.
 state.sessions.push({id:'other',title:'Notification target',sessionKind:'root',workspace:'/fixture',workspaceId:'project',
  status:'idle',historyManaged:true,historyLoaded:true,messages:[],workers:[]});
-const shell=createShellHttpFixture(()=>state),calls=[],errors=[];let vite,browser,page,retryResult='refused',releaseRetry;
+const shell=createShellHttpFixture(()=>state),calls=[],errors=[],retryLayout=[];let vite,browser,page,retryResult='refused',releaseRetry;
 const emit=async()=>{const revision=++state.revision;await page.evaluate(s=>window.emitState(s),shell.state());await expect.poll(()=>page.evaluate(()=>window.amplifier.getState().revision)).toBeGreaterThanOrEqual(revision)};
 try{
  vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),cacheDir:artifact+'/vite-cache',server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});await vite.listen();
- browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1280,height:900},hasTouch:true,isMobile:true});page.on('pageerror',e=>errors.push(e.message));
+ browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});page=await browser.newPage({viewport:{width:1280,height:900},hasTouch:true,isMobile:true});page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(installFixtureEvents);
  await page.addInitScript(()=>{
   window.fixtureNotifications=[];
@@ -79,6 +79,37 @@ try{
  await expect(retry).toHaveAccessibleDescription('Run this message again');
  await expect(status).toHaveJSProperty('open',false);
  assert.ok((await retry.boundingBox()).height>=44);
+ // Align actual text, not the differently padded control boxes, at enlarged
+ // layout scales and both pointer modes. Opening details must keep the first row.
+ const devtools=await page.context().newCDPSession(page);
+ for(const touch of [false,true]){
+  await devtools.send('Emulation.setTouchEmulationEnabled',{enabled:touch,maxTouchPoints:1});
+  assert.equal(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches),touch);
+  for(const scheme of ['light','dark'])for(const [width,zoom] of [[1280,1],[1280,1.25],[1280,2],[390,1],[320,1]]){
+   await page.emulateMedia({colorScheme:scheme});await page.setViewportSize({width,height:900});
+   await page.evaluate(value=>document.documentElement.style.zoom=String(value),zoom);
+   for(const open of [false,true]){
+    await status.evaluate((element,value)=>element.open=value,open);
+    const geometry=await row.locator('.a-input-status-row').evaluate(element=>{
+     const textBox=node=>{const range=document.createRange();range.selectNodeContents(node);const box=range.getBoundingClientRect();return {top:box.top,bottom:box.bottom,height:box.height}};
+     const label=element.querySelector('summary > span'),button=element.querySelector('.a-input-retry');
+     const statusText=textBox(label),retryText=textBox(button),statusFont=getComputedStyle(label),retryFont=getComputedStyle(button);
+     return {statusText,retryText,fontSize:[statusFont.fontSize,retryFont.fontSize],fontFamily:[statusFont.fontFamily,retryFont.fontFamily],delta:retryText.bottom-statusText.bottom,buttonHeight:button.getBoundingClientRect().height};
+    });
+    retryLayout.push({touch,scheme,width,zoom,open,...geometry});
+    await writeFile(artifact+'/retry-layout.json',JSON.stringify(retryLayout,null,2));
+    assert.equal(geometry.fontSize[0],geometry.fontSize[1],'Status and Retry use the same text size.');
+    assert.equal(geometry.fontFamily[0],geometry.fontFamily[1],'Status and Retry use the same text face.');
+    assert.ok(Math.abs(geometry.delta)<=1,`Retry text baseline: ${JSON.stringify(retryLayout.at(-1))}`);
+    if(touch)assert.ok(geometry.buttonHeight>=44*zoom-1);
+   }
+   await status.evaluate(element=>element.open=false);
+   if((width===1280&&zoom===1)||(touch&&width===320))await row.screenshot({path:artifact+`/retry-${touch?'touch':'mouse'}-${scheme}-${width}.png`});
+  }
+ }
+ await devtools.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+ await page.emulateMedia({colorScheme:'light'});await page.evaluate(()=>document.documentElement.style.zoom='1');
+ await page.setViewportSize({width:320,height:844});await status.evaluate(element=>element.open=false);
  await page.screenshot({path:artifact+'/retry-mobile-320.png'});
  await retry.focus();await retry.press('Enter');
  const confirm=row.getByRole('button',{name:'Retry message',exact:true});
@@ -193,7 +224,7 @@ try{
  await page.reload();await expect(page.locator('[data-part="app"]')).toBeVisible();
  assert.equal(await page.evaluate(()=>window.fixtureNotifications.length),0); // Existing attention is not replayed on opening.
  assert.deepEqual(errors,[]);
- await writeFile(artifact+'/input-status-browser.json',JSON.stringify({passed:true,widths:[1280,390,320],cases:['quiet-host-receipt','quiet-execution-observations','quiet-included-done-unknown','actionable-failure','visible-retry','retry-confirmation-before-effect','retry-confirmation-survives-unrelated-publication','retry-escape','retry-refusal-no-auto-resend','retry-exact-edit-envelope','retry-preserves-draft','retry-keyboard-focus-and-next-tab','retry-delayed-result-keeps-newer-focus','retry-clean-replacement','cancel-response-label','keyboard-enter-space-failure-disclosure','failure-explanation-expanded-only','disclosure-focus-retained','draft-while-working','status-corrections','reload','touch-targets','native-saved-exact-failure','native-saved-no-timer','native-saved-quiet-terminal','native-saved-no-fallback','native-saved-unbound-ambiguous-conflict','native-saved-malformed-evidence','native-saved-observation-peer-excluded','native-saved-copy-only','native-saved-reload','opt-in-decision-notice','no-replay-on-opt-in','visible-selected-chat-suppressed','no-replay-on-hiding','hidden-selected-chat-notice-before-render','generic-decision-body-with-preview','dedup','no-replay-on-foreground-or-reload','click-is-navigation-only','only-explicit-restart'],actionNames:calls.map(call=>call.action),pageErrorCount:errors.length},null,2));
+ await writeFile(artifact+'/input-status-browser.json',JSON.stringify({passed:true,widths:[1280,390,320],retryLayout,cases:['retry-text-baseline-light-dark-zoom-touch-mouse-expanded','quiet-host-receipt','quiet-execution-observations','quiet-included-done-unknown','actionable-failure','visible-retry','retry-confirmation-before-effect','retry-confirmation-survives-unrelated-publication','retry-escape','retry-refusal-no-auto-resend','retry-exact-edit-envelope','retry-preserves-draft','retry-keyboard-focus-and-next-tab','retry-delayed-result-keeps-newer-focus','retry-clean-replacement','cancel-response-label','keyboard-enter-space-failure-disclosure','failure-explanation-expanded-only','disclosure-focus-retained','draft-while-working','status-corrections','reload','touch-targets','native-saved-exact-failure','native-saved-no-timer','native-saved-quiet-terminal','native-saved-no-fallback','native-saved-unbound-ambiguous-conflict','native-saved-malformed-evidence','native-saved-observation-peer-excluded','native-saved-copy-only','native-saved-reload','opt-in-decision-notice','no-replay-on-opt-in','visible-selected-chat-suppressed','no-replay-on-hiding','hidden-selected-chat-notice-before-render','generic-decision-body-with-preview','dedup','no-replay-on-foreground-or-reload','click-is-navigation-only','only-explicit-restart'],actionNames:calls.map(call=>call.action),pageErrorCount:errors.length},null,2));
  console.log('Input status browser passed, including explicit confirmed Retry, clean replacement and Cancel response (synthetic peer, no provider or push).');
 }catch(error){
  await writeFile(artifact+'/input-status-failure.json',JSON.stringify({error:String(error.stack||error),calls,errors,

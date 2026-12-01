@@ -44,7 +44,7 @@
 }
 #amp-one .a-compact-composer .a-compose-end>.a-send{border-radius:50%}
 #amp-one .a-compact-composer .a-compose-configuration{
- grid-area:settings;display:flex;justify-content:flex-start;align-items:center;min-width:0;min-height:32px;padding:0 2px;
+ grid-area:settings;display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;min-width:0;min-height:32px;padding:0 2px;
 }
 #amp-one .a-compact-composer .a-compose-stop{min-height:44px;margin-right:auto;flex:none;padding:6px 10px;font-size:var(--a-text-sm,13px)}
 #amp-one .a-compact-composer .a-compose-configuration>.a-model-control{display:flex;align-items:center;min-width:0;max-width:100%}
