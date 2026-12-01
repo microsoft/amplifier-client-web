@@ -21,7 +21,11 @@ for(const stage of ['response','body-error'])test(`slow Computers list coalesces
   await act(async()=>t.mock.timers.tick(3000));assert.equal(reads,1);
   await act(async()=>t.mock.timers.tick(2000));
   if(stage==='body-error')assert.match(text(root.toJSON()),/Interrupted list response/);else assert.match(text(root.toJSON()),/Refresh 1/);
-  await act(async()=>t.mock.timers.tick(1000));await act(async()=>t.mock.timers.tick(3000));assert.equal(reads,2);
+  // Successful initial activity starts a fresh three-second poll interval.
+  // Advance to that boundary before timing the next five-second response;
+  // MockTimers schedules nested timeouts at the current tick, not its old due time.
+  await act(async()=>t.mock.timers.tick(3000));assert.equal(reads,2);
+  await act(async()=>t.mock.timers.tick(3000));assert.equal(reads,2);
   await act(async()=>t.mock.timers.tick(2000));assert.match(text(root.toJSON()),/Refresh 2/);assert.equal(max,1);
  }finally{await act(async()=>root?.unmount());t.mock.timers.reset()}
 });
