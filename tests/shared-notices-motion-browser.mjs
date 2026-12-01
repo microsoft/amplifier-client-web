@@ -112,18 +112,20 @@ try{
   assert.ok(new Set(rows.map(row=>row.value)).size>1,selector+' changes over non-cycle temporal samples');
  }
  const advanced=page.locator('.a-appearance-more'),summary=advanced.locator(':scope>summary');
+ // The group that holds this control is also named Layout: take the control.
+ const layout=page.getByRole('combobox',{name:'Layout',exact:true});
  await expect(advanced).toHaveJSProperty('open',false);
  await expect(page.getByLabel('Density',{exact:true})).toBeVisible();
- await expect(page.getByLabel('Layout',{exact:true})).toBeHidden();
+ await expect(layout).toBeHidden();
  await expect(page.locator('[data-appearance-motion]')).toContainText('Standard motion is on');
  const before=await page.evaluate(()=>window.calls.length);
  await summary.focus();await summary.press('Enter');await expect(advanced).toHaveJSProperty('open',true);
- await expect(page.getByLabel('Layout',{exact:true})).toBeVisible();
+ await expect(layout).toBeVisible();
  await summary.press('Space');await expect(advanced).toHaveJSProperty('open',false);
  assert.equal(await page.evaluate(()=>window.calls.length),before,'Native disclosure dispatches nothing');
  await page.getByRole('button',{name:'This browser',exact:true}).click();
  await expect(page.getByRole('button',{name:'This browser',exact:true})).toHaveAttribute('aria-pressed','true');
- await expect(page.getByLabel('Layout',{exact:true})).toBeHidden();
+ await expect(layout).toBeHidden();
  await page.evaluate(()=>window.setPreview(true));
  await expect(page.locator('.a-appearance-preview')).toBeVisible();
  await expect(page.locator('.a-appearance-preview button')).toBeVisible();
