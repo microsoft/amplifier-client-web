@@ -12,7 +12,7 @@ const compiled=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',content
  import React from 'react';import {createRoot} from 'react-dom/client';
  import {AccessMode} from './src/access-mode';import {MaintenanceSettings} from './src/maintenance';
  import {SettingsPageContext} from './src/settings-ui';import {SettingsExperience} from './src/settings-experience';
- import {DecisionModelSettings} from './src/decision-model-settings';
+ import {ComputersSettings} from './src/computers';
  const root=createRoot(document.getElementById('amp-one'));let generation=0;
  window.calls=[];window.reject=false;window.delay=false;
  const access={revision:4,mode:'ask',source:'app',overrides:{app:{mode:'inherit'},workspace:{mode:'ask'},session:{mode:'full'}}};
@@ -38,7 +38,8 @@ const compiled=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',content
    if(name==='access.set'){if(window.delay)await new Promise(done=>window.finishAccess=done);return window.reject?{accepted:false,error:'Fixture access refused'}:{accepted:true,result:access}};
    if(name==='permissions.get'){if(options.failedRead){setState(old=>({...old,permissions:null}));return {accepted:false,error:'Fixture read unavailable'}}setState(old=>({...old,permissions:{...old.permissions,scope:args.scope,allowed:[],denied:[]}}));return {accepted:true}};
    if(name==='permissions.save')return window.reject?{accepted:false,error:'Fixture permission refusal'}:{accepted:true};
-   if(name==='providers.configureDecisions')return {accepted:false,error:'Fixture decision preference refused'};
+   if(name==='computers.list')return {accepted:true,result:{sessionId:args.sessionId||null,devices:[]}};
+   if(name==='computers.connect')return {accepted:true,result:{ready:false,url:'https://reach.invalid/setup',reason:'Choose access in Amplifier Reach.'}};
    if(name==='notifications.save'){window.notificationRequest=args;return {accepted:true,operationId:'inert-notification-save'}};
    if(name==='externalAgents.list')return {accepted:true,result:{agents:[]}};
    if(name==='externalAgents.save')return {accepted:false,status:403,unconfirmed:true,error:'Fixture external change unconfirmed'};
@@ -49,7 +50,7 @@ const compiled=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',content
   return <div data-scene={kind+'-'+options.id}>
    {kind==='access'?<AccessMode session={{id:'inert-chat'}} globalOnly={options.globalOnly} act={send}/>:
    kind==='paths'?<SettingsPageContext.Provider value="permissions"><MaintenanceSettings state={state} act={send} projectOnly={!!options.projectOnly}/></SettingsPageContext.Provider>:
-   kind==='decisions'?<DecisionModelSettings state={state} act={send} navigate={navigate}/>:
+   kind==='computers'?<ComputersSettings state={state} act={send}/>:
    <SettingsExperience state={state} act={send} dispatch={send} open close={()=>{closed.current++}}/>}
   </div>;
  }
@@ -64,9 +65,6 @@ try{
  browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:['--disable-dev-shm-usage']});
  const context=await browser.newContext();
  await context.route('**/api/**',async route=>{
-  if(route.request().method()==='GET'&&new URL(route.request().url()).pathname==='/api/ui-use/v1/state'){
-   await route.fulfill({json:{featureSetup:{supported:false,reason:'Fixture installs nothing'}}});return;
-  }
   report.forbidden.push({method:route.request().method(),path:new URL(route.request().url()).pathname});await route.abort();
  });
  const page=await context.newPage();page.on('pageerror',error=>report.errors.push(error.message));
@@ -81,7 +79,7 @@ try{
   }
   const expected=id.startsWith('U03.access')?'Entry copy identifies the app default or explains chat scope. Inherit/ask/full and owner scopes send exact revision/identity; refusal remains recoverable without replay.':
    id.startsWith('U03.paths')?'Reviewed owner-scope paths retain explicit overlap/empty/error state and refuse unsafe saves.':
-   id.startsWith('U08.decisions')?'Purpose/provider/model consent is explicit; refused synthetic save retains draft and discard restores saved selection.':
+   id.startsWith('U08.computers')?'No retired local decision editor; setup is an explicit Reach handoff, not an access grant.':
    id.includes('notification')?'Real Settings root protects private notification drafts and pending operation ownership through Keep/Review/Discard.':
    id.includes('external-unknown')?'Real Settings root refuses Discard of unconfirmed external-agent command and retains identical command ID/args for explicit same-change readback.':
    'Real Settings root retains unfinished AI step and model through return/late catalog, Keep/Review/Discard without saving.';
@@ -148,21 +146,18 @@ try{
    await expect(page.getByRole('button',{name:'Load permissions',exact:true})).toBeEnabled();
    assert.equal(await page.evaluate(()=>window.calls.some(c=>c.name==='permissions.save')),false);
   });
-  for(const purpose of ['both','browser','computer'])for(const provider of ['fixed','local'])await check('U08.decisions.'+purpose+'.'+provider+'.'+width,async()=>{
-   await mount('decisions');
-   await page.getByRole('combobox',{name:'Use for',exact:true}).selectOption(purpose);
-   await page.getByRole('combobox',{name:'Action selection',exact:true}).selectOption('decision');
-   await page.getByRole('combobox',{name:'Provider connection',exact:true}).selectOption(provider);
-   if(provider==='fixed')await page.locator('#decision-model').selectOption('b');
-   else{await page.locator('#decision-model').fill('exact/local-id');await page.getByRole('textbox',{name:'Decision service endpoint (optional)',exact:true}).fill('https://fixture.invalid')}
-   await expect(page.getByRole('button',{name:'Save selection',exact:true})).toBeDisabled();
-   await page.getByRole('checkbox',{name:/^Allow observations/}).check();
-   await page.getByRole('button',{name:'Save selection',exact:true}).click();
-   await expect(page.getByRole('alert')).toContainText('Fixture decision preference refused');
-   const call=await page.evaluate(()=>window.calls.find(c=>c.name==='providers.configureDecisions'));
-   assert.equal(call.args.purpose,purpose);assert.equal(call.args.backend.provider,provider);assert.equal(call.args.allowExternalState,true);
-   await page.getByRole('button',{name:'Discard changes',exact:true}).click();
-   await expect(page.getByRole('combobox',{name:'Action selection',exact:true})).toHaveValue('standard');
+  await check('U08.computers.explicit-handoff.'+width,async()=>{
+   await mount('computers');
+   await expect(page.getByRole('combobox')).toHaveCount(0);
+   await page.getByRole('button',{name:'Connect a computer',exact:true}).press('Enter');
+   assert.equal(await page.evaluate(()=>window.calls.some(c=>c.name==='computers.connect')),false);
+   await page.getByRole('button',{name:'Connect with Amplifier Reach',exact:true}).press('Enter');
+   const link=page.getByRole('link',{name:'Open Amplifier Reach'});
+   await expect(link).toHaveAttribute('href','https://reach.invalid/setup');
+   await expect(link).toHaveAttribute('rel','noopener noreferrer');
+   assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name!=='computers.list').map(c=>({name:c.name,args:c.args}))),[{name:'computers.connect',args:{sessionId:'inert-chat'}}]);
+   await page.keyboard.press('Escape');
+   await expect(page.getByRole('button',{name:'Connect a computer',exact:true})).toBeFocused();
   });
   await check('U08.root.keep-review-discard.return-step.'+width,async()=>{
    await mount('root');await expect(page.locator('#ai-model-manual')).toHaveCount(1);

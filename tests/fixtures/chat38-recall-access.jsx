@@ -14,12 +14,6 @@ const memory=()=>({settings:{...settings},running:false,attempts:[],activity:nul
 const coverage={status:'ready',indexed:0,total:0,errorCount:0};
 const note={id:'note-b',scope:'task',revision:2,text:'Note café 😀',provenance:{origin:'explicit'},versions:[{revision:1,text:'Earlier note'},{revision:2,text:'Note café 😀'}]};
 const access={revision:'r1',mode:'ask',source:'app',overrides:{app:{mode:'inherit'},workspace:{mode:'ask'},session:{mode:'inherit'}}};
-function environment(){return {host:{label:'Synthetic serving host'},instanceId:'inert-host-b',platform:'fixture',python:{version:'fixture',path:'/fixture/python'},computerUsePackage:{status:'missing'}}}
-function ready(session,variant){
- const native=variant==='native',shared=variant==='shared';
- const code=native?'available':variant==='missing-permission'?'permission_required':variant==='unknown'?'native_status_failed':'unsupported';
- return {schemaVersion:1,sessionId:session.id,observedAt:1,host:environment(),nativeObservation:{available:native,status:native?'available':variant==='unknown'?'error':'unavailable',code,reason:'Synthetic '+variant,nextStep:'Review the named device; this check grants nothing.'},voiceObservation:{status:shared?'source_selected':'not_shared',source:shared?{kind:'window',label:'Synthetic shared source'}:null,expiresAt:shared?100:null,browserContext:'This browser only',nextStep:'Use explicit sharing controls.'},worker:{...environment(),status:'available',mountedTools:[],modules:[],browserContext:{reason:'Browser-only fixture; no executor'},computerControl:{status:variant==='mounted'?'mounted':variant==='not_mounted'?'not_mounted':'unavailable',doctorSupported:variant==='doctor',detail:'Synthetic control state'}},nextActions:[],featureSetup:{supported:false,reason:'Fixture installs nothing'}};
-}
 let generation=0;
 function Frame({kind,options,token}){
  const [page,setPage]=useState(options.page||'chat-memory');
@@ -87,7 +81,6 @@ function Frame({kind,options,token}){
   }
   if(name==='session.inspect')return {accepted:true,result:{sessionId:session.id,status:session.status,failure:session.failure,moduleFailures:[]}};
   if(name==='capacity.read')return {accepted:true,result:{observedAt:1,usage:{sessionId:session.id,calls:0,metrics:{},providers:[],coverage:{},excludedUnboundCalls:0}}};
-  if(name==='desktop.readiness')return {accepted:true,result:ready(session,options.readiness||'browser-only')};
   if(name==='configuration.operation.read')return {accepted:true,result:{sessionId:options.foreign?'foreign':session.id,operationId:session.pendingConfiguration.operationId,revision:3,attempts:1,state:{phase:options.phase||'error',effect:options.effect||'unknown'},recovery:{canReconcile:true,canResume:false},history:[]}};
   if(name==='configuration.operation.reconcile')return {accepted:true,operationId:session.pendingConfiguration.operationId,result:{recorded:true}};
   if(name==='session.recover')return {accepted:false,error:'Synthetic recovery copy refused'};

@@ -3,8 +3,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {request} from '../src/api.js';
 import {createStateStream} from '../src/state-stream.js';
-import {DesktopReadiness} from '../src/desktop-readiness.jsx';
-import {DecisionModelSettings} from '../src/decision-model-settings.jsx';
+import {ComputersSettings} from '../src/computers.jsx';
 import {ExecutionLimits} from '../src/testing-execution-settings.jsx';
 import {SettingsExperience} from '../src/settings-experience.jsx';
 import {UpdateSettings} from '../src/updates.jsx';
@@ -29,8 +28,7 @@ function Scene(){
  window.fixtureUnmount=()=>root.unmount();
  if(closed)return <p data-closed>Settings closed</p>;
  if(kind==='capacity')return <div className="a-dialog"><SettingsExperience state={state} act={act} dispatch={send} open close={()=>setClosed(true)}/></div>;
- if(kind==='desktop')return <DesktopReadiness state={state} session={{id:'controls-chat'}} act={act}/>;
- if(kind==='decision')return <DecisionModelSettings state={state} act={act} navigate={()=>{throw Error('Unexpected decision navigation')}} onConnect={()=>{throw Error('Unexpected account connection')}}/>;
+ if(kind==='computers')return <ComputersSettings state={state} session={{id:'controls-chat'}} act={send}/>;
  if(kind==='execution')return <ExecutionLimits act={send} navigate={()=>{}}/>;
  return <UpdateSettings state={state} act={act}/>;
 }

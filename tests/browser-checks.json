@@ -42,9 +42,9 @@
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/question-answer-focus"}
     },
     {
-      "id": "computer-panel-focus",
+      "id": "computer-picker-focus",
       "command": ["node", "tests/computer-panel-focus-browser.mjs"],
-      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/computer-panel-focus"}
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/computer-picker-focus"}
     },
     {
       "id": "new-draft-focus",
@@ -117,9 +117,14 @@
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/model-options-depth"}
     },
     {
-      "id": "ui-use-scope",
+      "id": "computers-scope",
       "command": ["node", "tests/ui-use-scope-browser.mjs"],
-      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/ui-use-scope"}
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/computers-scope"}
+    },
+    {
+      "id": "computers-controls",
+      "command": ["node", "tests/ui-use-controls-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/computers-controls"}
     },
     {
       "id": "u03-u08-settings",

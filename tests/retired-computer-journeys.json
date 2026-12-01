@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "sourceBeforeAdaptation": "593cc846a031172688b8d3a04b17ee7bf56fdefd",
+  "retirementOwner": "Accepted public Computers/Reach integration 2b20886a31c3e0e0dc1464ff8a7d4a411e327ab0",
+  "meaning": "Retirement is not a pass. Historical assertions remain in Git. No removed production controller is recreated by these tests.",
+  "registry": {
+    "retired": ["computer-panel-focus", "ui-use-scope"],
+    "replacement": ["computer-picker-focus", "computers-scope", "computers-controls"],
+    "retainedChanged": ["u03-u08-settings"]
+  },
+  "journeys": [
+    {
+      "files": ["tests/ui-use-controls.test.mjs", "tests/ui-use-controls-browser.mjs"],
+      "retired": ["Managed-browser URL form and open/close actions", "Private live-browser typing and coordinate/key/scroll controls", "Permanent Stop/resume state", "Connected live browser frame polling", "Native desktop capture", "Native/managed-browser/decision-provider installation and installation receipt recovery"],
+      "why": "These controls no longer exist in the canonical client. Reach owns its setup and direct interaction; current client owns explicit Computers selection, optional snapshot and independent Interrupt.",
+      "preserved": ["Slow read coalescing and recovery", "Refused or unconfirmed selection feedback without fallback/replay", "Draft preservation", "Interrupt independent of a pending preview", "Close fences late snapshot", "Keyboard focus, next Tab, emulated forced-colors/reduced-motion and narrow reflow"],
+      "checks": ["tests/ui-use-controls.test.mjs", "tests/ui-use-controls-browser.mjs"]
+    },
+    {
+      "files": ["tests/ui-use-scope.test.mjs", "tests/ui-use-scope-browser.mjs"],
+      "retired": ["Global/workspace/chat browser preference hierarchy and reset", "Global DesktopReadiness without selected-chat binding"],
+      "why": "Computers has an explicit or selected conversation binding, or no-session setup. It is not the removed preference editor.",
+      "preserved": ["Exact explicit/selected/no-session action arguments", "No local permission/model editor or implicit grant", "Late old list and management response isolation", "No stale handoff after changing chats", "Private message draft retained"],
+      "checks": ["tests/ui-use-scope.test.mjs", "tests/ui-use-scope-browser.mjs"]
+    },
+    {
+      "files": ["tests/u08-root-decision.test.mjs", "tests/u03-u08-settings-browser.mjs"],
+      "retired": ["U08 decision purpose/provider/model/endpoint/consent editor"],
+      "retiredExpandedCases": {"unit": 23, "browser": 12},
+      "preserved": ["External-agent unknown command refuses discard and retains exact command", "Access/path permission and root Settings draft/notification assertions", "Explicit current Reach setup without local model/permission mutation"],
+      "checks": ["U08.computers.setup.*", "U08.computers.explicit-handoff.*", "U08.root.*", "U03.access.*", "U03.paths.*"]
+    },
+    {
+      "files": ["tests/computer-panel-focus-browser.mjs"],
+      "retired": ["Header Browser & computer shortcut", "Old Computer access Advanced page", "Removed shortcut falls back to Chat"],
+      "preserved": ["Full App current picker keyboard open/close/Escape", "Exact opener and next Tab in real composer", "Visible outline and hit area", "Late target list cannot steal newer focus after close", "Draft retained and chat navigation performs no device mutation"],
+      "checks": ["computer-picker-focus"]
+    },
+    {
+      "files": ["tests/header20-browser.mjs"],
+      "retired": ["H28 native header shortcut positive activation (3 variants)"],
+      "preserved": ["H11 native/external menu composition and exact access route", "H28-retired-shortcut absence regression", "All other header families unchanged"]
+    },
+    {
+      "files": ["tests/chat38-recall-access-browser.mjs", "tests/fixtures/chat38-recall-access.jsx"],
+      "retired": ["D-readiness-* (8)", "D-routes-* (4)", "D-source-change (1)"],
+      "why": "Legacy readiness/native snapshot/doctor controls are removed. chat-computer now means Screen sharing, not the new Computers chooser.",
+      "preserved": ["D-screen-sharing-route checks exact current route and absent retired controls without pretending to qualify capture", "All M/P/A/C/E cases unchanged"]
+    },
+    {
+      "files": ["tests/settings17-controls-browser.mjs", "tests/settings17-controls-fixture.jsx"],
+      "retired": ["C-DESKTOP-STATES", "C-DESKTOP-INSTALL", "C-DESKTOP-PROXY", "C-DECISION-SUPPORT", "C-DECISION-PENDING", "C-DECISION-REFUSAL"],
+      "preserved": ["C-COMPUTERS-STATES", "C-COMPUTERS-HANDOFF", "Two capacity, three execution, two update families unchanged", "tests/settings17-controls.test.mjs unchanged"]
+    }
+  ]
+}
