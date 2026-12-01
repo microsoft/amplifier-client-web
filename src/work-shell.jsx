@@ -52,7 +52,6 @@ function ActionMenu({label,children,icon=<MoreHorizontal/>,badge,caption}){
 }
 export function AppFooter({state,connected,open,act}){
  return <div className="a-work-footer">
-  {state.instanceBranding&&<span className="a-instance-footer-label" title={state.instanceBranding.name}>{state.instanceBranding.name}</span>}
   <div className="a-footer-status"><ShellSlot name="app.status"><span className={`a-dot ${connected?'':'pending'}`} title={connected?'Connected':'Reconnecting'}/></ShellSlot><span>{connected?'Connected':'Reconnecting…'}</span><ShellSlot name="app.actions"><ActionMenu label="App options" badge={<AttentionBadge state={state} count={Math.max(state.attention?.badgeUnread??state.attention?.unread??0,state.attention?.settingsUnread??0)}/>}>
    <button title="Activity and unread notifications" onClick={()=>open('activity')}><Bell/><span>Activity</span><AttentionBadge state={state}/></button>
    <button onClick={()=>open('feedback')}><Bug/>Send feedback</button>
@@ -94,7 +93,7 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
  const displayTitle=useChatTitle(session,{eager:!browsing}).title;
  const workspace=surface==='workspace'?state.workspaces?.find(row=>row.id===state.view.workWorkspaceId):null;
  const navigationNarrow=useNarrowScreen(NAVIGATION_NARROW_QUERY);
- const navOpen=navigationExpanded(state.view,navigationNarrow),header=useRef(null);
+ const peek=nav?.peek,navOpen=navigationExpanded(state.view,navigationNarrow)||!!peek?.active,header=useRef(null);
  // Share inert ownership with the modal helpers; restoring a captured JSX
  // inert attribute after a panel closes would otherwise block the header.
  useInertWhile(header,panelOpen);
@@ -113,7 +112,7 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
  const title=surface==='home'?'Home':surface==='workspaces'?'All workspaces':surface==='chats'?'All chats':surface==='workspace'?workspace?.name||'Workspace':displayTitle;
  return <header ref={header} className="a-work-header" data-part="header" {...fileDropHandlers}>
   <button type="button" className="a-brand a-work-brand" data-instance-brand aria-label="Amplifier Home" title={state.instanceBranding?.name||'Amplifier Home'} onClick={()=>nav.home({navExpanded:false})}><img src={state.instanceBranding?instanceIcon(state.instanceBranding,192,instanceAccent):'/branding/icons/amplifier-icon-128.png'} alt=""/><span>{instanceLabel(state.instanceBranding)}</span></button>
-  <button id="navigation-toggle" type="button" className="a-icon a-work-nav-toggle" aria-label={navOpen?'Close navigation':'Open navigation'} aria-expanded={navOpen} aria-controls="workspace-navigation" data-action="view.update" onClick={()=>act('view.update',{patch:{navExpanded:!navOpen,...(!navigationNarrow?{navPinned:!navOpen}:{}),toolbarMenuOpen:false}})}><PanelLeft/>{!navOpen&&<AttentionBadge state={state}/>}</button>
+  <button id="navigation-toggle" type="button" className="a-icon a-work-nav-toggle" aria-label={peek?.active?'Pin navigation open':navOpen?'Close navigation':'Open navigation'} aria-expanded={navOpen} aria-controls="workspace-navigation" data-action="view.update" {...peek?.trigger} onClick={()=>{const next=!!peek?.active||!navOpen;act('view.update',{patch:{navExpanded:next,...(!navigationNarrow?{navPinned:next}:{}),toolbarMenuOpen:false}});peek?.dismiss()}}><PanelLeft/>{!navOpen&&<AttentionBadge state={state}/>}</button>
   <nav className="a-site-navigation" aria-label="Site navigation">
    <button type="button" className="a-icon a-work-home-nav" aria-label="Home" title="Home" aria-current={surface==='home'?'page':undefined} onClick={()=>nav.home({navExpanded:false})}><HomeIcon/></button>
    <DestinationHistory history={nav.history} onVisit={nav.visitHistory} onRecent={nav.visitRecent} disabled={!!state.navigationPending}/>

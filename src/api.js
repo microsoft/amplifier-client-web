@@ -1,10 +1,14 @@
 import {createDraftJournal} from './draft-journal.js';
 import {downloadBlobContent} from './appearance-library.js';
+import {sidebarPreferences} from './sidebar-preferences.js';
 // A page owns one presentation identity. Reload/duplicate restores a copy of
 // the previous view, never the same writable client as another live tab.
 export const clientId=crypto.randomUUID();
 export const draftJournal=createDraftJournal(clientId);
 let attachment,journalResumed=false;
+// An optional layout restore is attempted once per authenticated runtime binding.
+// A later draft-recovery/connection failure cannot replay an uncertain restore.
+const sidebarRestorations=new Map();
 let resumedPresentation=null;
 // Observation of this page's successful attach, not permission to choose another
 // client. Private browser records may copy only their exact previous namespace.
@@ -91,6 +95,22 @@ export function attachClient(signal){
        resumedPresentation=Object.freeze({clientId,resumeClientId:confirmedResume,resumedClientId:confirmedResume,questionRecoveryClientId,
         hostInstanceId:result.hostInstanceId,historyScope:result.historyScope,generation});
       }else resumedPresentation=null;
+      let sidebarRestore;
+      if(generation===authenticationGeneration&&result.clientId===clientId&&result.hostInstanceId&&result.historyScope){
+       const saved=sidebarPreferences.read(result);
+       // Restore ordinary private presentation before the first state stream,
+       // even in a fresh PWA document without a sessionStorage predecessor.
+       if(Object.keys(saved).length){
+        const binding=JSON.stringify([generation,result.historyScope,result.hostInstanceId]);
+        if(!sidebarRestorations.has(binding)){
+         sidebarRestorations.set(binding,request('/api/actions',{method:'POST',signal,
+          body:{action:'view.update',args:{patch:{...saved,navExpanded:false}}}})
+          .then(()=>({status:'restored'}),error=>({status:'failed',unconfirmed:error.unconfirmed===true,
+           message:'Your saved sidebar layout could not be confirmed. Navigation is still available; your saved preferences were kept.'})));
+        }
+        sidebarRestore=await sidebarRestorations.get(binding);
+       }
+      }
       if(!journalResumed){draftJournal.resume(resumeClientId);journalResumed=true}
       try{sessionStorage.setItem('amplifier.clientId',clientId)}catch{}
       // Restore into this new private view before opening its state stream. No
@@ -100,7 +120,7 @@ export function attachClient(signal){
         catch(error){if(error.status!==404)throw error;continue} // Keep missing-chat text locally; never block opening the app.
         draftJournal.acknowledge(entry);
       }
-      return result;
+      return sidebarRestore?{...result,sidebarRestore}:result;
     }).catch(error=>{attachment=null;throw error});
   }
   return attachment;

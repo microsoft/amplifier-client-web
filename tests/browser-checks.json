@@ -242,6 +242,13 @@
       }
     },
     {
+      "id": "sidebar-preferences",
+      "command": ["node", "tests/sidebar-preferences-browser.mjs"],
+      "env": {
+        "AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/sidebar-preferences"
+      }
+    },
+    {
       "id": "sidebar-responsive",
       "command": ["node", "tests/sidebar-controls-browser.mjs"],
       "env": {

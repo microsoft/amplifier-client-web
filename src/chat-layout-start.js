@@ -18,7 +18,7 @@ export function startingLayoutActions(state,preference,{available=0,manualNaviga
   state.view?.canvasFocused||state.view?.canvasDraft?.open||state.view?.canvasDraft?.library||
   state.view?.workSurface&&state.view.workSurface!=='chat')return [];
  const value=layoutPreferences(preference),actions=[];
- const nav=value.navigation==='layout'?state.view?.navPinned:value.navigation==='open';
+ const nav=manualNavigation||value.navigation==='layout'?state.view?.navPinned:value.navigation==='open';
  // Small screens consume the starting choice without opening an overlay.
  if(!manualNavigation&&value.navigation!=='layout'&&available>640&&state.view?.navPinned!==nav)
   actions.push({action:'view.update',args:{patch:{navPinned:nav,navExpanded:false}}});
@@ -36,7 +36,7 @@ export function startingLayoutActions(state,preference,{available=0,manualNaviga
 }
 // Initialization records contain destination identifiers and booleans only.
 // This is not another host state cache; saved Canvas restoration stays host-owned.
-export function createLayoutStarts({storage=()=>globalThis.sessionStorage,authentication=()=>null}={}){
+export function createLayoutStarts({storage=()=>globalThis.sessionStorage,authentication=()=>null,navigationPreference=()=>null}={}){
  let rows={},epoch=0,navSequence=0,canvasSequence=0;
  const acceptedOrder=new Map();
  const migrated=new Set();
@@ -123,13 +123,16 @@ export function createLayoutStarts({storage=()=>globalThis.sessionStorage,authen
     ...(!saved?.manualNavigation&&inherited?.manualNavigation?{manualNavigation:true,navigation:inherited.navigation}:{}),
     ...(!saved?.manualCanvas&&inherited?.manualCanvas?{manualCanvas:true}:{}),
    });
-   const options={...environment,manualNavigation:!!saved?.manualNavigation||!!inherited?.manualNavigation,
+   const options={...environment,manualNavigation:typeof navigationPreference(state)==='boolean'||!!saved?.manualNavigation||!!inherited?.manualNavigation,
     manualCanvas:!!saved?.manualCanvas||!!inherited?.manualCanvas};
    return {epoch,scope:scope(state),authenticatedGeneration:token.authenticatedGeneration,sessionId:state.selectedSessionId??null,
     preference:token.preference,options,actions:startingLayoutActions(state,token.preference,options)};
   },
   current(plan,state){return !!plan&&plan.epoch===epoch&&plan.scope===scope(state)&&generation(state)===plan.authenticatedGeneration&&(state.selectedSessionId??null)===plan.sessionId},
   restoredNavigation(token,state){
+   // Browser-wide explicit sidebar choices supersede old per-chat layout
+   // records. Keep the separate Canvas starting/restoration behavior intact.
+   if(typeof navigationPreference(state)==='boolean')return null;
    if(!token||token.action!=='session.select'||token.epoch!==epoch||scope(state)!==token.scope||generation(state)!==token.authenticatedGeneration)return null;
    const saved=get(state);
    return state?.selectedSessionId===token.args.id&&saved?.manualNavigation&&typeof saved.navigation==='boolean'?saved.navigation:null;

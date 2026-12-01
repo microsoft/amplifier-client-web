@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as queueApi from '../src/settings-action-queue.js';
 import * as api from '../src/api.js';
+import {layoutCommand} from '../src/chat-layout-start.js';
+import {createSidebarPreferences} from '../src/sidebar-preferences.js';
+import {createPendingView} from '../src/pending-view.js';
 const main=readFileSync(new URL('../src/main.jsx',import.meta.url),'utf8');
 const body=main.split(' const dispatch=useCallback(')[1]?.split('\n },[acceptState,handleEffects,awaitState]);')[0];
 assert.ok(body?.includes('enqueueSettings.current(queue,timedExecute'),'Use the production dispatch and queue call');
@@ -14,20 +17,21 @@ async function authenticate(value){
  try{globalThis.fetch=async()=>new Response('{}',{headers:{'X-Amplifier-History-Scope':value.historyScope}});await api.request('/api/state');api.confirmAuthenticationBaseline(value,api.authenticationBoundary().generation)}
  finally{globalThis.fetch=old}
 }
-function setup(initial=client()){
+function setup(initial=client(),{awaitState=async()=>{}}={}){
  const blocked=gate(),latest=ref({client:initial,selectedSessionId:'chat-a',view:{panel:'chat-share'}}),commands=ref(blocked.promise);
  const noop=()=>{},no=()=>false;
- const env={...queueApi,...api,latest,commandQueue:commands,providerReadQueue:ref(Promise.resolve()),enqueueSettings:ref(queueApi.createSettingsActionQueue()),
+ const sidebarPreferences=createSidebarPreferences({storage:()=>undefined});
+ const env={...queueApi,...api,layoutCommand,sidebarPreferences,latest,commandQueue:commands,providerReadQueue:ref(Promise.resolve()),enqueueSettings:ref(queueApi.createSettingsActionQueue()),
   layoutStarts:ref({resume:noop,begin:()=>null,manual:noop}),clientResume:()=>null,layoutChoice:ref(null),suggestionFence:ref(null),
   deliveryAuthentication:ref(0),isCapabilityCardAction:no,isNavigationAction:no,usesNavigationQueue:no,archiveRevision:ref(0),
   settingsNavigation:ref(null),workspaceSettingsNavigation:ref(null),canvasDirtyBarrier:ref(null),canvasInputRevision:ref(0),
-  pendingView:ref({apply:value=>value}),actionFeedback:ref({begin:()=>noop}),trackAction:()=>noop,
+  pendingView:ref(createPendingView()),actionFeedback:ref({begin:()=>noop}),trackAction:()=>noop,
   navigationQueue:ref(Promise.resolve()),voiceControlQueue:ref(Promise.resolve()),canvasVisibilityQueue:ref(Promise.resolve()),reviewQueue:ref(Promise.resolve()),sendQueue:ref(Promise.resolve()),capabilityCardQueue:ref(Promise.resolve()),
-  handledActionResults:ref(new WeakSet()),handleEffects:noop,acceptState:noop,awaitState:async()=>{},recordActionTiming:noop,stopFailureOutcome:noop,
+  handledActionResults:ref(new WeakSet()),handleEffects:noop,acceptState:noop,awaitState,recordActionTiming:noop,stopFailureOutcome:noop,
   setState:noop,serverState:ref(null),conversationNavigation:ref({settleFocus:noop}),destinationHistory:ref({}),capabilityStopFence:ref({}),
   captureReviewMutation:api.captureReviewMutation,assertReviewMutationCurrent:api.assertReviewMutationCurrent};
  const dispatch=new Function(...Object.keys(env),`let dispatch; dispatch=${body}\n }; return dispatch;`)(...Object.values(env));
- return {dispatch,latest,blocked,commands};
+ return {dispatch,latest,blocked,commands,sidebarPreferences};
 }
 const mutations=[['session.shareCreate',{id:'snapshot-private',contentHash:'a'.repeat(64),visibility:'anyone_with_link'}],['session.shareRevoke',{id:'snapshot-private'}],...['outputs.attach','outputs.write','outputs.review','outputs.comment','outputs.unlink','outputs.relink'].map(action=>[action,{sessionId:'chat-a',id:'output-private',body:'PRIVATE REVIEW NOTE'}])];
 for(const [action,args] of mutations)for(const change of ['host','account','auth-expiry'])test(`queued ${action} refuses ${change} replacement before any POST`,async()=>{
@@ -138,5 +142,16 @@ test('review queue refuses missing identities, but does not add a guard to passi
   h.blocked.resolve();await assert.rejects(pending,error=>error.beforePost===true);assert.equal(posts,0);
   for(const name of ['outputs.read','outputs.list','session.sharePreview','session.shareList','view.update','feedback.submit'])
    assert.equal(api.captureReviewMutation(name,client()),null);
+ }finally{globalThis.fetch=old}
+});
+
+test('actual dispatch retains a positively accepted sidebar choice when following state confirmation fails',async()=>{
+ const old=globalThis.fetch,h=setup(client(),{awaitState:async()=>{throw Error('Synthetic state recovery failure')}});let posts=0;
+ try{
+  await authenticate(h.latest.current.client);
+  globalThis.fetch=async()=>{posts++;return new Response('{"accepted":true,"stateRevision":10,"hostInstanceId":"host-a"}')};
+  const pending=h.dispatch('view.update',{patch:{navPinned:false}});
+  h.blocked.resolve();await assert.rejects(pending,/Synthetic state recovery failure/);
+  assert.equal(posts,1);assert.deepEqual(h.sidebarPreferences.read(client()),{navPinned:false});
  }finally{globalThis.fetch=old}
 });

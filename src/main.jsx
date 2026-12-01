@@ -27,7 +27,8 @@ import {ComposerReturnHelp} from './composer-return-preference.jsx';
 import {automaticReturnMode} from './composer-return.js';
 import {ReadingSettings,useReadingPreference} from './chat-reading-preference.jsx';
 import {LayoutSettings,useLayoutPreference,useChatColumn} from './chat-layout-preference.jsx';
-import {createLayoutStarts,applyStartingLayout} from './chat-layout-start.js';
+import {createLayoutStarts,applyStartingLayout,layoutCommand} from './chat-layout-start.js';
+import {sidebarPreferences} from './sidebar-preferences.js';
 import {readingResponses,transcriptVisible} from './chat-reading.js';
 import {TranscriptViewport} from './transcript-viewport.jsx';
 import {noticeRowId,interleaveNotices,stableNoticeAnchor} from './transcript-notices.js';
@@ -84,7 +85,7 @@ import {usePeerPreview,PeerPreviewCanvas} from './peer-preview';
 import {useStepInspector,StepInspector,StepInspectionContext} from './step-inspector';
 import {WorkspaceRail,AgentCanvas,SessionHistoryControls} from './shell-panels';
 import './app-toolbar.css';
-import {inertModalSiblings,useNarrowScreen,NAVIGATION_NARROW_QUERY} from './responsive-navigation';
+import {inertModalSiblings,useNarrowScreen,useNavigationPeek,NAVIGATION_NARROW_QUERY} from './responsive-navigation';
 import {NewChatSetup,newChatSetup} from './new-chat';
 import {ExternalAgentPicker} from './external-agent-picker';
 import {WorkspaceLayout} from './panel-layout';
@@ -175,6 +176,7 @@ function App(){
  useEffect(()=>onAuthenticationChange(scope=>{suggestionFence.current?.reset();clearSuggestionModels();actionCatalog.clear();deliveryAuthentication.current++;layoutStarts.current?.invalidate();setupRequest.current=null;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();setBootAttempt(value=>value+1)}),[]);
  const [state,setState]=useState(null),[hostCatalog,setHostCatalog]=useState(null),[error,setError]=useState(''),[connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[bootAttempt,setBootAttempt]=useState(0),[draft,setDraft]=useState(''),[workerDraft,setWorkerDraft]=useState(''),[agentAction,setAgentAction]=useState('view.update'),[agentArgs,setAgentArgs]=useState('{"patch":{"mode":"chat"}}'),[voice,setVoice]=useState({status:'idle'}),[uploading,setUploading]=useState(false);
  const [appearancePreferenceStatus,setAppearancePreferenceStatus]=useState({status:'idle'});
+ const [sidebarRestoreNotice,setSidebarRestoreNotice]=useState('');
  // One client-document owner survives modal/Canvas Settings mount changes.
  const appearancePreviewOwner=useRef({});
  const appearanceEditor=useAppearanceEditor(state?.appearance?.theme,'',{namespace:state?.appearance?.namespace});
@@ -189,7 +191,8 @@ function App(){
  const [awayFromBottom,setAwayFromBottom]=useState(false);
  const conversationElement=useRef(null),layoutPreference=useLayoutPreference();
  const layoutStarts=useRef(null),layoutChoice=useRef(layoutPreference.value);
- if(!layoutStarts.current)layoutStarts.current=createLayoutStarts({authentication:authenticationBoundary});
+ if(!layoutStarts.current)layoutStarts.current=createLayoutStarts({authentication:authenticationBoundary,
+  navigationPreference:state=>sidebarPreferences.read(state?.client).navPinned});
  layoutChoice.current=layoutPreference.value;
  const questionReviewState=useState({});
  const contextDismissalState=useState(()=>new Map());
@@ -301,6 +304,9 @@ function App(){
   else if(['conversation.send','conversation.stop','conversation.queue.sendNow','conversation.queue.edit','conversation.queue.resume','message.edit','message.reply','attachment.add','providers.configureSuggestions'].includes(action))suggestionFence.current?.invalidate();
   layoutStarts.current.resume(serverState.current,clientResume());
   const layoutIntent=layoutStarts.current.begin(action,args,pendingView.current.apply(latest.current),layoutChoice.current,{automatic:meta.layoutAutomatic});
+  const sidebarCommand=!meta.layoutAutomatic&&layoutCommand(action,args,latest.current);
+  const sidebarIntent=sidebarCommand?.action==='view.update'
+   ?sidebarPreferences.begin(latest.current?.client,sidebarCommand.args.patch,authenticationBoundary()):null;
   const reviewMutation=captureReviewMutation(action,latest.current?.client);
   if(action==='conversation.send'){
    args={sessionId:latest.current?.selectedSessionId,...args};
@@ -470,6 +476,9 @@ function App(){
      if(meta.layoutIsCurrent&&!meta.layoutIsCurrent())return {accepted:false,superseded:true};
      assertReviewMutationCurrent(reviewMutation,latest.current?.client);
      result=await request('/api/actions',{signal:meta.signal,method:'POST',body:{action,args,id:meta.id||crypto.randomUUID(),...(meta.expectedRevision!==undefined?{expectedRevision:meta.expectedRevision}:{})}});
+     // A positive preference receipt is independent of the following state
+     // confirmation. Preserve it even if that read fails; never replay the write.
+     sidebarPreferences.settle(sidebarIntent,latest.current?.client,authenticationBoundary(),result.accepted===true);
     }catch(error){
      if(stop){
       capabilityStopFence.current.settleStop(stop,stopFailureOutcome(error,stopPostStarted));
@@ -715,7 +724,8 @@ function App(){
  },[state?.sessions,outbox.entries]);
  // Shell snapshots are server-scoped. An optimistic browse patch can arrive
  // before its queued action; refresh only after the server accepts that scope.
- const shell=useShell(serverState.current,dispatch,clientId,state,{onError:reportError,onRecovered:()=>setConnectionFailure(afterReconnect),updatePresentation});
+ const navigationPeek=useNavigationPeek(state?.view,navigationNarrow,JSON.stringify([state?.client?.historyScope,state?.client?.hostInstanceId,state?.selectedSessionId,state?.selectedWorkspaceId,state?.view?.workSurface]));
+ const shell=useShell(serverState.current,dispatch,clientId,state,{onError:reportError,onRecovered:()=>setConnectionFailure(afterReconnect),updatePresentation,navigationPeek:navigationPeek.active});
  useChatColumn(conversationElement,layoutPreference.value,!!state&&shell.ready);
  useEffect(()=>{if(streamClient)layoutStarts.current.resume(serverState.current,clientResume())},[streamClient,state?.client?.historyScope,state?.client?.hostInstanceId]);
  useEffect(()=>root.current?actionFeedback.current.attach(root.current):undefined,[!!state,shell.ready]);
@@ -760,6 +770,7 @@ function App(){
   const timer=setTimeout(()=>{controller.abort();if(alive&&!latest.current)setError('The workspace is taking too long to respond. You can retry the connection.')},10000);
   attachClient(controller.signal).then(attachment=>{
    if(!alive)return;
+   setSidebarRestoreNotice(attachment.sidebarRestore?.status==='failed'?attachment.sidebarRestore.message:'');
    // The stream supplies the authoritative baseline. A separate state GET would
    // duplicate it and race it; explicit recovery still uses /api/state.
    const bindCatalog=frame=>actionCatalog.select(frame.client?.id===clientId?suggestionScope(frame):null);
@@ -1445,7 +1456,7 @@ function App(){
   return ()=>interaction===focusInteraction.current&&auth===authenticationBoundary().generation;
  };
  const workNavigation={browse,focusWorkspaceHeading,captureFocusInteraction,create:()=>setCreatingWorkspace(true),newChat,openRecordings,history:destinationTrail,visitHistory,visitRecent,
-  sidebarView:view,updateSidebar:patch=>act('view.update',{patch}),
+  sidebarView:view,updateSidebar:patch=>act('view.update',{patch}),peek:navigationPeek,
   home:(extra={})=>act('view.update',{patch:homePatch(presentation,extra,view)}),
   setPresentation:patch=>updatePresentation(patch).catch(reportError)};
  const previewVisible=!!peerPreview.active&&!browsing,inspectorVisible=!!stepInspector.active&&!browsing;
@@ -1496,6 +1507,7 @@ function App(){
   {!panel&&<ArchiveNotice value={archiveValue}/>}
   {chatLink?.status==='failed'&&<div className="a-alert" role="alert" data-chat-link-failure><span>Couldn’t open chat: {actionErrorMessage(chatLink.error)}</span><button type="button" onClick={()=>chatLinkReceiver.current.retry()}>Retry opening chat</button><button type="button" aria-label="Dismiss chat link" onClick={()=>chatLinkReceiver.current.dismiss()}><X/></button></div>}
   <ConnectionNotice connected={connected} updates={state.updates} failure={connectionFailure} onRetry={()=>setBootAttempt(value=>value+1)} onDismiss={()=>setConnectionFailure(null)}/>
+  {sidebarRestoreNotice&&<div className="a-alert" role="status"><span>{sidebarRestoreNotice}</span><button type="button" aria-label="Dismiss sidebar layout notice" onClick={()=>setSidebarRestoreNotice('')}><X/></button></div>}
   {error&&<div className="a-alert" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={()=>{setError('');act('view.update',{patch:{notice:null}})}} data-action="view.update"><X/></button></div>}
   {!externalConversation&&!state.runtime?.available&&<div className="a-alert a-runtime"><span><strong>Connect Amplifier to get started.</strong> {state.runtime?.error||'The Amplifier runtime is not installed. Install this app with its runtime dependencies, then relaunch.'}</span><button className="a-link" onClick={()=>open('settings')} data-action="view.update">Setup details <ChevronRight/></button></div>}
   <LiveChatActivity voice={voice} callSession={state.sessions.find(row=>row.id===state.voice?.sessionId)} callActive={callActive} act={act}><SharingIndicator sessionId={session?.id} visual={computerVisual} client={computerClient} dispatch={dispatch} onError={reportError}/></LiveChatActivity>
