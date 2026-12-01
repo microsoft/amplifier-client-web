@@ -1,0 +1,5 @@
+#amp-one .a-execution-control{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;min-width:0;margin-bottom:4px;padding-inline:6px;font-size:var(--a-text-sm,13px)}
+#amp-one .a-execution-control>button{min-height:44px;min-width:44px;flex:none}
+#amp-one .a-execution-control>button[aria-disabled=true]{opacity:.65;cursor:default}
+#amp-one .a-execution-control>span{flex:1;min-width:10em;overflow-wrap:anywhere}
+#amp-one .a-execution-control>span:empty{display:none}
