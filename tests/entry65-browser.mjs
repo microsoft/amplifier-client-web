@@ -160,8 +160,10 @@ try{
  for(const width of [1440,320])await check('window-overlay-'+width,[ED('entry.pwa.window-overlay'),ED('entry.pwa.sensory-reflow-remainder')],{width},'RealWCOcontroller accepts geometry/hide/resize; actualbutton focus kept and safe placement in rendered rules',async()=>{
   await reset();state.setup.providers=[{id:'literal',enabled:true,config:{default_model:'literal-model'}}];await newPage('/?wco=1',width);
   const root=page.locator('#amp-one'),header=root.locator('.a-work-header');await expect(header).toBeVisible();await expect(root).toHaveAttribute('data-window-controls-overlay','true');
-  const button=header.getByRole('button').filter({visible:true}).first();await button.focus();await page.evaluate(()=>window.entry65ActualOverlay.change({x:0,y:8,width:innerWidth-80,height:32}));
-  await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');await expect(button).toBeFocused();let bounds=await header.boundingBox();assert.ok(bounds.y>=48,'Production header must move below measured native strip');
+  // Hold the element itself: once the header stacks, another button is the
+  // first visible one, and a positional locator would name that control.
+  const button=await header.getByRole('button').filter({visible:true}).first().elementHandle();await button.focus();await page.evaluate(()=>window.entry65ActualOverlay.change({x:0,y:8,width:innerWidth-80,height:32}));
+  await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');await expect.poll(()=>button.evaluate(node=>node.isConnected&&node===document.activeElement)).toBe(true);let bounds=await header.boundingBox();assert.ok(bounds.y>=48,'Production header must move below measured native strip');
   const active=await sensory('.a-work-header');await expect(root).toHaveAttribute('data-window-controls-overlay','true');bounds=await header.boundingBox();assert.ok(bounds.y>=48,'Enlarged production header must remain below native strip');for(const control of active.focus)assert.ok(control.bounds.y>=48);await page.evaluate(()=>window.entry65ActualOverlay.change({x:0,y:0,width:innerWidth-80,height:48},false));await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');return {active,headerBelowNativeStrip:bounds.y};
  });
  for(const width of [1440,320])await check('suggestions-'+width,[ED('entry.new-user.prompt-suggestions')],{width,choices:3},'Threeproductionstarterbuttons fill exactdraft andhidewithoutSend; nonempty hides,clearrestores',async()=>{
