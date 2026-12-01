@@ -7,12 +7,13 @@ import {createServer} from 'vite';
 import {chromium,expect} from '@playwright/test';
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
 import {workGroups} from '../src/work-status.js';
+import {sameScope,shellScope} from '../src/shell/resources.js';
 
 const output=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/sidebar-preferences';
 const account='sidebar-browser-account',host='fixture-shell-host';
 const storageKey='amplifier.sidebar.v1:'+account;
-const report={scope:'mounted production App; synthetic host/action/resource receipts',cases:[],errors:[],external:[]};
-let vite,browser;
+const report={scope:'mounted production App; synthetic host/action/resource receipts',cases:[],errors:[],external:[],staleRequests:[]};
+let vite,browser,currentCase='initial launch';
 await mkdir(output,{recursive:true});
 try{
  const root=fileURLToPath(new URL('../',import.meta.url));
@@ -52,6 +53,7 @@ try{
   await page.addInitScript(installFixtureEvents);
   await page.route('**/*',async route=>{
    const request=route.request(),url=new URL(request.url());
+   try{
    if(url.origin!==appOrigin){report.external.push(url.href);return route.abort()}
    // The second browser origin uses the identical fixture asset server. Its
    // localStorage is genuinely separate; no DNS/listener/network setup is needed.
@@ -66,6 +68,18 @@ try{
    }
    if(url.pathname==='/api/actions'&&request.method()==='GET')return route.fulfill({json:
     ['view.update','shell.command','shell.view.update','session.select','session.draft'].map(name=>({name}))});
+   if(['/api/shell','/api/shell/resources'].includes(url.pathname)){
+    const requested=url.pathname==='/api/shell/resources'?request.postDataJSON().scope:JSON.parse(url.searchParams.get('scope'));
+    const current=shellScope(state);
+    if(!sameScope(requested,current)){
+     // A previously issued resource read may arrive after session.select. The
+     // production server refuses that old query; never feed it to an adapter
+     // which correctly asserts that its accepted demand is current.
+     const evidence={case:currentCase,path:url.pathname,requested,current};
+     report.staleRequests.push(evidence);console.log(JSON.stringify({staleRequest:evidence}));
+     return route.fulfill({status:409,json:{error:'Synthetic demand scope changed'}});
+    }
+   }
    const reply=fixture.response(request);if(reply!==undefined)return route.fulfill({json:runtime(reply)});
    if(url.pathname==='/api/state'){
     if(confirmation.fail){confirmation.reads++;return route.abort('failed')}
@@ -80,6 +94,11 @@ try{
    if(action==='session.select'){state.selectedSessionId=args.id;state.revision++}
    if(action==='session.draft'){state.selectedSessionId=null;state.attachmentDraftId='fresh-draft';state.revision++}
    return route.fulfill({json:{accepted:true,state:snapshot()}});
+   }catch(error){
+    const evidence={case:currentCase,path:url.pathname,current:shellScope(state),message:error.stack};
+    report.errors.push(evidence);console.error(JSON.stringify({fixtureFailure:evidence}));
+    return route.fulfill({status:500,json:{error:'Synthetic fixture failed; see retained request evidence'}});
+   }
   });
   await page.goto(appOrigin);await expect(page.locator('#navigation-toggle')).toBeVisible();
   return {page,state,calls,attachments,snapshot,confirmation};
@@ -137,6 +156,7 @@ try{
   await toggle.hover();await visibleRail(nav);await toggle.click();await outside(page);
   await visibleRail(nav);await expect(nav).toHaveAttribute('data-docked','true');
   await expect.poll(async()=> (await saved(page))?.navPinned).toBe(true);
+  currentCase='programmatic A/B/A selection';
   await page.evaluate(async()=>{
    await window.amplifier.dispatch('view.update',{patch:{navPinned:false,navExpanded:false}});
    await window.amplifier.dispatch('session.select',{id:'b'});
@@ -146,6 +166,7 @@ try{
   await visibleRail(nav);
   await expect.poll(async()=> (await saved(page))?.navPinned).toBe(true);
   assert.equal(await page.evaluate(()=>window.amplifier.getState().view.navPinned),true,'old per-chat false cannot fight browser-wide true');
+  currentCase='sidebar preference edits';
   report.cases.push('keyboard toggle; hover traversal/close delay; menu/focus retention; Escape; click pins; hover never saved or dispatched');
   // Browser-owned disclosures use the root view, not disposable module views.
   for(const name of ['Pinned','Workspaces','Recent chats']){
@@ -167,10 +188,12 @@ try{
   const expected=await saved(page);
   assert.deepEqual(expected,{navPinned:true,navMode:'status',navAge:'14d',navSectionsCollapsed:['pinned','workspaces','recent'],
    navStatusExpanded:['idle'],navStatusCollapsed:['attention','idle']});
+  currentCase='reload restore';
   await page.reload();await visibleRail(nav);
   await expect(nav.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(age).toHaveAttribute('aria-valuetext','Within the last 14 days');
   assert.deepEqual(await saved(page),expected);
+  currentCase='runtime restart restore';
   const restarted=await open(context,{runtimeHost:'new-runtime-after-update'});
   await visibleRail(restarted.page.locator('#workspace-navigation'));
   await expect(restarted.page.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
@@ -178,11 +201,13 @@ try{
   assert.deepEqual(await saved(restarted.page),expected,'same authenticated scope restores after runtime UUID changes');
   assert.ok(restarted.calls.some(call=>call.action==='view.update'&&call.args.patch.navPinned===true));
   await restarted.page.close();
+  currentCase='different origin';
   const separate=await open(context,{appOrigin:`http://localhost:${new URL(origin).port}`,runtimeHost:'new-runtime-after-update'});
   await hiddenRail(separate.page.locator('#workspace-navigation'));
   assert.equal(await saved(separate.page),null,'different browser origin has no saved record for the same account');
   assert.equal(separate.calls.filter(call=>call.action==='view.update').length,0);
   await separate.page.close();
+  currentCase='optional restore failure';
   const failed=await open(context,{restoreFailure:true});
   await expect(failed.page.locator('#navigation-toggle')).toBeVisible();
   await expect(failed.page.getByText('Your saved sidebar layout could not be confirmed.',{exact:false})).toBeVisible();
@@ -192,6 +217,7 @@ try{
   assert.deepEqual(await saved(failed.page),expected,'optional restore failure retains saved preferences');
   await failed.page.close();
   report.cases.push('runtime UUID changes restore same stable authenticated scope; other origin is isolated; optional unknown restore leaves mounted app usable without replay');
+  currentCase='fresh launch and expansion edits';
   await nav.getByRole('button',{name:'Browse',exact:true}).click();
   for(const name of ['Pinned','Workspaces','Recent chats'])await expect(nav.getByRole('button',{name,exact:true})).toHaveAttribute('aria-expanded','false');
   // Restore expansion edits as well as collapses; unrelated search is excluded.
@@ -219,6 +245,7 @@ try{
  }finally{await context.close()}
  const twoTabs=await browser.newContext({viewport:{width:1280,height:900}});
  try{
+  currentCase='two stale tabs';
   const a=await open(twoTabs),toggle=a.page.locator('#navigation-toggle');
   await toggle.focus();await toggle.press('Enter');
   await expect.poll(async()=> (await saved(a.page))?.navPinned).toBe(true);
@@ -237,6 +264,7 @@ try{
  }finally{await twoTabs.close()}
  const failedConfirmation=await browser.newContext({viewport:{width:1280,height:900}});
  try{
+  currentCase='failed state confirmation';
   const {page,calls,confirmation}=await open(failedConfirmation);
   confirmation.fail=true;
   await page.evaluate(()=>{
@@ -252,6 +280,7 @@ try{
   report.cases.push('positive preference receipt persists before failed state confirmation/recovery; no mutation replay');
  }finally{await failedConfirmation.close()}
  for(const failure of ['blocked','corrupt','full']){
+  currentCase=failure+' storage';
   const isolated=await browser.newContext({viewport:{width:1280,height:900}});
   try{
    await isolated.addInitScript(({failure,storageKey})=>{
@@ -269,6 +298,7 @@ try{
  }
  const touch=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  try{
+  currentCase='touch modal';
   await touch.addInitScript(({storageKey})=>localStorage.setItem(storageKey,JSON.stringify({navPinned:true,navMode:'status'})),{storageKey});
   const {page}=await open(touch),nav=page.locator('#workspace-navigation'),toggle=page.locator('#navigation-toggle');
   await hiddenRail(nav);
@@ -284,7 +314,7 @@ try{
  }finally{await touch.close()}
  assert.deepEqual(report.errors,[]);assert.deepEqual(report.external,[]);
  report.status='PASS';console.log(JSON.stringify(report));
-}catch(error){report.status='FAIL';report.error=error.stack;throw error}
+}catch(error){report.status='FAIL';report.case=currentCase;report.error=error.stack;throw error}
 finally{
  const cleanup=await Promise.allSettled([Promise.resolve().then(()=>browser?.close()),Promise.resolve().then(()=>vite?.close())]);
  report.cleanup=cleanup.map((entry,index)=>({resource:['browser','vite'][index],status:entry.status,...(entry.status==='rejected'?{error:String(entry.reason)}:{})}));
