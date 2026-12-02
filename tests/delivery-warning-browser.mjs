@@ -10,7 +10,11 @@ const artifact=process.env.AMPLIFIER_TEST_ARTIFACTS||'/tmp/delivery-warning';awa
 const message={id:'saved',inputId:'original',role:'user',text:'Keep this historical request and its reference.',attachments:[{id:'a',name:'reference.txt',size:12}],delivery:{status:'unknown',error:'Transport interrupted. Delivery is uncertain.'}};
 const session=id=>({id,title:id,sessionKind:'root',workspace:'/fixture',workspaceId:'project',status:'idle',historyManaged:true,historyLoaded:true,messages:[structuredClone(message)],workers:[]});
 let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{navPinned:true},sessions:[session('chat'),session('other')],workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],selectedSessionId:'chat',selectedWorkspaceId:'project',setup:{providers:[{id:'fixture',module:'provider-fixture',config:{default_model:'fixture-model'}}],providersLoadedAt:1,providersWorkspace:'/fixture'},canvas:{open:false}};
-const shell=createShellHttpFixture(()=>state),calls=[],pending=[],restartPending=[],reminderPending=[],errors=[];let vite,browser,page,holdChecks=false;
+// A host sends the account's history scope with the client identity. The page
+// refuses question actions without it and keys saved delivery rows by it.
+const adapter=createShellHttpFixture(()=>state),historyScope='synthetic-host/account';
+const shell={response:adapter.response,state:()=>{const value=adapter.state();return {...value,client:{...value.client,historyScope}}}};
+const calls=[],pending=[],restartPending=[],reminderPending=[],errors=[];let vite,browser,page,holdChecks=false;
 const outbox=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('amplifier.messageOutbox.v1')||'[]'));
 const emit=async()=>{state.revision++;await page.evaluate(s=>window.emitState(s),shell.state())};
 const original=()=>page.locator('[data-input-id="original"]');
@@ -164,7 +168,7 @@ try{
  // A saved steering row can still carry the earlier local unknown overlay.
  // Seed only this synthetic tab, then exercise real close/reopen controls.
  held.delivery={status:'unknown'};held.steering={...steeringBefore.steering};
- const overlay={id:'local-steering',commandId:'original',sessionId:'chat',scope:JSON.stringify(['fixture-shell-host','/fixture','chat']),text:held.text,attachments:held.attachments,attachmentIds:['a'],status:'unknown',error:'Original uncertain transport'};
+ const overlay={id:'local-steering',commandId:'original',sessionId:'chat',scope:JSON.stringify([historyScope,'/fixture','chat']),text:held.text,attachments:held.attachments,attachmentIds:['a'],status:'unknown',error:'Original uncertain transport'};
  await page.evaluate(row=>sessionStorage.setItem('amplifier.messageOutbox.v1',JSON.stringify([row])),overlay);
  await page.reload();await expect(original().getByRole('button',{name:'Close delivery item',exact:true})).toBeVisible();
  const beforeCloseCalls=calls.length;
@@ -205,6 +209,10 @@ try{
   answer:{text:'Saved choice '+id,questionRevision:1},delivery:{status,inputId:'input-'+id,message:'Fixture startup detail'}});
  state.sessions[0].questions=[question('rejected','rejected'),question('unknown','unknown')];await emit();
  const rejected=page.locator('[data-question-id="rejected"]'),unknown=page.locator('[data-question-id="unknown"]');
+ const undelivered=async()=>{
+  await expect(page.locator('[data-part="questions"] [data-question-id]')).toHaveCount(1);
+  await expect(rejected.getByText('Answer saved; not delivered.',{exact:true})).toBeVisible();
+ };
  await expect(rejected.getByText('Answer saved; not delivered.',{exact:true})).toBeVisible();
  await expect(rejected.getByText('Fixture startup detail',{exact:true})).toBeVisible();
  await expect(rejected.getByRole('button',{name:/Check delivery|Retry|Send again/})).toHaveCount(0);
@@ -239,7 +247,9 @@ try{
   state.sessions[0].questions[1]={...state.sessions[0].questions[1],revision:4,reminderDismissal:{inputId:'input-unknown',dismissedAt:123,origin:'ui',clientId:'fixture'}};state.revision++;
   await cleared.route.fulfill({json:{accepted:true,state:shell.state()}});
   await expect(page.locator('[data-part="questions"] [data-question-id="unknown"]')).toHaveCount(0);
-  await expect(page.locator('.a-question-notice')).toContainText('An answer was saved but not delivered');
+  // The chat no longer pins a second summary of its questions: the one answer
+  // that still needs review is the only card left.
+  await undelivered();
   await page.reload();
   await expect(page.locator('[data-part="questions"] [data-question-id="unknown"]')).toHaveCount(0);
   assert.equal(state.sessions[0].questions[1].delivery.status,'unknown');
@@ -252,7 +262,7 @@ try{
  // The ordinary chat mounts active questions only. Accepted history rendering
  // is qualified directly by questions-status.test.mjs, not an invented control.
  await expect(page.locator('[data-part="questions"]')).not.toContainText('Saved choice unknown');
- await expect(page.locator('.a-question-notice')).toContainText('An answer was saved but not delivered');
+ await undelivered();
  // Routine Updates shows only the current host-owned work list. Historical
  // stopped chats are not inferred from diagnostics or restored as user chores.
  const target={hostInstanceId:'fixture-shell-host',revision:'a'.repeat(40),generation:'b'.repeat(32),attemptId:'fixture-update'};

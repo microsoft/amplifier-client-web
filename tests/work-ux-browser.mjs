@@ -18,8 +18,9 @@ try{
   server:{host:'127.0.0.1',port:0,hmr:false},
   optimizeDeps:{entries:['tests/fixtures/work-ux.jsx'],include:['react','react-dom','react-dom/client','lucide-react']}});
  await vite.listen();
- browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',
-  args:['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']});
+ browser=await chromium.launch({headless:true,
+  ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),
+  args:process.env.CHROMIUM_SINGLE_PROCESS==='1'?['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']:['--disable-dev-shm-usage']});
  const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce',colorScheme:'light'});
  page.setDefaultTimeout(6000);
  page.on('pageerror',error=>report.pageErrors.push(error.message));
@@ -177,8 +178,11 @@ try{
    assert.equal((await calls()).filter(c=>c.action==='approval.respond').length,0);
   }],
   ['plan-failed','chat.plan.failed-disclosure',[],async()=>{
-   await expect(audited()).toContainText('Failed · Check evidence');
-   await summary('Plan').click();await expect(audited()).toContainText('Steps reported by the agent');
+   // The Plan is the agent's last reported checklist: a failed chat does not
+   // relabel its items with a runtime status.
+   await expect(audited()).toContainText('Reported in progress · Check evidence');
+   await expect(audited()).not.toContainText('Failed');
+   await summary('Plan').click();await expect(audited()).toContainText('Last checklist reported by the agent');
    await summary('Plan').click();
   }],
   ['work-empty','workspace.work.empty-filters',['Show work','Find work'],async()=>{

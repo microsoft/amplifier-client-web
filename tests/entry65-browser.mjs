@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium,expect} from '@playwright/test';
 import {createShellHttpFixture} from './shell-http-fixture.mjs';
 import {openSettingsPage} from './browser-settings.mjs';
+import {bounded} from './shared-work-async.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)),out=process.env.ENTRY65_OUTPUT||root+'output/entry65-v33';await mkdir(out,{recursive:true});
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const inputs=['src/main.jsx','src/base.css','src/api.js','src/shell/runtime.jsx','src/shell/resources.js','src/settings-experience.jsx','src/configuration-scope.jsx','src/setup-journey.jsx','src/new-chat.jsx','src/settings-drafts.jsx','src/window-controls-overlay.js','src/window-controls-overlay.css','public/login.html','public/offline.html','public/pwa.js','public/manifest.webmanifest','public/app-pages.css','tests/entry65-browser.mjs','tests/fixtures/entry65-scenes.jsx','tests/shell-http-fixture.mjs','package-lock.json','build-inputs.lock.json'];
@@ -17,11 +18,14 @@ const shells=new Map();
 const snapshot=clientKey=>(shells.get(clientKey)||shell).state();
 const json=(res,value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value))};
 function emit(){state={...state,revision:state.revision+1};for(const res of streams)if(!res.destroyed&&!holdFrames){res.write('event: state\ndata: '+JSON.stringify(snapshot(res.entry65Client))+'\n\n');report.sseFrames++;}}
-let vite,browser,context,page,origin;
+let vite,browser,context,page,origin,failure;
+// No step waits without a limit: a case, the launch and each close end with a
+// failure of their own, well inside the time a registry row is given.
+const caseLimitMs=90000,closeLimitMs=20000;
 const ED=id=>'ED22.'+id;
 const optionalSource='export default ({React})=>function EntryOptional(){return React.createElement("span",{"data-entry65-optional":true},"Optional entry witness")}';
 const optionalDigest=sha(optionalSource);
-async function check(id,leafIds,options,expected,run){if(process.env.ENTRY65_CASES&&!process.env.ENTRY65_CASES.split(',').some(prefix=>id.startsWith(prefix)))return;const row={id,leafIds,options,expected,status:'RUNNING',httpStart:report.http.length,sseStart:report.sseFrames};report.cases.push(row);try{row.observed=await run(row);row.status='PASS'}catch(e){row.status='FAIL';row.error=e.message;row.body=(await page?.locator('body').innerText().catch(()=>''))?.slice(0,3500);throw e}finally{row.httpEnd=report.http.length;row.sseFrames=report.sseFrames-row.sseStart;await writeFile(out+'/report.json',JSON.stringify(report,null,2)+'\n')}}
+async function check(id,leafIds,options,expected,run){if(process.env.ENTRY65_CASES&&!process.env.ENTRY65_CASES.split(',').some(prefix=>id.startsWith(prefix)))return;const row={id,leafIds,options,expected,status:'RUNNING',httpStart:report.http.length,sseStart:report.sseFrames};report.cases.push(row);try{row.observed=await bounded(run(row),caseLimitMs,'Case '+id);row.status='PASS'}catch(e){row.status='FAIL';row.error=e.message;row.body=(await page?.locator('body').innerText().catch(()=>''))?.slice(0,3500);throw e}finally{row.httpEnd=report.http.length;row.sseFrames=report.sseFrames-row.sseStart;await writeFile(out+'/report.json',JSON.stringify(report,null,2)+'\n')}}
 async function newPage(path='/',width=1440){await page?.close();page=await context.newPage();page.setDefaultTimeout(8000);await page.setViewportSize({width,height:1000});page.on('pageerror',e=>report.pageErrors.push(e.message));await page.goto(new URL(path,origin).href);}
 async function press(target){await target.focus();await expect(target).toBeFocused();await page.keyboard.press('Enter');}
 async function sensory(scope='body'){
@@ -111,6 +115,8 @@ try{
     }
     if(a==='theme.list')return json(res,{accepted:true,operationId:body.id,result:{items:[],errors:[]}});
     if(a==='externalAgents.list')return json(res,{accepted:true,operationId:body.id,result:{agents:[]}});
+    // The computer chooser reads its list for each chat: a host with no computer.
+    if(a==='computers.list')return json(res,{accepted:true,operationId:body.id,result:{sessionId:args.sessionId||null,devices:[]}});
     if(a==='modules.diagnostics'){assert.equal(args.scope,'global');state={...state,registry:{configurationTarget:{kind:'global'},diagnostics:{scope:'global',items:[]}}};emit();return json(res,{accepted:true,operationId:body.id,state:snapshot(clientKey)});}
     if(a==='configuration.defaults'){assert.ok(typeof args.workspace==='string');const key=JSON.stringify([args.workspace,args.bundle||'',...(args.location?.kind==='managed'?['managed']:[])]);state={...state,draftDefaults:{...state.draftDefaults,[key]:{phase:'ready',selection:{},bundle:args.bundle||''}}};emit();return json(res,{accepted:true,operationId:body.id,state:snapshot(clientKey)});}
     if(['providers.list','providers.decisionModels','routing.list','externalAgents.list','shell.report','appearance.preview.cancel'].includes(a))return json(res,{accepted:true,operationId:body.id,result:{},state:snapshot(clientKey)});
@@ -119,7 +125,9 @@ try{
    report.forbidden.push(req.method+' '+u.pathname);return json(res,{error:'Unplanned route blocked'},403);
   }catch(e){report.forbidden.push('producer:'+e.message);if(!res.headersSent)json(res,{error:'Literal producer refused invalid request'},500);else res.end();}
  })}}]});await vite.listen();origin=new URL(vite.resolvedUrls.local[0]).origin;
- browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox','--single-process','--no-zygote','--disable-dev-shm-usage']});context=await browser.newContext();
+ browser=await chromium.launch({headless:true,timeout:60000,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),args:process.env.CHROMIUM_SINGLE_PROCESS==='1'?['--no-sandbox','--single-process','--no-zygote','--disable-dev-shm-usage']:['--disable-dev-shm-usage']});
+ // Playwright's own Chromium asks for this before a page may write the clipboard.
+ context=await browser.newContext({permissions:['clipboard-read','clipboard-write']});
  await context.addInitScript(()=>{
   if(!new URLSearchParams(location.search).has('wco'))return;
   const overlay=new EventTarget();let rect={x:0,y:0,width:innerWidth-80,height:48};overlay.visible=true;overlay.getTitlebarAreaRect=()=>rect;
@@ -156,8 +164,10 @@ try{
  for(const width of [1440,320])await check('window-overlay-'+width,[ED('entry.pwa.window-overlay'),ED('entry.pwa.sensory-reflow-remainder')],{width},'RealWCOcontroller accepts geometry/hide/resize; actualbutton focus kept and safe placement in rendered rules',async()=>{
   await reset();state.setup.providers=[{id:'literal',enabled:true,config:{default_model:'literal-model'}}];await newPage('/?wco=1',width);
   const root=page.locator('#amp-one'),header=root.locator('.a-work-header');await expect(header).toBeVisible();await expect(root).toHaveAttribute('data-window-controls-overlay','true');
-  const button=header.getByRole('button').filter({visible:true}).first();await button.focus();await page.evaluate(()=>window.entry65ActualOverlay.change({x:0,y:8,width:innerWidth-80,height:32}));
-  await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');await expect(button).toBeFocused();let bounds=await header.boundingBox();assert.ok(bounds.y>=48,'Production header must move below measured native strip');
+  // Hold the element itself: once the header stacks, another button is the
+  // first visible one, and a positional locator would name that control.
+  const button=await header.getByRole('button').filter({visible:true}).first().elementHandle();await button.focus();await page.evaluate(()=>window.entry65ActualOverlay.change({x:0,y:8,width:innerWidth-80,height:32}));
+  await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');await expect.poll(()=>button.evaluate(node=>node.isConnected&&node===document.activeElement)).toBe(true);let bounds=await header.boundingBox();assert.ok(bounds.y>=48,'Production header must move below measured native strip');
   const active=await sensory('.a-work-header');await expect(root).toHaveAttribute('data-window-controls-overlay','true');bounds=await header.boundingBox();assert.ok(bounds.y>=48,'Enlarged production header must remain below native strip');for(const control of active.focus)assert.ok(control.bounds.y>=48);await page.evaluate(()=>window.entry65ActualOverlay.change({x:0,y:0,width:innerWidth-80,height:48},false));await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');return {active,headerBelowNativeStrip:bounds.y};
  });
  for(const width of [1440,320])await check('suggestions-'+width,[ED('entry.new-user.prompt-suggestions')],{width,choices:3},'Threeproductionstarterbuttons fill exactdraft andhidewithoutSend; nonempty hides,clearrestores',async()=>{
@@ -180,7 +190,7 @@ try{
   // An abort from a superseded attachment read must not be silently swallowed by
   // the still-live successor. Keep a visible, supported explicit recovery.
   await expect(page.getByRole('alert')).toContainText(/connection.*(interrupted|retry)|taking too long/i,{timeout:15000});await press(retry);await expect(page.locator('#amp-one')).toBeVisible();
-  assert.ok(report.http.slice(start).every(r=>!r.action||['view.update','providers.list','providers.decisionModels','routing.list','theme.list','modules.diagnostics','externalAgents.list','shell.report','configuration.defaults'].includes(r.action)));
+  assert.ok(report.http.slice(start).every(r=>!r.action||['view.update','providers.list','providers.decisionModels','routing.list','theme.list','modules.diagnostics','externalAgents.list','shell.report','configuration.defaults','computers.list'].includes(r.action)));
   return {nativeFrames:report.sseFrames,pendingDoubleRetryAttachAttempts:attempts,firstReadInvalidated:true,boundedTimeoutAndExplicitRetry:true,noEffectfulAction:true};
  });
  for(const variant of ['missing','failed'])await check('fullapp-appearance-'+variant,[ED('entry.boot.appearance-failure')],{variant,nativeSSE:true},'Missing/failedappearance retained unavailable withretry, noGlobalfallback; newauthoritativereadrecovers',async()=>{
@@ -199,5 +209,11 @@ try{
  });
  for(const width of [1440,320])await check('entry-sensory-'+width,[ED('entry.new-user.sensory-reflow-remainder')],{width},'Actualfirstconnection/readyjourney controls at2x/sensorymodes remainreadableandoperable',async()=>{await reset();await newPage('/',width);await expect(page.getByRole('region',{name:'Get started',exact:true})).toBeVisible();return sensory('.a-settings-experience');});
  assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.forbidden,[]);report.status='PASS_FINITE';
-}catch(e){report.status='FAIL';report.error=e.message;throw e}
-finally{for(const res of streams)res.end();await browser?.close();await vite?.close();report.closures.push({browserDisconnected:browser?!browser.isConnected():true,viteClosed:!vite?.httpServer?.listening,sseRemaining:streams.size});report.finishedUtc=new Date().toISOString();await writeFile(out+'/report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({status:report.status,cases:report.cases.length,pass:report.cases.filter(x=>x.status==='PASS').length,fail:report.cases.filter(x=>x.status==='FAIL').length,pageErrors:report.pageErrors,forbidden:report.forbidden,closures:report.closures}));}
+}catch(e){report.status='FAIL';report.error=e.message;failure=e;throw e}
+finally{for(const res of streams)res.end();
+ const unclosed=[];
+ for(const [label,close] of [['Browser close',()=>browser?.close()],['Vite close',()=>vite?.close()]])await bounded(Promise.resolve().then(close),closeLimitMs,label).catch(e=>unclosed.push(e.message));
+ if(unclosed.length){report.status='FAIL';report.error??=unclosed.join('; ')}
+ report.closures.push({browserDisconnected:browser?!browser.isConnected():true,viteClosed:!vite?.httpServer?.listening,sseRemaining:streams.size,...(unclosed.length?{unclosed}:{})});report.finishedUtc=new Date().toISOString();await writeFile(out+'/report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({status:report.status,cases:report.cases.length,pass:report.cases.filter(x=>x.status==='PASS').length,fail:report.cases.filter(x=>x.status==='FAIL').length,pageErrors:report.pageErrors,forbidden:report.forbidden,closures:report.closures}));
+ // An unclosed browser or server would keep Node alive after a passing run.
+ if(unclosed.length&&!failure)throw Error(unclosed.join('; '));}

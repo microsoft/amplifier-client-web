@@ -55,7 +55,7 @@ function answerProjection(request,delivery='accepted'){
   delivery:{status:delivery,inputId:`question:${q.id}:answer`}};
 }
 const reads=new Set(['appearance.client.report','shell.report','theme.list','attention.read','providers.suggestionModels',
- 'configuration.defaults','providers.list','externalAgents.list','capacity.read']);
+ 'configuration.defaults','providers.list','externalAgents.list','capacity.read','computers.list']);
 async function handle(req,res){
  const url=new URL(req.url,'http://127.0.0.1');
  if(!url.pathname.startsWith('/api/'))return false;
@@ -72,7 +72,9 @@ async function handle(req,res){
  if(url.pathname==='/api/view'&&req.method==='POST'){json(res,{accepted:true});return true}
  if(url.pathname==='/api/actions'&&req.method==='POST'){
   const {action,args={}}=body||{};
-  if(reads.has(action)){json(res,{accepted:true,result:action==='theme.list'?{items:[],errors:[]}:{}});return true}
+  // The computer chooser reads its list for each chat: a host with no computer.
+  if(reads.has(action)){json(res,{accepted:true,result:action==='theme.list'?{items:[],errors:[]}:
+   action==='computers.list'?{sessionId:args.sessionId||null,devices:[]}:{}});return true}
   if(action==='question.attachment.list'){json(res,{accepted:true,result:{...args,attachments:[]}});return true}
   if(action==='question.answer'&&args.sessionId==='chat'&&['report','title','subtitle'].includes(args.id)){
    assert.equal(held,null,'no parallel question submits in the fixture');

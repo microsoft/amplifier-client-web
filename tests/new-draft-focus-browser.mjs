@@ -34,7 +34,7 @@ const seed=()=>({revision:1,view:{setupJourney:'done',workSurface:'home',workHom
  setup:{providers:[{id:'fixture',module:'provider-fixture',config:{model:'fixture-model'}}],providersLoadedAt:1,providersWorkspace:workspace.path},
  registeredBundles:[{value:'fixture-bundle',label:'Fixture bundle'}],draftDefaults:{'[\"\",\"\",\"managed\"]':defaults}});
 const quiet=new Set(['appearance.client.report','shell.report','theme.list','attention.read','providers.suggestionModels','configuration.defaults',
- 'providers.list','externalAgents.list','capacity.read']);
+ 'providers.list','externalAgents.list','capacity.read','computers.list']);
 let state,shell,fixture,browser,held,record,ordinary;
 const json=(res,body,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(body))};
 const update=patch=>{state={...state,...patch,revision:state.revision+1};return state.revision};
@@ -53,7 +53,9 @@ async function handle(req,res){
   const action=body.action==='shell.command'?body.args.action:body.action;
   const args=body.action==='shell.command'?body.args.args:body.args;
   if(quiet.has(action)){
-   json(res,{accepted:true,result:action==='configuration.defaults'?defaults:action==='externalAgents.list'?{agents:[]}:{}});
+   // The computer chooser reads its list for each chat: a host with no computer.
+   json(res,{accepted:true,result:action==='configuration.defaults'?defaults:action==='externalAgents.list'?{agents:[]}:
+    action==='computers.list'?{sessionId:args?.sessionId||null,devices:[]}:{}});
    return true;
   }
   record.actions.push(action);
