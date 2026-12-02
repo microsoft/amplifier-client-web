@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         source: [candidate, baseline]
-        journey: [whitespace, draft-attachments, tail]
+        journey: [whitespace, draft-attachments, tail, async-removal]
         include:
           - source: candidate
             journey: reading-space
@@ -60,7 +60,14 @@ jobs:
           git rev-parse HEAD > "$AMPLIFIER_TEST_ARTIFACTS/candidate.txt"
           sha256sum tests/reading-space-composer-browser.mjs tests/reading-space-composer-fixture.jsx tests/reading-first-browser.mjs > "$AMPLIFIER_TEST_ARTIFACTS/tests.sha256"
           if [ "$SOURCE" = baseline ]; then
-            git restore --source=288075df7ca181edfcbd1c52213424dd4df8f53d -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx
+            baseline=288075df7ca181edfcbd1c52213424dd4df8f53d
+            # The separate async-focus control reproduces the pre-repair
+            # candidate finding, not the older public layout defects.
+            if [ "$JOURNEY" = async-removal ]; then
+              baseline=fa48ecc46535bf1d5fa75e22f5e71b6516ae36e9
+            fi
+            git restore --source="$baseline" -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx
+            printf '%s\n' "$baseline" > "$AMPLIFIER_TEST_ARTIFACTS/baseline.txt"
           fi
           sha256sum --check "$AMPLIFIER_TEST_ARTIFACTS/tests.sha256"
           printf '%s\n' "$SOURCE" > "$AMPLIFIER_TEST_ARTIFACTS/source-kind.txt"
@@ -78,6 +85,7 @@ jobs:
           case "$JOURNEY" in
             whitespace) node tests/reading-space-composer-browser.mjs --whitespace ;;
             draft-attachments) node tests/reading-space-composer-browser.mjs --draft-attachments ;;
+            async-removal) node tests/reading-space-composer-browser.mjs --async-removal ;;
             tail) node tests/reading-first-browser.mjs --whitespace ;;
             reading-space) node tests/reading-space-composer-browser.mjs ;;
             suggestions) node tests/transcript-suggestion-mounted-browser.mjs ;;
@@ -103,6 +111,9 @@ jobs:
           elif journey == "draft-attachments":
               assert len(r["cases"]) >= 12 and r["blockedRequests"] == 0, r
               assert r.get("attachmentCardFailures") and all(x.startswith(("Short image cards stretch", "Removal leaves focus outside composer:")) for x in r["attachmentCardFailures"]), r
+          elif journey == "async-removal":
+              assert len(r["cases"]) == 8 and r["blockedRequests"] == 0, r
+              assert r.get("asyncRemovalFailures") and all(x.startswith("Pending removal destination reused:") for x in r["asyncRemovalFailures"]), r
           else:
               assert len(r["cases"]) == 4 and len(r.get("spacingFailures", [])) == 4, r
           print("Expected layout-only baseline red confirmed:", journey)

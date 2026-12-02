@@ -196,6 +196,55 @@ async function checkAttachmentCards(page){
  assert.deepEqual(failures,[],'Natural compact cards and retained removal focus');
 }
 
+async function checkAsyncRemoval(page){
+ const failures=[];
+ const remove=index=>page.locator(`.a-composer [data-attachment-id="file-${index}"] [data-action="attachment.remove"]`);
+ const settleReceipt=async(index,accepted=true)=>{await page.evaluate(({index,accepted})=>window.readingSpaceFixture.settleRemoval(index,accepted),{index,accepted});await settle(page);};
+ let offset=0;
+ for(const scheme of ['light','dark'])for(const scenario of ['rapid','newer-focus','session-switch','rejected']){
+  await page.evaluate(({scheme,scenario})=>window.readingSpaceFixture.configure({scheme,width:390,height:650,attachments:2,attachmentNames:'short',deferRemoval:true,sessionId:scheme+scenario}),{scheme,scenario});
+  await settle(page);await appearance(page,scheme);
+  const before=await snapshot(page);
+  await remove(0).focus();await page.keyboard.press('Enter');await expect(remove(1)).toBeFocused();
+  assert.equal(await page.locator('.a-composer .a-attachment').count(),2,'Both original cards remain mounted before their receipts');
+  if(scenario==='rejected'){
+   await settleReceipt(offset,false);
+   await remove(1).focus();await page.keyboard.press('Enter');
+   await expect(remove(0)).toBeFocused();
+   await settleReceipt(offset+1);await remove(0).focus();await page.keyboard.press('Enter');
+   if(!await editor(page).evaluate(node=>document.activeElement===node))failures.push(`Pending removal destination reused: ${scheme}/${scenario}`);
+   await settleReceipt(offset+2);
+   offset+=3;
+  }else{
+   await page.keyboard.press('Enter');
+   const editorFocused=await editor(page).evaluate(node=>document.activeElement===node);
+   if(!editorFocused)failures.push(`Pending removal destination reused: ${scheme}/${scenario}`);
+   if(scenario==='newer-focus'){
+    await page.getByRole('button',{name:'Synthetic options'}).focus();
+   }else if(scenario==='session-switch'){
+    await page.evaluate(scheme=>window.readingSpaceFixture.configure({sessionId:scheme+'replacement'}),scheme);
+    await settle(page);await editor(page).focus();
+   }
+   await settleReceipt(offset);await settleReceipt(offset+1);offset+=2;
+   if(scenario==='newer-focus')await expect(page.getByRole('button',{name:'Synthetic options'})).toBeFocused();
+   else if(scenario==='session-switch'){
+    await expect(editor(page)).toBeFocused();
+    assert.equal(await page.locator('.a-composer .a-attachment').count(),2,'Old receipts never remove replacement-session cards');
+    // New same-ID cards must not inherit the old pending-removal fence.
+    await remove(0).focus();await page.keyboard.press('Enter');await expect(remove(1)).toBeFocused();
+    await settleReceipt(offset,false);offset++;
+   }else if(editorFocused){
+    await expect(editor(page)).toBeFocused();
+    await page.keyboard.press('Tab');await expect(page.getByRole('button',{name:'Synthetic add'})).toBeFocused();
+   }
+  }
+  assert.equal((await snapshot(page)).hash,before.hash,'Deferred removals do not change draft bytes');
+  report.cases.push({scenario:'deferred-removal-'+scenario,scheme,pendingRequests:offset});
+ }
+ report.asyncRemovalFailures=failures;
+ assert.deepEqual(failures,[],'Pending draft removals never become focus destinations');
+}
+
 async function checkOverflowCues(page){
  // Edge cues track actual overflow while editing, without masking the editor
  // or intercepting a pointer at either edge.
@@ -455,7 +504,8 @@ async function checkReadingSpace(page){
 
 try{
  const page=await fixturePage();
- if(process.argv.includes('--draft-attachments'))await checkAttachmentCards(page);
+ if(process.argv.includes('--async-removal'))await checkAsyncRemoval(page);
+ else if(process.argv.includes('--draft-attachments'))await checkAttachmentCards(page);
  else if(process.argv.includes('--whitespace'))await checkWhitespace(page);
  else if(process.argv.includes('--overflow-cues'))await checkOverflowCues(page);
  else await checkReadingSpace(page);

@@ -26,12 +26,20 @@ function Fixture(){
  const [removed,setRemoved]=useState([]),[away,setAway]=useState(false);
  const editorRef=useRef(null),quoteApi=useRef(null),firstEditor=useRef(null),current=useRef(null),changes=useRef(0);
  const inlineRef=useRef(null),currentItems=useRef([]);
+ const liveConfig=useRef(config),removalRequests=useRef([]);
+ liveConfig.current=config;
  current.current=draft;
  useLayoutEffect(()=>{
   firstEditor.current=editorRef.current;
   window.readingSpaceFixture={
    configure:next=>{setConfig(value=>({...value,...next}));setRemoved([]);},
    setDraft:text=>setDraft({text,document:null}),
+   pendingRemovals:()=>removalRequests.current.map(({id,sessionId})=>({id,sessionId})),
+   settleRemoval:(index,accepted=true)=>{
+    const request=removalRequests.current[index];
+    if(accepted&&liveConfig.current.sessionId===request.sessionId)setRemoved(value=>[...value,request.id]);
+    request.resolve({accepted});
+   },
    attachments:()=>Promise.all(currentItems.current.map(async file=>{
     const bytes=await (await fetch(file.url)).arrayBuffer();
     const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(n=>n.toString(16).padStart(2,'0')).join('');
@@ -63,6 +71,10 @@ function Fixture(){
    act={()=>{throw Error('Forbidden submitted attachment action');}}/></div>}
  </div>;
  const suggestion=config.suggestion==='present'?{text:'Synthetic suggested message',available:()=>true}:null;
+ const remove=id=>{
+  if(!config.deferRemoval){setRemoved(value=>[...value,id]);return;}
+  return new Promise(resolve=>removalRequests.current.push({id,sessionId:config.sessionId,resolve}));
+ };
  return <main id="amp-one" className="a-chat-shell a-approachable-shell" data-theme-scheme={config.scheme||'light'} data-density={config.density||'comfortable'} data-work-surface="chat" style={{'--a-text-lg':`${config.font}px`}}>
   <style data-fixture-appearance="builtin:default">{defaultCss}</style>
   <div className="a-layout" data-pane-layout="fixture" style={{flex:'0 0 auto',height:config.height,width:config.width,maxWidth:'100%'}}>
@@ -71,7 +83,7 @@ function Fixture(){
     <form className="a-composer a-compact-composer" onSubmit={event=>event.preventDefault()}>
      <div className="a-compose-surface" data-expanded={composerExpanded({draft:draft.text,attachments:items,quote:draft.document?.segments?.some(part=>part.type==='quote')})}>
       <div className="a-compose-writing">
-       <AttachmentStrip privateDraft sessionId="fixture" items={items} remove={id=>setRemoved(value=>[...value,id])}/>
+       <AttachmentStrip privateDraft sessionId={config.sessionId||'fixture'} items={items} remove={remove}/>
        <MarkdownComposer value={draft.text} document={draft.document} quoteApi={quoteApi} editorRef={editorRef} ariaLabel={config.ariaLabel} suggestion={suggestion}
         onChange={(text,document)=>{changes.current++;setDraft({text,document});}}
         onSend={()=>{throw Error('Forbidden synthetic send');}} onFiles={()=>{throw Error('Forbidden file chooser');}} onReveal={()=>'Synthetic source only'}/>
