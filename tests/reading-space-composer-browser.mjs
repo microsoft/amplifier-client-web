@@ -276,9 +276,11 @@ async function checkReadingSpace(page){
      assert.ok(g.messages>=g.panel*(2/3)-2||g.minimumLines===3&&height===300,'Usual layout leaves at least two thirds; smallest panels may need extra room for three lines');
      if(height>=650)assert.ok(g.messages>=g.panel*(2/3)-2);
      if(height===1000&&attachments===0)assert.ok(g.messages>=g.panel*.75-2,'Ordinary tall-panel writing preserves the 75% target');
-     assert.ok(g.editor>=g.line*3+g.insets-1,'Three full editing lines fit in these panel sizes');
+     const editingLines=draftName==='short'?1:3;
+     assert.ok(g.editor>=g.line*editingLines+g.insets-1,'Natural draft height retains the needed editing lines');
+     if(draftName==='short')assert.ok(g.editor<=g.line+g.insets+1,'A one-line draft does not reserve two blank lines');
      assert.equal(g.minimumLines,3);
-     const reachable=await reachableEditingLines(page,3);
+     const reachable=await reachableEditingLines(page,editingLines);
      assert.ok(g.formBottom<=g.panelBottom+1);
      assert.equal(g.mask,'none','No mask clips selected text or native caret');
      if(draftName==='long')assert.equal(g.overflow,true);

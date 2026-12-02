@@ -138,7 +138,10 @@ export function resizeComposer(element){
  const lineHeight=number(style?.lineHeight)||number(style?.fontSize)*1.5||24;
  const editorInsets=style?number(style.paddingTop)+number(style.paddingBottom)+number(style.borderTopWidth)+number(style.borderBottomWidth):20;
  const budget=composerPanelBudget(element,lineHeight,editorInsets);
- const minimum=budget?.editorMinHeight??lineHeight*3+editorInsets,maximum=budget?.editorMaxHeight??minimum;
+ // Three lines are writing capacity, not empty space to reserve for every
+ // short prompt. Rich text grows naturally up to the same reading-space cap.
+ const capacity=budget?.editorMinHeight??lineHeight*3+editorInsets;
+ const minimum=budget?Math.min(capacity,Math.ceil(lineHeight+editorInsets)):capacity,maximum=budget?.editorMaxHeight??capacity;
  const minHeight=`${minimum}px`,maxHeight=`${maximum}px`;
  if(element.style.minHeight!==minHeight)element.style.minHeight=minHeight;
  if(element.style.maxHeight!==maxHeight)element.style.maxHeight=maxHeight;

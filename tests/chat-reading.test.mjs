@@ -117,6 +117,7 @@ test('source integration retains scroll owner, removes pinned cluster and dedupl
  assert.match(main,/useLayoutEffect\(\(\)=>\{chatScroll\.current\?\.update\(\)\},\[[^\]]*state\?\.canvas\?\.open/,'closing Canvas already schedules the reading visibility return');
  assert.doesNotMatch(main,/<QuestionNotice|className="a-chat-jump"/);assert.equal((main.match(/<ChatPlan\b/g)||[]).length,1);
  assert.match(viewport,/className="a-messages" ref=\{messagesPane\}/);assert.match(viewport,/role="log"/);
+ assert.doesNotMatch(main,/messagesEnd/,'An unused empty flex end-marker must not add another message gap');
  const settings=await readFile(new URL('../src/appearance-settings.jsx',import.meta.url),'utf8');
  assert.doesNotMatch(settings,/Above composer/);assert.match(settings,/valueFor\('planPlacement'\)==='overview'\?'overview':'inline'/);
  const viewportSource=await readFile(new URL('../src/transcript-viewport.jsx',import.meta.url),'utf8');
@@ -126,4 +127,11 @@ test('source integration retains scroll owner, removes pinned cluster and dedupl
  assert.match(css,/\.a-chat-jump\{position:absolute;/);assert.match(css,/min-width:44px;width:44px;min-height:44px/);
  assert.match(css,/\.a-transcript-viewport\{[^}]*flex:1 1 0;min-height:0/);
  assert.match(css,/\.a-chat-jump button:focus-visible\{outline:2px/);
+ const scrollRule=css.match(/\.a-conversation>\.a-transcript-viewport>\.a-messages\{([^}]*)\}/)?.[1];
+ assert.ok(scrollRule);
+ assert.doesNotMatch(scrollRule,/(?:^|;)padding-bottom:/,'Do not stack unconditional physical padding onto the scroll-content inset');
+ assert.match(scrollRule,/scroll-padding-block:16px 64px/,'Keep scroll-target clearance separate from blank content height');
+ const inset=await readFile(new URL('../src/main-refresh.css',import.meta.url),'utf8');
+ assert.match(inset,/--_a-message-pad-block:32px/,'Retain the modest ordinary transcript inset');
+ assert.match(inset,/\.a-messages::after\{margin-top:calc\(-1 \* var\(--_a-message-gap\)\)\}/);
 });

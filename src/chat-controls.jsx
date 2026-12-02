@@ -21,6 +21,19 @@ export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=fals
  useEffect(()=>{if(image&&(image.sessionId!==sessionId||!items.some(file=>file.id===image.file.id)))setImage(null)},[sessionId,items,image]);
  const showImage=(file,event,imagePosition)=>setImage({file,sessionId,opener:event.currentTarget,imagePosition});
  const imageVisible=image&&image.sessionId===sessionId&&items.some(file=>file.id===image.file.id);
+ function removeDraft(file,event){
+  const button=event.currentTarget;
+  if(privateDraft&&button.ownerDocument.activeElement===button){
+   // Move before the focused control unmounts. Only draft removals participate;
+   // submitted cards and newer focus elsewhere keep their existing behavior.
+   const card=button.closest('.a-attachment'),strip=card.parentElement;
+   const cards=[...strip.children].filter(node=>node.classList.contains('a-attachment')),index=cards.indexOf(card);
+   const neighbor=cards[index+1]||cards[index-1];
+   const target=neighbor?.querySelector('[data-action="attachment.remove"]')||strip.closest('.a-composer')?.querySelector('[role="textbox"]');
+   target?.focus({preventScroll:true});
+  }
+  remove(file.id);
+ }
  async function preview(file){
   if(pending)return;setPending(file.id);setError('');
   try{await act('canvas.openAttachment',{sessionId,id:file.id})}
@@ -48,7 +61,7 @@ export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=fals
     <button type="button" className="a-link" disabled={!!pending} data-action="canvas.openAttachment" title={file.name} onClick={()=>preview(file)}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{size}</small></button>
     :<a href={file.url} target="_blank" rel="noopener noreferrer" title={file.name}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{file.source==='clipboard-text'?'Pasted text · ':''}{size}</small></a>}</>}
    {act&&sessionId&&<a href={file.url} download={file.name} aria-label={'Download '+label}><Download size={14}/></a>}
-   {remove&&<button type="button" className="a-icon" aria-label={'Remove '+file.name} data-action="attachment.remove" onClick={()=>remove(file.id)}><X/></button>}
+   {remove&&<button type="button" className="a-icon" aria-label={'Remove '+file.name} data-action="attachment.remove" onClick={event=>removeDraft(file,event)}><X/></button>}
   </div>;
  })}{error&&<span role="alert">{error}</span>}{imageVisible&&<AttachmentPreview key={image.file.id} {...image} privateDraft={privateDraft} onClose={()=>setImage(null)}/>}</div>;
 }
