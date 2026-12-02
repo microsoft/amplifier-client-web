@@ -1540,7 +1540,9 @@ function App(){
     {!session&&<><ComposerWorkspace state={state} act={act}/><ExternalAgentPicker state={state} act={dispatch} refreshKey={settingsRoute} disabled={newChatPending||busy}/></>}
     <div className="a-compose-surface" data-part="composer-surface" data-expanded={composerExpanded({draft,attachments:availableAttachments,quote:state.view?.messageReply||state.view?.draftDocument?.segments?.some(part=>part.type==='quote')})}>
     <div className="a-compose-writing">
-    <AttachmentStrip privateDraft sessionId={session?.id??null} items={availableAttachments} remove={id=>act('attachment.remove',{sessionId:session?.id??null,id})}/>{uploading&&<p role="status" className="a-upload-status">Uploading attachments…</p>}
+    {/* act reports rejected/unconfirmed requests and resolves undefined. Release
+        only the local pending UI fence; this never repeats or settles a request. */}
+    <AttachmentStrip privateDraft sessionId={session?.id??null} items={availableAttachments} remove={id=>act('attachment.remove',{sessionId:session?.id??null,id}).then(result=>result??{removalPending:false})}/>{uploading&&<p role="status" className="a-upload-status">Uploading attachments…</p>}
     <ReplyPreview quote={state.view?.messageReply} sessionId={session?.id} dispatch={dispatch}/>
     <MarkdownComposer key={session?.id??'new-chat'} returnHelpId={composerReturnHelpId} editorRef={composerRef} quoteApi={quoteApi} value={draft} document={state.view?.draftDocument} onChange={editDraft} onSend={send} suggestion={suggestion.ghost} onSuggestionSupersede={suggestion.supersede} onComposing={setSuggestionComposing} onQuoteRemoved={left=>setQuoteNotice(notice=>quoteNoticeAfterRemoval(notice,session?.id,left))} onReveal={async(quote,button)=>{
      const sid=session?.id,owner=quoteApi.current;

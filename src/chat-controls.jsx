@@ -44,9 +44,10 @@ export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=fals
   try{
    const result=await remove(file.id);
    // Successful receipt may arrive before the item-removal render. Keep that
-   // destination fenced until it disappears; a rejected request is eligible
-   // again. Each old session's completion holds only its own Set.
-   if(result?.accepted===false)removing.delete(file.id);
+   // destination fenced until it disappears. A reported error ends this local
+   // pending state, not an uncertain host effect; it never starts a retry or
+   // clears the App's feedback. Old sessions settle only their own Set.
+   if(result?.accepted===false||result?.removalPending===false)removing.delete(file.id);
    return result;
   }catch(error){removing.delete(file.id);throw error}
  }
