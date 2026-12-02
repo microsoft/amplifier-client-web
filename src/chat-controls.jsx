@@ -30,7 +30,9 @@ export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=fals
    const cards=[...strip.children].filter(node=>node.classList.contains('a-attachment')),index=cards.indexOf(card);
    const neighbor=cards[index+1]||cards[index-1];
    const target=neighbor?.querySelector('[data-action="attachment.remove"]')||strip.closest('.a-composer')?.querySelector('[role="textbox"]');
-   target?.focus({preventScroll:true});
+   // Let the native form scrollport reveal the next target, including a
+   // wrapped card below the fold. The transcript is a separate scroll owner.
+   target?.focus();
   }
   remove(file.id);
  }

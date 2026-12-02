@@ -162,7 +162,21 @@ async function checkAttachmentCards(page){
   assert.equal((await snapshot(page)).hash,draft.hash,'Removing an attachment preserves draft bytes');
   const focused=await page.evaluate(()=>document.activeElement?.isConnected&&!!document.activeElement.closest('.a-composer'));
   if(!focused)failures.push(`Removal leaves focus outside composer: ${scheme}/${names}`);
-  report.cases.push({scenario:'attachment-card-exact-removal-focus',scheme,names,focused});
+  if(focused){
+   await expect(page.locator('.a-composer [data-attachment-id="file-1"] [data-action="attachment.remove"]')).toBeFocused();
+   const reachable=await page.evaluate(()=>{
+    const node=document.activeElement,box=node.getBoundingClientRect(),form=node.closest('form').getBoundingClientRect();
+    return box.top>=form.top-1&&box.bottom<=form.bottom+1&&node.contains(document.elementFromPoint((box.left+box.right)/2,(box.top+box.bottom)/2));
+   });
+   assert.equal(reachable,true,'Removal destination is visible and hit-testable in the actual form scrollport');
+   await page.keyboard.press('Tab');await expect(editor(page)).toBeFocused();
+   await page.locator('.a-composer [data-attachment-id="file-1"] [data-action="attachment.remove"]').focus();
+   await page.keyboard.press('Enter');await expect(editor(page)).toBeFocused();
+   assert.deepEqual(await identities(),[],'Removing the last draft attachment returns focus to the editor');
+   assert.equal((await snapshot(page)).hash,draft.hash);
+   assert.deepEqual(await submittedSnapshot(),sentBeforeRemoval,'Submitted cards survive removal of the last draft card');
+  }
+  report.cases.push({scenario:'attachment-card-exact-removal-focus-next-tab-and-last-card',scheme,names,focused});
  }
  report.attachmentCardFailures=failures;
  assert.deepEqual(failures,[],'Natural compact cards and retained removal focus');
