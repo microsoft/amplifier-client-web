@@ -156,11 +156,11 @@ try{
   const tailGuidance=/Pending cards may appear below the latest message\./;
   await expect(jump).toHaveAccessibleDescription(tailGuidance);
   const geometry=await jump.evaluate(el=>{
-   const button=el.getBoundingClientRect(),viewport=el.closest('.a-transcript-viewport').getBoundingClientRect();
-   return {width:button.width,height:button.height,within:button.bottom<=viewport.bottom&&button.top>=viewport.top,
+   const button=el.getBoundingClientRect(),conversation=el.closest('.a-conversation'),viewport=conversation.querySelector('.a-messages').getBoundingClientRect(),composer=conversation.querySelector('.a-composer').getBoundingClientRect();
+   return {width:button.width,height:button.height,outside:button.top>=viewport.bottom&&button.bottom<=composer.top,
     hit:el.contains(document.elementFromPoint(button.x+button.width/2,button.y+button.height/2)),position:getComputedStyle(el.parentElement).position};
   });
-  assert.ok(geometry.width>=44&&geometry.height>=44&&geometry.within&&geometry.hit);assert.equal(geometry.position,'absolute');
+  assert.ok(geometry.width>=44&&geometry.height>=44&&geometry.outside&&geometry.hit);assert.equal(geometry.position,'static');
   await jump.focus();await expect(jump).toBeFocused();
   assert.notEqual(await jump.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
   const tooltip=page.getByRole('tooltip');

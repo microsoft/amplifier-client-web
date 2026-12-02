@@ -10,6 +10,18 @@ test('panel budget includes every composer row and normally leaves three quarter
  assert.equal(budget.minimumLines,3);
 });
 
+test('empty chats fit setup controls and writing capacity instead of reserving blank reading space',()=>{
+ for(const panelHeight of [540,684]){
+  const budget=composerHeightBudget({panelHeight,chromeHeight:180,outsideHeight:18,hasTranscript:false});
+  assert.ok(budget.formMaxHeight>=180+92);
+  assert.equal(budget.chromeScroll,false);
+  assert.ok(budget.formMaxHeight+18<=panelHeight);
+ }
+ const keyboard=composerHeightBudget({panelHeight:200,chromeHeight:180,outsideHeight:18,hasTranscript:false});
+ assert.ok(keyboard.formMaxHeight+18<=200,'A short visual viewport still bounds the whole form');
+ assert.equal(keyboard.chromeScroll,true,'Oversized chrome stays scrollable');
+});
+
 test('three useful lines can use a third, but attachment chrome cannot consume the panel',()=>{
  const ordinary=composerHeightBudget({panelHeight:650,chromeHeight:64,outsideHeight:18,lineHeight:24,editorInsets:20});
  assert.equal(ordinary.formMaxHeight,156);

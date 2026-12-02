@@ -30,10 +30,13 @@ export function observeComposerToolbar(element,anchor){
  * cannot coexist, the form scrolls. Very large type/short panels may use up to
  * half just to fit three lines, never to expand attachment or control chrome.
  */
-export function composerHeightBudget({panelHeight,reservedHeight=0,chromeHeight=0,outsideHeight=0,lineHeight=24,editorInsets=20}){
+export function composerHeightBudget({panelHeight,reservedHeight=0,chromeHeight=0,outsideHeight=0,lineHeight=24,editorInsets=20,hasTranscript=true}){
  const threeLines=Math.ceil(lineHeight*3+editorInsets);
- const hardLimit=Math.max(0,Math.floor(panelHeight/2-reservedHeight-outsideHeight));
- const preferred=Math.max(panelHeight/4,Math.min(panelHeight/3,chromeHeight+threeLines+outsideHeight));
+ // A new chat has setup controls, but no transcript to reserve reading space for.
+ // Let its ordinary controls and writing capacity fit before scrolling the form.
+ const hardLimit=Math.max(0,Math.floor(panelHeight/(hasTranscript?2:1)-reservedHeight-outsideHeight));
+ const preferred=hasTranscript?Math.max(panelHeight/4,Math.min(panelHeight/3,chromeHeight+threeLines+outsideHeight))
+  :chromeHeight+threeLines+outsideHeight;
  const readingSpacePossible=hardLimit>=44;
  const formMaxHeight=Math.max(0,Math.floor(readingSpacePossible
   ?Math.min(hardLimit,Math.max(preferred-outsideHeight,Math.min(threeLines,hardLimit)))
@@ -122,7 +125,8 @@ function composerPanelBudget(element,lineHeight,editorInsets){
  const scrollTop=form.scrollTop;
  form.style.maxHeight='none';
  const chromeHeight=Math.max(0,form.getBoundingClientRect().height-element.getBoundingClientRect().height);
- const budget=composerHeightBudget({panelHeight:bottom-top,reservedHeight,chromeHeight,outsideHeight:margins(form),lineHeight,editorInsets});
+ const budget=composerHeightBudget({panelHeight:bottom-top,reservedHeight,chromeHeight,outsideHeight:margins(form),lineHeight,editorInsets,
+  hasTranscript:!conversation.classList?.contains('is-empty')});
  form.style.maxHeight=`${budget.formMaxHeight}px`;
  form.dataset.minimumLines=String(budget.minimumLines);
  form.dataset.chromeScroll=String(budget.chromeScroll);
