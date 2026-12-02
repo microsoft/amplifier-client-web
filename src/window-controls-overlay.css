@@ -31,8 +31,8 @@
 }
 /* The header paints once across the full window; asymmetric padding above
    confines its content to native usable geometry. Bottom padding keeps the
-   content centered in the actual OS strip, not the taller 48px paint band.
-   This preserves the continuous background below a 38px native strip. */
+   content centered in the actual OS strip when a browser overlay retains a
+   taller paint band. Native windows reserve only their measured strip. */
 /* The brand is a second Home action. Omit it in the constrained native strip
    instead of shrinking or clipping enlarged text; the Home icon remains. */
 #amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header .a-work-brand{
@@ -40,6 +40,11 @@
 }
 #amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header .a-icon{
   height:32px!important;min-height:32px!important;padding:4px!important;box-sizing:border-box!important;
+}
+/* A compact native strip can start its full-size controls at the window edge.
+   Keep the keyboard ring inside each control instead of clipping it there. */
+#amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header:has(.a-native-computer) :focus-visible{
+  outline-offset:-2px;
 }
 #amp-one[data-window-controls-overlay=true][data-window-controls-overlay-stacked=true] .a-work-header{
   position:relative!important;inset:auto!important;width:100%!important;max-width:100%!important;

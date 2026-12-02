@@ -36,9 +36,9 @@ export function bindWindowControlsOverlay(root){
     // native strip and place the ordinary header below it instead of clipping.
     // A nonzero y must not shrink the 48px control row below its target size.
     const stacked=win.innerWidth<=760||rect.width<560||rect.height<32||(rect.y>0&&rect.height<48);
-    // Native page zoom can make a real 36-point titlebar only 18 CSS pixels.
-    // In stacked mode reserve that measured strip, not an invented 48px bar.
-    const safeTop=native&&stacked?rect.y+rect.height:Math.max(48,rect.y+rect.height);
+    // The native window already measures its usable strip, including page zoom.
+    // Reserve it exactly; a 32px strip does not need a second 16px paint band.
+    const safeTop=native?rect.y+rect.height:Math.max(48,rect.y+rect.height);
     for(const [name,value] of [['x',rect.x],['y',rect.y],['width',rect.width],['height',rect.height],['safe-top',safeTop]]){
       root.style.setProperty('--wco-'+name,value+'px');
     }
