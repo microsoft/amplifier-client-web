@@ -51,7 +51,7 @@ function useDraft(state,key,defaults,act){
   // Do not mix a different connection's fields with a still-publishing edit.
   // Reconsider that complete selection at settlement; same-selection agent
   // edits to untouched fields are merged now and included in the next publish.
-  const preserveUnknown=current.dirty&&(!Number.isSafeInteger(branchRevision?.from)||branchRevision.from<=contentFloor&&branchRevision.to>contentFloor);
+  const preserveUnknown=(current.dirty||current.order)&&(!Number.isSafeInteger(branchRevision?.from)||branchRevision.from<=contentFloor&&branchRevision.to>contentFloor);
   const incoming=switched&&pending.current||preserveUnknown||olderOwn?Object.fromEntries(Object.entries(shared).filter(([field])=>draftNavigation.has(field))):shared;
   const next={...current,...incoming};
   if(incoming.id!==undefined&&incoming.selectionKey===undefined&&incoming.id!==current.id)next.selectionKey=incoming.id;
