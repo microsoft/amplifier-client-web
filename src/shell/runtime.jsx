@@ -173,7 +173,14 @@ export function useShell(state,dispatch,clientId,displayState=state,connection={
     if(currentKey!==bootstrapKey&&next.shellBootstrapKey!==currentKey||currentHost!==hostInstanceId&&next.hostInstanceId!==currentHost){diagnostics.current.record('stale',{demandId:requested.id});return}
     if(latest.current.bootstrap?.hostInstanceId!==next.hostInstanceId)for(const host of hosts.current.values())host.acknowledgedView=null;
     latest.current.bootstrap=next;latest.current.bootstrapObservedKey=bootstrapKey;latest.current.bootstrapObservedHost=hostInstanceId;latest.current.bootstrapReadingOwner=job.readingEpoch;
-    return receive(next.shellResources);
+    const baseline=receive(next.shellResources);
+    // The stream can deliver this descriptor's resources before its HTTP
+    // baseline is accepted. receive() refused that frame while the previous
+    // descriptor was current, and the stream does not repeat it. Offer the
+    // newest stream envelope again; receive() keeps the newer record of each.
+    const streamed=latest.current.authoritative?.shellResources;
+    if(streamed&&streamed!==next.shellResources&&matchesResources(streamed,next,latest.current.demand))return receive(streamed)||baseline;
+    return baseline;
    }else return receive(next);
   }).catch(error=>{
    if(!alive.current||job.readingEpoch!==latest.current.readingEpoch||error.name==='AbortError')return false;
