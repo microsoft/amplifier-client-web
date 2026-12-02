@@ -124,10 +124,20 @@ test('measured whole-form budget is stable with a transcript wrapper and nested 
  const f=layout({panelHeight:650,chrome:176,reserved:40,wrapper:12});
  resizeComposer(f.element);
  const first={max:f.form.style.maxHeight,min:f.element.style.minHeight,editorMax:f.element.style.maxHeight};
- assert.equal(first.max,'198px');assert.equal(first.min,'92px');assert.equal(first.editorMax,'92px');
+ assert.equal(first.max,'198px');assert.equal(first.min,'44px');assert.equal(first.editorMax,'92px');
  for(let repeat=0;repeat<4;repeat++)resizeComposer(f.element);
  assert.deepEqual({max:f.form.style.maxHeight,min:f.element.style.minHeight,editorMax:f.element.style.maxHeight},first,'No squeezed-messages feedback ratchet');
  assert.equal(f.form.dataset.chromeScroll,'true');
+});
+
+test('natural short-draft minimum is one line while three-line capacity and explicit height survive',()=>{
+ const f=layout({panelHeight:1000,chrome:64});
+ f.element.style.height='140px';
+ resizeComposer(f.element);
+ assert.equal(f.element.style.minHeight,'44px','Do not force three empty editing lines');
+ assert.equal(f.element.style.maxHeight,'168px','Long drafts retain the protected writing capacity');
+ assert.equal(f.element.style.height,'140px','Do not reset an explicit editor height');
+ assert.equal(f.form.dataset.minimumLines,'3','The budget still accommodates three lines when needed');
 });
 
 test('visual viewport caps only the local panel and restores after keyboard dismissal',()=>{
@@ -145,7 +155,7 @@ test('observer schedules inherited type and nested chrome changes, edges, then r
  assert.ok(f.mutations[1].targets.has(f.app),'Inherited appearance tokens are observed outside our own inline bounds');
  f.flush();
  f.element.computed.lineHeight='36px';
- f.mutations[1].callback([]);f.flush();assert.equal(f.element.style.minHeight,'128px');
+ f.mutations[1].callback([]);f.flush();assert.equal(f.element.style.minHeight,'56px');
  f.mutations[0].callback([{target:f.element}]);assert.equal(f.frames.size,1,'Quote expansion/editor DOM updates refresh overflow too');
  f.flush();
  f.element.scrollTop=20;f.element.dispatchEvent(new Event('scroll'));

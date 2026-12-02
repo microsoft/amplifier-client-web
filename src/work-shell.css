@@ -252,7 +252,7 @@
 /* Reading-first: one native scroll viewport, not a stack of pinned notices.
    The floating control is a sibling of the masked scroller, never its content. */
 #amp-one .a-transcript-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;isolation:isolate}
-#amp-one.a-chat-shell .a-conversation>.a-transcript-viewport>.a-messages{flex:1 1 0;min-height:0;min-width:0;max-height:none;scroll-padding-block:16px 64px;padding-bottom:64px}
+#amp-one.a-chat-shell .a-conversation>.a-transcript-viewport>.a-messages{flex:1 1 0;min-height:0;min-width:0;max-height:none;scroll-padding-block:16px 64px}
 #amp-one .a-transcript-viewport>.a-conversation-rail{inset:16px auto 16px 4px;max-height:calc(100% - 32px)}
 #amp-one .a-chat-jump{position:absolute;inset:auto 0 12px;z-index:6;display:flex;justify-content:center;pointer-events:none}
 #amp-one .a-chat-jump button{pointer-events:auto;position:static;display:inline-flex;align-items:center;justify-content:center;min-width:44px;width:44px;min-height:44px;height:44px;padding:0;border:1px solid var(--a-line);background:var(--a-surface);color:var(--a-ink);box-shadow:0 2px 8px #0003;border-radius:50%}

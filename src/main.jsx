@@ -196,7 +196,7 @@ function App(){
  const questionReviewState=useState({});
  const contextDismissalState=useState(()=>new Map());
  const decisionPlacements=useRef({scope:null,rows:new Map()});
- const creatingSession=useRef(null),uploadQueue=useRef(Promise.resolve()),uploadCount=useRef(0),fileInput=useRef(null),messagesPane=useRef(null),stickToBottom=useRef(true),chatScroll=useRef(null),historyScrollAnchor=useRef(null),composerRef=useRef(null),root=useRef(null),latest=useRef(null),voiceClient=useRef(null),messagesEnd=useRef(null),draftTimer=useRef(),stagedDraft=useRef(null),stagedDraftPayload=useRef(null),lastNotify=useRef(new Set()),lastDraft=useRef(''),canvasVisibilityQueue=useRef(Promise.resolve()),commandQueue=useRef(Promise.resolve()),voiceControlQueue=useRef(Promise.resolve()),navigationQueue=useRef(Promise.resolve()),canvasDirtyBarrier=useRef(null),reviewQueue=useRef(Promise.resolve()),stateListeners=useRef(new Set()),seenEffects=useRef(new Set()),effectHandler=useRef(()=>{}),pendingView=useRef(createPendingView()),serverState=useRef(null),conversationNavigation=useRef(createConversationNavigation());
+ const creatingSession=useRef(null),uploadQueue=useRef(Promise.resolve()),uploadCount=useRef(0),fileInput=useRef(null),messagesPane=useRef(null),stickToBottom=useRef(true),chatScroll=useRef(null),historyScrollAnchor=useRef(null),composerRef=useRef(null),root=useRef(null),latest=useRef(null),voiceClient=useRef(null),draftTimer=useRef(),stagedDraft=useRef(null),stagedDraftPayload=useRef(null),lastNotify=useRef(new Set()),lastDraft=useRef(''),canvasVisibilityQueue=useRef(Promise.resolve()),commandQueue=useRef(Promise.resolve()),voiceControlQueue=useRef(Promise.resolve()),navigationQueue=useRef(Promise.resolve()),canvasDirtyBarrier=useRef(null),reviewQueue=useRef(Promise.resolve()),stateListeners=useRef(new Set()),seenEffects=useRef(new Set()),effectHandler=useRef(()=>{}),pendingView=useRef(createPendingView()),serverState=useRef(null),conversationNavigation=useRef(createConversationNavigation());
  const focusInteraction=useRef({touch:false});
  const workspaceEntryFocus=useRef(null);
  const answerFocus=useRef(null),composerForm=useRef(null),[,commitAnswerFocus]=useState(0);
@@ -1530,7 +1530,6 @@ function App(){
       {!session&&<ClosedDeliveryItems entries={outbox.entries} sessionId={null} scope={outboxSource} reopen={id=>outbox.update(id,{closed:false})}/>}
      </div>
      {!historyDisplayPending&&!detail.focused&&session&&<QueuedMessages key={session.id} session={selectedSession} state={state} dispatch={dispatch} onEdit={editQueuedMessage} onDraftFocus={()=>composerRef.current?.focus()} disabled={executionUnavailable||browsing||referencingDraft}/>}
-     <div ref={messagesEnd}/>
     </div>
    </TranscriptViewport>
    {!externalConversation&&!browsing&&<ComputerActivity/>}
@@ -1541,7 +1540,9 @@ function App(){
     {!session&&<><ComposerWorkspace state={state} act={act}/><ExternalAgentPicker state={state} act={dispatch} refreshKey={settingsRoute} disabled={newChatPending||busy}/></>}
     <div className="a-compose-surface" data-part="composer-surface" data-expanded={composerExpanded({draft,attachments:availableAttachments,quote:state.view?.messageReply||state.view?.draftDocument?.segments?.some(part=>part.type==='quote')})}>
     <div className="a-compose-writing">
-    <AttachmentStrip privateDraft sessionId={session?.id??null} items={availableAttachments} remove={id=>act('attachment.remove',{sessionId:session?.id??null,id})}/>{uploading&&<p role="status" className="a-upload-status">Uploading attachments…</p>}
+    {/* act reports rejected/unconfirmed requests and resolves undefined. Release
+        only the local pending UI fence; this never repeats or settles a request. */}
+    <AttachmentStrip privateDraft sessionId={session?.id??null} items={availableAttachments} remove={id=>act('attachment.remove',{sessionId:session?.id??null,id}).then(result=>result??{removalPending:false})}/>{uploading&&<p role="status" className="a-upload-status">Uploading attachments…</p>}
     <ReplyPreview quote={state.view?.messageReply} sessionId={session?.id} dispatch={dispatch}/>
     <MarkdownComposer key={session?.id??'new-chat'} returnHelpId={composerReturnHelpId} editorRef={composerRef} quoteApi={quoteApi} value={draft} document={state.view?.draftDocument} onChange={editDraft} onSend={send} suggestion={suggestion.ghost} onSuggestionSupersede={suggestion.supersede} onComposing={setSuggestionComposing} onQuoteRemoved={left=>setQuoteNotice(notice=>quoteNoticeAfterRemoval(notice,session?.id,left))} onReveal={async(quote,button)=>{
      const sid=session?.id,owner=quoteApi.current;

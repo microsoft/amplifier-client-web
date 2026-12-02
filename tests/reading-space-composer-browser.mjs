@@ -4,7 +4,8 @@
 import {createServer} from 'vite';
 import {chromium,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
-import {mkdir,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -14,6 +15,15 @@ let vite,browser;
 const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
 const snapshot=page=>page.evaluate(()=>window.readingSpaceFixture.snapshot());
 const editor=page=>page.getByRole('textbox',{name:'Message Amplifier',exact:true});
+async function appearance(page,scheme){
+ const rendered=await page.locator('[data-fixture-appearance]').textContent();
+ const sha256=createHash('sha256').update(rendered).digest('hex');
+ assert.equal(sha256,'ca9f63e68e01a13dde8688a3dc39007bf6c171f7b7505e5af509325d2204addf');
+ const computed=await page.locator('#amp-one').evaluate(node=>({scheme:getComputedStyle(node).colorScheme,background:getComputedStyle(node).backgroundColor}));
+ assert.equal(computed.scheme,scheme);
+ assert.equal(computed.background,scheme==='light'?'rgb(238, 241, 255)':'rgb(21, 26, 45)');
+ return {name:'Default',sha256,canonicalRevision:'b9e30ef8c77620eec26c0b546fbd041e71abf149',canonicalPath:'amplifier_web/appearances/default.amplifier.css',fonts:'platform fallback',...computed};
+}
 async function reachableEditingLines(page,lines){
  // A tall editor box alone is not usable space: attachments/control rows can
  // leave it clipped by the form. Exercise native scroll reachability, then
@@ -42,7 +52,9 @@ const geometry=page=>page.evaluate(()=>{
  const style=getComputedStyle(field),box=field.getBoundingClientRect(),formBox=form.getBoundingClientRect(),panelBox=panel.getBoundingClientRect();
  const host=field.closest('.a-markdown-composer-host'),ps=getComputedStyle(panel),n=value=>parseFloat(value)||0;
  const inner=panelBox.height-n(ps.borderTopWidth)-n(ps.borderBottomWidth)-n(ps.paddingTop)-n(ps.paddingBottom);
- return {panel:inner,messages:messages.getBoundingClientRect().height,form:formBox.height,formBottom:formBox.bottom,panelBottom:panelBox.bottom,
+ const layout=panel.parentElement,ls=getComputedStyle(layout),layoutOuter=layout.getBoundingClientRect().height;
+ const layoutInner=layoutOuter-n(ls.paddingTop)-n(ls.paddingBottom)-n(ls.borderTopWidth)-n(ls.borderBottomWidth);
+ return {panel:inner,panelOuter:panelBox.height,panelInsets:panelBox.height-inner,layoutOuter,layoutInner,messages:messages.getBoundingClientRect().height,form:formBox.height,formBottom:formBox.bottom,panelBottom:panelBox.bottom,
   editor:box.height,line:n(style.lineHeight),insets:n(style.paddingTop)+n(style.paddingBottom)+n(style.borderTopWidth)+n(style.borderBottomWidth),
   minimumLines:Number(form.dataset.minimumLines),chromeScroll:form.dataset.chromeScroll==='true',overflow:field.scrollHeight-field.clientHeight>1,
   above:host.dataset.overflowAbove==='true',below:host.dataset.overflowBelow==='true',mask:getComputedStyle(field).maskImage,
@@ -64,6 +76,8 @@ async function fixturePage(){
  page.on('pageerror',error=>report.errors.push(error.message));
  await page.route('**/*',route=>{
   const url=new URL(route.request().url());
+  if(['127.0.0.1','localhost'].includes(url.hostname)&&/^\/api\/attachments\/0{31}[0-7]$/.test(url.pathname)&&route.request().method()==='GET')
+   return route.fulfill({contentType:'image/gif',body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')});
   if(url.pathname.startsWith('/api/')||!['127.0.0.1','localhost'].includes(url.hostname)&&!['data:','blob:'].includes(url.protocol)){report.blockedRequests++;return route.abort('blockedbyclient');}
   return route.continue();
  });
@@ -71,6 +85,164 @@ async function fixturePage(){
  await expect(editor(page)).toBeVisible();
  await page.waitForFunction(()=>!!window.readingSpaceFixture);
  return page;
+}
+
+async function checkAttachmentCards(page){
+ // Distinct report: natural wrapping of the OUTER draft cards, not thumbnail
+ // scaling. Real AttachmentStrip/preview, inert synthetic image bytes only.
+ const failures=[];
+ report.attachmentSourceHashes={};
+ for(const path of ['src/chat-controls.jsx','src/compact-composer.css','src/reference.css','tests/reading-space-composer-fixture.jsx']){
+  report.attachmentSourceHashes[path]=createHash('sha256').update(await readFile(root+path)).digest('hex');
+  const served=await page.request.get(new URL(path,page.url()).href);
+  assert.equal(served.status(),200);
+  report.attachmentSourceHashes[path+':served']=createHash('sha256').update(await served.body()).digest('hex');
+ }
+ const identities=()=>page.evaluate(()=>window.readingSpaceFixture.attachments());
+ const submitted=page.locator('[data-fixture-submitted]');
+ const submittedSnapshot=()=>submitted.locator('.a-attachment').evaluateAll(cards=>cards.map(node=>{
+  const strip=node.parentElement,box=node.getBoundingClientRect(),parent=strip.getBoundingClientRect();
+  const image=node.querySelector('img'),download=node.querySelector('a[download]');
+  return {id:node.dataset.attachmentId,name:node.querySelector('.a-attachment-label').textContent,
+   imageUrl:image.getAttribute('src'),downloadUrl:download.getAttribute('href'),downloadName:download.getAttribute('download'),
+   width:box.width,height:box.height,left:box.left-parent.left,top:box.top-parent.top,
+   remove:!!node.querySelector('[data-action="attachment.remove"]')};
+ }));
+ for(const scheme of ['light','dark'])for(const names of ['short','long']){
+  await page.evaluate(({scheme,names})=>{
+   window.readingSpaceFixture.configure({height:1000,width:1440,font:16,attachments:2,attachmentNames:names,scheme,whitespace:false,suggestion:'hidden',submittedControl:true});
+   window.readingSpaceFixture.setDraft('Synthetic preserved draft');
+  },{scheme,names});
+  await settle(page);
+  const look=await appearance(page,scheme);
+  const original=await identities(),draft=await snapshot(page);
+  assert.deepEqual(original.map(row=>row.id),['file-0','file-1']);
+  for(const width of [1440,390,320]){
+   const beforeReflow=await snapshot(page);
+   await page.evaluate(width=>window.readingSpaceFixture.configure({width}),width);await settle(page);
+   assert.deepEqual(await identities(),original,'Reflow preserves exact attachment IDs/order/metadata/URLs/byte hashes');
+   assert.deepEqual(await snapshot(page),beforeReflow,'Attachment reflow does not edit the draft or selection');
+   const sentBefore=await submittedSnapshot();
+   assert.deepEqual(sentBefore.map(({id,name,imageUrl,downloadUrl,downloadName,remove})=>({id,name,imageUrl,downloadUrl,downloadName,remove})),
+    original.map(file=>({id:file.id,name:file.name,imageUrl:file.url,downloadUrl:file.url,downloadName:file.name,remove:false})),
+    'Submitted positive control retains both complete image/download identities and no draft removal control');
+   if(width===1440&&names==='short'){
+    assert.ok(sentBefore.every(row=>row.width<=262),'Submitted control already has compact card widths');
+    assert.ok(Math.abs(sentBefore[0].top-sentBefore[1].top)<=1,'Submitted short cards already sit side by side');
+   }
+   const samples=[];
+   for(const file of original){
+    const card=page.locator(`.a-composer [data-attachment-id="${file.id}"]`);
+    await expect(card.getByRole('button',{name:`Preview ${file.name}`,exact:true})).toHaveCount(2);
+    await expect(card.getByRole('button',{name:`Remove ${file.name}`,exact:true})).toHaveCount(1);
+    await card.scrollIntoViewIfNeeded();
+    const sample=await card.evaluate(node=>{
+     const box=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height};};
+     const label=node.querySelector('.a-attachment-label'),metadata=node.querySelector('small'),remove=node.querySelector('[data-action="attachment.remove"]');
+     const r=box(remove),strip=node.parentElement,range=document.createRange();range.selectNodeContents(label);
+     return {id:node.dataset.attachmentId,card:box(node),strip:box(strip),image:box(node.querySelector('img')),label:box(label),metadata:box(metadata),remove:r,
+      stripClient:strip.clientWidth,stripScroll:strip.scrollWidth,labelClient:label.clientWidth,labelScroll:label.scrollWidth,
+      lines:[...range.getClientRects()].map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom})),
+      removeHit:remove.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))};
+    });
+    samples.push(sample);
+    assert.ok(sample.image.width<=36&&sample.image.height<=36,'Thumbnail size is independent of card width');
+    assert.ok(sample.stripScroll<=sample.stripClient+1,'Narrow reflow has no horizontal strip overflow');
+    for(const child of [sample.label,sample.metadata,sample.remove])assert.ok(child.left>=sample.card.left-1&&child.right<=sample.card.right+1&&child.top>=sample.card.top-1&&child.bottom<=sample.card.bottom+1,'Name, size and Remove fit within their own card');
+    assert.ok(sample.labelScroll<=sample.labelClient+1&&sample.lines.every(line=>line.right<=sample.label.right+1),'Full long filename wraps without clipping');
+    assert.ok(sample.remove.width>=44&&sample.remove.height>=44&&sample.removeHit,'Remove retains a reachable 44px hit area');
+    const opener=card.locator('.a-attachment-preview-name');
+    await opener.focus();await page.keyboard.press('Enter');
+    const dialog=page.getByRole('dialog',{name:'Image preview',exact:true});
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button',{name:'Close image preview'})).toBeFocused();
+    await expect(dialog.getByRole('img',{name:file.name,exact:true})).toBeVisible();
+    await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await expect(opener).toBeFocused();
+    assert.deepEqual(await identities(),original,'Preview and close preserve original bytes and order');
+   }
+   assert.deepEqual(await submittedSnapshot(),sentBefore,'Draft previews leave submitted layout/content unchanged');
+   // Both measurements use document layout coordinates; scroll-to-reveal may
+   // move the form, so compare card offsets within their strip instead of top.
+   const row=await page.locator('.a-composer .a-attachments').evaluate(strip=>[...strip.querySelectorAll('.a-attachment')].map(node=>({top:node.offsetTop,width:node.getBoundingClientRect().width,strip:strip.getBoundingClientRect().width})));
+   if(width===1440&&names==='short'&&(Math.abs(row[0].top-row[1].top)>1||row.some(item=>item.width>item.strip*.6)))failures.push(`Short image cards stretch into separate full-width rows: ${scheme} ${JSON.stringify(row)}`);
+   report.cases.push({scenario:'attachment-card-wrap-and-preview',scheme,width,names,look,identities:original.map(({url,...file})=>file),samples,submittedControl:sentBefore});
+   await page.screenshot({path:`${output}/attachment-cards-${scheme}-${names}-${width}.png`});
+  }
+  const sentBeforeRemoval=await submittedSnapshot();
+  const remove=page.locator('.a-composer [data-attachment-id="file-0"]').getByRole('button',{name:`Remove ${original[0].name}`,exact:true});
+  await remove.focus();await page.keyboard.press('Enter');await settle(page);
+  assert.deepEqual(await identities(),original.slice(1),'Only the exact requested attachment is removed');
+  assert.deepEqual(await submittedSnapshot(),sentBeforeRemoval,'Draft removal never removes or relays out the submitted positive control');
+  assert.equal((await snapshot(page)).hash,draft.hash,'Removing an attachment preserves draft bytes');
+  const focused=await page.evaluate(()=>document.activeElement?.isConnected&&!!document.activeElement.closest('.a-composer'));
+  if(!focused)failures.push(`Removal leaves focus outside composer: ${scheme}/${names}`);
+  if(focused){
+   await expect(page.locator('.a-composer [data-attachment-id="file-1"] [data-action="attachment.remove"]')).toBeFocused();
+   const reachable=await page.evaluate(()=>{
+    const node=document.activeElement,box=node.getBoundingClientRect(),form=node.closest('form').getBoundingClientRect();
+    return box.top>=form.top-1&&box.bottom<=form.bottom+1&&node.contains(document.elementFromPoint((box.left+box.right)/2,(box.top+box.bottom)/2));
+   });
+   assert.equal(reachable,true,'Removal destination is visible and hit-testable in the actual form scrollport');
+   await page.keyboard.press('Tab');await expect(editor(page)).toBeFocused();
+   await page.locator('.a-composer [data-attachment-id="file-1"] [data-action="attachment.remove"]').focus();
+   await page.keyboard.press('Enter');await expect(editor(page)).toBeFocused();
+   assert.deepEqual(await identities(),[],'Removing the last draft attachment returns focus to the editor');
+   assert.equal((await snapshot(page)).hash,draft.hash);
+   assert.deepEqual(await submittedSnapshot(),sentBeforeRemoval,'Submitted cards survive removal of the last draft card');
+  }
+  report.cases.push({scenario:'attachment-card-exact-removal-focus-next-tab-and-last-card',scheme,names,focused});
+ }
+ report.attachmentCardFailures=failures;
+ assert.deepEqual(failures,[],'Natural compact cards and retained removal focus');
+}
+
+async function checkAsyncRemoval(page){
+ const failures=[];
+ const remove=index=>page.locator(`.a-composer [data-attachment-id="file-${index}"] [data-action="attachment.remove"]`);
+ const settleReceipt=async(index,accepted=true)=>{await page.evaluate(({index,accepted})=>window.readingSpaceFixture.settleRemoval(index,accepted),{index,accepted});await settle(page);};
+ let offset=0;
+ for(const scheme of ['light','dark'])for(const scenario of ['rapid','newer-focus','session-switch','rejected']){
+  await page.evaluate(({scheme,scenario})=>window.readingSpaceFixture.configure({scheme,width:390,height:650,attachments:2,attachmentNames:'short',deferRemoval:true,sessionId:scheme+scenario}),{scheme,scenario});
+  await settle(page);await appearance(page,scheme);
+  const before=await snapshot(page);
+  await remove(0).focus();await page.keyboard.press('Enter');await expect(remove(1)).toBeFocused();
+  assert.equal(await page.locator('.a-composer .a-attachment').count(),2,'Both original cards remain mounted before their receipts');
+  if(scenario==='rejected'){
+   await settleReceipt(offset,false);
+   await remove(1).focus();await page.keyboard.press('Enter');
+   await expect(remove(0)).toBeFocused();
+   await settleReceipt(offset+1);await remove(0).focus();await page.keyboard.press('Enter');
+   if(!await editor(page).evaluate(node=>document.activeElement===node))failures.push(`Pending removal destination reused: ${scheme}/${scenario}`);
+   await settleReceipt(offset+2);
+   offset+=3;
+  }else{
+   await page.keyboard.press('Enter');
+   const editorFocused=await editor(page).evaluate(node=>document.activeElement===node);
+   if(!editorFocused)failures.push(`Pending removal destination reused: ${scheme}/${scenario}`);
+   if(scenario==='newer-focus'){
+    await page.getByRole('button',{name:'Synthetic options'}).focus();
+   }else if(scenario==='session-switch'){
+    await page.evaluate(scheme=>window.readingSpaceFixture.configure({sessionId:scheme+'replacement'}),scheme);
+    await settle(page);await editor(page).focus();
+   }
+   await settleReceipt(offset);await settleReceipt(offset+1);offset+=2;
+   if(scenario==='newer-focus')await expect(page.getByRole('button',{name:'Synthetic options'})).toBeFocused();
+   else if(scenario==='session-switch'){
+    await expect(editor(page)).toBeFocused();
+    assert.equal(await page.locator('.a-composer .a-attachment').count(),2,'Old receipts never remove replacement-session cards');
+    // New same-ID cards must not inherit the old pending-removal fence.
+    await remove(0).focus();await page.keyboard.press('Enter');await expect(remove(1)).toBeFocused();
+    await settleReceipt(offset,false);offset++;
+   }else if(editorFocused){
+    await expect(editor(page)).toBeFocused();
+    await page.keyboard.press('Tab');await expect(page.getByRole('button',{name:'Synthetic add'})).toBeFocused();
+   }
+  }
+  assert.equal((await snapshot(page)).hash,before.hash,'Deferred removals do not change draft bytes');
+  report.cases.push({scenario:'deferred-removal-'+scenario,scheme,pendingRequests:offset});
+ }
+ report.asyncRemovalFailures=failures;
+ assert.deepEqual(failures,[],'Pending draft removals never become focus destinations');
 }
 
 async function checkOverflowCues(page){
@@ -120,6 +292,54 @@ async function checkOverflowCues(page){
  report.cases.push({scenario:'editor-overflow-cues-input-scroll-resize-forced-colors',...await geometry(page)});
 }
 
+async function checkWhitespace(page){
+ const failures=[];
+ report.sourceHashes={};
+ for(const path of ['src/composer.js','src/main-refresh.css','src/work-shell.css','tests/reading-space-composer-fixture.jsx','tests/reading-space-composer-browser.mjs']){
+  const source=await readFile(root+path);
+  report.sourceHashes[path]=createHash('sha256').update(source).digest('hex');
+  const served=await page.request.get(new URL(path,page.url()).href);
+  assert.equal(served.status(),200,`Served source: ${path}`);
+  // Vite transforms JS/CSS; bind both original source and the actual served body.
+  report.sourceHashes[path+':served']=createHash('sha256').update(await served.body()).digest('hex');
+ }
+ for(const scheme of ['light','dark'])for(const [width,height,density] of [[1440,1000,'comfortable'],[390,650,'compact']]){
+  for(const [draftName,draft,suggestion,running] of [
+   ['empty','','hidden',false],['short','Short synthetic draft','hidden',true],
+   ['multiline','First line\n\nSecond line\n\nThird line','hidden',false],
+   ['loading','','loading',false],['suggestion','','present',false],
+  ]){
+   await page.evaluate(value=>{window.readingSpaceFixture.configure(value);window.readingSpaceFixture.setDraft(value.draft);},{height,width,density,scheme,whitespace:true,attachments:0,font:16,draft,suggestion,running});
+   await settle(page);
+   const look=await appearance(page,scheme);
+   await page.locator('.a-messages').evaluate(node=>{node.scrollTop=node.scrollHeight;});
+   await settle(page);
+   const g=await geometry(page);
+   const tail=await page.locator('.a-messages').evaluate(node=>{
+    const last=node.querySelector('[data-fixture-tail]'),box=node.getBoundingClientRect(),s=getComputedStyle(node);
+    return {gap:box.bottom-last.getBoundingClientRect().bottom,padding:parseFloat(s.paddingBottom),after:parseFloat(getComputedStyle(node,'::after').height),atEnd:Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<=1};
+   });
+   const row={scheme,width,height,density,look,draft:draftName,suggestion,running,...g,tail};report.cases.push(row);
+   if(['empty','short','loading'].includes(draftName)&&g.editor>g.line+g.insets+1)failures.push(`Short editor reserves extra lines: ${scheme}/${width}/${draftName} ${g.editor}`);
+   if(draftName==='multiline')assert.ok(g.editor>=g.line*3+g.insets-1,'Multiline draft grows naturally');
+   if(draftName==='suggestion')await expect(page.getByRole('button',{name:'Use suggested message'})).toBeVisible();
+   if(tail.gap>36)failures.push(`Duplicate tail reserve: ${scheme}/${width}/${draftName} ${tail.gap}`);
+   assert.equal(tail.atEnd,true);
+   await page.locator('.a-messages').evaluate(node=>{node.scrollTop-=200;});
+   await settle(page);
+   const anchor=await page.locator('[data-fixture-tail]').evaluate(node=>node.getBoundingClientRect().top);
+   await page.evaluate(()=>window.readingSpaceFixture.configure({running:true}));
+   await settle(page);
+   assert.ok(Math.abs(await page.locator('[data-fixture-tail]').evaluate(node=>node.getBoundingClientRect().top)-anchor)<=1,'Status update does not pull a manual reader to the end');
+   await page.getByRole('button',{name:'End & follow'}).click();await settle(page);
+   assert.ok(await page.locator('.a-messages').evaluate(node=>Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<=1));
+  }
+  await page.screenshot({path:`${output}/whitespace-${scheme}-${width}.png`});
+ }
+ report.whitespaceFailures=failures;
+ assert.deepEqual(failures,[],'Compact natural editor and a single bounded transcript tail inset');
+}
+
 async function checkReadingSpace(page){
  const drafts=[['short','Synthetic short draft'],['three','First line\n\nSecond line\n\nThird line'],['long',Array.from({length:200},(_,i)=>`Synthetic line ${i}`).join('\n')]];
  for(const width of [1440,390,320]){
@@ -129,14 +349,17 @@ async function checkReadingSpace(page){
      await page.evaluate(({height,width,attachments,draft})=>{window.readingSpaceFixture.configure({height,width,attachments,font:16});window.readingSpaceFixture.setDraft(draft);},{height,width,attachments,draft});
      await settle(page);
      const g=await geometry(page);
-     assert.ok(Math.abs(g.panel-height)<=2,`Fixture resolved ${g.panel}px, expected ${height}px`);
+     assert.ok(Math.abs(g.layoutOuter-height)<=2,`Fixture layout resolved ${g.layoutOuter}px, expected ${height}px`);
+     assert.ok(Math.abs(g.panelOuter-g.layoutInner)<=2,'Panel fills the actual layout content box, excluding appearance padding');
      assert.ok(g.messages>=g.panel*.5-2,`Half panel protected: ${width}/${height}/${draftName}/${attachments}`);
      assert.ok(g.messages>=g.panel*(2/3)-2||g.minimumLines===3&&height===300,'Usual layout leaves at least two thirds; smallest panels may need extra room for three lines');
      if(height>=650)assert.ok(g.messages>=g.panel*(2/3)-2);
      if(height===1000&&attachments===0)assert.ok(g.messages>=g.panel*.75-2,'Ordinary tall-panel writing preserves the 75% target');
-     assert.ok(g.editor>=g.line*3+g.insets-1,'Three full editing lines fit in these panel sizes');
+     const editingLines=draftName==='short'?1:3;
+     assert.ok(g.editor>=g.line*editingLines+g.insets-1,'Natural draft height retains the needed editing lines');
+     if(draftName==='short')assert.ok(g.editor<=g.line+g.insets+1,'A one-line draft does not reserve two blank lines');
      assert.equal(g.minimumLines,3);
-     const reachable=await reachableEditingLines(page,3);
+     const reachable=await reachableEditingLines(page,editingLines);
      assert.ok(g.formBottom<=g.panelBottom+1);
      assert.equal(g.mask,'none','No mask clips selected text or native caret');
      if(draftName==='long')assert.equal(g.overflow,true);
@@ -281,7 +504,10 @@ async function checkReadingSpace(page){
 
 try{
  const page=await fixturePage();
- if(process.argv.includes('--overflow-cues'))await checkOverflowCues(page);
+ if(process.argv.includes('--async-removal'))await checkAsyncRemoval(page);
+ else if(process.argv.includes('--draft-attachments'))await checkAttachmentCards(page);
+ else if(process.argv.includes('--whitespace'))await checkWhitespace(page);
+ else if(process.argv.includes('--overflow-cues'))await checkOverflowCues(page);
  else await checkReadingSpace(page);
  assert.deepEqual(report.errors,[]);assert.equal(report.blockedRequests,0);
  await page.screenshot({path:`${output}/reading-space.png`,mask:[page.locator('input,textarea,[contenteditable],[data-private]')]});

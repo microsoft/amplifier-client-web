@@ -53,14 +53,15 @@
 }
 #amp-one.a-chat-shell .a-compact-composer .a-model-trigger>span{max-width:100%;min-width:0}
 #amp-one.a-chat-shell .a-compact-composer .a-model-trigger>svg{flex:none}
-/* Draft rows take their natural height. The measured composer form, not a
+/* Draft cards wrap at their natural width. The measured composer form, not a
    second scrollport between attachments and editor, handles a short pane. */
 #amp-one.a-chat-shell .a-compact-composer .a-attachments[data-private]{
- display:flex;flex-direction:column;gap:4px;max-width:100%;max-height:none;overflow:visible;margin:0;padding:2px 0 4px;
+ display:flex;flex-direction:row;flex-wrap:wrap;align-items:flex-start;gap:4px;max-width:100%;max-height:none;overflow:visible;margin:0;padding:2px 0 4px;
 }
-#amp-one.a-chat-shell .a-compact-composer .a-attachment{flex:none;max-width:100%;padding:2px 4px;gap:6px}
+#amp-one.a-chat-shell .a-compact-composer .a-attachments[data-private]>.a-attachment{box-sizing:border-box;flex:0 1 auto;width:max-content;max-width:min(260px,100%);padding:2px 4px;gap:6px}
 #amp-one .a-compact-composer .a-attachment img{width:36px;height:36px;object-fit:cover}
 #amp-one .a-compact-composer .a-attachment-preview-button{display:flex;align-items:center;gap:6px;min-width:0}
+#amp-one .a-compact-composer .a-attachments[data-private] .a-attachment-preview-name{flex-direction:column;align-items:flex-start;gap:2px}
 #amp-one .a-compact-composer .a-attachment-preview-name,
 #amp-one.a-chat-shell .a-compact-composer .a-attachment>a,
 #amp-one.a-chat-shell .a-compact-composer .a-attachment>.a-link{

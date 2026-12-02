@@ -1,0 +1,140 @@
+name: Composer layout
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/composer-layout.yml'
+      - 'src/composer.js'
+      - 'src/compact-composer.css'
+      - 'src/chat-controls.jsx'
+      - 'src/work-shell.css'
+      - 'src/main-refresh.css'
+      - 'src/main.jsx'
+      - 'src/*suggestion*'
+      - 'tests/reading-space-composer*'
+      - 'tests/reading-first-browser.mjs'
+      - 'tests/chat-reading.test.mjs'
+      - 'tests/transcript-overflow.test.mjs'
+      - 'package*.json'
+      - 'build-inputs.lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  layout:
+    name: ${{ matrix.source }} / ${{ matrix.journey }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [candidate, baseline]
+        journey: [whitespace, draft-attachments, tail, async-removal, removal-errors]
+        include:
+          - source: candidate
+            journey: reading-space
+          - source: candidate
+            journey: suggestions
+    env:
+      SOURCE: ${{ matrix.source }}
+      JOURNEY: ${{ matrix.journey }}
+      AMPLIFIER_TEST_ARTIFACTS: output/composer-layout/${{ matrix.source }}-${{ matrix.journey }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Bind source and identical final tests
+        run: |
+          mkdir -p "$AMPLIFIER_TEST_ARTIFACTS"
+          git rev-parse HEAD > "$AMPLIFIER_TEST_ARTIFACTS/candidate.txt"
+          sha256sum tests/reading-space-composer-browser.mjs tests/reading-space-composer-fixture.jsx tests/reading-first-browser.mjs > "$AMPLIFIER_TEST_ARTIFACTS/tests.sha256"
+          if [ "$SOURCE" = baseline ]; then
+            baseline=288075df7ca181edfcbd1c52213424dd4df8f53d
+            # The separate async-focus control reproduces the pre-repair
+            # candidate finding, not the older public layout defects.
+            if [ "$JOURNEY" = async-removal ]; then
+              baseline=fa48ecc46535bf1d5fa75e22f5e71b6516ae36e9
+            fi
+            if [ "$JOURNEY" = removal-errors ]; then
+              baseline=c64cc3ddbb6b578ca44d77ee21b17982ba0d6678
+            fi
+            git restore --source="$baseline" -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx
+            printf '%s\n' "$baseline" > "$AMPLIFIER_TEST_ARTIFACTS/baseline.txt"
+          fi
+          sha256sum --check "$AMPLIFIER_TEST_ARTIFACTS/tests.sha256"
+          printf '%s\n' "$SOURCE" > "$AMPLIFIER_TEST_ARTIFACTS/source-kind.txt"
+          git diff --name-only > "$AMPLIFIER_TEST_ARTIFACTS/restored-paths.txt"
+          sha256sum src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/main-refresh.css package-lock.json build-inputs.lock.json > "$AMPLIFIER_TEST_ARTIFACTS/inputs.sha256"
+      - run: npm ci
+      - run: npm run prepare:inputs
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Focused units and source guards
+        if: matrix.source == 'candidate' && matrix.journey == 'reading-space'
+        run: node --test tests/reading-space-composer.test.mjs tests/chat-reading.test.mjs tests/transcript-overflow.test.mjs tests/composer.test.mjs tests/reading-space-composer-label.test.mjs tests/attachment-view.test.mjs tests/composer-add.test.mjs 2>&1 | tee "$AMPLIFIER_TEST_ARTIFACTS/unit.log"
+      - name: Render independent journey
+        run: |
+          set +e
+          case "$JOURNEY" in
+            whitespace) node tests/reading-space-composer-browser.mjs --whitespace ;;
+            draft-attachments) node tests/reading-space-composer-browser.mjs --draft-attachments ;;
+            async-removal) node tests/reading-space-composer-browser.mjs --async-removal ;;
+            removal-errors) node tests/reading-first-browser.mjs --removal-errors ;;
+            tail) node tests/reading-first-browser.mjs --whitespace ;;
+            reading-space) node tests/reading-space-composer-browser.mjs ;;
+            suggestions) node tests/transcript-suggestion-mounted-browser.mjs ;;
+          esac 2>&1 | tee "$AMPLIFIER_TEST_ARTIFACTS/browser.log"
+          result=${PIPESTATUS[0]}
+          echo "$result" > "$AMPLIFIER_TEST_ARTIFACTS/exit-code.txt"
+          if [ "$SOURCE" = candidate ]; then
+            exit "$result"
+          fi
+          # Expected-red evidence is not a blanket continue-on-error. Setup,
+          # import, page errors and unrelated failed assertions still fail CI.
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path(os.environ["AMPLIFIER_TEST_ARTIFACTS"])
+          journey = os.environ["JOURNEY"]
+          report = "removal-errors.json" if journey == "removal-errors" else "actual-tail.json" if journey == "tail" else "result.json"
+          r = json.loads((p / report).read_text())
+          assert (p / "exit-code.txt").read_text().strip() == "1", "Baseline must expose the defect"
+          assert r["status"] == "failed" and not r.get("errors"), r
+          if journey == "whitespace":
+              assert len(r["cases"]) == 20 and r["blockedRequests"] == 0, r
+              assert r.get("whitespaceFailures") and all(x.startswith(("Short editor reserves extra lines:", "Duplicate tail reserve:")) for x in r["whitespaceFailures"]), r
+          elif journey == "draft-attachments":
+              assert len(r["cases"]) >= 12 and r["blockedRequests"] == 0, r
+              assert r.get("attachmentCardFailures") and all(x.startswith(("Short image cards stretch", "Removal leaves focus outside composer:")) for x in r["attachmentCardFailures"]), r
+          elif journey == "async-removal":
+              assert len(r["cases"]) == 8 and r["blockedRequests"] == 0, r
+              assert r.get("asyncRemovalFailures") and all(x.startswith("Pending removal destination reused:") for x in r["asyncRemovalFailures"]), r
+          elif journey == "removal-errors":
+              assert len(r["cases"]) == 8 and len(r.get("removalFailures", [])) == 8, r
+              assert all(x.startswith("Explicit retry fenced after act reported error:") for x in r["removalFailures"]), r
+              assert all(x["posts"] == ["0"*32] and x["errorRetained"] for x in r["cases"]), r
+          else:
+              assert len(r["cases"]) == 4 and len(r.get("spacingFailures", [])) == 4, r
+          print("Expected layout-only baseline red confirmed:", journey)
+          PY
+      - name: Preserve ordinary reading and follow journey
+        if: matrix.source == 'candidate' && matrix.journey == 'tail'
+        run: node tests/reading-first-browser.mjs 2>&1 | tee "$AMPLIFIER_TEST_ARTIFACTS/reading-first.log"
+      - name: Retain exact finite evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: composer-layout-${{ matrix.source }}-${{ matrix.journey }}-${{ github.run_id }}
+          path: output/composer-layout
+          if-no-files-found: error
+          retention-days: 14

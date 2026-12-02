@@ -18,9 +18,39 @@ import {imageAttachment} from './attachment-view.js';
 const EMPTY={};
 export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=false,transcript=false}){
  const [error,setError]=useState(''),[pending,setPending]=useState(null),[image,setImage]=useState(null);
+ const removals=useRef({sessionId,ids:new Set()});
+ if(removals.current.sessionId!==sessionId)removals.current={sessionId,ids:new Set()};
+ for(const id of removals.current.ids)if(!items.some(file=>file.id===id))removals.current.ids.delete(id);
  useEffect(()=>{if(image&&(image.sessionId!==sessionId||!items.some(file=>file.id===image.file.id)))setImage(null)},[sessionId,items,image]);
  const showImage=(file,event,imagePosition)=>setImage({file,sessionId,opener:event.currentTarget,imagePosition});
  const imageVisible=image&&image.sessionId===sessionId&&items.some(file=>file.id===image.file.id);
+ async function removeDraft(file,event){
+  const button=event.currentTarget;
+  const removing=removals.current.ids;
+  if(privateDraft&&removing.has(file.id))return;
+  if(privateDraft)removing.add(file.id);
+  if(privateDraft&&button.ownerDocument.activeElement===button){
+   // Move before the focused control unmounts. Only draft removals participate;
+   // submitted cards and newer focus elsewhere keep their existing behavior.
+   const card=button.closest('.a-attachment'),strip=card.parentElement;
+   const cards=[...strip.children].filter(node=>node.classList.contains('a-attachment')),index=cards.indexOf(card);
+   const eligible=node=>!removing.has(node.dataset.attachmentId);
+   const neighbor=cards.slice(index+1).find(eligible)||cards.slice(0,index).reverse().find(eligible);
+   const target=neighbor?.querySelector('[data-action="attachment.remove"]')||strip.closest('.a-composer')?.querySelector('[role="textbox"]');
+   // Let the native form scrollport reveal the next target, including a
+   // wrapped card below the fold. The transcript is a separate scroll owner.
+   target?.focus();
+  }
+  try{
+   const result=await remove(file.id);
+   // Successful receipt may arrive before the item-removal render. Keep that
+   // destination fenced until it disappears. A reported error ends this local
+   // pending state, not an uncertain host effect; it never starts a retry or
+   // clears the App's feedback. Old sessions settle only their own Set.
+   if(result?.accepted===false||result?.removalPending===false)removing.delete(file.id);
+   return result;
+  }catch(error){removing.delete(file.id);throw error}
+ }
  async function preview(file){
   if(pending)return;setPending(file.id);setError('');
   try{await act('canvas.openAttachment',{sessionId,id:file.id})}
@@ -48,7 +78,7 @@ export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=fals
     <button type="button" className="a-link" disabled={!!pending} data-action="canvas.openAttachment" title={file.name} onClick={()=>preview(file)}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{size}</small></button>
     :<a href={file.url} target="_blank" rel="noopener noreferrer" title={file.name}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{file.source==='clipboard-text'?'Pasted text · ':''}{size}</small></a>}</>}
    {act&&sessionId&&<a href={file.url} download={file.name} aria-label={'Download '+label}><Download size={14}/></a>}
-   {remove&&<button type="button" className="a-icon" aria-label={'Remove '+file.name} data-action="attachment.remove" onClick={()=>remove(file.id)}><X/></button>}
+   {remove&&<button type="button" className="a-icon" aria-label={'Remove '+file.name} data-action="attachment.remove" onClick={event=>removeDraft(file,event)}><X/></button>}
   </div>;
  })}{error&&<span role="alert">{error}</span>}{imageVisible&&<AttachmentPreview key={image.file.id} {...image} privateDraft={privateDraft} onClose={()=>setImage(null)}/>}</div>;
 }
