@@ -336,6 +336,25 @@ test('older HTTP baseline cannot overwrite a newer same-demand stream resource',
  assert.equal(diagnostics.resourceRevisions.changedByName.recentNavigation,2,'bootstrap plus the newer streamed page');
 }));
 
+test('a stream resource for a new descriptor that precedes its HTTP baseline is not lost',()=>fixture(async f=>{
+ await f.render(state());await f.accept(0);
+ const changed=state(undefined,{shellBootstrapKey:'bootstrap-2'});
+ await f.render(changed);assert.equal(f.calls.length,2);
+ // The host answered the descriptor read while the page was still pending,
+ // then finished the page and streamed it. The stream frame arrives first.
+ const ready=envelope(demandFor(f.calls[1]),changed);
+ ready.instances.chats.stateRevision=3;ready.instances.chats.resources.recentNavigation={revision:5,value:{recentNavigation:{items:[{id:'streamed'}]}}};
+ await f.render({...changed,shellResources:ready});
+ const pending=envelope(demandFor(f.calls[1]),changed);
+ pending.instances.chats.stateRevision=2;delete pending.instances.chats.resources.recentNavigation;
+ pending.instances.chats.pending={recentNavigation:{status:'pending'}};
+ await f.reply(1,{...descriptors('bootstrap-2'),shellResources:pending});
+ assert.deepEqual(f.current().data.snapshots.chats.navigationResourcePending,{},'the older baseline cannot leave the page pending');
+ assert.equal(f.current().data.snapshots.chats.recentNavigation.items[0].id,'streamed');
+ assert.equal(f.current().data.shellBootstrapKey,'bootstrap-2');
+ assert.equal(f.calls.length,2,'the stream frame is used without another read');
+}));
+
 test('runtime diagnostics distinguish repeated baselines and context-only updates without new reads',()=>fixture(async f=>{
  await f.render(state());const baseline=await f.accept(0);
  const read=()=>JSON.parse(f.attributes['data-amplifier-shell-diagnostics']);
