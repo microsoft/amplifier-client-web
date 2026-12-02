@@ -38,7 +38,7 @@ const chat=()=>state.sessions[0];
 const outbox=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('amplifier.messageOutbox.v1')||'[]'));
 const bubble=id=>page.locator(`[data-input-id="${id}"]`);
 const composer=()=>page.getByRole('textbox',{name:'Message Amplifier'});
-async function publish(){state.revision++;await page.evaluate(value=>window.emitState(value),shell.state())}
+async function publish(){const pushed=++state.revision;await page.evaluate(value=>window.emitState(value),shell.state());return pushed}
 async function persistReceipt(){
  if(!evidence)return;
  await mkdir(evidence,{recursive:true});
@@ -77,13 +77,15 @@ async function retainedRecovery(){
  const install=updates.locator('button[data-action="updates.install"]');
  async function project(value){
   phase='retained: project '+(value.currentStatus?.detail||'missing current status');
-  state.updates=structuredClone(value);await publish();
+  // Fence to the revision that was pushed: a page action that the fixture
+  // answers meanwhile raises state.revision past what this page receives.
+  state.updates=structuredClone(value);const updates=state.updates,revision=await publish();
   // Fence each negative assertion to this exact injected frame, not an older
   // DOM that also happens to have no install button.
   await page.waitForFunction(({revision,updates})=>{
    const observed=window.amplifier.getState();
    return observed.revision>=revision&&JSON.stringify(observed.updates)===JSON.stringify(updates);
-  },{revision:state.revision,updates:state.updates});
+  },{revision,updates});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  }
  async function unchanged(label,expectedCalls){
