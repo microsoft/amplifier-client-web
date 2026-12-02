@@ -2,7 +2,7 @@ import React,{createContext,useContext,useRef} from 'react';
 
 const ConfigurationContext=createContext({kind:'global'});
 const editorKeys=['aiConnectionEditor','providerEditor','routingEditor','registryDraft','settingsFilters'];
-export const providerDraftNavigation=new Set(['detailOpen','orderOpen','order','advanced','accessOpen','welcomedLoginId']);
+export const providerDraftNavigation=new Set(['detailOpen','orderOpen','advanced','accessOpen','welcomedLoginId']);
 const providerBranch=Symbol('provider editor branch');
 // Caller-local change interval for each current provider-editor branch.
 // Observe raw accepted states, before React can collapse their renders; never

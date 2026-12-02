@@ -103,6 +103,7 @@ import {request,download,visibleView} from './api';
 import {createPendingView} from './pending-view';
 import {createPanelFocus,panelFocusScope} from './panel-focus';
 import {createSettingsActionQueue,settingsDraftKey,isProviderCatalogRead,isDraftDefaultsRead,isConversationChoiceRead,isAppearanceRead} from './settings-action-queue';
+import {mergeSettingsNavigation} from './settings-mobile';
 import {createStreamStateReader,onlyStateRevisionChanged} from './state-transport';
 import {createProviderEditorRevisions} from './configuration-scope';
 import {createViewReporter} from './view-reporter';
@@ -292,6 +293,7 @@ function App(){
   });
  },[acceptState]);
  const dispatch=useCallback((action,args={},meta={})=>{
+  const navigationPatch=action==='view.update'?meta.settingsNavigation:null;
   if(isNavigationAction(action,args)||
      ['session.create','peer.preview','canvas.show','canvas.select','canvas.visibility','canvas.tabClose','canvas.openFile','canvas.openAttachment','canvas.openGif','canvas.reopen','canvas.close','canvas.views.loadVersion'].includes(action)||
      action==='view.update'&&['panel','settingsCanvas','canvasFocused','canvasControlsExpanded','canvasDraft'].some(key=>Object.hasOwn(args.patch||{},key)))canvasFileNavigation.current++;
@@ -474,6 +476,8 @@ function App(){
      if(stop)stopPostStarted=true;
      if(meta.layoutIsCurrent&&!meta.layoutIsCurrent())return {accepted:false,superseded:true};
      assertReviewMutationCurrent(reviewMutation,latest.current?.client);
+     // Back changes the route, not the editor snapshot from before queued edits.
+     if(navigationPatch)args={...args,patch:mergeSettingsNavigation(serverState.current?.view||{},navigationPatch)};
      result=await request('/api/actions',{signal:meta.signal,method:'POST',body:{action,args,id:meta.id||crypto.randomUUID(),...(meta.expectedRevision!==undefined?{expectedRevision:meta.expectedRevision}:{})}});
      // A positive preference receipt is independent of the following state
      // confirmation. Preserve it even if that read fails; never replay the write.
@@ -1312,7 +1316,13 @@ function App(){
   if(value!==lastDraft.current||sessionId!==(latest.current?.selectedSessionId??null))throw Error('Your draft changed while saving. Select Reload now again when you’re ready.');
  }});
  const settingsState={...state,view:{...state?.view,settingsCanvas:canvasSettingsVisible}};
- const settingsAct=(name,args={},meta={})=>act(name,name==='view.update'&&canvasSettingsVisible&&args.patch?.panel==='settings'?{...args,patch:{...args.patch,panel:null,settingsCanvas:true}}:args,meta);
+ const settingsAct=(name,args={},meta={})=>{
+  if(name==='view.update'&&canvasSettingsVisible&&args.patch?.panel==='settings'){
+   args={...args,patch:{...args.patch,panel:null,settingsCanvas:true}};
+   if(meta.settingsNavigation)meta={...meta,settingsNavigation:{...meta.settingsNavigation,panel:null,settingsCanvas:true}};
+  }
+  return act(name,args,meta);
+ };
  const suggestionOwner=suggestionScope(state);
  const suggestionsSupported=useMemo(()=>suggestionOwner&&suggestionOwner===hostCatalog?.scope?supportsTranscriptSuggestions(hostCatalog.rows):null,[hostCatalog,suggestionOwner]);
  const settingsSurface=<SettingsExperience suggestionsSupported={suggestionsSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><ReadingSettings/><LayoutSettings/></>}/>;

@@ -126,6 +126,44 @@ async function editor({saveResult={accepted:true},deferred=false,optimistic=fals
   close:async()=>renderAct(async()=>root.unmount())};
 }
 
+test('Back keeps an unfinished provider order while its publication is delayed',async()=>{
+ const e=await editor({deferred:true});
+ const open=()=>e.root.root.findAll(node=>node.type==='button').find(node=>node.props.children==='Preference order').props.onClick();
+ const order=()=>e.root.root.find(node=>typeof node.type==='function'&&node.props.title==='Provider preference order');
+ try{
+  await renderAct(async()=>open());await e.settle();
+  const previous=e.snapshots.at(-1).providerEditor;
+  await renderAct(async()=>order().props.onChange(['two','one']));
+  await e.echo({providerEditor:{...previous,orderOpen:false}});
+  await renderAct(async()=>open());
+  assert.deepEqual(order().props.ids,['two','one']);
+  await e.settle();
+  // A navigation projection without a content revision cannot erase the draft.
+  await e.fullSnapshot({providerEditor:{...previous,orderOpen:false}});
+  await renderAct(async()=>open());
+  assert.deepEqual(order().props.ids,['two','one']);
+  await renderAct(async()=>order().props.onSave());
+  assert.deepEqual(e.calls.find(call=>call.name==='providers.reorder').args.ids,['two','one']);
+  await renderAct(async()=>order().props.onCancel());await e.settle();
+  await renderAct(async()=>open());
+  assert.deepEqual(order().props.ids,['one','two'],'Cancel discards the unfinished order');
+ }finally{await e.close()}
+});
+
+test('a newer attributed provider order can replace the settled local order draft',async()=>{
+ const e=await editor();
+ const order=()=>e.root.root.find(node=>typeof node.type==='function'&&node.props.title==='Provider preference order');
+ try{
+  await renderAct(async()=>e.root.root.findAll(node=>node.type==='button').find(node=>node.props.children==='Preference order').props.onClick());
+  await renderAct(async()=>order().props.onChange(['two','one']));
+  const latest=e.snapshots.at(-1).providerEditor;
+  await e.fresh({providerEditor:{...latest,order:{...latest.order,ids:['one','two']}}});
+  assert.deepEqual(order().props.ids,['one','two']);
+  await renderAct(async()=>order().props.onSave());
+  assert.deepEqual(e.calls.find(call=>call.name==='providers.reorder').args.ids,['one','two']);
+ }finally{await e.close()}
+});
+
 test('stale shared provider snapshots cannot erase newer structured or Advanced edits',async()=>{
  const e=await editor();
  try{

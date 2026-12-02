@@ -1,5 +1,6 @@
 import React,{createContext,useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
+import {mergeSettingsNavigation} from './settings-mobile';
 
 export const SettingsLayoutContext=createContext({compact:false,active:true,footer:null});
 export function SettingsActions({children,active=true,className=''}){
@@ -121,9 +122,7 @@ export function useSettingsHistory({compact,trail,view,act,close,body,heading,na
    const orderEditor=Object.keys(entry.navigation).find(name=>entry.navigation[name]?.orderOpen===true);
    // A completed/cancelled order has no draft to reopen with browser Forward.
    if(orderEditor&&!latest.current.view[orderEditor]?.order){history.back();return;}
-   const patch={...entry.navigation};
-   for(const name of ['providerEditor','routingEditor','bundleManager','moduleEditor','smartToolsEditor','diagnosticsDraft','aiConnectionEditor','workspaceStarterEditor'])if(patch[name])patch[name]={...latest.current.view[name],...patch[name]};
-   latest.current.act('view.update',{patch});
+   latest.current.act('view.update',{patch:mergeSettingsNavigation(latest.current.view,entry.navigation)},{settingsNavigation:entry.navigation});
   };
   window.addEventListener('popstate',pop);
   return()=>{
@@ -148,7 +147,7 @@ export function useSettingsHistory({compact,trail,view,act,close,body,heading,na
  const back=()=>{
   const current=session.current;
   if(current&&current.index>1){rememberScroll();history.back();}
-  else if(trail.length>1){const entry=trail.at(-2),patch={...entry.navigation};for(const name of ['providerEditor','routingEditor','bundleManager','moduleEditor','smartToolsEditor','diagnosticsDraft','aiConnectionEditor','workspaceStarterEditor'])if(patch[name])patch[name]={...view[name],...patch[name]};act('view.update',{patch});}
+  else if(trail.length>1){const destination=trail.at(-2).navigation;act('view.update',{patch:mergeSettingsNavigation(view,destination)},{settingsNavigation:destination});}
   else dismiss();
  };
  const dismiss=async()=>{

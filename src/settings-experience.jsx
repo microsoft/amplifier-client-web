@@ -67,7 +67,8 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
   // Returning to a retained unfinished connection should reveal its work, not
   // silently put the list in front of it. Explicit Back still owns list entry.
   if(['ai-connections','overview'].includes(page)&&drafts.hasUnsaved()&&state.view?.aiConnectionEditor?.step!=='list')delete destination.aiConnectionEditor;
-  return act('view.update',{patch:{...mergeSettingsNavigation(state.view||{},destination),...(reset?{settingsRootVisit:crypto.randomUUID()}:{})}});
+  const patch={...destination,...(reset?{settingsRootVisit:crypto.randomUUID()}:{})};
+  return act('view.update',{patch:mergeSettingsNavigation(state.view||{},patch)},{settingsNavigation:patch});
  };
  useLayoutEffect(()=>{if(!state.view?.settingsRootVisit)return;const owner=settingsScrollOwner(body.current);if(owner)owner.scrollTop=0;for(const item of root.current?.querySelectorAll('.a-settings-page-content:not([hidden]) details[open]')||[])item.open=false;},[state.view?.settingsRootVisit]);
  useEffect(()=>{
