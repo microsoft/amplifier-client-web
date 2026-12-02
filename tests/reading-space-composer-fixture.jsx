@@ -19,7 +19,6 @@ import '../src/message-interactions.css';
 import '../src/compact-composer.css';
 import '../src/transcript-suggestion.css';
 
-const pixel='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const digest=async value=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))].map(n=>n.toString(16).padStart(2,'0')).join('');
 function Fixture(){
  const [draft,setDraft]=useState({text:'Synthetic short draft',document:null});
@@ -53,7 +52,7 @@ function Fixture(){
   };
   return()=>{delete window.readingSpaceFixture;};
  },[]);
- const allItems=Array.from({length:config.attachments},(_,i)=>({id:`file-${i}`,name:config.attachmentNames==='short'?`Image ${i+1}.gif`:`Synthetic attachment ${i} ${'long-label-'.repeat(config.attachmentNames==='long'?20:4)}.gif`,mime:'image/gif',url:pixel,size:2048}));
+ const allItems=Array.from({length:config.attachments},(_,i)=>({id:`file-${i}`,name:config.attachmentNames==='short'?`Image ${i+1}.gif`:`Synthetic attachment ${i} ${'long-label-'.repeat(config.attachmentNames==='long'?20:4)}.gif`,mime:'image/gif',url:`/api/attachments/${i.toString(16).padStart(32,'0')}`,size:2048}));
  const items=allItems.filter(file=>!removed.includes(file.id));
  currentItems.current=items;
  const messages=<div className="a-messages" role="log" aria-label="Synthetic transcript" onScroll={event=>{const node=event.currentTarget;setAway(node.scrollHeight-node.clientHeight-node.scrollTop>4);}}>{Array.from({length:40},(_,i)=><p key={i}>Synthetic transcript row {i}. Reading space must remain available.</p>)}

@@ -35,7 +35,9 @@ test('attachment labels retain complete text with separate metadata and unchange
     assert.equal(root.root.findByProps({'aria-label':'Download '+name}).props.download,name);
    }else if(kind==='image'){assert.equal(control.props['aria-haspopup'],'dialog');assert.equal(control.props['aria-label'],'Preview '+name)}
    else{assert.equal(control.props.href,file.url);assert.equal(control.props.rel,'noopener noreferrer')}
-   await renderAct(async()=>root.root.findByProps({'aria-label':'Remove '+name}).props.onClick());
+   // No mounted DOM/focus in react-test-renderer. The browser journey covers
+   // native focused removal; this unit still verifies exact remove identity.
+   await renderAct(async()=>root.root.findByProps({'aria-label':'Remove '+name}).props.onClick({currentTarget:{ownerDocument:{activeElement:null}}}));
    assert.deepEqual(removed,[file.id]);
   }finally{await renderAct(async()=>root?.unmount())}
  }

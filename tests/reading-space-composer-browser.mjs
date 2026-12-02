@@ -52,7 +52,7 @@ const geometry=page=>page.evaluate(()=>{
  const style=getComputedStyle(field),box=field.getBoundingClientRect(),formBox=form.getBoundingClientRect(),panelBox=panel.getBoundingClientRect();
  const host=field.closest('.a-markdown-composer-host'),ps=getComputedStyle(panel),n=value=>parseFloat(value)||0;
  const inner=panelBox.height-n(ps.borderTopWidth)-n(ps.borderBottomWidth)-n(ps.paddingTop)-n(ps.paddingBottom);
- return {panel:inner,messages:messages.getBoundingClientRect().height,form:formBox.height,formBottom:formBox.bottom,panelBottom:panelBox.bottom,
+ return {panel:inner,panelOuter:panelBox.height,panelInsets:panelBox.height-inner,messages:messages.getBoundingClientRect().height,form:formBox.height,formBottom:formBox.bottom,panelBottom:panelBox.bottom,
   editor:box.height,line:n(style.lineHeight),insets:n(style.paddingTop)+n(style.paddingBottom)+n(style.borderTopWidth)+n(style.borderBottomWidth),
   minimumLines:Number(form.dataset.minimumLines),chromeScroll:form.dataset.chromeScroll==='true',overflow:field.scrollHeight-field.clientHeight>1,
   above:host.dataset.overflowAbove==='true',below:host.dataset.overflowBelow==='true',mask:getComputedStyle(field).maskImage,
@@ -74,6 +74,8 @@ async function fixturePage(){
  page.on('pageerror',error=>report.errors.push(error.message));
  await page.route('**/*',route=>{
   const url=new URL(route.request().url());
+  if(['127.0.0.1','localhost'].includes(url.hostname)&&/^\/api\/attachments\/0{31}[0-7]$/.test(url.pathname)&&route.request().method()==='GET')
+   return route.fulfill({contentType:'image/gif',body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')});
   if(url.pathname.startsWith('/api/')||!['127.0.0.1','localhost'].includes(url.hostname)&&!['data:','blob:'].includes(url.protocol)){report.blockedRequests++;return route.abort('blockedbyclient');}
   return route.continue();
  });
@@ -296,7 +298,7 @@ async function checkReadingSpace(page){
      await page.evaluate(({height,width,attachments,draft})=>{window.readingSpaceFixture.configure({height,width,attachments,font:16});window.readingSpaceFixture.setDraft(draft);},{height,width,attachments,draft});
      await settle(page);
      const g=await geometry(page);
-     assert.ok(Math.abs(g.panel-height)<=2,`Fixture resolved ${g.panel}px, expected ${height}px`);
+     assert.ok(Math.abs(g.panelOuter-height)<=2,`Fixture border box resolved ${g.panelOuter}px, expected ${height}px`);
      assert.ok(g.messages>=g.panel*.5-2,`Half panel protected: ${width}/${height}/${draftName}/${attachments}`);
      assert.ok(g.messages>=g.panel*(2/3)-2||g.minimumLines===3&&height===300,'Usual layout leaves at least two thirds; smallest panels may need extra room for three lines');
      if(height>=650)assert.ok(g.messages>=g.panel*(2/3)-2);
