@@ -1,0 +1,146 @@
+// Production header/layout. --serve keeps the real native adapter; no host work.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {createServer,transformWithEsbuild} from 'vite';
+import {chromium,expect} from '@playwright/test';
+import {createSourceRecord} from '../scripts/client-source.mjs';
+
+const args=process.argv.slice(2),serve=args.length===1&&args[0]==='--serve';
+if(args.length&&!serve)throw Error('Usage: node tests/native-window-browser.mjs [--serve]');
+const root=fileURLToPath(new URL('../',import.meta.url));
+const fixture=`
+import React,{useLayoutEffect,useRef} from 'react';import {createRoot} from 'react-dom/client';
+import {WorkHeader} from '/src/work-shell.jsx';import {WorkNavigationContext} from '/src/work-navigation.js';
+import {bindWindowControlsOverlay} from '/src/window-controls-overlay.js';
+import '/src/reference.css';import '/src/instance-branding.css';import '/src/app-toolbar.css';
+import workCSS from '/src/work-shell.css?raw';import refreshCSS from '/src/main-refresh.css?raw';
+import windowCSS from '/src/window-controls-overlay.css?raw';
+window.actions=[];
+${serve?'':`window.messages=[];window.nativeState=null;
+window.installNative=(state)=>{
+ window.nativeState=state;
+ window.amplifierWindow=Object.freeze({version:1,getState:()=>window.nativeState,postMessage:message=>window.messages.push(message)});
+ window.dispatchEvent(new Event('amplifier-window-changed'));
+};`}
+const history={ready:true,entries:[],recent:[],cursor:0};
+function Fixture(){
+ const root=useRef();useLayoutEffect(()=>bindWindowControlsOverlay(root.current),[]);
+ const session={id:'chat',title:'Preserved conversation',sessionKind:'root',workspace:'/fixture',status:'idle'};
+ const state={view:{workSurface:'chat',navExpanded:false},sessions:[session],workspaces:[],selectedSessionId:'chat',canvas:{open:false}};
+ const nav={history,home:args=>window.actions.push({type:'home',args}),browse:()=>{},visitHistory:()=>{},visitRecent:()=>{}};
+ return <div ref={root} id="amp-one" className="a-chat-shell a-approachable-shell">
+  <style>{workCSS+refreshCSS+windowCSS}</style>
+  <WorkNavigationContext.Provider value={nav}><WorkHeader state={state} session={session} act={()=>{}} open={()=>{}} presentation={{layout:'focus'}}/></WorkNavigationContext.Provider>
+  <main><label htmlFor="draft">Message</label><textarea id="draft" defaultValue="Keep this unfinished draft"/></main>
+ </div>;
+}
+createRoot(document.getElementById('root')).render(<Fixture/>);`;
+const out=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/native-window-header';
+const source=serve?createSourceRecord(root):null;
+const binding={source,fixtureSha256:createHash('sha256').update(fixture).digest('hex'),nativeReceiver:serve?'actual':'synthetic'};
+async function server(){
+ return createServer({configFile:false,root,cacheDir:out+'/vite',server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
+  name:'native-window-fixture',resolveId:id=>id==='/native-window-fixture.jsx'?id:null,
+  async load(id){if(id==='/native-window-fixture.jsx')return (await transformWithEsbuild(fixture,'native-window-fixture.jsx',{loader:'jsx',jsx:'automatic'})).code},
+  configureServer(server){server.middlewares.use((req,res,next)=>{
+   if(req.url==='/native-window-source.json'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(binding));return}
+   if(req.url==='/native-window-legacy'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Older host fixture</title><p>Older host fixture</p>');return}
+   if(req.url!=='/native-window')return next();res.setHeader('Content-Type','text/html');
+   res.end('<!doctype html><title>Native header fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#E8EEFF"><style>body{margin:0}#amp-one{min-height:100vh}main{padding:24px}textarea{display:block;min-width:250px}</style><div id="root"></div><script type="module" src="/native-window-fixture.jsx"></script>')
+  })}
+ }]});
+}
+if(serve){
+ await mkdir(out,{recursive:true});const vite=await server();
+ try{
+  await vite.listen();const receipt={url:vite.resolvedUrls.local[0]+'native-window',...binding};
+  await writeFile(out+'/serve.json',JSON.stringify(receipt,null,2)+'\n');console.log(JSON.stringify(receipt));
+  await new Promise(resolve=>{process.once('SIGINT',resolve);process.once('SIGTERM',resolve)});
+ }finally{await vite.close()}
+}else{
+const report={scope:'Production WorkHeader, CSS and native adapter with a synthetic presentation receiver',cases:[],errors:[],
+ limits:['No actual AppKit/Windows/GTK dragging or window controls','Native zoom geometry simulated; physical zoom and OS controls belong to native acceptance','No service, registry, provider, device or sign-in actions']};
+let vite,browser,failure;
+try{
+ await mkdir(out,{recursive:true});
+ vite=await server();await vite.listen();browser=await chromium.launch({headless:true});
+ const page=await browser.newPage({viewport:{width:1280,height:800}});page.on('pageerror',e=>report.errors.push(e.message));
+ await page.goto(vite.resolvedUrls.local[0]+'native-window');
+ const root=page.locator('#amp-one'),header=page.locator('.a-work-header'),computer=page.locator('.a-native-computer');
+ await expect(header).toBeVisible();await expect(computer).toHaveCount(0);
+ await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');
+ report.cases.push('ordinary browser unchanged without native adapter');
+ await page.evaluate(()=>window.installNative(null));await expect(computer).toHaveCount(0);
+ const native=async(patch={})=>page.evaluate(patch=>{
+  const previous=window.nativeState;
+  window.installNative({version:1,revision:(previous?.revision||0)+1,origin:location.origin,visible:true,
+   rect:{x:80,y:0,width:innerWidth-180,height:48},scale:1,computerName:'This Mac',...patch});
+ },patch);
+ const settled=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ const geometry=()=>page.evaluate(()=>{
+  const last=window.messages.filter(x=>x.type==='layout').at(-1);
+  const controls=[...document.querySelector('.a-work-header').querySelectorAll('button,a,input,[tabindex="0"]')]
+   .filter(node=>node.getClientRects().length&&getComputedStyle(node).visibility!=='hidden').map(node=>{
+    const {x,y,width,height}=node.getBoundingClientRect();return {x,y,width,height};
+   });
+  return {last,controls,viewport:innerWidth,pageWidth:document.documentElement.scrollWidth};
+ });
+ function checkGeometry(g){
+  assert.ok(g.last&&g.last.dragRegions.length<=64);
+  for(const a of g.last.dragRegions)for(const b of g.controls)assert.ok(
+   Math.min(a.x+a.width,b.x+b.width)<=Math.max(a.x,b.x)||Math.min(a.y+a.height,b.y+b.height)<=Math.max(a.y,b.y),
+   'Native dragging must exclude every rendered control');
+  assert.ok(g.pageWidth<=g.viewport,'No horizontal page overflow');
+ }
+ await native();await expect(computer).toHaveAccessibleName('Computer: This Mac');
+ await expect(root).toHaveAttribute('data-window-controls-overlay','true');await settled();checkGeometry(await geometry());
+ await expect(page.getByRole('button',{name:'Amplifier Home',exact:true})).toBeHidden();
+ assert.equal((await header.boundingBox()).y,0);report.cases.push('one integrated header and actual control exclusion');
+ const before=await page.evaluate(()=>window.messages.length);await computer.focus();await page.keyboard.press('Enter');
+ await expect.poll(()=>page.evaluate(()=>window.messages.filter(x=>x.type==='computers').length)).toBe(1);
+ const request=await page.evaluate(()=>window.messages.filter(x=>x.type==='computers').at(-1));
+ assert.deepEqual(Object.keys(request).sort(),['anchor','revision','type','version']);assert.ok(before>=1);
+ await page.evaluate(()=>document.querySelector('.a-native-computer').click());
+ assert.equal(await page.evaluate(()=>window.messages.filter(x=>x.type==='computers').length),1);
+ report.cases.push('keyboard activation opens only native menu; synthetic click refused');
+ await native({computerName:'Spark — '+ 'a very long saved name '.repeat(5)});await expect(computer).toContainText('Spark');
+ await expect(page.locator('#draft')).toHaveValue('Keep this unfinished draft');
+ await page.evaluate(()=>document.querySelector('.a-work-header').style.backgroundColor='rgb(12, 34, 56)');
+ await expect.poll(()=>page.evaluate(()=>window.messages.filter(x=>x.type==='layout').at(-1)?.background)).toBe('#0C2238');
+ report.cases.push('native name change and theme follow rendered presentation without remounting draft');
+ for(const width of [700,400]){
+  await computer.focus();const retained=await computer.elementHandle();
+  await page.setViewportSize({width,height:800});await native({rect:{x:0,y:0,width:width-80,height:32}});
+  await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');await settled();checkGeometry(await geometry());
+  assert.equal((await header.boundingBox()).y,32);await expect(computer).toBeVisible();
+  assert.ok(await retained.evaluate(node=>node.isConnected&&node===document.activeElement),'Resize preserves the focused computer control');
+ }
+ report.cases.push('narrow windows keep accessible native controls and computer button');
+ await page.setViewportSize({width:640,height:800});await native({scale:2,rect:{x:40,y:0,width:600,height:18}});
+ await page.evaluate(()=>document.querySelector('#amp-one').style.fontSize='200%');await settled();checkGeometry(await geometry());
+ await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');
+ assert.equal((await header.boundingBox()).y,18,'Faithful 36-point native bar reserves 18 CSS pixels at 200%');
+ report.cases.push('simulated 200% native geometry preserves actual 18px safe inset');
+ await native({visible:false,rect:null});await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');
+ await expect(computer).toBeVisible();await expect.poll(()=>page.evaluate(()=>window.messages.filter(x=>x.type==='layout').at(-1)?.dragRegions.length)).toBe(0);
+ report.cases.push('fullscreen keeps computer switching and clears window drag zones');
+ await native({origin:'https://unrelated.example'});await expect(computer).toHaveCount(0);
+ await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');report.cases.push('wrong-origin state restores ordinary layout');
+ await page.setViewportSize({width:1280,height:800});await native();await settled();
+ await page.evaluate(()=>document.querySelector('.a-work-header').setAttribute('inert',''));await settled();
+ assert.deepEqual((await geometry()).last.dragRegions,[]);report.cases.push('modal/inert header clears native drag regions');
+ await page.evaluate(()=>document.querySelector('.a-work-header').removeAttribute('inert'));await settled();
+ const stable=await page.evaluate(()=>window.messages.length);await page.waitForTimeout(150);
+ assert.equal(await page.evaluate(()=>window.messages.length),stable,'No layout/observer feedback loop');
+ await expect(page.locator('#draft')).toHaveValue('Keep this unfinished draft');assert.deepEqual(report.errors,[]);
+ await page.evaluate(()=>{document.querySelector('.a-work-header').style.backgroundColor='';document.querySelector('#amp-one').style.fontSize=''});await settled();
+ await page.screenshot({path:out+'/integrated-header.png'});report.status='passed';
+}catch(error){failure=error;report.status='failed';report.failure=error.stack}
+finally{
+ await browser?.close();await vite?.close();await writeFile(out+'/result.json',JSON.stringify(report,null,2)+'\n');
+}
+if(failure)throw failure;
+console.log(JSON.stringify({status:report.status,cases:report.cases.length,output:out}));
+}
