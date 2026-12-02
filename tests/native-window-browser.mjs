@@ -1,10 +1,15 @@
-// Production header/layout, synthetic native presentation receiver; no host work.
+// Production header/layout. --serve keeps the real native adapter; no host work.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createServer,transformWithEsbuild} from 'vite';
 import {chromium,expect} from '@playwright/test';
+import {createSourceRecord} from '../scripts/client-source.mjs';
 
+const args=process.argv.slice(2),serve=args.length===1&&args[0]==='--serve';
+if(args.length&&!serve)throw Error('Usage: node tests/native-window-browser.mjs [--serve]');
+const root=fileURLToPath(new URL('../',import.meta.url));
 const fixture=`
 import React,{useLayoutEffect,useRef} from 'react';import {createRoot} from 'react-dom/client';
 import {WorkHeader} from '/src/work-shell.jsx';import {WorkNavigationContext} from '/src/work-navigation.js';
@@ -12,12 +17,13 @@ import {bindWindowControlsOverlay} from '/src/window-controls-overlay.js';
 import '/src/reference.css';import '/src/instance-branding.css';import '/src/app-toolbar.css';
 import workCSS from '/src/work-shell.css?raw';import refreshCSS from '/src/main-refresh.css?raw';
 import windowCSS from '/src/window-controls-overlay.css?raw';
-window.messages=[];window.actions=[];window.nativeState=null;
+window.actions=[];
+${serve?'':`window.messages=[];window.nativeState=null;
 window.installNative=(state)=>{
  window.nativeState=state;
  window.amplifierWindow=Object.freeze({version:1,getState:()=>window.nativeState,postMessage:message=>window.messages.push(message)});
  window.dispatchEvent(new Event('amplifier-window-changed'));
-};
+};`}
 const history={ready:true,entries:[],recent:[],cursor:0};
 function Fixture(){
  const root=useRef();useLayoutEffect(()=>bindWindowControlsOverlay(root.current),[]);
@@ -32,16 +38,34 @@ function Fixture(){
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);`;
 const out=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/native-window-header';
+const source=serve?createSourceRecord(root):null;
+const binding={source,fixtureSha256:createHash('sha256').update(fixture).digest('hex'),nativeReceiver:serve?'actual':'synthetic'};
+async function server(){
+ return createServer({configFile:false,root,cacheDir:out+'/vite',server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
+  name:'native-window-fixture',resolveId:id=>id==='/native-window-fixture.jsx'?id:null,
+  async load(id){if(id==='/native-window-fixture.jsx')return (await transformWithEsbuild(fixture,'native-window-fixture.jsx',{loader:'jsx',jsx:'automatic'})).code},
+  configureServer(server){server.middlewares.use((req,res,next)=>{
+   if(req.url==='/native-window-source.json'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(binding));return}
+   if(req.url==='/native-window-legacy'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Older host fixture</title><p>Older host fixture</p>');return}
+   if(req.url!=='/native-window')return next();res.setHeader('Content-Type','text/html');
+   res.end('<!doctype html><title>Native header fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#E8EEFF"><style>body{margin:0}#amp-one{min-height:100vh}main{padding:24px}textarea{display:block;min-width:250px}</style><div id="root"></div><script type="module" src="/native-window-fixture.jsx"></script>')
+  })}
+ }]});
+}
+if(serve){
+ await mkdir(out,{recursive:true});const vite=await server();
+ try{
+  await vite.listen();const receipt={url:vite.resolvedUrls.local[0]+'native-window',...binding};
+  await writeFile(out+'/serve.json',JSON.stringify(receipt,null,2)+'\n');console.log(JSON.stringify(receipt));
+  await new Promise(resolve=>{process.once('SIGINT',resolve);process.once('SIGTERM',resolve)});
+ }finally{await vite.close()}
+}else{
 const report={scope:'Production WorkHeader, CSS and native adapter with a synthetic presentation receiver',cases:[],errors:[],
  limits:['No actual AppKit/Windows/GTK dragging or window controls','Native zoom geometry simulated; physical zoom and OS controls belong to native acceptance','No service, registry, provider, device or sign-in actions']};
 let vite,browser,failure;
 try{
  await mkdir(out,{recursive:true});
- vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),cacheDir:out+'/vite',server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
-  name:'native-window-fixture',resolveId:id=>id==='/native-window-fixture.jsx'?id:null,
-  async load(id){if(id==='/native-window-fixture.jsx')return (await transformWithEsbuild(fixture,'native-window-fixture.jsx',{loader:'jsx',jsx:'automatic'})).code},
-  configureServer(server){server.middlewares.use((req,res,next)=>{if(req.url!=='/native-window')return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#E8EEFF"><style>body{margin:0}#amp-one{min-height:100vh}main{padding:24px}textarea{display:block;min-width:250px}</style><div id="root"></div><script type="module" src="/native-window-fixture.jsx"></script>')})}
- }]});await vite.listen();browser=await chromium.launch({headless:true});
+ vite=await server();await vite.listen();browser=await chromium.launch({headless:true});
  const page=await browser.newPage({viewport:{width:1280,height:800}});page.on('pageerror',e=>report.errors.push(e.message));
  await page.goto(vite.resolvedUrls.local[0]+'native-window');
  const root=page.locator('#amp-one'),header=page.locator('.a-work-header'),computer=page.locator('.a-native-computer');
@@ -119,3 +143,4 @@ finally{
 }
 if(failure)throw failure;
 console.log(JSON.stringify({status:report.status,cases:report.cases.length,output:out}));
+}
