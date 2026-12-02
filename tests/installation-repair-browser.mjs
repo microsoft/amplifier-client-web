@@ -21,7 +21,9 @@ const verifications=()=>calls.filter(call=>call.action==='maintenance.installati
 const verifyTarget={operationId:operation.operationId,hostInstanceId:'fixture-successor',confirm:true};
 const reconciliationTarget={operationId:operation.operationId,hostInstanceId:'fixture-reconcile-host',confirm:true};
 const reconciliations=()=>calls.filter(call=>call.action==='maintenance.installationRepairReconcile');
-async function publish(){state.revision++;await page.evaluate(value=>window.emitState(value),shell.state());await page.waitForFunction(revision=>window.amplifier.getState().revision>=revision,state.revision)}
+// Wait for the revision that was pushed. A page action that the fixture answers
+// meanwhile raises state.revision, and the page never receives that later value.
+async function publish(){const pushed=++state.revision;await page.evaluate(value=>window.emitState(value),shell.state());await page.waitForFunction(revision=>window.amplifier.getState().revision>=revision,pushed)}
 async function capture(name){if(evidence){await mkdir(evidence,{recursive:true});await page.screenshot({path:evidence+'/'+name+'.png',animations:'disabled'});screenshots.push(name+'.png')}}
 async function checkpoint(name){assert.equal(confirms().length,1,name);checkpoints.push({name,confirmationPosts:confirms().length});}
 try{
