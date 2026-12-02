@@ -3,6 +3,8 @@ import {createServer} from 'vite';
 import {chromium,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
 
 const history=Array.from({length:20},(_,i)=>({id:'m'+i,role:i%2?'assistant':'user',inputId:'input-'+Math.floor(i/2),text:('Synthetic reading fixture '+i+'\n\n').repeat(12)}));
@@ -16,11 +18,13 @@ let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},v
  }]};
 const shell=createShellHttpFixture(()=>state),calls=[],errors=[];
 let browser,vite;
+const whitespace=process.argv.includes('--whitespace'),output=process.env.AMPLIFIER_TEST_ARTIFACTS||'/tmp/reading-first';
+const whitespaceReport={scope:'actual client with credential-free synthetic HTTP/SSE peer; no installed host/provider/physical device',cases:[]};
 try{
  vite=await createServer({configFile:false,cacheDir:fileURLToPath(new URL('../output/reading-first-vite',import.meta.url)),root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});
  await vite.listen();browser=await chromium.launch({headless:true});
  const initialState=structuredClone(state);
- for(const size of [{width:1440,height:900},{width:390,height:700}])for(const detail of ['minimal','standard','detailed']){
+ for(const size of [{width:1440,height:900},{width:390,height:700}])for(const detail of whitespace?['standard']:['minimal','standard','detailed']){
   state=structuredClone(initialState);
   state.appearance={namespace:'amplifier.appearance.v2:'+'0'.repeat(32),generation:'fixture-tail-guidance',availability:'disconnected',
    theme:{id:'reference',name:'Reference',css:''},renderedPreferences:{interfaceDetail:detail,executionDetail:detail}};
@@ -42,6 +46,32 @@ try{
   const pane=page.locator('.a-messages'),jump=page.getByRole('button',{name:'End & follow',exact:true});
   await expect(pane).toBeVisible();
   await expect(page.locator('#amp-one')).toHaveAttribute('data-interface-detail',detail);
+  if(whitespace){
+   await mkdir(output,{recursive:true});
+   state={...state,revision:state.revision+1,sessions:state.sessions.map(row=>({...row,status:'idle',execution:{nodes:[],turns:[]},approvals:[],questions:[],contextDegradation:null}))};
+   await page.evaluate(value=>window.emitState(value),shell.state());
+   await expect(page.locator('[data-part="questions"]')).toHaveCount(0);
+   await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
+   await expect.poll(()=>pane.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(2);
+   const measure=()=>pane.evaluate(el=>{
+    const row=el.querySelector('[data-message-id="m19"]'),box=el.getBoundingClientRect();
+    return {gap:box.bottom-row.getBoundingClientRect().bottom,padding:parseFloat(getComputedStyle(el).paddingBottom),remaining:el.scrollHeight-el.clientHeight-el.scrollTop};
+   });
+   const sample={...size,...await measure()};whitespaceReport.cases.push(sample);
+   await page.screenshot({path:`${output}/actual-tail-${size.width}.png`});
+   // Freeze the before-edit baseline, then exercise real controller follow/manual
+   // reading after the same tail measurement. Do not infer behavior from a mock.
+   await pane.hover();await page.mouse.wheel(0,-300);
+   await expect(jump).toBeVisible();
+   const before=await pane.evaluate(el=>el.scrollTop);
+   state={...state,revision:state.revision+1,sessions:state.sessions.map(row=>({...row,messages:[...row.messages,{id:'tail-append',role:'assistant',text:'Synthetic new response'}]}))};
+   await page.evaluate(value=>window.emitState(value),shell.state());
+   await expect(pane.locator('[data-message-id="tail-append"]')).toBeAttached();
+   assert.ok(Math.abs(await pane.evaluate(el=>el.scrollTop)-before)<=1,'Manual scrollback survives append');
+   await jump.click();
+   await expect.poll(()=>pane.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(2);
+   await page.close();continue;
+  }
   for(const selector of ['[data-part="approvals"]','[data-part="questions"]','[data-part="chat-plan"]','[data-part="context-degradation"]']){
    await expect(page.locator(selector)).toHaveCount(1);
    assert.equal(await page.locator(selector).evaluate(el=>!!el.closest('.a-messages')),true);
@@ -135,6 +165,12 @@ try{
   await page.close();
  }
  assert.deepEqual(errors,[]);
+ if(whitespace){
+  whitespaceReport.hashes={};
+  for(const path of ['src/main.jsx','src/work-shell.css','src/main-refresh.css'])whitespaceReport.hashes[path]=createHash('sha256').update(await readFile(new URL('../'+path,import.meta.url))).digest('hex');
+  await writeFile(`${output}/actual-tail.json`,JSON.stringify(whitespaceReport,null,2));
+  assert.ok(whitespaceReport.cases.every(row=>row.gap<=36),`One transcript tail inset: ${JSON.stringify(whitespaceReport.cases)}`);
+ }
  console.log('PASS synthetic client: tail guidance and native scrollback in six cases; inline controls, 44px hit/focus, follow append and hidden/unseen head. Not actual-host/provider/OS/AT acceptance.');
 }catch(error){console.error('Fixture page errors:',errors);throw error}
 finally{await browser?.close();await vite?.close()}

@@ -130,6 +130,16 @@ test('measured whole-form budget is stable with a transcript wrapper and nested 
  assert.equal(f.form.dataset.chromeScroll,'true');
 });
 
+test('natural short-draft minimum is one line while three-line capacity and explicit height survive',()=>{
+ const f=layout({panelHeight:1000,chrome:64});
+ f.element.style.height='140px';
+ resizeComposer(f.element);
+ assert.equal(f.element.style.minHeight,'44px','Do not force three empty editing lines');
+ assert.equal(f.element.style.maxHeight,'168px','Long drafts retain the protected writing capacity');
+ assert.equal(f.element.style.height,'140px','Do not reset an explicit editor height');
+ assert.equal(f.form.dataset.minimumLines,'3','The budget still accommodates three lines when needed');
+});
+
 test('visual viewport caps only the local panel and restores after keyboard dismissal',()=>{
  const f=layout({panelHeight:1000});
  resizeComposer(f.element);assert.equal(f.form.style.maxHeight,'232px');
