@@ -49,7 +49,7 @@ try{
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:1000});
   const chat=page.getByRole('button',{name:'Chat',exact:true});
-  await chat.focus();await page.keyboard.press('Enter');
+  await chat.focus();await expect(chat).toBeFocused();await page.keyboard.press('Enter');
   const advanced=page.getByRole('button',{name:'Advanced',exact:true});
   await advanced.focus();await page.keyboard.press('Enter');
   const work=page.getByRole('button',{name:'Work & automation',exact:false});
@@ -65,6 +65,10 @@ try{
    result:'PASS',taskMutation:false,scheduleActivation:false,screenshot:`work-entry-${width}.png`});
   await page.screenshot({path:`${out}/work-entry-${width}.png`,mask:[page.locator('input,textarea,[data-private]')],animations:'disabled'});
   await page.getByRole('button',{name:'Close panel',exact:true}).click();
+  // The client removes the panel some tens of milliseconds after the click, and
+  // the header is inert until then. A focus() on "Chat" in that time does nothing
+  // and reports no error, and Enter then reaches "Close panel" a second time.
+  await expect(page.getByRole('dialog',{name:'Work & automation',exact:true})).toHaveCount(0);
  }
  assert.deepEqual(errors,[]);
  assert.ok(calls.every(action=>!['conversation.send','worker.spawn','schedule.create','schedule.update','approval.respond','task.create'].includes(action)));
