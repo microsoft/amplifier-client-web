@@ -1,0 +1,88 @@
+# Native workspace header
+
+The shared web header fills the native window's title area. Native applications
+own window controls, movement, resizing and the saved-computer menu; this client
+owns header layout. Browser/PWA behavior continues through the existing Window
+Controls Overlay owner. This is a presentation capability, not a general bridge.
+
+## Version 1
+
+For the current, bound top-level workspace origin, the native app supplies:
+
+```js
+window.amplifierWindow = {
+  version: 1,
+  getState() { /* current state below, or null until the document is bound */ },
+  postMessage(message) { /* native presentation receiver */ }
+};
+```
+
+When state changes, dispatch `Event('amplifier-window-changed')` on `window`.
+The web client also reads state when it mounts. State is:
+
+```js
+{
+  version: 1,
+  revision: 1, // nonnegative safe integer; changes with native geometry/binding
+  origin: "https://computer.example:8765", // exact current document origin
+  visible: true, // native controls overlay the web viewport
+  rect: {x: 80, y: 0, width: 1000, height: 48}, // usable title area
+  scale: 1, // native logical units per CSS pixel, including page zoom
+  computerName: "This Mac" // current registration label only, 1–160 characters
+}
+```
+
+All rectangles use CSS pixels from the web viewport's top-left. Native apps
+convert from actual window geometry and zoom; device-pixel ratio is not page
+zoom. Scale must be finite and positive. An overlaid title rectangle is positive,
+inside the viewport, and at most 160 CSS pixels tall/below its top edge. In
+fullscreen, `visible` is false and `rect` is null: the computer button remains,
+but the ordinary header needs no window-button clearance.
+
+The web client sends only these two messages:
+
+```js
+{
+  version: 1, type: "layout", revision: 1,
+  viewport: {width: 1200, height: 800},
+  dragRegions: [{x: 300, y: 0, width: 200, height: 48}],
+  background: "#E8EEFF" // resolved opaque RGB, or null
+}
+{
+  version: 1, type: "computers", revision: 1,
+  anchor: {x: 90, y: 8, width: 100, height: 32}
+}
+```
+
+`layout` is the readiness handshake. Its finite positive viewport and zero to
+64 positive, viewport-bounded drag rectangles describe only the current title
+area. Interactive controls, text editing, menus and modal contents are excluded.
+No safe area means no drag region. Background is exactly `#RRGGBB` or null;
+native controls retain an accessible default when it is null. Native apps must
+not change the revision merely because an unchanged layout arrives.
+
+The computer button sends `computers` on a trusted pointer/keyboard activation;
+the anchor is its current finite positive viewport-bounded rectangle. Native
+opens its own menu for this window. The page never receives other registrations,
+addresses, account information, credentials or local-service authority.
+
+## Native receiver boundary
+
+Validate version, exact current bound document/frame/origin, current revision,
+finite geometry and size/count limits before acting. A page-reported origin or
+trusted-event flag is not receiver authentication. The native adapter must bind
+the transport to the main frame itself; where the engine omits frame metadata,
+use its isolated top-frame content world to own the native handler. Reset on
+navigation, registration changes, renderer loss or invalid input. Subframes and
+external pages receive no presentation receiver. Retain normal system buttons,
+accessibility, dragging, resizing, fullscreen and Windows Snap.
+
+Until a valid layout arrives, use the normal native titlebar. Unsupported older
+web clients, sign-in pages and failed pages stay usable through native menus;
+they do not need a second navigation toolbar. Invalid geometry restores that
+fallback, never overlapping controls. Narrow/enlarged layouts retain the shared
+header's existing safe stacked layout rather than clipping controls.
+
+No message may execute code, choose arbitrary navigation, read files or cookies,
+control the service, or grant Amplifier Reach access. The shared connection owner
+still resolves computer identity and preserves each window's private drafts.

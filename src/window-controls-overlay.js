@@ -1,4 +1,6 @@
-// Geometry belongs to the browser, not to an appearance or display-mode guess.
+import {bindNativeWindowLayout,nativeWindowEvent,nativeWindowState} from './native-window.js';
+
+// Geometry belongs to the browser/native window, not an appearance or mode guess.
 // This controller owns only attributes/variables; it never remounts a viewer.
 const properties=['--wco-x','--wco-y','--wco-width','--wco-height','--wco-safe-top'];
 
@@ -20,12 +22,15 @@ export function bindWindowControlsOverlay(root){
     for(const name of properties)root.style.removeProperty(name);
   };
   reset();
-  if(!overlay||typeof overlay.getTitlebarAreaRect!=='function')return reset;
   const update=()=>{
     frame=null;
     if(disposed)return;
     let rect;
-    try{if(overlay.visible!==true){reset();return}rect=overlay.getTitlebarAreaRect()}catch{reset();return}
+    try{
+      const native=nativeWindowState(win);
+      if(native){if(!native.visible){reset();return}rect=native.rect}
+      else{if(overlay?.visible!==true||typeof overlay.getTitlebarAreaRect!=='function'){reset();return}rect=overlay.getTitlebarAreaRect()}
+    }catch{reset();return}
     if(!validTitlebarRect(rect,win.innerWidth,win.innerHeight)){reset();return}
     for(const [name,value] of [['x',rect.x],['y',rect.y],['width',rect.width],['height',rect.height],['safe-top',Math.max(48,rect.y+rect.height)]]){
       root.style.setProperty('--wco-'+name,value+'px');
@@ -42,13 +47,16 @@ export function bindWindowControlsOverlay(root){
     else update();
   };
   update();
-  overlay.addEventListener?.('geometrychange',schedule);
+  overlay?.addEventListener?.('geometrychange',schedule);
   win.addEventListener('resize',schedule);
+  win.addEventListener(nativeWindowEvent,schedule);
+  const disposeNative=bindNativeWindowLayout(root);
   return()=>{
     disposed=true;
     if(frame!==null)win.cancelAnimationFrame?.(frame);
-    overlay.removeEventListener?.('geometrychange',schedule);
+    overlay?.removeEventListener?.('geometrychange',schedule);
     win.removeEventListener('resize',schedule);
+    win.removeEventListener(nativeWindowEvent,schedule);disposeNative();
     reset();
   };
 }

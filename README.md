@@ -199,6 +199,14 @@ responses. It does not qualify a provider, installed host, or LAN deployment.
 
 ## Check and build
 
+Native app windows reuse the same header through the small
+[native presentation interface](docs/native-window.md). The native app keeps its
+computer list and window controls; the web client supplies layout and a compact
+computer-menu button. Ordinary browsers and PWAs keep their existing behavior.
+`node tests/native-window-browser.mjs` checks the real header with a synthetic
+native receiver; actual OS controls and installed apps are qualified by their
+native owners.
+
 ```sh
 npm test
 npm run build
