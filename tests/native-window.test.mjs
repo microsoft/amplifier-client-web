@@ -73,8 +73,9 @@ test('null startup binds later, reuses overlay geometry, fullscreen restores nor
   assert.equal(f.styles.get('--wco-x'),'80px');assert.equal(f.messages.at(-1).type,'layout');
   f.replace({...original,revision:2,visible:false,rect:null});f.flush();
   assert.equal(f.attrs.size,0);assert.deepEqual(f.messages.at(-1).dragRegions,[]);
-  f.win.innerWidth=640;f.replace({...original,revision:3,scale:2,rect:{x:40,y:0,width:600,height:24}});f.flush();
+  f.win.innerWidth=640;f.replace({...original,revision:3,scale:2,rect:{x:40,y:0,width:600,height:18}});f.flush();
   assert.equal(f.attrs.get('data-window-controls-overlay-stacked'),'true');
+  assert.equal(f.styles.get('--wco-safe-top'),'18px','Real native height remains protected at 200% zoom');
   f.replace({...original,origin:'https://another.test'});f.flush();assert.equal(f.attrs.size,0);
   dispose();assert.equal(f.frames.size,0);f.replace(original);f.flush();assert.equal(f.attrs.size,0);
 });

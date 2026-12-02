@@ -37,7 +37,7 @@ const report={scope:'Production WorkHeader, CSS and native adapter with a synthe
 let vite,browser,failure;
 try{
  await mkdir(out,{recursive:true});
- vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
+ vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),cacheDir:out+'/vite',server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{
   name:'native-window-fixture',resolveId:id=>id==='/native-window-fixture.jsx'?id:null,
   async load(id){if(id==='/native-window-fixture.jsx')return (await transformWithEsbuild(fixture,'native-window-fixture.jsx',{loader:'jsx',jsx:'automatic'})).code},
   configureServer(server){server.middlewares.use((req,res,next)=>{if(req.url!=='/native-window')return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#E8EEFF"><style>body{margin:0}#amp-one{min-height:100vh}main{padding:24px}textarea{display:block;min-width:250px}</style><div id="root"></div><script type="module" src="/native-window-fixture.jsx"></script>')})}
@@ -90,13 +90,15 @@ try{
   await computer.focus();const retained=await computer.elementHandle();
   await page.setViewportSize({width,height:800});await native({rect:{x:0,y:0,width:width-80,height:32}});
   await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');await settled();checkGeometry(await geometry());
-  assert.ok((await header.boundingBox()).y>=48);await expect(computer).toBeVisible();
+  assert.equal((await header.boundingBox()).y,32);await expect(computer).toBeVisible();
   assert.ok(await retained.evaluate(node=>node.isConnected&&node===document.activeElement),'Resize preserves the focused computer control');
  }
  report.cases.push('narrow windows keep accessible native controls and computer button');
- await page.setViewportSize({width:640,height:800});await native({scale:2,rect:{x:40,y:0,width:600,height:24}});
+ await page.setViewportSize({width:640,height:800});await native({scale:2,rect:{x:40,y:0,width:600,height:18}});
  await page.evaluate(()=>document.querySelector('#amp-one').style.fontSize='200%');await settled();checkGeometry(await geometry());
- await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');report.cases.push('simulated 200% native geometry uses safe stacked header');
+ await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');
+ assert.equal((await header.boundingBox()).y,18,'Faithful 36-point native bar reserves 18 CSS pixels at 200%');
+ report.cases.push('simulated 200% native geometry preserves actual 18px safe inset');
  await native({visible:false,rect:null});await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');
  await expect(computer).toBeVisible();await expect.poll(()=>page.evaluate(()=>window.messages.filter(x=>x.type==='layout').at(-1)?.dragRegions.length)).toBe(0);
  report.cases.push('fullscreen keeps computer switching and clears window drag zones');

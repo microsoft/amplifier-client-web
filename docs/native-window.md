@@ -35,8 +35,10 @@ The web client also reads state when it mounts. State is:
 All rectangles use CSS pixels from the web viewport's top-left. Native apps
 convert from actual window geometry and zoom; device-pixel ratio is not page
 zoom. Scale must be finite and positive. An overlaid title rectangle is positive,
-inside the viewport, and at most 160 CSS pixels tall/below its top edge. In
-fullscreen, `visible` is false and `rect` is null: the computer button remains,
+inside the viewport, and at most 160 CSS pixels tall/below its top edge. A 36-point
+native strip at 200% page zoom is 18 CSS pixels, not an invalid rectangle.
+Stacked layout reserves that actual strip before the header. In fullscreen,
+`visible` is false and `rect` is null: the computer button remains,
 but the ordinary header needs no window-button clearance.
 
 The web client sends only these two messages:

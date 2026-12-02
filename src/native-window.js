@@ -20,7 +20,7 @@ export function nativeWindowState(win){
       state.origin!==win.location.origin||typeof state.visible!=='boolean'||
       !Number.isFinite(state.scale)||state.scale<=0||typeof state.computerName!=='string'||
       !state.computerName.trim()||state.computerName.length>160||/[\x00-\x1f\x7f]/.test(state.computerName))return null;
-    if(state.visible&&(!viewportRect(state.rect,win.innerWidth,win.innerHeight)||state.rect.y>160||state.rect.height<24||state.rect.height>160))return null;
+    if(state.visible&&(!viewportRect(state.rect,win.innerWidth,win.innerHeight)||state.rect.y>160||state.rect.height>160))return null;
     if(!state.visible&&state.rect!==null)return null;
     return {version:1,revision:state.revision,origin:state.origin,visible:state.visible,
       rect:state.visible?copyRect(state.rect):null,scale:state.scale,computerName:state.computerName};

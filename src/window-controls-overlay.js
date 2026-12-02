@@ -25,20 +25,24 @@ export function bindWindowControlsOverlay(root){
   const update=()=>{
     frame=null;
     if(disposed)return;
-    let rect;
+    let rect,native;
     try{
-      const native=nativeWindowState(win);
+      native=nativeWindowState(win);
       if(native){if(!native.visible){reset();return}rect=native.rect}
       else{if(overlay?.visible!==true||typeof overlay.getTitlebarAreaRect!=='function'){reset();return}rect=overlay.getTitlebarAreaRect()}
     }catch{reset();return}
-    if(!validTitlebarRect(rect,win.innerWidth,win.innerHeight)){reset();return}
-    for(const [name,value] of [['x',rect.x],['y',rect.y],['width',rect.width],['height',rect.height],['safe-top',Math.max(48,rect.y+rect.height)]]){
-      root.style.setProperty('--wco-'+name,value+'px');
-    }
+    if(!native&&!validTitlebarRect(rect,win.innerWidth,win.innerHeight)){reset();return}
     // A very small usable titlebar cannot hold all app controls. Keep a blank
     // native strip and place the ordinary header below it instead of clipping.
     // A nonzero y must not shrink the 48px control row below its target size.
-    root.setAttribute('data-window-controls-overlay-stacked',String(win.innerWidth<=760||rect.width<560||rect.height<32||(rect.y>0&&rect.height<48)));
+    const stacked=win.innerWidth<=760||rect.width<560||rect.height<32||(rect.y>0&&rect.height<48);
+    // Native page zoom can make a real 36-point titlebar only 18 CSS pixels.
+    // In stacked mode reserve that measured strip, not an invented 48px bar.
+    const safeTop=native&&stacked?rect.y+rect.height:Math.max(48,rect.y+rect.height);
+    for(const [name,value] of [['x',rect.x],['y',rect.y],['width',rect.width],['height',rect.height],['safe-top',safeTop]]){
+      root.style.setProperty('--wco-'+name,value+'px');
+    }
+    root.setAttribute('data-window-controls-overlay-stacked',String(stacked));
     root.setAttribute('data-window-controls-overlay','true');
   };
   const schedule=()=>{
