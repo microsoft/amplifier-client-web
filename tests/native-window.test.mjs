@@ -80,6 +80,18 @@ test('null startup binds later, reuses overlay geometry, fullscreen restores nor
   dispose();assert.equal(f.frames.size,0);f.replace(original);f.flush();assert.equal(f.attrs.size,0);
 });
 
+test('compact native strips reserve measured height without reducing control clearance',()=>{
+  const f=fixture(),original=f.state;
+  f.replace({...original,rect:{...original.rect,height:32}});
+  const dispose=bindWindowControlsOverlay(f.root);
+  assert.equal(f.attrs.get('data-window-controls-overlay-stacked'),'false');
+  assert.equal(f.styles.get('--wco-safe-top'),'32px');
+  f.replace({...original,revision:2,scale:2,rect:{x:40,y:0,width:960,height:16}});f.flush();
+  assert.equal(f.attrs.get('data-window-controls-overlay-stacked'),'true');
+  assert.equal(f.styles.get('--wco-safe-top'),'16px');
+  dispose();
+});
+
 test('layout is deduplicated and never includes registry or DOM text',()=>{
   const f=fixture(),dispose=bindNativeWindowLayout(f.root);assert.equal(f.messages.length,1);
   f.win.dispatchEvent(new Event('resize'));f.win.dispatchEvent(new Event('resize'));f.flush();

@@ -72,11 +72,23 @@ try{
  await expect(header).toBeVisible();await expect(computer).toHaveCount(0);
  await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');
  report.cases.push('ordinary browser unchanged without native adapter');
+ const pwa=await browser.newPage({viewport:{width:1280,height:800}});
+ await pwa.addInitScript(()=>Object.defineProperty(navigator,'windowControlsOverlay',{value:{
+  visible:true,getTitlebarAreaRect:()=>({x:80,y:0,width:innerWidth-80,height:32}),
+  addEventListener(){},removeEventListener(){},
+ }}));
+ await pwa.goto(vite.resolvedUrls.local[0]+'native-window');
+ await expect(pwa.locator('#amp-one')).toHaveAttribute('data-window-controls-overlay','true');
+ assert.equal((await pwa.locator('.a-work-header').boundingBox()).height,48);
+ await expect(pwa.locator('.a-native-computer')).toHaveCount(0);
+ const pwaHome=await pwa.getByRole('button',{name:'Home',exact:true}).boundingBox();
+ assert.equal(pwaHome.y+pwaHome.height/2,16);
+ await pwa.close();report.cases.push('PWA retains its existing height and measured titlebar alignment');
  await page.evaluate(()=>window.installNative(null));await expect(computer).toHaveCount(0);
  const native=async(patch={})=>page.evaluate(patch=>{
   const previous=window.nativeState;
   window.installNative({version:1,revision:(previous?.revision||0)+1,origin:location.origin,visible:true,
-   rect:{x:80,y:0,width:innerWidth-180,height:48},scale:1,computerName:'This Mac',...patch});
+   rect:{x:80,y:0,width:innerWidth-180,height:32},scale:1,computerName:'This Mac',...patch});
  },patch);
  const settled=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  const geometry=()=>page.evaluate(()=>{
@@ -97,14 +109,39 @@ try{
  await native();await expect(computer).toHaveAccessibleName('Computer: This Mac');
  await expect(root).toHaveAttribute('data-window-controls-overlay','true');await settled();checkGeometry(await geometry());
  await expect(page.getByRole('button',{name:'Amplifier Home',exact:true})).toBeHidden();
- assert.equal((await header.boundingBox()).y,0);report.cases.push('one integrated header and actual control exclusion');
+ const compactHeader=await header.boundingBox(),compactComputer=await computer.boundingBox();
+ assert.equal(compactHeader.y,0);assert.equal(compactHeader.height,32);
+ assert.equal(compactComputer.y+compactComputer.height/2,16);
+ assert.ok(compactComputer.height>=32);
+ assert.equal((await page.locator('main').boundingBox()).y,32,'Content starts after the measured strip without an extra paint band');
+ const compactHome=await page.getByRole('button',{name:'Home',exact:true}).boundingBox();
+ assert.equal(compactHome.y+compactHome.height/2,16);assert.equal(compactHome.height,32);
+ report.measurements={pwa:{headerHeight:48,controlsCenter:16},native:{headerHeight:compactHeader.height,
+  controlsCenter:compactComputer.y+compactComputer.height/2,contentTop:(await page.locator('main').boundingBox()).y}};
+ report.cases.push('32px native header aligns full-size controls at 16px and reclaims 16px below');
  const before=await page.evaluate(()=>window.messages.length);await computer.focus();await page.keyboard.press('Enter');
  await expect.poll(()=>page.evaluate(()=>window.messages.filter(x=>x.type==='computers').length)).toBe(1);
  const request=await page.evaluate(()=>window.messages.filter(x=>x.type==='computers').at(-1));
  assert.deepEqual(Object.keys(request).sort(),['anchor','revision','type','version']);assert.ok(before>=1);
+ assert.deepEqual(request.anchor,compactComputer,'Computer menu uses the aligned button as its anchor');
  await page.evaluate(()=>document.querySelector('.a-native-computer').click());
  assert.equal(await page.evaluate(()=>window.messages.filter(x=>x.type==='computers').length),1);
  report.cases.push('keyboard activation opens only native menu; synthetic click refused');
+ const focusable=header.locator('button:not(:disabled),[tabindex="0"]');let focusedControls=0;
+ for(let index=0;index<await focusable.count();index++){
+  const control=focusable.nth(index);if(!await control.isVisible())continue;
+  await control.focus();
+  const focus=await control.evaluate(node=>{
+   const style=getComputedStyle(node),rect=node.getBoundingClientRect();
+   return {visible:node.matches(':focus-visible'),style:style.outlineStyle,width:parseFloat(style.outlineWidth),
+    offset:parseFloat(style.outlineOffset),top:rect.y,bottom:rect.bottom};
+  });
+  assert.equal(focus.visible,true);assert.equal(focus.style,'solid');assert.equal(focus.width,2);
+  assert.ok(focus.offset<=-focus.width&&focus.top>=0&&focus.bottom<=32,'Every header control keeps its focus ring inside the compact strip');
+  focusedControls++;
+ }
+ assert.ok(focusedControls>=5);report.measurements.native.focusedControls=focusedControls;
+ report.cases.push('every exposed header control retains its complete keyboard focus ring');
  await native({computerName:'Spark — '+ 'a very long saved name '.repeat(5)});await expect(computer).toContainText('Spark');
  await expect(page.locator('#draft')).toHaveValue('Keep this unfinished draft');
  await page.evaluate(()=>document.querySelector('.a-work-header').style.backgroundColor='rgb(12, 34, 56)');
@@ -118,11 +155,12 @@ try{
   assert.ok(await retained.evaluate(node=>node.isConnected&&node===document.activeElement),'Resize preserves the focused computer control');
  }
  report.cases.push('narrow windows keep accessible native controls and computer button');
- await page.setViewportSize({width:640,height:800});await native({scale:2,rect:{x:40,y:0,width:600,height:18}});
+ await page.setViewportSize({width:640,height:800});await native({scale:2,rect:{x:40,y:0,width:600,height:16}});
  await page.evaluate(()=>document.querySelector('#amp-one').style.fontSize='200%');await settled();checkGeometry(await geometry());
  await expect(root).toHaveAttribute('data-window-controls-overlay-stacked','true');
- assert.equal((await header.boundingBox()).y,18,'Faithful 36-point native bar reserves 18 CSS pixels at 200%');
- report.cases.push('simulated 200% native geometry preserves actual 18px safe inset');
+ assert.equal((await header.boundingBox()).y,16,'Faithful 32-point native bar reserves 16 CSS pixels at 200%');
+ assert.ok((await computer.boundingBox()).height>=44,'Enlarged stacked controls retain their larger target');
+ report.cases.push('simulated 200% native geometry preserves actual 16px safe inset and accessible stacked controls');
  await native({visible:false,rect:null});await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');
  await expect(computer).toBeVisible();await expect.poll(()=>page.evaluate(()=>window.messages.filter(x=>x.type==='layout').at(-1)?.dragRegions.length)).toBe(0);
  report.cases.push('fullscreen keeps computer switching and clears window drag zones');
