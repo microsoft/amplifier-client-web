@@ -355,6 +355,24 @@ test('application and component updates have separate effects and no duplicate a
  assert.match(html,/Show all 1 source/);
 });
 
+test('ordinary available application updates keep their label and install only on click',async()=>{
+ const updates={phase:'available',application:{...application,status:'update',latest:'v0.6.4',canInstall:true},
+  currentStatus:{status:'available',title:'Updates available',detail:'A new app version is ready.',actionRequired:false,action:'install'}};
+ const before=structuredClone(updates),calls=[];let root;
+ try{
+  await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state(updates),act:(...args)=>calls.push(args)}))});
+  const install=root.root.findByProps({'data-action':'updates.install'});
+  assert.equal(install.props.disabled,false);
+  assert.equal(install.findByType('span').children.join(''),'Update Amplifier');
+  assert.equal(root.root.findAllByProps({className:'a-update-current-action'}).length,0);
+  assert.doesNotMatch(JSON.stringify(root.toJSON()),/Retry installation|retry the retained components/);
+  assert.deepEqual(calls,[]);
+  await renderAct(async()=>install.props.onClick());
+  assert.deepEqual(calls,[['updates.install']]);
+  assert.deepEqual(updates,before);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
 test('staged app, restart, interrupted install and successful restart report their real states',()=>{
  const pendingApp={...application,status:'update',latest:'v0.6.4'};
  const staged=render({pendingApp,phase:'app-staged',detail:'Waiting for active work to finish.'});
@@ -1140,10 +1158,12 @@ test('current channel lag uses server detail and never pretends to downgrade',()
 test('ordinary launcher settlement is shown as pending setup instead of a development preview',()=>{
  const detail='Amplifier is finishing the previous update. The next update will wait.';
  const checked={...application,channel:'recommended',status:'update',canInstall:false,waitingForSettlement:true,detail};
- const html=render({application:checked});
+ const html=render({application:checked,currentStatus:{status:'available',title:'Updates available',
+  detail:'A new app version is ready.',actionRequired:false,action:'install'}});
  assert.match(html,/data-part="update-channel-status"[^>]*>Amplifier is finishing the previous update/);
- assert.doesNotMatch(html,/This is a development preview/);
+ assert.doesNotMatch(html,/This is a development preview|Retry installation|retry the retained components/);
  assert.match(html,/<button class="a-primary" disabled=""[^>]*data-action="updates.install"/);
+ assert.match(html,/data-action="updates.install"[^>]*>[\s\S]*?<span>Update Amplifier<\/span><\/button>/);
  assert.doesNotMatch(render({application:{...checked,canInstall:true}}),/data-part="update-channel-status"/);
 });
 
