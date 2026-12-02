@@ -63,7 +63,7 @@ export function UpdateSettings({state,act}){
  const unread=(state.attention?.items||[]).filter(item=>item.page==='updates'&&!item.read),releaseUnread=unread.filter(item=>item.id.startsWith('release-notice:')),componentUnread=unread.filter(item=>!item.id.startsWith('release-notice:'));
  const updates=state.updates||{},options=state.settings?.updates||{},replacement=updates.pendingReplacement!=null;
  const overview=updateOverview(updates,options,state.attention?.items),busy=replacement||overview.active,pending=overview.pending;
- const retryInstallation=overview.current?.action==='install';
+ const retryInstallation=overview.current?.status==='action-required'&&overview.current.action==='install';
  const intervalHours=options.intervalHours??4,legacyInterval=![1,4,8,24].includes(intervalHours);
  const application=updates.application||(updates.items||[]).find(item=>item.kind==='app')||{};
  const channel=options.channel||'recommended',settlementPending=application.canInstall===false&&application.waitingForSettlement;
