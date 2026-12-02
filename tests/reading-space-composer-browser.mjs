@@ -15,6 +15,15 @@ let vite,browser;
 const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
 const snapshot=page=>page.evaluate(()=>window.readingSpaceFixture.snapshot());
 const editor=page=>page.getByRole('textbox',{name:'Message Amplifier',exact:true});
+async function appearance(page,scheme){
+ const rendered=await page.locator('[data-fixture-appearance]').textContent();
+ const sha256=createHash('sha256').update(rendered).digest('hex');
+ assert.equal(sha256,'ca9f63e68e01a13dde8688a3dc39007bf6c171f7b7505e5af509325d2204addf');
+ const computed=await page.locator('#amp-one').evaluate(node=>({scheme:getComputedStyle(node).colorScheme,background:getComputedStyle(node).backgroundColor}));
+ assert.equal(computed.scheme,scheme);
+ assert.equal(computed.background,scheme==='light'?'rgb(238, 241, 255)':'rgb(21, 26, 45)');
+ return {name:'Default',sha256,canonicalRevision:'b9e30ef8c77620eec26c0b546fbd041e71abf149',canonicalPath:'amplifier_web/appearances/default.amplifier.css',fonts:'platform fallback',...computed};
+}
 async function reachableEditingLines(page,lines){
  // A tall editor box alone is not usable space: attachments/control rows can
  // leave it clipped by the form. Exercise native scroll reachability, then
@@ -101,6 +110,7 @@ async function checkAttachmentCards(page){
    window.readingSpaceFixture.setDraft('Synthetic preserved draft');
   },{scheme,names});
   await settle(page);
+  const look=await appearance(page,scheme);
   const original=await identities(),draft=await snapshot(page);
   assert.deepEqual(original.map(row=>row.id),['file-0','file-1']);
   for(const width of [1440,390,320]){
@@ -151,7 +161,7 @@ async function checkAttachmentCards(page){
    // move the form, so compare card offsets within their strip instead of top.
    const row=await page.locator('.a-composer .a-attachments').evaluate(strip=>[...strip.querySelectorAll('.a-attachment')].map(node=>({top:node.offsetTop,width:node.getBoundingClientRect().width,strip:strip.getBoundingClientRect().width})));
    if(width===1440&&names==='short'&&(Math.abs(row[0].top-row[1].top)>1||row.some(item=>item.width>item.strip*.6)))failures.push(`Short image cards stretch into separate full-width rows: ${scheme} ${JSON.stringify(row)}`);
-   report.cases.push({scenario:'attachment-card-wrap-and-preview',scheme,width,names,identities:original.map(({url,...file})=>file),samples,submittedControl:sentBefore});
+   report.cases.push({scenario:'attachment-card-wrap-and-preview',scheme,width,names,look,identities:original.map(({url,...file})=>file),samples,submittedControl:sentBefore});
    await page.screenshot({path:`${output}/attachment-cards-${scheme}-${names}-${width}.png`});
   }
   const sentBeforeRemoval=await submittedSnapshot();
@@ -248,6 +258,7 @@ async function checkWhitespace(page){
   ]){
    await page.evaluate(value=>{window.readingSpaceFixture.configure(value);window.readingSpaceFixture.setDraft(value.draft);},{height,width,density,scheme,whitespace:true,attachments:0,font:16,draft,suggestion,running});
    await settle(page);
+   const look=await appearance(page,scheme);
    await page.locator('.a-messages').evaluate(node=>{node.scrollTop=node.scrollHeight;});
    await settle(page);
    const g=await geometry(page);
@@ -255,7 +266,7 @@ async function checkWhitespace(page){
     const last=node.querySelector('[data-fixture-tail]'),box=node.getBoundingClientRect(),s=getComputedStyle(node);
     return {gap:box.bottom-last.getBoundingClientRect().bottom,padding:parseFloat(s.paddingBottom),after:parseFloat(getComputedStyle(node,'::after').height),atEnd:Math.abs(node.scrollHeight-node.clientHeight-node.scrollTop)<=1};
    });
-   const row={scheme,width,height,density,draft:draftName,suggestion,running,...g,tail};report.cases.push(row);
+   const row={scheme,width,height,density,look,draft:draftName,suggestion,running,...g,tail};report.cases.push(row);
    if(['empty','short','loading'].includes(draftName)&&g.editor>g.line+g.insets+1)failures.push(`Short editor reserves extra lines: ${scheme}/${width}/${draftName} ${g.editor}`);
    if(draftName==='multiline')assert.ok(g.editor>=g.line*3+g.insets-1,'Multiline draft grows naturally');
    if(draftName==='suggestion')await expect(page.getByRole('button',{name:'Use suggested message'})).toBeVisible();
@@ -439,7 +450,7 @@ async function checkReadingSpace(page){
 
 try{
  const page=await fixturePage();
- if(process.argv.includes('--attachment-cards'))await checkAttachmentCards(page);
+ if(process.argv.includes('--draft-attachments'))await checkAttachmentCards(page);
  else if(process.argv.includes('--whitespace'))await checkWhitespace(page);
  else if(process.argv.includes('--overflow-cues'))await checkOverflowCues(page);
  else await checkReadingSpace(page);

@@ -20,14 +20,16 @@ const shell=createShellHttpFixture(()=>state),calls=[],errors=[];
 let browser,vite;
 const whitespace=process.argv.includes('--whitespace'),output=process.env.AMPLIFIER_TEST_ARTIFACTS||'/tmp/reading-first';
 const whitespaceReport={scope:'actual client with credential-free synthetic HTTP/SSE peer; no installed host/provider/physical device',cases:[]};
+const defaultCss=await readFile(new URL('fixtures/storage-audit-default.css',import.meta.url),'utf8');
+assert.equal(createHash('sha256').update(defaultCss).digest('hex'),'ca9f63e68e01a13dde8688a3dc39007bf6c171f7b7505e5af509325d2204addf');
 try{
  vite=await createServer({configFile:false,cacheDir:fileURLToPath(new URL('../output/reading-first-vite',import.meta.url)),root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});
  await vite.listen();browser=await chromium.launch({headless:true});
  const initialState=structuredClone(state);
- for(const size of [{width:1440,height:900},{width:390,height:700}])for(const detail of whitespace?['standard']:['minimal','standard','detailed']){
+ for(const size of [{width:1440,height:900},{width:390,height:700}])for(const scheme of whitespace?['light','dark']:['light'])for(const detail of whitespace?['standard']:['minimal','standard','detailed']){
   state=structuredClone(initialState);
   state.appearance={namespace:'amplifier.appearance.v2:'+'0'.repeat(32),generation:'fixture-tail-guidance',availability:'disconnected',
-   theme:{id:'reference',name:'Reference',css:''},renderedPreferences:{interfaceDetail:detail,executionDetail:detail}};
+   theme:{id:'builtin:default',name:'Default',css:defaultCss},renderedPreferences:{scheme,interfaceDetail:detail,executionDetail:detail}};
   const page=await browser.newPage({viewport:size});page.on('pageerror',error=>errors.push(error.stack||error.message));
   await page.addInitScript(installFixtureEvents);
   await page.route('**/api/**',async route=>{
@@ -57,8 +59,8 @@ try{
     const row=el.querySelector('[data-message-id="m19"]'),box=el.getBoundingClientRect();
     return {gap:box.bottom-row.getBoundingClientRect().bottom,padding:parseFloat(getComputedStyle(el).paddingBottom),remaining:el.scrollHeight-el.clientHeight-el.scrollTop};
    });
-   const sample={...size,...await measure()};whitespaceReport.cases.push(sample);
-   await page.screenshot({path:`${output}/actual-tail-${size.width}.png`});
+   const sample={...size,scheme,...await measure()};whitespaceReport.cases.push(sample);
+   await page.screenshot({path:`${output}/actual-tail-${scheme}-${size.width}.png`});
    // Freeze the before-edit baseline, then exercise real controller follow/manual
    // reading after the same tail measurement. Do not infer behavior from a mock.
    await pane.hover();await page.mouse.wheel(0,-300);
@@ -168,9 +170,13 @@ try{
  if(whitespace){
   whitespaceReport.hashes={};
   for(const path of ['src/main.jsx','src/work-shell.css','src/main-refresh.css'])whitespaceReport.hashes[path]=createHash('sha256').update(await readFile(new URL('../'+path,import.meta.url))).digest('hex');
-  await writeFile(`${output}/actual-tail.json`,JSON.stringify(whitespaceReport,null,2));
-  assert.ok(whitespaceReport.cases.every(row=>row.gap<=36),`One transcript tail inset: ${JSON.stringify(whitespaceReport.cases)}`);
+  whitespaceReport.spacingFailures=whitespaceReport.cases.filter(row=>row.gap>36);
+  assert.ok(whitespaceReport.spacingFailures.length===0,`One transcript tail inset: ${JSON.stringify(whitespaceReport.cases)}`);
  }
  console.log('PASS synthetic client: tail guidance and native scrollback in six cases; inline controls, 44px hit/focus, follow append and hidden/unseen head. Not actual-host/provider/OS/AT acceptance.');
-}catch(error){console.error('Fixture page errors:',errors);throw error}
-finally{await browser?.close();await vite?.close()}
+ whitespaceReport.status='passed';
+}catch(error){whitespaceReport.status='failed';whitespaceReport.failure=error.message;console.error('Fixture page errors:',errors);throw error}
+finally{
+ if(whitespace){await mkdir(output,{recursive:true});whitespaceReport.errors=errors;await writeFile(`${output}/actual-tail.json`,JSON.stringify(whitespaceReport,null,2));}
+ await browser?.close();await vite?.close();
+}

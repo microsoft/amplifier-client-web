@@ -7,6 +7,7 @@ import {AttachmentStrip} from '../src/chat-controls.jsx';
 import {composerExpanded} from '../src/composer.js';
 import {TranscriptViewport} from '../src/transcript-viewport.jsx';
 import {SuggestionStatus} from '../src/suggestion-status.jsx';
+import defaultCss from './fixtures/storage-audit-default.css?raw';
 import '../src/base.css';
 import '../src/reference.css';
 import '../src/unified.css';
@@ -64,6 +65,7 @@ function Fixture(){
  </div>;
  const suggestion=config.suggestion==='present'?{text:'Synthetic suggested message',available:()=>true}:null;
  return <main id="amp-one" className="a-chat-shell a-approachable-shell" data-theme-scheme={config.scheme||'light'} data-density={config.density||'comfortable'} data-work-surface="chat" style={{'--a-text-lg':`${config.font}px`}}>
+  <style data-fixture-appearance="builtin:default">{defaultCss}</style>
   <div className="a-layout" data-pane-layout="fixture" style={{flex:'0 0 auto',height:config.height,width:config.width,maxWidth:'100%'}}>
    <section className="a-conversation has-messages" style={{height:'100%'}} aria-label="Synthetic conversation">
     <TranscriptViewport away={config.whitespace&&away} active={config.running} onEnd={()=>{const node=document.querySelector('.a-messages');node.scrollTop=node.scrollHeight;}}>{messages}</TranscriptViewport>
