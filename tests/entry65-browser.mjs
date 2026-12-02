@@ -186,7 +186,12 @@ try{
  await check('fullapp-state-ready-shell-pending',[ED('entry.boot.connecting-error-retry')],{nativeSSE:true},'Valid state is consumed while shell response pending; repeated deliberate Retry remains presentation-only and recovers',async()=>{
   await reset();holdShell=true;await newPage('/');await expect.poll(()=>typeof releaseShell).toBe('function');await page.waitForFunction(()=>window.amplifier?.getState()?.revision>=1);
   await expect(page.getByRole('main',{name:'Connect to Amplifier'})).toBeVisible();assert.ok(await page.getByRole('status').count()>0);holdShell=false;releaseShell();releaseShell=null;await expect(page.locator('#amp-one')).toBeVisible();
-  await reset('fail');await newPage('/');await expect(page.getByRole('alert')).toContainText('Literal entry host unavailable');const retry=page.getByRole('button',{name:'Retry connection'}),start=report.http.length;mode='normal';holdAttach=true;await retry.dblclick();await expect.poll(()=>typeof releaseAttach).toBe('function');await page.waitForTimeout(100);const attempts=report.http.slice(start).filter(r=>r.path==='/api/clients/attach').length;assert.equal(attempts,1,'Two Retry activations share the pending client attachment');holdAttach=false;releaseAttach();releaseAttach=null;
+  await reset('fail');await newPage('/');await expect(page.getByRole('alert')).toContainText('Literal entry host unavailable');const retry=page.getByRole('button',{name:'Retry connection'}),start=report.http.length;mode='normal';holdAttach=true;await retry.dblclick();
+  // The second activation aborts the first one's attachment read. Whether that
+  // request reached the host before the abort is the browser's timing, so wait
+  // for either outcome; two activations must never make two attachment requests.
+  await expect.poll(async()=>typeof releaseAttach==='function'||await page.getByRole('alert').filter({hasText:/connection.*(interrupted|retry)/i}).count()>0).toBe(true);await page.waitForTimeout(100);
+  const attempts=report.http.slice(start).filter(r=>r.path==='/api/clients/attach').length;assert.ok(attempts<=1,'Two Retry activations make at most one client attachment request');holdAttach=false;releaseAttach?.();releaseAttach=null;
   // An abort from a superseded attachment read must not be silently swallowed by
   // the still-live successor. Keep a visible, supported explicit recovery.
   await expect(page.getByRole('alert')).toContainText(/connection.*(interrupted|retry)|taking too long/i,{timeout:15000});await press(retry);await expect(page.locator('#amp-one')).toBeVisible();
