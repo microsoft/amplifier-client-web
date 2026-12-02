@@ -52,7 +52,9 @@ const geometry=page=>page.evaluate(()=>{
  const style=getComputedStyle(field),box=field.getBoundingClientRect(),formBox=form.getBoundingClientRect(),panelBox=panel.getBoundingClientRect();
  const host=field.closest('.a-markdown-composer-host'),ps=getComputedStyle(panel),n=value=>parseFloat(value)||0;
  const inner=panelBox.height-n(ps.borderTopWidth)-n(ps.borderBottomWidth)-n(ps.paddingTop)-n(ps.paddingBottom);
- return {panel:inner,panelOuter:panelBox.height,panelInsets:panelBox.height-inner,messages:messages.getBoundingClientRect().height,form:formBox.height,formBottom:formBox.bottom,panelBottom:panelBox.bottom,
+ const layout=panel.parentElement,ls=getComputedStyle(layout),layoutOuter=layout.getBoundingClientRect().height;
+ const layoutInner=layoutOuter-n(ls.paddingTop)-n(ls.paddingBottom)-n(ls.borderTopWidth)-n(ls.borderBottomWidth);
+ return {panel:inner,panelOuter:panelBox.height,panelInsets:panelBox.height-inner,layoutOuter,layoutInner,messages:messages.getBoundingClientRect().height,form:formBox.height,formBottom:formBox.bottom,panelBottom:panelBox.bottom,
   editor:box.height,line:n(style.lineHeight),insets:n(style.paddingTop)+n(style.paddingBottom)+n(style.borderTopWidth)+n(style.borderBottomWidth),
   minimumLines:Number(form.dataset.minimumLines),chromeScroll:form.dataset.chromeScroll==='true',overflow:field.scrollHeight-field.clientHeight>1,
   above:host.dataset.overflowAbove==='true',below:host.dataset.overflowBelow==='true',mask:getComputedStyle(field).maskImage,
@@ -298,7 +300,8 @@ async function checkReadingSpace(page){
      await page.evaluate(({height,width,attachments,draft})=>{window.readingSpaceFixture.configure({height,width,attachments,font:16});window.readingSpaceFixture.setDraft(draft);},{height,width,attachments,draft});
      await settle(page);
      const g=await geometry(page);
-     assert.ok(Math.abs(g.panelOuter-height)<=2,`Fixture border box resolved ${g.panelOuter}px, expected ${height}px`);
+     assert.ok(Math.abs(g.layoutOuter-height)<=2,`Fixture layout resolved ${g.layoutOuter}px, expected ${height}px`);
+     assert.ok(Math.abs(g.panelOuter-g.layoutInner)<=2,'Panel fills the actual layout content box, excluding appearance padding');
      assert.ok(g.messages>=g.panel*.5-2,`Half panel protected: ${width}/${height}/${draftName}/${attachments}`);
      assert.ok(g.messages>=g.panel*(2/3)-2||g.minimumLines===3&&height===300,'Usual layout leaves at least two thirds; smallest panels may need extra room for three lines');
      if(height>=650)assert.ok(g.messages>=g.panel*(2/3)-2);
