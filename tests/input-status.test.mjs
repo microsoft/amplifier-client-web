@@ -84,6 +84,30 @@ test('ordinary successful and non-actionable execution observations render no me
  }
 });
 
+test('a held live direction is a delivery outcome, not a failed turn',async()=>{
+ // The host reports a held Send now as phase failed on the basis steering_failed.
+ // No response ran for it; MessageDelivery says "Not sent" with the host's reason.
+ const held={role:'user',inputId:'one',delivery:{status:'failed'},
+  steering:{generationId:'generation-one',disposition:'held',mode:'native',reason:'No active native response is ready for live direction.'},
+  inputStatus:{version:1,inputId:'one',generationId:'generation-one',phase:'failed',basis:'steering_failed',updatedAt:10}};
+ assert.equal(inputStatus(held),null);
+ let root;
+ await act(async()=>{root=create(React.createElement(InputStatus,{message:held,sessionId:'chat',state:{view:{}},act:async()=>({accepted:true}),onRetry(){}}))});
+ assert.equal(root.toJSON(),null,'A held direction shows no failed turn, report or Retry of its own');
+ // A turn that really failed keeps its label, its report and Retry, also when
+ // the message carries a steering record.
+ const failed={...held,delivery:{status:'accepted'},steering:{...held.steering,disposition:'applied'},
+  inputStatus:{...held.inputStatus,basis:'generation'}};
+ assert.equal(statusLabel(inputStatus(failed)),'Turn failed');
+ await act(async()=>root.update(React.createElement(InputStatus,{message:failed,sessionId:'chat',state:{view:{}},act:async()=>({accepted:true}),onRetry(){}})));
+ const text=JSON.stringify(root.toJSON());
+ assert.match(text,/Turn failed/);assert.match(text,/Report this problem/);assert.match(text,/Retry/);
+ // Other steering outcomes that the host reports are untouched.
+ assert.equal(inputStatus({...held,delivery:{status:'accepted'},steering:{...held.steering,disposition:'applied'},
+  inputStatus:{...held.inputStatus,phase:'included',basis:'steering_context'}}).phase,'included');
+ assert.equal(inputStatus({...held,inputStatus:{...held.inputStatus,phase:'unknown',basis:'steering_unknown'}}).phase,'unknown');
+ await act(async()=>root.unmount());
+});
 test('exact request-local failure details remain available without replay or current chat error state',async()=>{
  const failure={category:'provider',summary:'This request failed.',guidance:'Check the selected model.',errorType:'ProviderError',generationId:'generation-one',inputId:'one',exceptionChain:[{type:'ProviderError'}]};
  const row={...message,inputStatus:{version:1,inputId:'one',generationId:'generation-one',phase:'failed',basis:'generation',failure}};

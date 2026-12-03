@@ -10,6 +10,10 @@ export function inputStatus(message){
  if(!inputId)return null;
  const status=message.inputStatus;
  if(status?.version===1&&status.inputId===inputId&&phases.has(status.phase)&&typeof status.basis==='string'&&status.basis.trim()&&status.basis!=='no_evidence'){
+  // A held live direction is a delivery outcome: no response ran for it, so
+  // there is no failed turn to report or retry. MessageDelivery already says
+  // "Not sent" with the host's reason.
+  if(status.phase==='failed'&&status.basis==='steering_failed')return null;
   return {...status,inputId};
  }
  if(message.displayOnly)return null;
