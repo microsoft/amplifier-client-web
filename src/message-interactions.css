@@ -62,4 +62,6 @@
 #amp-one .a-quote-selection button{min-height:40px;padding:6px 12px;border:0;border-radius:.3rem;background:var(--a-accent);color:var(--a-on-accent);font:inherit;font-size:var(--a-text-sm,13px);cursor:pointer}
 #amp-one .a-quote-selection button:focus-visible{outline:2px solid var(--a-ink);outline-offset:2px}
 #amp-one .a-quote-selection-error{display:block;max-width:216px;padding:6px 12px;font-size:var(--a-text-sm,13px);line-height:1.4;overflow-wrap:anywhere}
-@media(pointer:coarse){#amp-one .a-composer-quote-head button{min-height:44px;min-width:44px}}
+/* The source control gives up its minimum width so that a long name can wrap.
+   With a coarse pointer it keeps 44px all the same: a short name is a target too. */
+@media(pointer:coarse){#amp-one .a-composer-quote-head button{min-height:44px;min-width:44px}#amp-one .a-composer-quote-head>button:first-child{min-width:44px}}
