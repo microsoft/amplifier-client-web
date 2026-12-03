@@ -28,9 +28,9 @@ test('one explicit restart action shows the prepared target and interruption war
  await act(async()=>root.unmount());
 });
 
-test('restart is visible outside inspect-only blocker disclosure and absent without a staged target',()=>{
+test('destructive restart is secondary inside advanced details and absent without a staged target',()=>{
  const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state:{updates,settings:{updates:{}},view:{}},act:()=>{}}));
- assert.match(html,/<\/details><div class="a-update-force-restart">/);
+ assert.ok(html.indexOf('data-part="ecosystem-update-details"')<html.indexOf('a-update-force-restart'));
  assert.doesNotMatch(html.split('</details>')[0],/Interrupt work and restart/);
  assert.doesNotMatch(html,/role="alertdialog"/);
  assert.equal(renderToStaticMarkup(React.createElement(UpdateRestart,{updates:{},act:()=>{}})),'');
@@ -230,22 +230,18 @@ test('old asynchronous rejection in the same frame as a target change does not l
  await act(async()=>root.unmount());
 });
 
-test('safe update uses the exact staged target and reports queued work across restart',async()=>{
- const calls=[];let root,resolve;
- const dispatch=(...args)=>{calls.push(args);return new Promise(done=>{resolve=done})};
+test('safe update progress observes queued work across restart without a second action',async()=>{
+ const calls=[];let root;
+ const dispatch=(...args)=>calls.push(args);
  await act(async()=>{root=create(React.createElement(SafeUpdate,{updates:{safeResumeTarget:target},act:dispatch}))});
- const start=button(root,'Update safely and resume');
- await act(async()=>{start.props.onClick();start.props.onClick()});
- assert.equal(start.props.disabled,true);
- assert.deepEqual(calls,[['updates.safeResume',target,{propagateError:true}]]);
- await act(async()=>resolve({accepted:true}));
+ assert.equal(root.toJSON(),null);
  for(const [phase,appReady,label] of [['waiting',false,'Waiting for 2 chats'],['replacing',true,'Waiting for required components'],['releasing',true,'Resuming work']]){
   await act(async()=>root.update(React.createElement(SafeUpdate,{updates:{safeUpdateStatus:{phase,appReady,waiting:2,queued:1}},act:dispatch})));
   const status=root.root.findByProps({role:'status'}).children.join('');
   assert.ok(status.includes(label) && status.includes('1 message queued'));
   assert.equal(root.root.findAllByType('button').length,0);
  }
- assert.equal(calls.length,1);
+ assert.equal(calls.length,0);
  assert.equal(renderToStaticMarkup(React.createElement(SafeUpdate,{updates:{},act:dispatch})), '');
  await act(async()=>root.unmount());
 });

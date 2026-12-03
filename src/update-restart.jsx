@@ -1,4 +1,77 @@
 import React from 'react';
+import {ArrowUpCircle,Clock3,LoaderCircle} from 'lucide-react';
+import './updates.css';
+
+// The host owns admission and replacement. This control retains the rendered
+// target, and never turns a missing reply into permission to submit it again.
+export function UpdateAction({updates,act,compact=false}){
+ const action=updates.updateAction, target=action?.target;
+ const key=JSON.stringify(target||null);
+ const observation=JSON.stringify([key,action?.phase,action?.requestId]);
+ const gesture=JSON.stringify([observation,action?.canApply,action?.canWait,action?.canSuspend,action?.canCancelWait,action?.cancelTarget]);
+ const [open,setOpen]=React.useState(false),[request,setRequest]=React.useState(null),[error,setError]=React.useState('');
+ const current=React.useRef(null),pending=React.useRef(null),dialog=React.useRef(null);
+ const title=React.useId(),description=React.useId();
+ React.useLayoutEffect(()=>{
+  pending.current=null;setRequest(null);setError('');setOpen(false);
+  return()=>{current.current=null;pending.current=null};
+ },[observation]);
+ React.useLayoutEffect(()=>{current.current={observation,gesture}});
+ React.useEffect(()=>{
+  const node=dialog.current;
+  if(open)node?.showModal?.();
+  return()=>{if(node?.open)node.close()};
+ },[open]);
+ const exact=()=>current.current?.gesture===gesture;
+ const close=()=>{dialog.current?.close?.();setOpen(false)}; // Closing never cancels accepted work.
+ async function submit(kind){
+  if(!target||!exact()||pending.current)return;
+  if(kind==='cancel'?!action.canCancelWait:kind==='suspend'?!action.canSuspend:!(action.canApply||action.canWait))return;
+  const owned={key:observation,kind,status:'pending'};pending.current=owned;setRequest(owned);setError('');
+  const stillCurrent=()=>current.current?.observation===observation&&pending.current===owned;
+  const unknown=()=>{setRequest({...owned,status:'unknown'});setError('The update request outcome is unknown. Its current status must be confirmed before another request.');};
+  try{
+   const method=kind==='cancel'?'updates.cancelWait':kind==='suspend'?'updates.safeResume':'updates.waitForIdle';
+   const args=kind==='cancel'?{...action.cancelTarget}:{...target};
+   const result=await act(method,args,{propagateError:true});
+   if(!stillCurrent())return;
+   if(result?.accepted===false){pending.current=null;setRequest(null);setError(result.error||'The update changed. Review its current status.');return}
+   if(result?.accepted===true&&typeof result.requestId==='string'&&result.requestId){setRequest({...owned,status:'accepted'});setOpen(false)}else unknown();
+  }catch(failure){
+   if(!stillCurrent())return;
+   if(failure?.accepted===false){pending.current=null;setRequest(null);setError(failure.message||'The update was not accepted.');return}
+   unknown();
+  }
+ }
+ if(!target||action.phase==='unavailable')return null;
+ const waiting=action.phase==='waiting',applying=action.phase==='applying';
+ const status=request?.status==='unknown'?'Update status needs checking':applying?'Finishing update…':waiting?'Waiting for current work':request?'Update requested…':'Update ready';
+ const Icon=applying||request?.status==='pending'?LoaderCircle:waiting?Clock3:ArrowUpCircle;
+ const activate=()=>{if(!exact())return;if(action.canApply&&!pending.current)void submit('wait');else setOpen(true)};
+ return <div className={compact?'a-update-entry':'a-update-action'} data-part={compact?'update-entry':'update-action'}>
+  {compact?<button type="button" className="a-icon" aria-label={status} title={status} aria-haspopup={action.canApply?undefined:'dialog'} onClick={activate}><Icon aria-hidden="true"/></button>:<>
+   {waiting||applying||request?<p role="status">{status}</p>:<button type="button" className="a-primary" onClick={activate}><ArrowUpCircle aria-hidden="true"/>Update Amplifier</button>}
+   {waiting&&<p className="a-caption">Current work can finish. New work can start after the update. You can close this view.</p>}
+   {action.canCancelWait&&<button type="button" className="a-soft" disabled={!!request} data-action="updates.cancelWait" onClick={()=>submit('cancel')}>Cancel update</button>}
+   {error&&<p role="alert">{error}</p>}
+  </>}
+  {open&&<dialog ref={dialog} className="a-update-choice" aria-labelledby={title} aria-describedby={description}
+   onCancel={event=>{event.preventDefault();close()}} onClose={()=>setOpen(false)}
+   onKeyDown={event=>{event.stopPropagation();if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault()}}>
+   <h2 id={title}>{waiting?'Update when idle':request?.status==='unknown'?'Check update status':'Finish updating Amplifier'}</h2>
+   <p id={description}>{waiting?'Current work can finish. New work can start after the update.':applying?'The update is finishing. This view can be closed.':'Amplifier needs to restart to finish this update. Your chats and settings stay.'}</p>
+   {!waiting&&!applying&&!request&&<p>Choose when to continue. Waiting lets current work finish and prevents new work from starting.</p>}
+   <div className="a-dialog-actions">
+    {!waiting&&!applying&&action.canWait&&<button type="button" className="a-primary" autoFocus disabled={!!request} data-action="updates.waitForIdle" onClick={()=>submit('wait')}>Update when idle</button>}
+    {!waiting&&!applying&&action.canSuspend&&<button type="button" className="a-soft" disabled={!!request} data-action="updates.safeResume" onClick={()=>submit('suspend')}>Suspend and update</button>}
+    {action.canCancelWait&&<button type="button" className="a-soft" disabled={!!request} data-action="updates.cancelWait" onClick={()=>submit('cancel')}>Cancel update</button>}
+    <button type="button" className="a-soft" onClick={close}>{waiting||applying||request?'Close':'Cancel'}</button>
+   </div>
+   {action.canSuspend&&!waiting&&!applying&&<p className="a-caption">Suspend saves progress between steps and resumes that work after the update.</p>}
+   {error&&<p role="alert">{error}</p>}
+  </dialog>}
+ </div>;
+}
 
 export function UpdateBlockers({updates,act}){
  const blockers=updates.blockers||[];
@@ -9,30 +82,15 @@ export function UpdateBlockers({updates,act}){
  </details>;
 }
 
-export function SafeUpdate({updates,act}){
- const target=updates.safeResumeTarget;
+export function SafeUpdate({updates}){
  const state=updates.safeUpdateStatus;
- const [pending,setPending]=React.useState(false),[error,setError]=React.useState('');
- const busy=React.useRef(false);
- const start=async()=>{
-  if(busy.current||!target)return;
-  busy.current=true;setPending(true);setError('');
-  try{
-   const result=await act('updates.safeResume',target,{propagateError:true});
-   if(result?.accepted===false)throw new Error(result.error||'The update request was declined.');
-  }catch(e){setError(e.message||'Check update status before trying again.')}
-  finally{busy.current=false;setPending(false)}
- };
  if(state){
   const label=state.phase==='releasing'?'Resuming work':state.appReady?'Waiting for required components':state.phase==='waiting'?
    (state.waiting?`Waiting for ${state.waiting} ${state.waiting===1?'chat':'chats'} to finish`:'Preparing to restart'):
    'Restarting Amplifier';
   return <p role="status">{label}{state.queued>0&&` · ${state.queued} ${state.queued===1?'message':'messages'} queued`}</p>;
  }
- if(!target)return null;
- return <div><button type="button" className="a-primary" data-action="updates.safeResume" disabled={pending} onClick={start}>Update safely and resume</button>
-  <p className="a-caption">New work will wait while chats save their progress and the update finishes.</p>
-  {error&&<p role="alert">{error}</p>}</div>;
+ return null;
 }
 
 export function UpdateRestart({updates,act}){
