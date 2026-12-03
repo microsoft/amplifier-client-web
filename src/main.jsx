@@ -30,7 +30,7 @@ import {LayoutSettings,useLayoutPreference,useChatColumn} from './chat-layout-pr
 import {createLayoutStarts,applyStartingLayout,layoutCommand} from './chat-layout-start.js';
 import {sidebarPreferences} from './sidebar-preferences.js';
 import {readingResponses,transcriptVisible} from './chat-reading.js';
-import {TranscriptViewport} from './transcript-viewport.jsx';
+import {ReadingSettleBoundary,TranscriptViewport} from './transcript-viewport.jsx';
 import {noticeRowId,interleaveNotices,stableNoticeAnchor} from './transcript-notices.js';
 import {ComposerAdd} from './composer-add.jsx';
 import {QueuedMessages,SendTiming} from './queued-messages.jsx';
@@ -989,6 +989,7 @@ function App(){
  useLayoutEffect(()=>{const saved=historyScrollAnchor.current;historyScrollAnchor.current=null;if(saved)chatScroll.current?.restoreLayout(saved)},[session?.id,session?.sharedHistoryOffset,session?.messageWindow,session?.executionWindow,shell.ready]);
  // Initial Work and genuine retry notices occupy space above the transcript.
  // Preserve reading intent in the same commit when those notices change.
+ // ReadingSettleBoundary first classifies a move made just before that commit.
  useLayoutEffect(()=>{chatScroll.current?.settleLayout()},[session?.workProjection?.status,session?.id,shell.ready]);
  useLayoutEffect(()=>{resizeComposer(composerRef.current);chatScroll.current?.update()},[draft,state?.selectedSessionId,shell.ready]);
  useEffect(()=>{const resize=()=>resizeComposer(composerRef.current);window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize)},[]);
@@ -1520,6 +1521,7 @@ function App(){
   <LiveChatActivity voice={voice} callSession={state.sessions.find(row=>row.id===state.voice?.sessionId)} callActive={callActive} act={act}><SharingIndicator sessionId={session?.id} visual={computerVisual} client={computerClient} dispatch={dispatch} onError={reportError}/></LiveChatActivity>
   <WorkspaceLayout appearanceScheme={themeScheme} appearanceCss={activeCss} state={layoutState} act={act} presentation={presentation}><WorkspaceRail footer={<AppFooter state={state} act={act} connected={connected} open={open}/>} shell={shell} state={state} session={session} act={act} selectSession={id=>act('session.select',{id})} newSession={newChat}/><section ref={conversationElement} data-chat-width={layoutPreference.value.widthMode} className={`a-conversation ${messages.length||historyDisplayPending||session?.historyError||executionUnavailable?'has-messages':'is-empty'}`} data-part="conversation" aria-label="Shared conversation" {...chatDrop.handlers}>{chatDrop.active&&<div className="a-chat-file-overlay" data-part="chat-file-drop" role="status"><div><strong>Drop to attach to {session?.title||'this draft'}</strong><p>Files join this draft. Nothing is sent.</p></div></div>}<WorkSurface shell={shell} state={state} act={act} dispatch={dispatch} navigationRef={workspaceSettingsNavigation}/>
    <MessageFocus session={session} scope={state.client?.historyScope||state.client?.hostInstanceId} focus={state.view?.messageFocus} detail={detail} ensureVisible={ensureMessageVisible}/>
+   <ReadingSettleBoundary scroll={chatScroll} sessionId={session?.id} status={session?.workProjection?.status}/>
    <TranscriptViewport away={awayFromBottom} focused={detail.focused} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()}
     navigation={session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={messages} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}>
     <div className="a-messages" ref={messagesPane} data-part="messages" data-view-source={session?"conversation":undefined} data-session-id={session?.id??undefined} data-host-instance-id={state.client?.hostInstanceId} data-work-projection={workProjectionReceipt(session,state.client?.hostInstanceId)} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={historyDisplayPending||!!detail.busy}>

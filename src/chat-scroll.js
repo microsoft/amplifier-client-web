@@ -250,6 +250,12 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
   // React-owned layout changes can arrive after this frame's observer flush.
   // Settle them before paint; ordinary stream/resize updates stay batched.
   settleLayout(){view.cancelAnimationFrame(frame);flush()},
+  // A settle runs in React's commit, outside a frame, and treats every change
+  // of position as layout to compensate. A scrollbar, focus or scripted move
+  // made just before that commit still awaits its native event. The caller
+  // reports it here before the commit changes the DOM, while a bottom clamp
+  // can still be told from a move.
+  classifyExternalMove(){if(!disposed&&snapshot)scroll()},
   // History pages capture immediately before their DOM commit. Keep their
   // programmatic compensation under this owner, including its rounding goal.
   captureLayout(){
