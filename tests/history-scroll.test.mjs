@@ -41,7 +41,8 @@ test('earlier history ignores restored positions, expired gestures and disposed 
  await move(80);assert.equal(calls,0,'a restored reading position does not request history');
  input(pane,'wheel',{deltaY:-100});input(window,'resize');await move(70);assert.equal(calls,0);
  input(pane,'wheel',{deltaY:-100});input(document,'focusin');await move(60);assert.equal(calls,0);
- input(pane,'wheel',{deltaY:-100});nextFrame();await move(50);assert.equal(calls,0);
+ // Unused input expires at the frame after the one that delivered it.
+ input(pane,'wheel',{deltaY:-100});nextFrame();nextFrame();await move(50);assert.equal(calls,0);
  input(pane,'wheel',{deltaY:100});await move(40);assert.equal(calls,0,'contrary input is not permission');
  input(pane,'keydown',{key:'PageUp'});await move(30);assert.equal(calls,1);
  await new Promise(resolve=>setImmediate(resolve));
@@ -120,7 +121,7 @@ test('unused or contrary intent cannot authorize a later focus/anchor scroll',as
  for(const values of [{key:'ArrowUp'},{key:'End',ctrlKey:true},{key:'PageDown',altKey:true},{key:' ',shiftKey:true}]){
   wheel(pane);input(pane,'keydown',values);await move(pane.scrollTop+1);assert.equal(calls,0);
  }
- wheel(pane);nextFrame();await move(pane.scrollTop+1);assert.equal(calls,0,'unused intent expires at the input frame');
+ wheel(pane);nextFrame();nextFrame();await move(pane.scrollTop+1);assert.equal(calls,0,'unused intent expires at the frame after the input frame');
  wheel(pane);input(window,'blur');await move(pane.scrollTop+1);assert.equal(calls,0);
  wheel(pane);await move(pane.scrollTop+1);assert.equal(calls,1,'active downward intent loads once');
  follow.dispose();assert.equal(frames.size,0);
@@ -176,8 +177,14 @@ test('passive wheel observes compositor movement before the scroll event',async(
  follow.dispose();
 });
 
-// These deterministic scheduler orders test the current-input-frame contract,
-// not which order a particular Chromium/compositor run actually used.
+// These deterministic scheduler orders test the input-frame contract. The
+// browser can run the first frame callback in the frame that delivered the
+// input, before it applies that input's own scroll (measured in Chromium: the
+// callback 0.2 ms after a wheel, the scroll 7 to 14 ms later). A pane that has
+// not moved by then keeps the permission for the following frame and no longer.
+// An unannounced programmatic move in that one frame has the same order as the
+// wheel's own movement and cannot be told from it; focus, resize, blur, contrary
+// input and suppress() still cancel the permission inside that frame.
 for(const direction of [-1,1]){
  const name=direction===-1?'earlier':'later';
  const start=direction===-1?60:550,end=direction===-1?0:650;
@@ -189,7 +196,10 @@ for(const direction of [-1,1]){
   ['movement before frame, delayed scroll',['wheel','move','frame','scroll'],1],
   ['compositor before wheel, immediate scroll',['move','wheel','scroll','frame'],1],
   ['compositor before wheel, delayed scroll',['move','wheel','frame','scroll'],1],
-  ['expiry before later programmatic movement',['wheel','frame','move','scroll'],0],
+  ['movement after the input frame',['wheel','frame','move','scroll'],1],
+  ['movement after the input frame, delayed scroll',['wheel','frame','move','frame','scroll'],1],
+  ['expiry before later programmatic movement',['wheel','frame','frame','move','scroll'],0],
+  ['no movement',['wheel','frame','frame','scroll'],0],
   ['programmatic movement without input',['move','frame','scroll'],0],
  ]){
   test(`${name} history input order: ${label}`,async()=>{
@@ -227,6 +237,61 @@ for(const direction of [-1,1]){
    }finally{follow.dispose();assert.equal(frames.size,0)}
   });
  }
+ for(const cancellation of ['focus','resize','blur','opposite','unavailable','dispose','suppress']){
+  test(`${name} history invalidates a kept permission before the following frame: ${cancellation}`,async()=>{
+   const {pane,document,window,nextFrame,frames}=laterPane();pane.scrollTop=start;
+   let calls=0,available=true;
+   const follow=attach(pane,()=>available,()=>calls++);
+   try{
+    input(pane,'wheel',{deltaY:direction*60});nextFrame();
+    assert.equal(frames.size,1,'the unmoved pane keeps the permission for one more frame');
+    if(cancellation==='focus')input(document,'focusin');
+    if(cancellation==='resize')input(window,'resize');
+    if(cancellation==='blur')input(window,'blur');
+    if(cancellation==='opposite')input(pane,'wheel',{deltaY:-direction*60});
+    if(cancellation==='unavailable')available=false;
+    if(cancellation==='dispose')follow.dispose();
+    // Only the later follower exposes suppress(); the earlier one is cancelled by its caller's events.
+    if(cancellation==='suppress'){if(follow.suppress)follow.suppress(()=>{pane.scrollTop=end});else input(document,'focusin')}
+    pane.scrollTop=end;input(pane,'scroll');nextFrame();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(calls,0,'a cancelled permission cannot authorize a read in the following frame');
+   }finally{follow.dispose();assert.equal(frames.size,0)}
+  });
+ }
+ test(`${name} history kept permission is one gesture, one request, inside 120px`,async()=>{
+  const {pane,nextFrame,frames}=laterPane();pane.scrollTop=start;let calls=0,release;
+  const follow=attach(pane,()=>true,()=>{calls++;return new Promise(resolve=>{release=resolve})});
+  try{
+   input(pane,'wheel',{deltaY:direction*60});nextFrame();pane.scrollTop=end;input(pane,'scroll');
+   await Promise.resolve();assert.equal(calls,1);assert.equal(frames.size,0,'the consumed gesture leaves no frame behind');
+   // The page request is still held: a second gesture cannot start another.
+   input(pane,'wheel',{deltaY:direction*60});nextFrame();pane.scrollTop=end+direction;input(pane,'scroll');nextFrame();
+   await Promise.resolve();assert.equal(calls,1,'busy follower cannot duplicate the accepted read');
+   release();await new Promise(resolve=>setImmediate(resolve));
+   pane.scrollTop=end+direction*2;input(pane,'scroll');nextFrame();nextFrame();
+   await Promise.resolve();assert.equal(calls,1,'settling/anchoring does not re-arm');
+  }finally{release?.();follow.dispose()}
+  // Outside the threshold the kept permission is spent without a read.
+  const far=laterPane();far.pane.scrollTop=direction===-1?200:500;let farCalls=0;
+  const farFollow=attach(far.pane,()=>true,()=>farCalls++);
+  try{
+   input(far.pane,'wheel',{deltaY:direction*60});far.nextFrame();far.pane.scrollTop=direction===-1?121:579;input(far.pane,'scroll');
+   far.pane.scrollTop=direction===-1?100:600;input(far.pane,'scroll');far.nextFrame();
+   await new Promise(resolve=>setImmediate(resolve));assert.equal(farCalls,0);
+  }finally{farFollow.dispose();assert.equal(far.frames.size,0)}
+ });
+ test(`${name} history keyboard input keeps its permission for the following frame too`,async()=>{
+  const {pane,nextFrame,frames}=laterPane();pane.scrollTop=start;let calls=0;
+  const follow=attach(pane,()=>true,()=>calls++);
+  try{
+   input(pane,'keydown',{key:direction===-1?'PageUp':'PageDown'});nextFrame();pane.scrollTop=end;input(pane,'scroll');
+   await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,1);
+   input(pane,'keydown',{key:direction===-1?'PageUp':'PageDown'});nextFrame();nextFrame();
+   pane.scrollTop=end+direction;input(pane,'scroll');
+   await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,1,'and no longer');
+  }finally{follow.dispose();assert.equal(frames.size,0)}
+ });
  test(`${name} history frame consumption shares one pending request`,async()=>{
   const {pane,nextFrame}=laterPane();pane.scrollTop=start;let calls=0,release;
   const follow=attach(pane,()=>true,()=>{calls++;return new Promise(resolve=>{release=resolve})});
