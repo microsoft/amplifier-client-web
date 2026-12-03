@@ -45,7 +45,7 @@ function Fixture(){
     const sha256=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(n=>n.toString(16).padStart(2,'0')).join('');
     return {...file,byteLength:bytes.byteLength,sha256};
    })),
-   quote:excerpt=>quoteApi.current.insert({id:'fixture',sessionId:'fixture',messageId:'fixture',speaker:'Synthetic source',role:'assistant',origin:'assistant',excerpt:excerpt||'Immutable synthetic reference.\n'.repeat(30),sourceDigest:'a'.repeat(64),spans:[{start:0,end:30}]},quoteApi.current.capture()),
+   quote:(excerpt,speaker)=>quoteApi.current.insert({id:'fixture',sessionId:'fixture',messageId:'fixture',speaker:speaker||'Synthetic source',role:'assistant',origin:'assistant',excerpt:excerpt||'Immutable synthetic reference.\n'.repeat(30),sourceDigest:'a'.repeat(64),spans:[{start:0,end:30}]},quoteApi.current.capture()),
    async snapshot(){
     const captured=quoteApi.current.capture(),selection=getSelection();
     const path=node=>{
