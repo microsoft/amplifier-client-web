@@ -206,3 +206,71 @@ test('main cap cleanup restores the previous value but never overwrites a newer 
  f.conversation.style.setProperty(key,'700px');stopAgain();
  assert.equal(f.conversation.style.getPropertyValue(key),'700px');
 });
+
+test('a collapsed quote card may ask for the room to show it whole, up to the unchanged hard limit',()=>{
+ const base={outsideHeight:18,lineHeight:24,editorInsets:10};
+ // No card: the budget is exactly what it was.
+ for(const input of [{panelHeight:833,chromeHeight:145},{panelHeight:400,chromeHeight:89},{panelHeight:300,reservedHeight:180,chromeHeight:60},{panelHeight:600,chromeHeight:180,hasTranscript:false}])
+  assert.deepEqual(composerHeightBudget({...base,...input,blockHeight:0}),composerHeightBudget({...base,...input}));
+ // Little chrome: the form holds the card, its insets and the chrome inside the ordinary third.
+ const plain=composerHeightBudget({...base,panelHeight:833,chromeHeight:89});
+ const roomy=composerHeightBudget({...base,panelHeight:833,chromeHeight:89,blockHeight:126});
+ assert.deepEqual([plain.formMaxHeight,plain.editorMaxHeight],[190,101]);
+ assert.deepEqual([roomy.formMaxHeight,roomy.editorMaxHeight,roomy.chromeScroll],[225,136,false]);
+ // More chrome: a third of the panel is a preference, not a wall for one card.
+ // The form takes what the card needs and the editor is inside it with the chrome.
+ const crowded=composerHeightBudget({...base,panelHeight:833,chromeHeight:145,blockHeight:126});
+ assert.equal(composerHeightBudget({...base,panelHeight:833,chromeHeight:145}).editorMaxHeight,82);
+ assert.deepEqual([crowded.formMaxHeight,crowded.editorMaxHeight,crowded.chromeScroll],[281,136,false]);
+ for(const [budget,chrome] of [[roomy,89],[crowded,145]])
+  assert.equal(budget.editorMaxHeight+chrome,budget.formMaxHeight,'Editor and chrome together are the form, so the editor is not clipped by it');
+ assert.ok(crowded.formMaxHeight>833/3&&crowded.formMaxHeight<=833/2-18);
+ // Reserved rows and margins count against the same hard limit.
+ const reserved=composerHeightBudget({...base,panelHeight:833,chromeHeight:145,reservedHeight:150,blockHeight:126});
+ assert.deepEqual([reserved.formMaxHeight,reserved.editorMaxHeight],[248,103],'Half the panel less 150 reserved and the margin; the editor scrolls to the rest of the card');
+ // The hard limit holds whatever is asked for.
+ const huge=composerHeightBudget({...base,panelHeight:833,chromeHeight:145,blockHeight:5000});
+ assert.equal(huge.formMaxHeight,Math.floor(833/2-18));
+ // The minimum, and with it what makes the form scroll its chrome, never comes from the card.
+ for(const budget of [roomy,crowded,reserved,huge])assert.deepEqual([budget.editorMinHeight,budget.minimumLines],[82,3]);
+ // A short panel with enlarged text: the form may use its half; the editor's
+ // limits are the three-line ones and the card is reached by scrolling.
+ const enlarged={panelHeight:400,outsideHeight:18,lineHeight:34.5,editorInsets:20,chromeHeight:108};
+ const before=composerHeightBudget(enlarged),after=composerHeightBudget({...enlarged,blockHeight:180});
+ assert.deepEqual([before.formMaxHeight,after.formMaxHeight],[124,182]);
+ assert.deepEqual([after.editorMinHeight,after.editorMaxHeight,after.chromeScroll],[before.editorMinHeight,before.editorMaxHeight,true]);
+ // No protected half is left at all: nothing changes.
+ const none={...base,panelHeight:300,reservedHeight:180,chromeHeight:60};
+ assert.deepEqual(composerHeightBudget({...none,blockHeight:126}),composerHeightBudget(none));
+ // A new chat has no transcript to protect: card and controls fit before the form scrolls.
+ const fresh=composerHeightBudget({...base,panelHeight:600,chromeHeight:180,hasTranscript:false,blockHeight:126});
+ assert.deepEqual([fresh.formMaxHeight,fresh.editorMaxHeight,fresh.chromeScroll],[316,136,false]);
+});
+
+test('the resize pass reads the tallest collapsed quote card of its own editor, whatever the order',()=>{
+ const f=layout({panelHeight:833,chrome:89});
+ // A card's margins depend on its position and are deliberately not read.
+ const card=(height,expanded=false)=>({get computed(){throw Error('A card style is not read');},getBoundingClientRect:()=>({height}),
+  querySelector:selector=>selector==='[aria-expanded="true"]'&&expanded?{}:null});
+ let cards=[];const queries=[];
+ f.element.querySelectorAll=selector=>{queries.push(selector);return selector==='.a-composer-quote'?cards:[];};
+ const limit=()=>{resizeComposer(f.element);return f.element.style.maxHeight;};
+ const plain=limit();
+ cards=[card(60),card(110)];
+ const two=limit();
+ assert.equal(two,'130px','The taller card and the editor insets');
+ assert.notEqual(two,plain);
+ cards=[card(110),card(60)];
+ assert.equal(limit(),two,'Moving a card does not change the capacity');
+ cards=[card(60),card(110),card(40)];
+ assert.equal(limit(),two,'A further shorter card does not change it either');
+ // An expanded card has no bound of its own and is not counted.
+ cards=[card(60),card(900,true)];
+ assert.equal(limit(),plain,'Only the collapsed card counts, and it is shorter than three lines');
+ cards=[card(900,true)];
+ assert.equal(limit(),plain);
+ cards=[];
+ assert.equal(limit(),plain,'Removing the last card returns the plain capacity');
+ assert.equal(f.element.style.minHeight,'44px','The empty minimum stays one line');
+ assert.ok(queries.every(selector=>selector==='.a-composer-quote'),'Only quote cards of this editor are read');
+});
