@@ -288,6 +288,11 @@
       ]
     },
     {
+      "id": "consumer-update-action",
+      "command": ["node", "tests/update-action-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/consumer-update-action"}
+    },
+    {
       "id": "update-message-delivery",
       "command": [
         "node",

@@ -99,6 +99,24 @@ Run `node tests/conversation-execution-browser.mjs` for the rendered synthetic
 HTTP/SSE journey, separate from actual host and provider qualification. Unified's
 integration owner selects, qualifies and releases this client.
 
+## Applying a prepared update
+
+The header's update icon and Settings use the same host-selected update target.
+With no affected work, one click requests installation. Otherwise the dialog
+offers **Update when idle**, **Cancel**, and **Suspend and update** only when the
+host has qualified continuation for the affected work. Waiting blocks new work
+while existing work finishes; closing the dialog does not cancel that intent.
+**Cancel update** cancels only the exact unstarted wait, keeping drafts and held
+input unchanged. An uncertain response is observed rather than resubmitted.
+
+This bundled interface requires the paired host's `updates.updateAction`,
+`updates.waitForIdle`, and `updates.cancelWait` contract. It does not coordinate
+independent desktop/package updates or establish native relaunch parity.
+`node tests/update-action-browser.mjs` checks mounted Chromium interaction,
+focus, keyboard repeat, narrow layout, and draft preservation with synthetic host
+projections. Actual admission, continuation and installed updates belong to the
+paired Unified qualification.
+
 ## Suggested messages
 
 On a host that supports app-level suggestions, Settings → Chat & input has one

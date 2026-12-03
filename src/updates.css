@@ -98,6 +98,18 @@
 #amp-one .a-updates .a-dialog-actions>button>span{min-width:0;overflow-wrap:anywhere}
 #amp-one .a-updates [data-part="update-completed-batches"],#amp-one .a-updates [data-part="update-batch"]{overflow-wrap:anywhere}
 #amp-one .a-update-work{margin:0 0 18px}
+
+#amp-one .a-update-entry{display:inline-flex;align-items:center}
+#amp-one .a-update-entry>button{color:var(--a-accent)}
+#amp-one .a-update-action{margin:0 0 16px}
+#amp-one .a-update-action>button{display:inline-flex;align-items:center;gap:8px}
+#amp-one .a-update-action>button>svg{width:18px;height:18px;flex:none}
+#amp-one .a-update-choice{box-sizing:border-box;width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:24px;border:1px solid var(--a-line);border-radius:14px;background:var(--a-panel,var(--a-bg));color:var(--a-ink);font:inherit;white-space:normal;text-align:left}
+#amp-one .a-update-choice::backdrop{background:rgb(0 0 0 / .3)}
+#amp-one .a-update-choice h2{margin:0 0 12px;font-size:var(--a-text-lg,18px)}
+#amp-one .a-update-choice p{line-height:1.5}
+#amp-one .a-update-choice .a-dialog-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+#amp-one .a-update-choice button{white-space:normal}
 #amp-one .a-update-work>summary{color:var(--a-accent);cursor:pointer;padding:8px 0;min-height:40px}
 #amp-one .a-update-work ul{list-style:none;margin:0;padding:0}
 #amp-one .a-update-work li{border-top:1px solid var(--a-line);padding:10px 0;overflow-wrap:anywhere}
