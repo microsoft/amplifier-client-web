@@ -75,6 +75,16 @@ test('the shared selection popup measures its mounted size instead of reserving 
  assert.match(css,/#amp-one \.a-composer-format\{[^}]*box-sizing:border-box/);
 });
 
+test('the text-style picker keeps the width of its longest label and takes the next line when it must',()=>{
+ const css=readFileSync(new URL('../src/composer-formatting.css',import.meta.url),'utf8');
+ // The browser sizes a select to its longest option. The picker must not be allowed to shrink below that.
+ assert.match(css,/#amp-one \.a-composer-format-row select\{flex:1 0 auto;/);
+ assert.doesNotMatch(css,/#amp-one \.a-composer-format-row select\{[^}]*min-width:0/);
+ assert.match(css,/#amp-one \.a-composer-format-row\{[^}]*flex-wrap:wrap/);
+ assert.match(css,/#amp-one \.a-composer-format\{[^}]*width:max-content;min-width:min\(330px,calc\(100vw - 16px\)\);max-width:calc\(100vw - 16px\)/);
+ assert.doesNotMatch(css,/#amp-one \.a-composer-format\{[^}]*[;{]width:330px/);
+});
+
 // Deterministic layout/observer adapter, not actual rendered-browser evidence.
 function toolbarLayout({width=304,height=320,viewportWidth=320,viewportHeight=844,left=21,top=684}={}){
  const observers=[],viewport=Object.assign(new EventTarget(),{width:viewportWidth,height:viewportHeight,offsetLeft:0,offsetTop:0});
