@@ -149,7 +149,7 @@ async function checkAttachmentCards(page){
     assert.ok(sample.image.width<=36&&sample.image.height<=36,'Thumbnail size is independent of card width');
     assert.ok(sample.stripScroll<=sample.stripClient+1,'Narrow reflow has no horizontal strip overflow');
     for(const child of [sample.label,sample.metadata,sample.remove])assert.ok(child.left>=sample.card.left-1&&child.right<=sample.card.right+1&&child.top>=sample.card.top-1&&child.bottom<=sample.card.bottom+1,'Name, size and Remove fit within their own card');
-    assert.ok(sample.labelScroll<=sample.labelClient+1&&sample.lines.every(line=>line.right<=sample.label.right+1),'Full long filename wraps without clipping');
+    assert.ok(sample.labelScroll<=sample.labelClient+1&&sample.lines.every(line=>line.right<=sample.label.right+1),'A long filename wraps inside its label, never past its side');
     assert.ok(sample.remove.width>=44&&sample.remove.height>=44&&sample.removeHit,'Remove retains a reachable 44px hit area');
     const opener=card.locator('.a-attachment-preview-name');
     await opener.focus();await page.keyboard.press('Enter');
@@ -192,8 +192,61 @@ async function checkAttachmentCards(page){
   }
   report.cases.push({scenario:'attachment-card-exact-removal-focus-next-tab-and-last-card',scheme,names,focused});
  }
+ // One very long name or pasted excerpt must not make a card taller than the
+ // form and scroll Remove and the editor out of it. A draft card shows three
+ // lines; the text stays complete in the document, the name is the tooltip and
+ // the accessible name of Remove, and the card's action still opens the whole.
+ for(const width of [1440,390,320]){
+  await page.evaluate(width=>{
+   window.readingSpaceFixture.configure({height:1000,width,font:16,attachments:2,attachmentNames:'excerpt',scheme:'light',whitespace:false,suggestion:'hidden',submittedControl:false});
+   window.readingSpaceFixture.setDraft('Synthetic preserved draft');
+  },width);
+  await settle(page);
+  const files=await identities();
+  assert.deepEqual(files.map(file=>[file.id,file.name.length]),[['file-0',300],['file-1',300]]);
+  const bounded=await page.locator('.a-composer').evaluate(form=>{
+   const box=el=>{const r=el.getBoundingClientRect();return {top:r.top,bottom:r.bottom,width:r.width,height:r.height};};
+   const hit=el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));};
+   const frame=form.getBoundingClientRect(),shown=el=>{const r=el.getBoundingClientRect();return r.top>=frame.top-1&&r.bottom<=frame.bottom+1&&hit(el);};
+   return {form:box(form),scrollTop:form.scrollTop,editorShown:shown(form.querySelector('[role="textbox"]')),
+    cards:[...form.querySelectorAll('.a-attachments>.a-attachment')].map(card=>{
+     const label=card.querySelector('.a-attachment-label'),remove=card.querySelector('[data-action="attachment.remove"]');
+     return {id:card.dataset.attachmentId,card:box(card),label:box(label),lineHeight:parseFloat(getComputedStyle(label).lineHeight),
+      text:label.textContent,title:label.parentElement.getAttribute('title'),removeName:remove.getAttribute('aria-label'),
+      cut:label.scrollHeight>label.clientHeight+1,removeShown:shown(remove)};
+    })};
+  });
+  const text=file=>file.id==='file-0'?'A long synthetic pasted excerpt with original text. '.repeat(15):file.name;
+  for(const [index,file] of files.entries()){
+   const card=bounded.cards[index];
+   assert.equal(card.id,file.id);
+   assert.equal(card.text,text(file),'The complete name or excerpt stays in the document');
+   assert.equal(card.title,file.name,'The complete name is the tooltip');
+   assert.equal(card.removeName,'Remove '+file.name,'Remove names the complete file');
+   if(card.label.height>card.lineHeight*3+1||card.card.height>card.lineHeight*3+60)
+    failures.push(`Long label makes an unbounded draft card: ${width} ${file.id} label ${Math.round(card.label.height)} card ${Math.round(card.card.height)}`);
+   else if(bounded.scrollTop!==0||!card.removeShown||!bounded.editorShown)
+    failures.push(`Long label scrolls Remove or the editor out of the form: ${width} ${file.id} ${JSON.stringify({scrollTop:bounded.scrollTop,remove:card.removeShown,editor:bounded.editorShown})}`);
+  }
+  report.cases.push({scenario:'attachment-card-long-label-bound',width,bounded});
+  await page.screenshot({path:`${output}/attachment-cards-long-label-${width}.png`});
+  if(width!==320)continue;
+  // Keyboard: the card's own action, then Remove, then the next card.
+  const first=page.locator('.a-composer [data-attachment-id="file-0"]'),opener=first.locator('a[title]');
+  await opener.focus();await page.keyboard.press('Tab');
+  await expect(first.getByRole('button',{name:'Remove '+files[0].name,exact:true})).toBeFocused();
+  await page.keyboard.press('Enter');await settle(page);
+  assert.deepEqual((await identities()).map(file=>file.id),['file-1'],'Only the long pasted text is removed');
+  const landed=await page.evaluate(()=>{
+   const node=document.activeElement,form=node.closest?.('form.a-composer');if(!form)return null;
+   const r=node.getBoundingClientRect(),frame=form.getBoundingClientRect();
+   return {action:node.dataset.action||node.getAttribute('role'),shown:r.top>=frame.top-1&&r.bottom<=frame.bottom+1&&node.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))};
+  });
+  if(!landed)failures.push('Removal leaves focus outside composer: long label');
+  else if(!landed.shown)failures.push(`Long label scrolls Remove or the editor out of the form: 320 after removal ${JSON.stringify(landed)}`);
+ }
  report.attachmentCardFailures=failures;
- assert.deepEqual(failures,[],'Natural compact cards and retained removal focus');
+ assert.deepEqual(failures,[],'Natural compact cards, bounded long labels and retained removal focus');
 }
 
 async function checkAsyncRemoval(page){

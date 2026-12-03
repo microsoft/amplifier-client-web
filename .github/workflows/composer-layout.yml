@@ -115,7 +115,7 @@ jobs:
               assert r.get("whitespaceFailures") and all(x.startswith(("Short editor reserves extra lines:", "Duplicate tail reserve:")) for x in r["whitespaceFailures"]), r
           elif journey == "draft-attachments":
               assert len(r["cases"]) >= 12 and r["blockedRequests"] == 0, r
-              assert r.get("attachmentCardFailures") and all(x.startswith(("Short image cards stretch", "Removal leaves focus outside composer:")) for x in r["attachmentCardFailures"]), r
+              assert r.get("attachmentCardFailures") and all(x.startswith(("Short image cards stretch", "Removal leaves focus outside composer:", "Long label makes an unbounded draft card:", "Long label scrolls Remove or the editor out of the form:")) for x in r["attachmentCardFailures"]), r
           elif journey == "async-removal":
               assert len(r["cases"]) == 8 and r["blockedRequests"] == 0, r
               assert r.get("asyncRemovalFailures") and all(x.startswith("Pending removal destination reused:") for x in r["asyncRemovalFailures"]), r
