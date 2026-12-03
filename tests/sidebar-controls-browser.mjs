@@ -410,12 +410,18 @@ async function appearanceRegression({page,scenario,readState,emit,stopGuard}){
  assert.ok(reading.top<bottom.top-200);
  const latest=page.getByRole('button',{name:'End & follow',exact:true});
  const stop=page.getByRole('button',{name:'Cancel response',exact:true});
- proof.controls={progress:await usable(page.locator('.a-live-activity')),
-  stop:await usable(stop,{button:true}),latest:await usable(latest,{button:true})};
- await expect(page.locator('.a-live-activity strong')).not.toBeEmpty();
+ const live=page.locator('.a-live-activity');
+ // The activity row is part of the transcript, at its end, so it is out of
+ // view while a person reads back. What stays usable there is Cancel response
+ // and End & follow, and a status change neither moves the pane nor follows.
+ proof.controls={stop:await usable(stop,{button:true}),latest:await usable(latest,{button:true})};
+ await expect(live.locator('strong')).not.toBeEmpty();
  readState().sessions[0].activity.label='Synthetic work remains active';await emit();
- await expect(page.locator('.a-live-activity strong')).toHaveText('Synthetic work remains active');
+ await expect(live.locator('strong')).toHaveText('Synthetic work remains active');
  await expect(composer).toHaveDraft(draft);
+ await page.waitForTimeout(300);
+ const held=await scroll(pane);
+ assert.ok(Math.abs(held.top-reading.top)<2,'A status change keeps the reading position and does not jump to the end');
  await usable(stop,{button:true});await usable(latest,{button:true});
  await capture('progress-stop-latest');
  await latest.click();
@@ -423,18 +429,62 @@ async function appearanceRegression({page,scenario,readState,emit,stopGuard}){
  const jumped=await scroll(pane);
  assert.ok(jumped.top>reading.top+200,'Latest changed the actual scrollTop');
  await expect(latest).toHaveCount(0);
- proof.transcript={bottom,reading,jumped};
+ // At the end the row is in view with its label, and a later change shows
+ // there while the pane keeps following.
+ proof.controls.progress=await usable(live);
+ await expect(live.locator('strong')).toHaveText('Synthetic work remains active');
+ readState().sessions[0].activity.label='Synthetic work continues';await emit();
+ await expect(live.locator('strong')).toHaveText('Synthetic work continues');
+ await usable(live);
+ await expect.poll(async()=>Math.abs((await scroll(pane)).remaining)).toBeLessThan(2);
+ proof.transcript={bottom,reading,held,jumped};
  await retained();
  if(!mobile){
-  const actionRow=await page.locator('.a-compose-surface').evaluate(node=>{
-   const box=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}};
-   return {surface:box(node),add:box(node.querySelector('.a-compose-add>button')),end:box(node.querySelector('.a-compose-end')),
-    stop:box(node.querySelector('.a-compose-stop')),model:box(node.querySelector('.a-model-trigger')),
-    primary:box(node.querySelector('[data-part="composer-primary-action"]')),fine:matchMedia('(pointer:fine)').matches};
+  // The row of controls is as high as its tallest control. While a response
+  // runs that is the send-timing control (36 px); the settled row is 32 px.
+  // So ending a response may change the row, and with it the surface, by that
+  // difference and nothing else: the surface stays anchored at its bottom, the
+  // writing area keeps its place and size, and no blank reserve appears.
+  const composerRow=()=>page.locator('.a-compose-surface').evaluate(node=>{
+   const box=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom,right:r.right}};
+   const hit=el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2))};
+   const pick=selector=>node.querySelector(selector),cells=['.a-compose-add','.a-compose-configuration','.a-compose-end'].map(pick);
+   // The controls of the row: what lies in the band of its cells. The send-timing
+   // control is a summary, and its menu opens above the row and is not part of it.
+   const band={top:Math.min(...cells.map(cell=>cell.getBoundingClientRect().top)),bottom:Math.max(...cells.map(cell=>cell.getBoundingClientRect().bottom))};
+   const controls=cells.flatMap(cell=>[...cell.querySelectorAll('button,summary')]).filter(control=>{
+    const r=control.getBoundingClientRect();return control.getClientRects().length&&r.top>=band.top-1&&r.bottom<=band.bottom+1;
+   });
+   const stop=pick('.a-compose-stop'),primary=pick('[data-part="composer-primary-action"]'),add=pick('.a-compose-add>button'),model=pick('.a-model-trigger');
+   return {surface:box(node),writing:box(pick('.a-compose-writing')),editor:box(pick('[role="textbox"]')),cells:cells.map(box),
+    add:box(add),end:box(cells[2]),model:box(model),primary:box(primary),stop:stop?box(stop):null,
+    rowTop:band.top,rowBottom:band.bottom,
+    tallest:Math.max(...controls.map(control=>control.getBoundingClientRect().height)),
+    hits:{add:hit(add),model:hit(model),primary:hit(primary),...(stop?{stop:hit(stop)}:{})},
+    fine:matchMedia('(pointer:fine)').matches};
   });
+  const naturalRow=(row,label)=>{
+   const height=row.rowBottom-row.rowTop,centre=(row.rowTop+row.rowBottom)/2;
+   assert.ok(Math.abs(height-row.tallest)<=1,label+': the row of controls is exactly its tallest control, no blank reserve');
+   for(const [name,control] of [['Add',row.add],['model',row.model],['primary action',row.primary],...(row.stop?[['Stop',row.stop]]:[])]){
+    assert.ok(Math.abs(control.y+control.height/2-centre)<=1,label+': '+name+' is centred on the row');
+    assert.ok(control.width>=32&&control.height>=32,label+': '+name+' keeps its fine-pointer target');
+    assert.ok(control.x>=row.surface.x-1&&control.right<=row.surface.right+1&&control.y>=row.surface.y-1&&control.bottom<=row.surface.bottom+1,label+': '+name+' is inside the surface');
+   }
+   assert.ok(row.primary.x>=row.end.x-1&&row.primary.right<=row.end.right+1,label+': the primary action is inside the end cell');
+   for(const [index,cell] of row.cells.entries())if(index)assert.ok(row.cells[index-1].right<=cell.x+1,label+': the cells of the row do not overlap');
+   assert.deepEqual(Object.entries(row.hits).filter(([,value])=>!value).map(([name])=>name),[],label+': every control is a hit target');
+   return height;
+  };
+  const savedCaret=async()=>{
+   await composer.focus();
+   return page.evaluate(()=>{const selection=getSelection();return {text:selection.anchorNode?.textContent?.slice(0,80)??null,anchor:selection.anchorOffset,focus:selection.focusOffset}});
+  };
+  const caretBefore=await savedCaret();
+  const actionRow=await composerRow();
   assert.equal(actionRow.fine,true,'This regression exercises the accepted fine-pointer Stop/Send row');
-  for(const control of [actionRow.add,actionRow.stop,actionRow.model,actionRow.primary])
-   assert.ok(Math.abs(control.y+control.height/2-actionRow.primary.y-actionRow.primary.height/2)<=1,'Stop, model, Add and Send share the action-row center');
+  assert.ok(actionRow.stop,'Stop is in the row while the response runs');
+  const runningRow=naturalRow(actionRow,'Running');
   assert.equal(explicitStops.length,0);
   stopGuard.armed=true;
   try{await stop.click();await expect.poll(()=>explicitStops.length).toBe(1)}
@@ -442,13 +492,20 @@ async function appearanceRegression({page,scenario,readState,emit,stopGuard}){
   assert.deepEqual(explicitStops[0].args,{sessionId:'chat'});
   await expect.poll(()=>page.evaluate(()=>window.amplifier.getState().sessions.find(row=>row.id==='chat').status)).toBe('stopped');
   await expect(page.locator('.a-live-activity')).toHaveCount(0);await expect(stop).toHaveCount(0);
-  const afterStop=await page.locator('.a-compose-surface').evaluate(node=>{
-   const box=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}};
-   return {surface:box(node),add:box(node.querySelector('.a-compose-add>button')),end:box(node.querySelector('.a-compose-end')),
-    primary:box(node.querySelector('[data-part="composer-primary-action"]'))};
-  });
-  for(const name of ['surface','add','end','primary'])for(const axis of ['x','y','width','height'])
-   assert.ok(Math.abs(afterStop[name][axis]-actionRow[name][axis])<=1,'Removing Stop keeps '+name+'.'+axis+' steady');
+  const afterStop=await composerRow();
+  assert.equal(afterStop.stop,null);
+  const settledRow=naturalRow(afterStop,'Settled');
+  const rowChange=runningRow-settledRow;
+  assert.ok(Math.abs(afterStop.surface.bottom-actionRow.surface.bottom)<=1,'The surface stays anchored at its bottom');
+  assert.ok(Math.abs(afterStop.surface.x-actionRow.surface.x)<=1&&Math.abs(afterStop.surface.width-actionRow.surface.width)<=1,'The surface keeps its sides');
+  assert.ok(Math.abs((actionRow.surface.height-afterStop.surface.height)-rowChange)<=1,'The surface changes by the change of its row of controls and by nothing else');
+  for(const part of ['writing','editor']){
+   assert.ok(Math.abs(afterStop[part].height-actionRow[part].height)<=1&&Math.abs(afterStop[part].width-actionRow[part].width)<=1&&Math.abs(afterStop[part].x-actionRow[part].x)<=1,'The '+part+' area keeps its size');
+   assert.ok(Math.abs((afterStop[part].y-afterStop.surface.y)-(actionRow[part].y-actionRow.surface.y))<=1,'The '+part+' area keeps its place in the surface');
+  }
+  assert.ok(Math.abs(afterStop.add.x-actionRow.add.x)<=1&&Math.abs(afterStop.add.width-actionRow.add.width)<=1&&Math.abs(afterStop.add.height-actionRow.add.height)<=1,'Add keeps its side and size; its height in the window follows the row');
+  await expect(composer).toHaveDraft(draft);
+  assert.deepEqual(await savedCaret(),caretBefore,'The saved caret is where it was');
   proof.actionRow={before:actionRow,after:afterStop};
   await expect(running.locator('.a-execution-complete')).toHaveCount(0);
   await expect(running.locator('[aria-label="Stopped"]')).toHaveCount(1);
