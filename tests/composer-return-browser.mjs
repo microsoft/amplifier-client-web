@@ -312,6 +312,9 @@ try{
    await page.reload();
    await expect(choice).toHaveValue('newline');await expect(composer).toHaveDraft('Preference retains this draft');
    await page.getByRole('button',{name:/^Close (settings|panel)$/}).last().click();
+   // The composer is inert behind modal Settings and cannot take focus there.
+   // Wait until Settings is gone, not for a time: the key below needs that focus.
+   await expect(page.locator('[data-part="settings-experience"]')).toHaveCount(0);
    await expect(composer).toHaveAccessibleDescription('Return adds a new line. Use Send to send.');
    // End stops at a visual line after the narrow-width reflow. This journey
    // appends to the entire draft, not to whichever wrapped line kept the caret.
