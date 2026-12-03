@@ -16,7 +16,7 @@ function Fixture(){
  },[]);
  return <main id="amp-one" data-theme-scheme="light" data-binding={JSON.stringify(binding)}>
   <label>Message<input aria-label="Message" value={draft} onChange={event=>setDraft(event.target.value)}/></label>
-  <ComputersProvider state={{selectedSessionId:binding.selected}} session={binding.explicit?{id:binding.explicit}:undefined} act={send} onShare={()=>{throw Error('Sharing is not exercised by this maintenance fixture')}}>
+  <ComputersProvider state={{client:{historyScope:'synthetic-owner',hostInstanceId:'synthetic-host',id:'synthetic-browser'},selectedSessionId:binding.selected}} session={binding.explicit?{id:binding.explicit}:undefined} act={send} onShare={()=>{throw Error('Sharing is not exercised by this maintenance fixture')}}>
    <ComputersSettings/><ComputerPicker/><button type="button" id="next-focus">Next action</button><ComputerActivity/><ComputerDialogs/>
   </ComputersProvider>
  </main>;

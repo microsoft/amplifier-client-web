@@ -13,13 +13,17 @@ const report=(sid='a',extra={})=>({sessionId:sid,devices:[device],selected:null,
 const content=node=>node.children.map(c=>typeof c==='string'?c:content(c)).join('');
 const button=(root,label)=>root.root.findAllByType('button').find(n=>content(n)===label);
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}};
+const client={historyScope:'installation-owner',hostInstanceId:'host-one',id:'browser-one'};
+const connection=(id,value={},state='completed')=>({...value,request:{id,state}});
+let storage;
+test.beforeEach(()=>{storage=new Map();globalThis.sessionStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)}});
 async function fixture(t,{initial=report(),handle=async()=>({}),onShare}={}){
- let root,current=initial,sid=initial.sessionId;const calls=[];
- const dispatch=async(name,args,options)=>{calls.push({name,args,options});return {accepted:true,result:name==='computers.list'?current:await handle(name,args)}};
- const render=()=>React.createElement(ComputersProvider,{state:{selectedSessionId:sid,computers:current},session:{id:sid},act:dispatch,onShare},React.createElement(React.Fragment,null,React.createElement(ComputerPicker),React.createElement(ComputerDialogs),React.createElement(ComputerActivity),React.createElement(ComputersSettings)));
+ let root,current=initial,sid=initial.sessionId,auth=client;const calls=[];
+ const dispatch=async(name,args,options)=>{calls.push({name,args,options});return {accepted:true,result:name==='computers.list'?current:await handle(name,args,options)}};
+ const render=()=>React.createElement(ComputersProvider,{state:{client:auth,selectedSessionId:sid,computers:current},session:{id:sid},act:dispatch,onShare},React.createElement(React.Fragment,null,React.createElement(ComputerPicker),React.createElement(ComputerDialogs),React.createElement(ComputerActivity),React.createElement(ComputersSettings)));
  await act(async()=>{root=create(render(),{createNodeMock:()=>({showModal(){},close(){}})})});
  t.after(()=>act(()=>root.unmount()));
- return {root,calls,set:async(value,nextSid=value.sessionId)=>{current=value;sid=nextSid;await act(()=>root.update(render()))},click:async label=>act(()=>button(root,label).props.onClick())};
+ return {get root(){return root},calls,set:async(value,nextSid=value.sessionId)=>{current=value;sid=nextSid;await act(()=>root.update(render()))},setClient:async value=>{auth=value;await act(()=>root.update(render()))},remount:async()=>{await act(()=>root.unmount());await act(()=>{root=create(render(),{createNodeMock:()=>({showModal(){},close(){}})})})},click:async label=>act(()=>button(root,label).props.onClick())};
 }
 
 test('device selection needs no window discovery and optional target passes its complete identity',async t=>{
@@ -57,14 +61,18 @@ test('same connection request is not repeated and ready result closes setup',asy
  await f.click('Connect a computer');const connect=button(f.root,'Connect with Amplifier Reach');
  await act(()=>{connect.props.onClick();connect.props.onClick()});
  assert.equal(f.calls.filter(c=>c.name==='computers.connect').length,1);
- await act(()=>pending.resolve({ready:true,status:'ready'}));
+ const id=f.calls.find(c=>c.name==='computers.connect').options.id;
+ assert.equal(JSON.parse([...storage.values()][0]).id,id);
+ await act(()=>pending.resolve(connection(id,{ready:true,status:'ready'})));
  assert.equal(f.root.root.findAllByType('dialog').length,0);
+ assert.equal(storage.size,0);
 });
 
 test('late connection handoff cannot overwrite another chat',async t=>{
  const pending=deferred();const f=await fixture(t,{handle:()=>pending.promise});
  await f.click('Connect a computer');await act(()=>{button(f.root,'Connect with Amplifier Reach').props.onClick()});
- await f.set(report('b'));await act(()=>pending.resolve({url:'https://fixture.example/setup',reason:'Old request'}));
+ const id=f.calls.find(c=>c.name==='computers.connect').options.id;
+ await f.set(report('b'));await act(()=>pending.resolve(connection(id,{url:'https://fixture.example/setup',reason:'Old request'})));
  assert.equal(f.root.root.findAllByType('a').length,0);
 });
 
@@ -98,7 +106,7 @@ test('closing a pending preview discards its eventual image without interrupting
 
 
 test('unfinished setup shows its actual next step and unknown access is not full access',async t=>{
- const f=await fixture(t,{initial:report('a',{devices:[{...device,accessMode:null,state:'needs_setup'}]}),handle:async()=>({ready:false,error:{message:'Enable Screen Recording on this Mac.'}})});
+ const f=await fixture(t,{initial:report('a',{devices:[{...device,accessMode:null,state:'needs_setup'}]}),handle:async(name,args,options)=>connection(options.id,{ready:false,error:{message:'Enable Screen Recording on this Mac.'}})});
  assert.ok(f.root.root.findAllByType('p').some(n=>content(n).includes('Access not confirmed')));
  await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
  assert.ok(f.root.root.findAllByType('p').some(n=>content(n)==='Enable Screen Recording on this Mac.'));
@@ -114,4 +122,96 @@ test('native setup does not block selecting a connected computer for browser wor
  assert.ok(button(f.root,'Finish setup'));
  await act(()=>pick.props.onClick());
  assert.deepEqual(f.calls.find(c=>c.name==='computers.select').args,{sessionId:'a',deviceId:'mac'});
+});
+
+test('lost Connect reply survives reload and host restart; only original status is read',async t=>{
+ let id;
+ const f=await fixture(t,{handle:async(name,args,options)=>{
+  if(name==='computers.connect'){id=options.id;assert.equal(JSON.parse([...storage.values()][0]).id,id);throw Error('Lost reply')}
+  assert.equal(name,'computers.status');assert.deepEqual(args,{requestId:id,sessionId:'a'});
+  return {connectionRequest:connection(id,{ready:false},'unknown'),connectionObservation:{ready:true}};
+ }});
+ await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
+ assert.equal(storage.size,1);await f.set(report('b'));
+ await f.setClient({...client,hostInstanceId:'host-two',id:'browser-two'});await f.remount();
+ await f.click('Connect a computer');await f.click('Check connection');
+ assert.equal(f.calls.filter(c=>c.name==='computers.connect').length,1);
+ assert.equal(f.root.root.findAllByType('dialog').length,0);
+ assert.equal(storage.size,1,'ready observation does not fabricate original completion');
+ assert.equal(f.root.root.findAllByProps({role:'alert'}).length,0);
+});
+
+test('authoritative completion clears reference; explicit later setup uses a new ID',async t=>{
+ const ids=[];let settled=false;
+ const f=await fixture(t,{handle:async(name,args,options)=>{
+  if(name==='computers.connect'){ids.push(options.id);return connection(options.id,{ready:false,error:{message:'Computer access was declined.'}},settled?'completed':'unknown')}
+  return {connectionRequest:connection(args.requestId,{ready:false,error:{message:'Computer access was declined.'}}),connectionObservation:{ready:false}};
+ }});
+ await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
+ assert.ok(button(f.root,'Check connection'));await f.click('Check connection');assert.equal(storage.size,0);
+ settled=true;await f.click('Connect with Amplifier Reach');assert.equal(ids.length,2);assert.notEqual(ids[0],ids[1]);
+});
+
+test('changed, missing, deleted and malformed original results never reopen Connect',async t=>{
+ let status;
+ const f=await fixture(t,{handle:async(name,args,options)=>{
+  if(name==='computers.connect')return connection(options.id,{},'unknown');
+  if(status instanceof Error)throw status;
+  return status;
+ }});
+ await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
+ for(const value of [null,{},new Error('404 missing'),new Error('409 deleted'),{connectionRequest:connection(crypto.randomUUID(),{ready:true})}]){
+  status=value;await f.click('Check connection');assert.equal(storage.size,1);assert.ok(button(f.root,'Check connection'));
+ }
+ assert.equal(f.calls.filter(c=>c.name==='computers.connect').length,1);
+});
+
+test('another account cannot read a saved connection request; original account can recover',async t=>{
+ const f=await fixture(t,{handle:async(name,args,options)=>connection(options.id,{},'unknown')});
+ await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
+ await f.setClient({...client,historyScope:'other-owner'});await f.click('Connect a computer');
+ assert.ok(button(f.root,'Connect with Amplifier Reach'));assert.equal(f.calls.some(c=>c.name==='computers.status'),false);
+ await f.setClient(client);await f.click('Connect a computer');assert.ok(button(f.root,'Check connection'));
+});
+
+test('unreadable saved reference and unavailable storage refuse setup without changing data',async t=>{
+ const key='amplifier.computers.pending.v1:'+client.historyScope;
+ storage.set(key,'broken');const f=await fixture(t);await f.click('Connect a computer');
+ assert.equal(button(f.root,'Check connection').props.disabled,true);assert.equal(storage.get(key),'broken');
+ assert.equal(f.calls.some(c=>c.name==='computers.connect'),false);
+ storage.delete(key);await f.remount();globalThis.sessionStorage.setItem=()=>{throw Error('Unavailable')};
+ await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
+ assert.equal(f.calls.some(c=>c.name==='computers.connect'),false);
+});
+
+test('delayed old result cannot clear a different saved request',async t=>{
+ const pending=deferred(),f=await fixture(t,{handle:()=>pending.promise});
+ await f.click('Connect a computer');await act(()=>{button(f.root,'Connect with Amplifier Reach').props.onClick()});
+ const key=[...storage.keys()][0],reference=JSON.parse(storage.get(key)),replacement={...reference,id:crypto.randomUUID()};
+ storage.set(key,JSON.stringify(replacement));await act(()=>pending.resolve(connection(reference.id,{ready:true})));
+ assert.deepEqual(JSON.parse(storage.get(key)),replacement);
+ assert.equal(f.calls.filter(c=>c.name==='computers.connect').length,1);
+});
+
+
+test('same ID with a changed saved target cannot be cleared by a late result',async t=>{
+ const pending=deferred(),f=await fixture(t,{handle:()=>pending.promise});
+ await f.click('Connect a computer');await act(()=>{button(f.root,'Connect with Amplifier Reach').props.onClick()});
+ const key=[...storage.keys()][0],reference=JSON.parse(storage.get(key)),replacement={...reference,deviceId:'another-device'};
+ storage.set(key,JSON.stringify(replacement));await act(()=>pending.resolve(connection(reference.id,{ready:true})));
+ assert.deepEqual(JSON.parse(storage.get(key)),replacement);
+ assert.equal(f.root.root.findAllByType('dialog').length,1);
+});
+
+test('a retained no-effect refusal permits a new explicit choice without replaying setup',async t=>{
+ const ids=[];
+ const f=await fixture(t,{handle:async(name,args,options)=>{
+  ids.push(options.id);
+  return connection(options.id,{ready:false,status:'not_started',effect:'none',
+   error:{code:'computer_not_configured',message:'Choose a configured computer before connecting.'}});
+ }});
+ await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
+ assert.equal(storage.size,0);assert.equal(ids.length,1);
+ assert.ok(f.root.root.findAllByType('p').some(n=>content(n)==='Choose a configured computer before connecting.'));
+ await f.click('Connect with Amplifier Reach');assert.equal(ids.length,2);assert.notEqual(ids[0],ids[1]);
 });
