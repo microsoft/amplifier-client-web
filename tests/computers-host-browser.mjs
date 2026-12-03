@@ -32,7 +32,7 @@ try{
  else {
  browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
  const context=await browser.newContext({viewport:{width:1360,height:950},extraHTTPHeaders:{authorization}});page=await context.newPage();
- page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('/api/actions')&&r.method()==='POST'){const body=r.postDataJSON();actionRequests.push({action:body.action,args:body.args})}});
+ page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('/api/actions')&&r.method()==='POST'){const body=r.postDataJSON();actionRequests.push({action:body.action,args:body.args,...(body.id?{id:body.id}:{})})}});
  // A real MediaStream from owned synthetic pixels, not OS chooser qualification.
  await page.addInitScript(()=>{navigator.mediaDevices.getDisplayMedia=async()=>{if(!navigator.userActivation.isActive)throw Error('Sharing lost user activation');const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;canvas.getContext('2d').fillRect(0,0,64,64);return canvas.captureStream(1)}});
  await page.goto(origin);await page.waitForFunction(()=>!!window.amplifier?.getState()?.selectedSessionId);await page.getByRole('button',{name:'Computer chat A Continue chat',exact:true}).click();await expect(page.locator('.a-computer-picker')).toBeVisible({timeout:30000});
@@ -47,7 +47,27 @@ try{
  await page.getByRole('button',{name:'Close view',exact:true}).click();await request('work',{sessionId:meta.sessions[0]});await expect.poll(async()=>(await facts()).started).toBe(true);const startedTask=(await facts()).startedTask;assert.ok(startedTask);
  await expect(page.getByRole('button',{name:'Interrupt',exact:true})).toBeVisible();await page.getByRole('button',{name:'Interrupt',exact:true}).click();await expect.poll(async()=>(await facts()).interrupted).toBe('task:'+startedTask);await expect.poll(async()=>(await facts()).finished).toEqual([true]);checks.push('Interrupt crosses actual independent MCP transport during blocked work');
  await page.getByRole('button',{name:'View',exact:true}).click();await expect(image).toBeVisible();checks.push('new observation works after Interrupt without Resume');await page.getByRole('button',{name:'Close view',exact:true}).click();
- await request('disconnect');await expect(page.getByRole('status').filter({hasText:'Test computer is disconnected'})).toBeVisible();await picker.click();await page.getByRole('button',{name:'Connect',exact:true}).click();await expect.poll(async()=>(await facts()).computers[meta.sessions[0]].devices[0].state).toBe('ready');await page.getByRole('button',{name:'Close computer chooser'}).click();assert.deepEqual((await facts()).computers[meta.sessions[0]].selected.target,first);checks.push('saved disconnected connection reconnects without new pairing');
+ await request('disconnect');await expect(page.getByRole('status').filter({hasText:'Test computer is disconnected'})).toBeVisible();
+ let lostReceipt=false;
+ await page.route('**/api/actions',async route=>{
+  const body=route.request().postDataJSON();
+  if(body.action==='computers.connect'&&!lostReceipt){
+   lostReceipt=true;const response=await route.fetch();assert.equal(response.status(),200);
+   const result=await response.json();assert.equal(result.result.request.id,body.id);assert.equal(result.result.request.state,'completed');
+   // The actual server completed the original command; only its response is lost.
+   await route.abort('connectionreset');
+  }else await route.continue();
+ });
+ await picker.click();await page.getByRole('button',{name:'Connect',exact:true}).click();
+ await expect(page.getByRole('dialog').getByRole('alert')).toContainText('connection result is unknown');
+ const connectRequests=actionRequests.filter(row=>row.action==='computers.connect');assert.equal(connectRequests.length,1);
+ await page.getByRole('button',{name:'Check connection',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);
+ await page.unroute('**/api/actions');
+ await expect.poll(async()=>(await facts()).computers[meta.sessions[0]].devices[0].state).toBe('ready');
+ assert.deepEqual(actionRequests.filter(row=>row.action==='computers.status').at(-1).args,{sessionId:meta.sessions[0],requestId:connectRequests[0].id});
+ assert.equal(actionRequests.filter(row=>row.action==='computers.connect').length,1);
+ assert.deepEqual((await facts()).computers[meta.sessions[0]].selected.target,first);
+ checks.push('actual retained Connect receipt recovers after lost HTTP reply without setup replay');
  await dispatch('view.update',{patch:{panel:'settings',settingsExpanded:['computers']}});await page.getByRole('button',{name:'Manage in Amplifier Reach'}).click();await expect(page.getByText(/Open Amplifier Reach on/)).toBeVisible();assert.equal(await page.getByRole('link',{name:'Open Amplifier Reach'}).count(),0);assert.ok(!(await page.locator('body').textContent()).includes('SECRET'));checks.push('remote viewer never opens helper loopback address or sees handoff secret');
  await dispatch('view.update',{patch:{panel:null}});await picker.click();await page.getByRole('button',{name:'Share screen — view only'}).click();await expect(page.getByLabel('Screen sharing active')).toBeVisible();await request('age-sharing');const sharing=await dispatch('computer.visual.status',{sessionId:meta.sessions[0]});assert.equal(sharing.result.available,true);const capture=await dispatch('computer.visual.capture',{sessionId:meta.sessions[0]});assert.equal(capture.accepted,true);checks.push('actual server retains a live view-only grant past old renewal age');
  await dispatch('session.select',{id:meta.sessions[1]});await expect(page.getByLabel('Screen sharing active')).toHaveCount(0);checks.push('changing conversation ends browser source');

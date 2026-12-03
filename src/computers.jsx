@@ -1,6 +1,7 @@
 import React,{createContext,useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {Monitor,ChevronDown,ExternalLink,X,Square,Eye} from 'lucide-react';
 import {settingsPatch} from './settings-navigation';
+import {authenticationBoundary} from './api';
 import './computers.css';
 
 const Computers=createContext(null);
@@ -11,6 +12,42 @@ const resultOf=receipt=>{
  if(!receipt||receipt.accepted===false)throw Error(receipt?.error?.message||receipt?.error||'The computer request could not be confirmed.');
  return receipt.result;
 };
+const connectionPrefix='amplifier.computers.pending.v1:';
+const connectionChanges=new EventTarget();
+const identity=value=>typeof value==='string'&&value.length>0&&value.length<=512;
+function connectionReference(key,account){
+ try{
+  const text=sessionStorage.getItem(key);if(text===null)return null;
+  if(text.length>4096)throw Error();
+  const value=JSON.parse(text);
+  if(!value||Object.keys(value).sort().join(',')!=='account,client,deviceId,host,id,sessionId,version'||value.version!==1||
+    value.account!==account||!identity(value.account)||!identity(value.host)||!identity(value.client)||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value.id)||
+    value.sessionId!==null&&!identity(value.sessionId)||value.deviceId!==null&&!identity(value.deviceId))throw Error();
+  return value;
+ }catch{return {unreadable:true}}
+}
+function clearConnection(key,account,reference){
+ const saved=connectionReference(key,account);
+ if(saved&&Object.keys(reference).some(field=>saved[field]!==reference[field]))throw Error('Another connection request needs its own result check.');
+ sessionStorage.removeItem(key);
+ if(sessionStorage.getItem(key)!==null)throw Error('Could not clear the saved connection request. Check its result again.');
+ connectionChanges.dispatchEvent(new Event('change'));
+}
+function connectionResult(value,id){
+ if(value?.request?.id!==id||!['running','completed','unknown'].includes(value.request.state))throw Error('The connection result could not be confirmed.');
+ return value;
+}
+function connectionReceipt(receipt){
+ if(receipt?.accepted!==true)throw Error('The connection receipt could not be confirmed.');
+ return receipt.result;
+}
+function connectionAuthentication(account,host){
+ const auth=authenticationBoundary();
+ if(auth.baseline&&(auth.baseline.scope!==account||auth.baseline.host!==host)||auth.generation>0&&!auth.baseline)
+  throw Error('Wait for Amplifier to confirm this signed-in connection before continuing.');
+ return auth.generation;
+}
 export function handoffURL(value){
  if(typeof value!=='string')return null;
  try{const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password?url.href:null}catch{return null}
@@ -27,7 +64,15 @@ export function computerActivity(report){
 
 /** One conversation binding, not another device/controller implementation. */
 export function ComputersProvider({state,session,act,onShare,children}){
+ const client=state.client||{};
+ return <BoundComputersProvider key={JSON.stringify([client.historyScope,client.hostInstanceId,client.id])}
+  {...{state,session,act,onShare,children}} account={client.historyScope||''} host={client.hostInstanceId||''} client={client.id||''}/>;
+}
+function BoundComputersProvider({state,session,act,onShare,children,account,host,client}){
  const sid=session?.id||state.selectedSessionId||null;
+ const sourceReady=identity(account)&&identity(host)&&identity(client),key=connectionPrefix+account;
+ const [connection,setConnection]=useState(()=>sourceReady?connectionReference(key,account):null);
+ const connectionOwner=useRef(connection),connecting=useRef(false);
  const binding=useRef({sid});if(binding.current.sid!==sid)binding.current={sid};
  const scope=useRef(sid);scope.current=sid;
  const generation=useRef(0),mounted=useRef(true),reading=useRef(null),operations=useRef(new Map());
@@ -47,6 +92,15 @@ export function ComputersProvider({state,session,act,onShare,children}){
   reading.current={sid,binding:binding.current,promise};return promise;
  },[call,sid]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current++}},[]);
+ useEffect(()=>{
+  const sync=()=>{
+   const value=sourceReady?connectionReference(key,account):null;
+   if(connectionOwner.current&&!value){setError(error=>error?.connection?'':error);setHandoff(null)}
+   connectionOwner.current=value;setConnection(value);
+  };
+  connectionChanges.addEventListener('change',sync);
+  return()=>connectionChanges.removeEventListener('change',sync);
+ },[key,account,sourceReady]);
  useEffect(()=>{generation.current++;setLoaded(null);setError('');setPending('');setDialog(null);setHandoff(null);refresh()},[sid]);
  useEffect(()=>{if(projection){generation.current++;setLoaded({sid,value:projection})}},[projection,sid]);
  useEffect(()=>{
@@ -54,19 +108,65 @@ export function ComputersProvider({state,session,act,onShare,children}){
   const timer=setInterval(()=>{if(globalThis.document?.visibilityState!=='hidden')refresh()},3000);
   return()=>clearInterval(timer);
  },[dialog,report.activity?.state,refresh]);
+ async function connect(args={}){
+  if(connecting.current||!sourceReady)return null;
+  const saved=connectionReference(key,account);
+  if(saved){connectionOwner.current=saved;setConnection(saved);setDialog('connect');return null}
+  const current=binding.current;
+  let reference,auth;
+  try{
+   auth=connectionAuthentication(account,host);
+   reference={version:1,id:crypto.randomUUID(),account,host,client,sessionId:sid,deviceId:args.deviceId||null};
+   const text=JSON.stringify(reference);sessionStorage.setItem(key,text);
+   if(sessionStorage.getItem(key)!==text)throw Error();
+  }catch{setError('This browser could not safely keep track of the connection request. Nothing was submitted. Check that you are signed in and session storage is available.');return null}
+  connecting.current=true;connectionOwner.current=reference;setConnection(reference);
+  connectionChanges.dispatchEvent(new Event('change'));setPending('connect');setError('');setHandoff(null);
+  try{
+   const value=connectionResult(connectionReceipt(await act('computers.connect',{
+    ...(reference.sessionId?{sessionId:reference.sessionId}:{}),...(reference.deviceId?{deviceId:reference.deviceId}:{})
+   },{id:reference.id,propagateError:true})),reference.id);
+   if(connectionAuthentication(account,host)!==auth)throw Error('The signed-in connection changed.');
+   if(value.request.state==='completed')clearConnection(key,account,reference);
+   if(!mounted.current||binding.current!==current)return null;
+   setHandoff(value);await refresh();return value;
+  }catch{if(mounted.current&&binding.current===current)setError({connection:true,message:'The connection result is unknown. Check the connection; setup will not be sent again.'});return null}
+  finally{connecting.current=false;if(mounted.current&&binding.current===current)setPending('')}
+ }
+ async function checkConnection(){
+  const reference=connectionOwner.current;
+  if(connecting.current||!sourceReady||!reference||reference.unreadable)return null;
+  const current=binding.current;let auth;
+  try{auth=connectionAuthentication(account,host)}catch(e){setError(e.message);return null}
+  connecting.current=true;setPending('connectionStatus');setError('');
+  try{
+   // The saved session, not the newly selected chat, owns the original request.
+   const result=connectionReceipt(await act('computers.status',{requestId:reference.id,...(reference.sessionId?{sessionId:reference.sessionId}:{})},{propagateError:true}));
+   const value=connectionResult(result?.connectionRequest,reference.id);
+   if(connectionAuthentication(account,host)!==auth)throw Error('The signed-in connection changed.');
+   if(value.request.state==='completed')clearConnection(key,account,reference);
+   if(!mounted.current||binding.current!==current)return null;
+   // Current readiness can recover without claiming an unknown attempt ended.
+   const observation=result.connectionObservation;
+   setHandoff(observation?.ready===true?observation:value);
+   await refresh();return observation?.ready===true?observation:value;
+  }catch{if(mounted.current&&binding.current===current)setError({connection:true,message:'Could not confirm the earlier connection request. Setup will not be sent again.'});return null}
+  finally{connecting.current=false;if(mounted.current&&binding.current===current)setPending('')}
+ }
  async function run(name,args={}){
+  if(name==='connect')return connect(args);
   const current=binding.current,key=JSON.stringify([sid,name]);if(operations.current.get(key)?.binding===current)return null;
   const operation={binding:current};operations.current.set(key,operation);setPending(name);setError('');
   try{
    const value=await call(name,args);
    if(!mounted.current||binding.current!==current)return null;
-   if(name==='connect'||name==='manage')setHandoff(value);
+   if(name==='manage')setHandoff(value);
    await refresh();return value;
   }catch(e){if(mounted.current&&binding.current===current)setError(e.message);return null}
   finally{if(operations.current.get(key)===operation)operations.current.delete(key);if(mounted.current&&binding.current===current)setPending(value=>value===name?'':value)}
  }
  function show(kind){setError('');setHandoff(null);setDialog(kind)}
- return <Computers.Provider value={{report,error,pending,dialog,handoff,sid,call,run,refresh,show,close:()=>setDialog(null),setError,act,onShare,isPending:name=>operations.current.get(JSON.stringify([sid,name]))?.binding===binding.current}}>{children}</Computers.Provider>;
+ return <Computers.Provider value={{report,error,pending,dialog,handoff,sid,call,run,refresh,show,connection,sourceReady,checkConnection,close:()=>setDialog(null),setError,act,onShare,isPending:name=>operations.current.get(JSON.stringify([sid,name]))?.binding===binding.current}}>{children}</Computers.Provider>;
 }
 
 function Handoff({value}){
@@ -77,7 +177,7 @@ function Handoff({value}){
   {url&&<a className="a-soft" href={url} target="_blank" rel="noopener noreferrer">Open Amplifier Reach <ExternalLink aria-hidden="true"/></a>}
  </div>;
 }
-function Feedback(){const c=useContext(Computers);return c.error?<div className="a-computer-error"><p role="alert">{c.error}</p><button type="button" className="a-link" onClick={c.refresh}>Refresh computer status</button></div>:null}
+function Feedback(){const c=useContext(Computers);return c.error?<div className="a-computer-error"><p role="alert">{c.error.message||c.error}</p>{c.error.connection&&c.connection?!c.dialog&&!c.connection.unreadable&&<button type="button" className="a-link" disabled={!!c.pending} onClick={c.checkConnection}>Check connection</button>:<button type="button" className="a-link" onClick={c.refresh}>Refresh computer status</button>}</div>:null}
 function Targets({deviceId,onSelect}){
  const c=useContext(Computers),[result,setResult]=useState(null),[error,setError]=useState('');
  useEffect(()=>{let active=true;setResult(null);setError('');c.call('targets',{deviceId}).then(value=>{if(active)setResult(value)}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[deviceId,c.call]);
@@ -106,7 +206,8 @@ export function ComputerDialogs(){
   <div className="a-computer-heading"><h2 id="computer-dialog-title">{connect?'Connect a computer':'Where should I work?'}</h2><button type="button" className="a-icon" aria-label="Close computer chooser" onClick={c.close}><X/></button></div>
   {connect?<>
    <p>Use your signed-in browser or apps with Amplifier Reach.</p>
-   <button type="button" className="a-primary" disabled={!!c.pending} onClick={async()=>{const value=await c.run('connect');if(value?.ready===true)c.close()}}>{c.pending==='connect'?'Checking Amplifier Reach…':'Connect with Amplifier Reach'}</button>
+   <button type="button" className="a-primary" disabled={!!c.pending||!c.sourceReady||c.connection?.unreadable===true} onClick={async()=>{const value=c.connection?await c.checkConnection():await c.run('connect');if(value?.ready===true)c.close()}}>{c.pending==='connect'||c.pending==='connectionStatus'?'Checking Amplifier Reach…':c.connection?'Check connection':'Connect with Amplifier Reach'}</button>
+   {c.connection?.unreadable?<p role="status">This browser cannot read its earlier connection request. Setup will not be repeated. You can still use a connected computer.</p>:c.connection&&!c.handoff?.ready?<p role="status">An earlier connection request needs its result checked before starting another. You can close this window and keep working.</p>:!c.sourceReady?<p role="status">Waiting for the signed-in app connection.</p>:null}
    <p className="a-caption">Existing access is reused. Amplifier Reach handles computer access, browser profiles and any remaining setup.</p>
    <Handoff value={c.handoff}/>
   </>:<>
