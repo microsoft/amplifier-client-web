@@ -717,6 +717,100 @@ async function checkQuoteCapacity(page){
  report.cases.push({scenario:'quote-card-capacity-removal',after});
 }
 
+async function checkQuoteHeader(page){
+ // 320 x 768 with enlarged text and a long source name. The composer is at
+ // its half of the panel, and the editor shows less than the head of a quote
+ // card is high. The head scrolls with its card, so the quoted text is read
+ // by ordinary scrolling and every control is reached by wheel and by Tab.
+ const enlarged=await page.addStyleTag({content:'#amp-one{--a-text-lg:24px;--a-text-sm:20px} #amp-one .a-composer-quote small{font-size:1rem}'});
+ const source='Sent by Amplifier from another chat',short='Short synthetic reference.';
+ try{
+  await page.evaluate(()=>{
+   window.readingSpaceFixture.configure({height:768,width:320,font:24,attachments:2,attachmentNames:'short',scheme:'light',whitespace:false,suggestion:'hidden',submittedControl:false});
+   window.readingSpaceFixture.setDraft('Synthetic commentary');
+  });
+  await settle(page);
+  for(const excerpt of [short,undefined]){await page.evaluate(([excerpt,source])=>window.readingSpaceFixture.quote(excerpt,source),[excerpt,source]);await settle(page);}
+  const cards=page.locator('.a-composer .a-composer-quote');
+  await expect(cards).toHaveCount(2);
+  // One card, measured against what the editor shows through the form.
+  const read=index=>cards.nth(index).evaluate(card=>{
+   const n=value=>parseFloat(value)||0,field=card.closest('[role="textbox"]'),form=field.closest('form'),style=getComputedStyle(field);
+   const eb=field.getBoundingClientRect(),fb=form.getBoundingClientRect();
+   const top=Math.max(eb.top+n(style.borderTopWidth)+n(style.paddingTop),fb.top),bottom=Math.min(eb.bottom-n(style.borderBottomWidth)-n(style.paddingBottom),fb.bottom);
+   const shown=el=>{const r=el.getBoundingClientRect();return r.top>=top-1&&r.bottom<=bottom+1&&el.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));};
+   const head=card.querySelector('.a-composer-quote-head'),pre=card.querySelector('pre');
+   let readable=false;
+   for(let i=0;i<Math.min(pre.firstChild?.length||0,400)&&!readable;i++){
+    if(/\s/.test(pre.firstChild.textContent[i]))continue;
+    const range=document.createRange();range.setStart(pre.firstChild,i);range.setEnd(pre.firstChild,i+1);
+    const r=range.getBoundingClientRect();
+    readable=r.top>=top-1&&r.bottom<=bottom+1&&pre.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+   }
+   return {shown:bottom-top,head:head.getBoundingClientRect().height,position:getComputedStyle(head).position,readable,text:pre.textContent,
+    scroll:{top:field.scrollTop,rest:field.scrollHeight-field.clientHeight-field.scrollTop},
+    offsets:{head:head.getBoundingClientRect().top-top,text:pre.getBoundingClientRect().top-top,tools:card.querySelector('.a-composer-quote-tools').getBoundingClientRect().top-top},
+    controls:[...head.querySelectorAll('button')].map(button=>({label:button.getAttribute('aria-label'),name:button.textContent,width:button.getBoundingClientRect().width,height:button.getBoundingClientRect().height,shown:shown(button)}))};
+  });
+  // Real wheel over the editor until that part of the card is at the top of what the editor shows.
+  const wheel=async(index,part)=>{
+   const box=await editor(page).boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+   for(let attempt=0;attempt<6;attempt++){
+    const now=await read(index),offset=now.offsets[part];
+    if(Math.abs(offset)<=1||(offset<0?now.scroll.top<1:now.scroll.rest<1))break;
+    await page.mouse.wheel(0,Math.round(offset));await settle(page);
+   }
+   return read(index);
+  };
+  const draft=await snapshot(page),observed=[];
+  for(const index of [0,1]){
+   const text=await wheel(index,'text');
+   assert.ok(text.readable,`Quote ${index+1}: its text is readable when scrolled to, not covered by its head: `+JSON.stringify({shown:text.shown,head:text.head,position:text.position}));
+   const head=await wheel(index,'head');
+   assert.equal(head.controls.length,4);
+   assert.equal(head.controls[0].name,source,'The whole source name is on its control');
+   assert.equal(head.controls[0].shown,true,`Quote ${index+1}: the source control is reached by wheel`);
+   const tools=await wheel(index,'tools');
+   for(const control of tools.controls.slice(1)){
+    assert.equal(control.shown,true,`Quote ${index+1}: ${control.label} is reached by wheel`);
+    assert.ok(control.width>=36&&control.height>=36,`Quote ${index+1}: ${control.label} keeps its target`);
+   }
+   observed.push({index,shown:text.shown,head:text.head,position:text.position});
+  }
+  assert.ok(observed.some(row=>row.head>row.shown),'This case is the stress it claims: a head taller than the editor shows: '+JSON.stringify(observed));
+  assert.equal((await snapshot(page)).hash,draft.hash,'Reading the quotes by wheel changes nothing');
+  // By keyboard: Tab from the editor goes through each card's controls, and each is brought into view.
+  await editor(page).focus();
+  const reached=[];
+  for(let step=0;step<8;step++){
+   await page.keyboard.press('Tab');await settle(page);
+   const now=await page.evaluate(()=>{
+    const node=document.activeElement,card=node?.closest?.('.a-composer-quote');if(!card)return null;
+    const field=card.closest('[role="textbox"]'),form=field.closest('form'),n=value=>parseFloat(value)||0,style=getComputedStyle(field),eb=field.getBoundingClientRect(),fb=form.getBoundingClientRect();
+    const top=Math.max(eb.top+n(style.borderTopWidth)+n(style.paddingTop),fb.top),bottom=Math.min(eb.bottom-n(style.borderBottomWidth)-n(style.paddingBottom),fb.bottom),r=node.getBoundingClientRect();
+    return {label:node.getAttribute('aria-label')||node.textContent,card:[...field.querySelectorAll('.a-composer-quote')].indexOf(card),disabled:node.disabled,
+     shown:r.bottom>top&&r.top<bottom&&node.contains(document.elementFromPoint((r.left+r.right)/2,Math.min(bottom-1,Math.max(top+1,(r.top+r.bottom)/2))))};
+   });
+   if(!now)break;
+   reached.push(now);
+  }
+  assert.deepEqual(reached.map(row=>row.card+':'+row.label),['0:Go to original quoted message','0:Move quote later','0:Remove quote','1:Go to original quoted message','1:Move quote earlier','1:Remove quote','1:Show all 930 characters'],'Tab reaches every enabled control of both cards in order');
+  assert.deepEqual(reached.filter(row=>!row.shown),[],'Each control is brought into view when it is focused');
+  // Reorder and removal by keyboard keep the quoted text, the commentary and a place for focus.
+  const texts=await cards.evaluateAll(list=>list.map(card=>card.querySelector('pre').textContent));
+  await cards.nth(0).getByRole('button',{name:'Move quote later',exact:true}).focus();await page.keyboard.press('Enter');await settle(page);
+  assert.deepEqual(await cards.evaluateAll(list=>list.map(card=>card.querySelector('pre').textContent)),[texts[1],texts[0]],'The cards changed places and kept their text');
+  assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('.a-composer-quote')),true,'Focus stays on a control of the moved card');
+  await cards.nth(1).getByRole('button',{name:'Remove quote',exact:true}).focus();await page.keyboard.press('Enter');await settle(page);
+  await expect(cards).toHaveCount(1);
+  assert.equal(await cards.nth(0).evaluate(card=>card.querySelector('pre').textContent),texts[1],'The other quote is unchanged');
+  assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('.a-composer')),true,'Focus stays in the composer after removal');
+  assert.match(await editor(page).evaluate(node=>node.textContent),/Synthetic commentary/);
+  report.cases.push({scenario:'quote-head-scrolls-with-card-enlarged-320x768',observed,reached});
+  await page.screenshot({path:`${output}/quote-head-enlarged-320x768.png`});
+ }finally{await enlarged.evaluate(node=>node.remove());}
+}
+
 try{
  const page=await fixturePage();
  if(process.argv.includes('--async-removal'))await checkAsyncRemoval(page);
@@ -724,7 +818,8 @@ try{
  else if(process.argv.includes('--whitespace'))await checkWhitespace(page);
  else if(process.argv.includes('--overflow-cues'))await checkOverflowCues(page);
  else if(process.argv.includes('--quote-capacity'))await checkQuoteCapacity(page);
- else{await checkReadingSpace(page);await checkQuoteCapacity(page);}
+ else if(process.argv.includes('--quote-head'))await checkQuoteHeader(page);
+ else{await checkReadingSpace(page);await checkQuoteCapacity(page);await checkQuoteHeader(page);}
  assert.deepEqual(report.errors,[]);assert.equal(report.blockedRequests,0);
  await page.screenshot({path:`${output}/reading-space.png`,mask:[page.locator('input,textarea,[contenteditable],[data-private]')]});
  report.status='passed';console.log(JSON.stringify({status:report.status,cases:report.cases.length,scope:report.scope}));
