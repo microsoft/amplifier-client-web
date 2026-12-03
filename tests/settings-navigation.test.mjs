@@ -35,8 +35,8 @@ test('Privacy suggested-messages shortcut does not describe the synced choice as
  assert.doesNotMatch(shortcut[1],/\bbrowser\b/i);
  assert.equal(shortcut[1],'Review suggested messages, text sharing, and provider charges in Chat & input.');
 });
-test('destructive app reset is named explicitly without changing its route or scope',()=>{
- assert.equal(settingsTitle('reset'),'Reset app data');
+test('preference reset names its scope without changing its route',()=>{
+ assert.equal(settingsTitle('reset'),'Reset preferences');
  assert.equal(settingsLocation(settingsPatch('reset')).section.id,'privacy');
  assert.equal(settingsParent('reset'),'privacy');
  assert.deepEqual(settingsTrail(settingsPatch('reset')).map(row=>row.key),['index','privacy','reset']);
@@ -112,7 +112,7 @@ test('six ordinary groups keep distinct editors and meaningful nested destinatio
 
 test('search finds everyday terms without duplicating the saved overview alias',()=>{
  const before=structuredClone(settingsSections);
- for(const [query,page] of [['API key','ai-connections'],['enter','chat-input'],['clean start','reset'],['link computer','linked-instances'],['automatic updates','updates'],['font','appearance'],['testing','testing']]){
+ for(const [query,page] of [['API key','ai-connections'],['enter','chat-input'],['reset preferences','reset'],['link computer','linked-instances'],['automatic updates','updates'],['font','appearance'],['testing','testing']]){
   assert.ok(searchSettings(query).some(row=>row.page===page),query);
  }
  assert.deepEqual(searchSettings('  '),[]);
@@ -127,8 +127,8 @@ test('scope guidance preserves browser, app, workspace and explicit reset distin
  assert.match(settingsScope('appearance'),/Global.*This browser/);
  assert.match(settingsScope('ai-connections'),/Across workspaces/);
  assert.match(settingsScope('chat-input'),/Each option/);
- assert.match(settingsScope('reset'),/explicitly select/);
+ assert.match(settingsScope('reset'),/Global appearance, suggested messages, and notification presentation/);
  const source=readFileSync(new URL('../src/settings-everyday.jsx',import.meta.url),'utf8');
- assert.match(source,/\['reset','Reset app data','Choose what to reset for a clean start.'/);
+ assert.match(source,/\['reset','Reset preferences','Restore Global appearance, suggested messages, and notification presentation.'/);
  assert.match(source,/pages:\['model-capacity','ready-conversations','testing','automation','install-app'\]/);
 });

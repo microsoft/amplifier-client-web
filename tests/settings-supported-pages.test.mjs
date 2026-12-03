@@ -33,11 +33,11 @@ test('mounted Repair → Storage → other page → back uses supported reads on
   }
  });
  const calls=[];
- let root,state={client:{hostInstanceId:'fixture-host',historyScope:'fixture-account'},view:{panel:'settings',settingsExpanded:['repair']},setup:{providers:[]},maintenance:{installationRepair:{operation:null}}};
+ let root,state={client:{hostInstanceId:'fixture-host',historyScope:'fixture-account'},view:{panel:'settings',settingsExpanded:['repair']},setup:{providers:[]},maintenance:{}};
  const dispatch=async(name,args={})=>{
   calls.push({name,args});
   if(name==='view.update'){state={...state,view:{...state.view,...args.patch}};return {accepted:true}}
-  if(name==='maintenance.installationRepairStatus')return {accepted:true,result:{operation:null}};
+  if(name==='maintenance.repairInfo')return {accepted:true,result:{operation:null}};
   if(name==='storage.cleanup.read')return {accepted:true,result:{policy:storagePolicy}};
   if(name==='storage.inspect')return {accepted:true,result:{bytes:0,rows:[],description:'Fixture measured storage'}};
   throw Error('Unknown action: '+name);
@@ -49,7 +49,7 @@ test('mounted Repair → Storage → other page → back uses supported reads on
  };
  try{
   await act(async()=>root=create(render()));
-  for(const label of ['Create full backup','Repair runtime','Preview installation repair','Check repair status'])assert.ok(root.root.findAllByType('button').some(node=>text(node)===label),label);
+  for(const label of ['Create full backup','Check again'])assert.ok(root.root.findAllByType('button').some(node=>text(node)===label),label);
   await route('storage');
   assert.ok(root.root.findAllByType('button').some(node=>text(node)==='Refresh storage'));
   assert.ok(root.root.findAllByType('button').some(node=>text(node)==='Save cleanup settings'));
@@ -59,12 +59,12 @@ test('mounted Repair → Storage → other page → back uses supported reads on
   assert.doesNotMatch(JSON.stringify(root.toJSON()),/Unknown action|Manual diagnostic expiry|Optimize saved session storage/);
   assert.ok(calls.some(call=>call.name==='storage.inspect'));
   assert.ok(calls.some(call=>call.name==='storage.cleanup.read'));
-  assert.ok(calls.some(call=>call.name==='maintenance.installationRepairStatus'));
-  assert.ok(calls.every(call=>['view.update','storage.inspect','storage.cleanup.read','maintenance.installationRepairStatus'].includes(call.name)));
+  assert.ok(calls.some(call=>call.name==='maintenance.repairInfo'));
+  assert.ok(calls.every(call=>['view.update','storage.inspect','storage.cleanup.read','maintenance.repairInfo'].includes(call.name)));
   assert.equal(saved.get('amplifier-optimize-storage-v1:fixture-host'),inertOptimizerReceipt,'historical browser recovery data is untouched');
   assert.ok(accesses.every(([,key])=>!key.startsWith('amplifier-optimize-storage-v1')),'removed code never even reads inert optimizer receipts');
   await route('reset');
-  assert.ok(root.root.findAllByType('button').some(node=>text(node)==='Preview selected reset'),'separate explicit reset stays available');
+  assert.ok(root.root.findAllByType('button').some(node=>text(node)==='Review reset'),'separate explicit preference review stays available');
  }finally{await act(async()=>root?.unmount())}
 });
 

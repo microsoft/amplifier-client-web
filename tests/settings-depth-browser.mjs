@@ -45,14 +45,14 @@ const result=await build({
   if(name==='testing.execution.read')return {accepted:true,result:execution};
   if(name==='storage.cleanup.read')return {accepted:true,result:{policy}};
   if(name==='modules.diagnostics')return {accepted:true};
-  if(name==='maintenance.installationRepairStatus')return {accepted:true,result:{operation:null}};
+  if(name==='maintenance.repairInfo')return {accepted:true,result:{operation:null}};
   if(name==='storage.inspect')return {accepted:true,result:{bytes:0,rows:[],description:'Fixture measured storage'}};
   if(name==='view.update')return {accepted:true};
   if(name==='history.cleanup'){historyCommand=meta.id;return {accepted:true,operationId:meta.id}}
   throw Error('Fixture refuses effect: '+name);
  };
  function SupportedSettings(){
-  const [state,setState]=React.useState({client:{historyScope:'fixture-account',hostInstanceId:'fixture-host'},view:{panel:'settings',settingsExpanded:['repair']},setup:{providers:[]},maintenance:{installationRepair:{operation:null}}});
+  const [state,setState]=React.useState({client:{historyScope:'fixture-account',hostInstanceId:'fixture-host'},view:{panel:'settings',settingsExpanded:['repair']},setup:{providers:[]},maintenance:{}});
   const send=async(name,args,meta)=>{
    if(name==='view.update'){setState(old=>({...old,view:{...old.view,...args.patch}}));return {accepted:true}}
    return dispatch(name,args,meta);
@@ -291,16 +291,15 @@ try{
     window.show('supported-settings');
    });
    await expect(page.getByRole('button',{name:'Create full backup',exact:true})).toBeVisible();
-   await expect(page.getByRole('button',{name:'Repair runtime',exact:true})).toBeVisible();
-   await expect(page.getByRole('button',{name:'Preview installation repair',exact:true})).toBeVisible();
+   await expect(page.getByRole('link',{name:'Open repair guide',exact:true})).toBeVisible();
+   await expect(page.getByRole('button',{name:'Check again',exact:true})).toBeVisible();
    await page.locator('[data-settings-section=privacy]').click();
    await page.locator('[data-settings-destination=storage]').click();
    await expect(page.getByRole('button',{name:'Save cleanup settings',exact:true})).toBeVisible();
    await expect(page.getByRole('button',{name:'Refresh storage',exact:true})).toBeVisible();
    await page.locator('[data-settings-section=privacy]').click();
-   await page.locator('[data-settings-section=advanced]').click();
-   await page.getByText('Troubleshooting & recovery',{exact:true}).click();
-   await page.locator('.a-settings-page-content:not([hidden]) [data-settings-destination=repair]').click();
+   await page.locator('[data-settings-section=updates]').click();
+   await page.getByRole('navigation',{name:'Updates & repair pages'}).getByRole('button',{name:'Backup & repair',exact:true}).click();
    await expect(page.getByRole('button',{name:'Create full backup',exact:true})).toBeVisible();
    assert.equal(await page.evaluate(()=>window.calls.some(call=>call.name.startsWith('maintenance.optimize.'))),false);
    await expect(page.getByText(/Unknown action:/)).toHaveCount(0);

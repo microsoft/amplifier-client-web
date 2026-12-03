@@ -89,8 +89,8 @@ try{
   await input.fill('doesnotexist');await expect(page.getByRole('status').filter({hasText:'No matching settings'})).toBeVisible();
   await input.press('Escape');await expect(input).toHaveValue('');await expect(input).toBeFocused();
   await expect(root()).toBeVisible();await expect(page.locator('[data-settings-section]')).toHaveCount(6);
-  await input.fill('clean start');await expect(page.locator('.a-settings-search-result')).toHaveCount(1);
-  await expect(page.locator('.a-settings-search-result')).toContainText('Reset app data');
+  await input.fill('reset preferences');await expect(page.locator('.a-settings-search-result')).toHaveCount(1);
+  await expect(page.locator('.a-settings-search-result')).toContainText('Reset preferences');
   await page.getByRole('button',{name:'Clear search',exact:true}).click();await expect(input).toBeFocused();
   await capture('settings-'+width);
   phase=width+' nested keyboard';

@@ -247,31 +247,33 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   await mark('U05-B13e','the other maintenance controls keep the page-wide phase');
 
   await mount('reset');
-  await expect(page.getByRole('button',{name:'Preview selected reset'})).toBeDisabled();
-  await page.getByRole('checkbox',{name:'Clear downloaded bundle and module caches'}).check();
-  await page.getByRole('button',{name:'Preview selected reset'}).click();
-  await page.getByRole('textbox',{name:'Type RESET to apply this selection'}).fill('reset');
-  await expect(page.getByRole('button',{name:'Apply selected reset'})).toBeDisabled();
-  await page.getByRole('textbox',{name:'Type RESET to apply this selection'}).fill('RESET');
-  await page.getByRole('button',{name:'Apply selected reset'}).click();
-  assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='maintenance.reset').map(c=>c.args)),[{parts:['cache']},{parts:['cache'],apply:true,confirmation:'RESET'}]);
-  await page.getByRole('checkbox',{name:'Rebuild installed runtime'}).check();
-  await expect(page.getByRole('button',{name:'Apply selected reset'})).toHaveCount(0);
-  await mark('U05-B14','reset exact word + matching parts preview, selection change invalidates apply; request recorded and synthetic producer returned refusal (no host effect)');
+  await expect(page.getByRole('button',{name:'Review reset',exact:true})).toBeEnabled();
+  await expect(page.getByRole('checkbox')).toHaveCount(0);await expect(page.getByRole('textbox')).toHaveCount(0);
+  await page.getByRole('button',{name:'Review reset',exact:true}).click();
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='maintenance.reset'&&c.args.apply).length),0);
+  await page.getByRole('button',{name:'Review reset',exact:true}).click();
+  await page.getByRole('button',{name:'Reset preferences',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='maintenance.reset').map(c=>c.args)),[
+   {parts:['preferences']},{parts:['preferences']},{parts:['preferences'],apply:true,confirmation:'RESET',confirmationToken:'a'.repeat(32)}]);
+  await expect(page.getByRole('alert')).toContainText('Nothing was reset');
+  await expect(page.getByRole('button',{name:'Reset preferences',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Review reset',exact:true})).toBeEnabled();
+  await mark('U05-B14','fixed preference-only review/Cancel/new review/exact-token confirmation; synthetic pre-admission refusal permits new review, no host effect');
 
-  await mount('repair',{state:{maintenance:{phase:'backing-up',detail:'Synthetic interrupted backup',backup:'/fixture/never-created-private-backup'}}});
+  await mount('repair',{state:{maintenance:{backup:'/fixture/never-created-private-backup'},actionStatus:{'maintenance.backup':{phase:'error'}}}});
   await expect(page.getByText('Backups contain credentials and are not encrypted.',{exact:false})).toBeVisible();
-  await expect(page.getByRole('status')).toContainText('previous backup did not finish');
+  await expect(page.getByRole('alert')).toContainText('backup did not finish');
   await page.getByRole('button',{name:'Create full backup',exact:true}).click();
-  await page.getByRole('button',{name:'Repair runtime',exact:true}).click();
-  assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>['maintenance.backup','maintenance.repair'].includes(c.action)).map(c=>({action:c.action,args:c.args}))),[{action:'maintenance.backup',args:{}},{action:'maintenance.repair',args:{}}]);
-  await expect(page.getByRole('button',{name:'Confirm installation repair',exact:true})).toHaveCount(0);
-  await mark('U05-B15','private backup warning/interrupted status/runtime repair advertised; missing install capability no confirm');
-  await mount('repair',{state:{maintenance:{installationRepair:{}}}});
-  await page.getByRole('button',{name:'Preview installation repair',exact:true}).click();
-  await expect(page.getByText('U05 installation source unavailable',{exact:false})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Confirm installation repair',exact:true})).toHaveCount(0);
-  await mark('U05-B16','advertised installation repair unsupported preview cannot confirm');
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='maintenance.backup').map(c=>({action:c.action,args:c.args}))),[{action:'maintenance.backup',args:{}}]);
+  await expect(page.getByRole('button',{name:'Repair runtime',exact:true})).toHaveCount(0);
+  await mark('U05-B15','private backup warning and failed result remain separate from external Repair');
+  await mount('repair');
+  await expect(page.getByText('U05 installation could not be verified.',{exact:false})).toBeVisible();
+  await page.getByRole('button',{name:'Check again',exact:true}).click();
+  await expect(page.getByRole('link',{name:'Open repair guide',exact:true})).toBeVisible();
+  assert.ok(await page.evaluate(()=>window.u05Calls.every(c=>c.action==='maintenance.repairInfo')));
+  await mark('U05-B16','unverified installation offers guide and read-only refresh, never an effect action');
   assert.deepEqual(errors,[]);
  }catch(error){failure=String(error.stack||error);throw error}
  finally{

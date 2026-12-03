@@ -182,10 +182,15 @@ try{
    // Search geometry has its own independent assertions before and after it.
    const choiceAppearance=await page.addStyleTag({content:'#amp-one .a-dialog label{display:block;flex-direction:column}'});
    for(const name of ['Create SCRATCH.md working memory','Track external resources','Initialize local workspace Git',
-    'Collect app diagnostics and enable selected forwarding','Record provider requests and responses for troubleshooting',
-    'Reset app configuration and credentials']){
+    'Collect app diagnostics and enable selected forwarding','Record provider requests and responses for troubleshooting']){
     await choiceGeometry(page.getByRole('checkbox',{name,exact:true}).locator('..'),dir);
    }
+   const reset=page.locator('[data-part="preference-reset"]');
+   await expect(reset).toContainText('Global appearance, suggested messages, and notification presentation');
+   await expect(reset.getByRole('checkbox')).toHaveCount(0);
+   await expect(reset.getByRole('button',{name:'Review reset',exact:true})).toBeDisabled();
+   await expect(reset.getByRole('button',{name:'Reset preferences',exact:true})).toHaveCount(0);
+   assert.ok((await page.evaluate(()=>window.calls)).every(row=>row.action!=='maintenance.reset'),'No authenticated Reset identity or effect in this geometry fixture');
    await choiceGeometry(page.locator('#wrapped-choice'),dir);
    await choiceGeometry(page.locator('#wrapped-radio'),dir);
    for(const name of ['Appearance toggle','Metric choice']){

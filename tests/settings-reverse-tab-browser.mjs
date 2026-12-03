@@ -336,10 +336,12 @@ async function journey(row){
     await activate(dialog.getByRole('button',{name:'Read records',exact:true}),'Read synthetic diagnostics');
     await expect(settings.locator('pre:visible')).toContainText('synthetic:started');
    });
-   await returnFrom('advanced','Advanced','reset',async()=>{
-    await reach(dialog.getByRole('checkbox',{name:'Remove saved conversations from the app',exact:true}),'Reach (do not select) removal checkbox','Tab',true);
-    await expect(dialog.getByRole('checkbox',{name:'Remove saved conversations from the app',exact:true})).not.toBeChecked();
-    await expect(dialog.getByRole('button',{name:'Preview selected reset',exact:true})).toBeDisabled();
+   await returnFrom('privacy','Privacy & files','reset',async()=>{
+    // This navigation-only peer has no Reset account identity. The dedicated
+    // preference-reset journey covers ready review/confirmation keyboard focus.
+    await expect(dialog.getByRole('button',{name:'Review reset',exact:true})).toBeDisabled();
+    await expect(dialog.getByRole('checkbox',{name:'Remove saved conversations from the app',exact:true})).toHaveCount(0);
+    await expect(dialog.getByRole('button',{name:'Reset preferences',exact:true})).toHaveCount(0);
    });
   }
   // A covered composer must not be able to steal focus on an app rerender.
