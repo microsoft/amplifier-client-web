@@ -811,6 +811,74 @@ async function checkQuoteHeader(page){
  }finally{await enlarged.evaluate(node=>node.remove());}
 }
 
+async function checkQuoteSourceTarget(){
+ // A coarse pointer. Every control in the head of a quote card is a 44 px
+ // target in both directions, the source control with a short name included,
+ // and a long source name is still whole and inside its card. Tab reaches
+ // each control with at least a target's worth of it in view and in reach.
+ const context=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+ const page=await context.newPage();
+ const long='Sent by Amplifier from another chat';
+ try{
+  page.on('pageerror',error=>report.errors.push(error.message));
+  await page.route('**/*',route=>{
+   const url=new URL(route.request().url());
+   if(url.pathname.startsWith('/api/')||!['127.0.0.1','localhost'].includes(url.hostname)&&!['data:','blob:'].includes(url.protocol)){report.blockedRequests++;return route.abort('blockedbyclient');}
+   return route.continue();
+  });
+  await page.goto(vite.resolvedUrls.local[0]+'reading-space-composer');
+  await expect(editor(page)).toBeVisible();
+  await page.waitForFunction(()=>!!window.readingSpaceFixture);
+  assert.equal(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches),true,'This case runs with a coarse pointer');
+  await page.evaluate(()=>{
+   window.readingSpaceFixture.configure({height:844,width:390,font:16,attachments:0,scheme:'light',whitespace:false,suggestion:'hidden',submittedControl:false});
+   window.readingSpaceFixture.setDraft('Synthetic commentary');
+  });
+  await settle(page);
+  for(const [excerpt,source] of [['Short synthetic reference.','You'],['Second synthetic reference.',long]]){await page.evaluate(([excerpt,source])=>window.readingSpaceFixture.quote(excerpt,source),[excerpt,source]);await settle(page);}
+  const cards=page.locator('.a-composer .a-composer-quote');
+  await expect(cards).toHaveCount(2);
+  const heads=await cards.evaluateAll(list=>list.map(card=>{
+   const frame=card.getBoundingClientRect();
+   return [...card.querySelectorAll('.a-composer-quote-head button')].map(button=>{
+    const r=button.getBoundingClientRect();
+    return {label:button.getAttribute('aria-label'),name:button.textContent,width:r.width,height:r.height,
+     insideCard:r.left>=frame.left-1&&r.right<=frame.right+1,cut:button.scrollWidth>button.clientWidth+1};
+   });
+  }));
+  assert.deepEqual(heads.map(row=>row[0].name).sort(),['You',long].sort(),'Both source names are whole on their controls');
+  for(const head of heads){
+   assert.equal(head.length,4);
+   for(const control of head){
+    assert.ok(control.width>=44&&control.height>=44,`${control.label} (${control.name||'tool'}) is a 44 px target in both directions: `+JSON.stringify({width:control.width,height:control.height}));
+    assert.ok(control.insideCard&&!control.cut,`${control.label} is inside its card and not cut`);
+   }
+  }
+  // Tab from the editor, with the coarse pointer: each control in order, with a target's worth of it shown and in reach.
+  await editor(page).focus();
+  const reached=[];
+  for(let step=0;step<8;step++){
+   await page.keyboard.press('Tab');await settle(page);
+   const now=await page.evaluate(()=>{
+    const node=document.activeElement,card=node?.closest?.('.a-composer-quote');if(!card)return null;
+    const field=card.closest('[role="textbox"]'),form=field.closest('form'),n=value=>parseFloat(value)||0,style=getComputedStyle(field),eb=field.getBoundingClientRect(),fb=form.getBoundingClientRect();
+    // A scroller shows its content up to its padding edge, so that is where a control can be seen and reached.
+    const top=Math.max(eb.top+n(style.borderTopWidth),fb.top),bottom=Math.min(eb.bottom-n(style.borderBottomWidth),fb.bottom),r=node.getBoundingClientRect();
+    const shownTop=Math.max(r.top,top),shownBottom=Math.min(r.bottom,bottom);
+    return {label:node.getAttribute('aria-label')||node.textContent,card:[...field.querySelectorAll('.a-composer-quote')].indexOf(card),
+     shownHeight:Math.max(0,shownBottom-shownTop),width:r.width,hit:shownBottom>shownTop&&node.contains(document.elementFromPoint((r.left+r.right)/2,(shownTop+shownBottom)/2))};
+   });
+   if(!now)break;
+   reached.push(now);
+  }
+  assert.deepEqual(reached.map(row=>row.card+':'+row.label).sort(),['0:Go to original quoted message','0:Move quote later','0:Remove quote','1:Go to original quoted message','1:Move quote earlier','1:Remove quote'].sort(),'Tab reaches every enabled control of both cards');
+  // The browser scrolls a focused control to the editor's edge at a fractional position: 44 px less the usual 1 px.
+  assert.deepEqual(reached.filter(row=>!(row.hit&&row.shownHeight>=43&&row.width>=44)),[],'Each focused control has a 44 px target of itself shown and in reach');
+  report.cases.push({scenario:'quote-source-control-coarse-target',heads,reached});
+  await page.screenshot({path:`${output}/quote-source-coarse.png`});
+ }finally{await context.close();}
+}
+
 try{
  const page=await fixturePage();
  if(process.argv.includes('--async-removal'))await checkAsyncRemoval(page);
@@ -819,7 +887,8 @@ try{
  else if(process.argv.includes('--overflow-cues'))await checkOverflowCues(page);
  else if(process.argv.includes('--quote-capacity'))await checkQuoteCapacity(page);
  else if(process.argv.includes('--quote-head'))await checkQuoteHeader(page);
- else{await checkReadingSpace(page);await checkQuoteCapacity(page);await checkQuoteHeader(page);}
+ else if(process.argv.includes('--quote-source'))await checkQuoteSourceTarget();
+ else{await checkReadingSpace(page);await checkQuoteCapacity(page);await checkQuoteHeader(page);await checkQuoteSourceTarget();}
  assert.deepEqual(report.errors,[]);assert.equal(report.blockedRequests,0);
  await page.screenshot({path:`${output}/reading-space.png`,mask:[page.locator('input,textarea,[contenteditable],[data-private]')]});
  report.status='passed';console.log(JSON.stringify({status:report.status,cases:report.cases.length,scope:report.scope}));
