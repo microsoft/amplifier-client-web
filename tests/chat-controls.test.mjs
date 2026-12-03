@@ -87,6 +87,38 @@ test('one compact model panel embeds bundle choices under Advanced and shares it
   assert.equal(calls.some(c=>['conversation.send','session.create','bundle.switch'].includes(c.name)),false);
  }finally{await renderAct(async()=>root?.unmount())}
 });
+test('a failed or empty connection roster keeps the registered bundle choice under Advanced',async()=>{
+ // Choosing a registered bundle needs no connection and no model list. Without
+ // provider rows the model controls are honestly unavailable; Advanced and the
+ // bundles inside it stay usable.
+ for(const [label,catalog,notice] of [
+  ['a roster read that failed',{phase:'error',error:'Connection denied'},/Connection denied/],
+  ['a saved connection that is gone',{providers:[]},/Saved connection gone is not available/]]){
+  const calls=[],selection={instance:'gone',model:'saved'},session={id:'chat',status:'idle',bundle:'work',nextMessageRevision:4,selection};
+  const state={view:{draft:'Keep my unsent draft',composerModel:{open:true,sessionId:'chat',...selection}},
+   registeredBundles:[{value:'work',label:'Work'},{value:'research',label:'Research'}],
+   runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,nextMessageRevision:4,...catalog,effective:selection}}}};
+  let root;
+  try{
+   await renderAct(async()=>root=create(React.createElement(ComposerOptions,{state,session,act:record(calls)})));
+   const dialog=root.root.findByProps({role:'dialog','aria-label':'Model for this chat'});
+   assert.match(renderedText(root.toJSON()),notice,label);
+   assert.equal(field(root,'chat-model').props.disabled,true,label+': the model stays unavailable');
+   assert.equal(dialog.findAllByProps({id:'chat-effort'}).length,0,label+': no effort without a model list');
+   const advanced=dialog.findByProps({className:'a-picker-advanced'});
+   assert.deepEqual(advanced.findAllByType('summary')[0].children,['Advanced']);
+   const bundle=advanced.findByProps({id:'composer-options-bundle'});
+   assert.equal(bundle.props.value,'work',label);assert.notEqual(bundle.props.disabled,true,label+': the bundle can be chosen');
+   assert.deepEqual(bundle.findAllByType('option').map(node=>node.props.value),['work','research']);
+   await renderAct(async()=>bundle.props.onChange({target:{value:'research'}}));
+   const saves=calls.filter(c=>c.name==='conversation.configure');
+   assert.equal(saves.length,1,label+': one save');
+   assert.equal(saves[0].args.bundle,'research');assert.equal(saves[0].args.expectedRevision,4);
+   assert.equal(calls.some(c=>c.name==='view.update'&&Object.hasOwn(c.args.patch||{},'draft')),false,label+': the unsent draft is not written');
+   assert.equal(calls.some(c=>['providers.list','providers.models','conversation.send','session.create','bundle.switch'].includes(c.name)),false,label+': no provider call or other work');
+  }finally{await renderAct(async()=>root?.unmount())}
+ }
+});
 for(const commit of ['onPointerUp','onKeyUp','onBlur'])test('reasoning effort survives a background view refresh until '+commit,async()=>{
  const calls=[],session={id:'chat',status:'idle'},selection={instance:'one',model:'model',effort:'high'};
  let state={view:{composerModel:{open:true,sessionId:'chat',...selection}},modelCatalogs:{'account-one':{phase:'ready',models:['model'],metadata:{configSchema:{fields:[{id:'reasoning_effort',choices:['low','medium','high']}]}}}},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[{id:'one',sharedCatalogKey:'account-one',info:{defaults:{model:'model'}}}],effective:selection}}}},root;
