@@ -14,18 +14,29 @@ const text=node=>typeof node==='string'?node:Array.isArray(node)?node.map(text).
 const button=(root,label)=>root.root.findAllByType('button').find(node=>text(node).trim()===label);
 const control=(root,id)=>root.root.findAll(node=>['select','input'].includes(node.type)&&node.props.id===id)[0];
 for(const outcome of ['refused','ready','handoff'])test(`U08.computers.setup.${outcome}.explicit-no-local-permission-editor`,async()=>{
- const calls=[];let root;
+ const calls=[],storage=new Map(),previousStorage=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');let root;
+ const client={historyScope:'u08-installation',hostInstanceId:'u08-host',id:'u08-browser'};
+ Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)}});
  try{
-  await act(async()=>{root=create(React.createElement(ComputersSettings,{state:{},act:async(name,args)=>{
+  await act(async()=>{root=create(React.createElement(ComputersSettings,{state:{client},act:async(name,args,options)=>{
    calls.push({name,args});if(name==='computers.list')return {accepted:true,result:{sessionId:null,devices:[]}};
    assert.equal(name,'computers.connect');
-   return outcome==='refused'?{accepted:false,error:'Fixture connection refused'}:{accepted:true,result:outcome==='ready'?{ready:true}:{ready:false,url:'https://reach.invalid/setup',reason:'Choose access in Amplifier Reach.'}};
+   assert.deepEqual(args,{});assert.equal(options.propagateError,true);
+   assert.match(options.id,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+   assert.deepEqual(JSON.parse(storage.get('amplifier.computers.pending.v1:'+client.historyScope)),{
+    version:1,id:options.id,account:client.historyScope,host:client.hostInstanceId,client:client.id,sessionId:null,deviceId:null,
+   },'the exact connection identity is saved before dispatch');
+   const result=outcome==='refused'?{ready:false,error:{message:'Fixture connection refused'}}:outcome==='ready'?{ready:true}:{ready:false,url:'https://reach.invalid/setup',reason:'Choose access in Amplifier Reach.'};
+   return {accepted:true,result:{...result,request:{id:options.id,state:'completed'}}};
   }}))});
   assert.deepEqual(calls,[{name:'computers.list',args:{}}]);
   await act(async()=>button(root,'Connect a computer').props.onClick());assert.equal(calls.length,1);
   assert.equal(root.root.findAllByType('select').length,0);assert.equal(root.root.findAllByType('input').length,0);
+  assert.equal(button(root,'Connect with Amplifier Reach').props.disabled,false);
   await act(async()=>button(root,'Connect with Amplifier Reach').props.onClick());
   assert.equal(calls.filter(c=>c.name==='computers.connect').length,1);
+  assert.equal(storage.size,0,'the matching completed result releases its saved request');
+  assert.equal(root.root.findAllByType('select').length,0);assert.equal(root.root.findAllByType('input').length,0);
   if(outcome==='refused'){assert.match(text(root.toJSON()),/Fixture connection refused/);assert.equal(root.root.findAllByType('a').length,0)}
   if(outcome==='ready')assert.equal(root.root.findAllByType('dialog').length,0);
   if(outcome==='handoff'){
@@ -34,7 +45,11 @@ for(const outcome of ['refused','ready','handoff'])test(`U08.computers.setup.${o
    assert.match(text(root.toJSON()),/Choose access in Amplifier Reach/);
   }
   assert.ok(calls.every(c=>['computers.list','computers.connect'].includes(c.name)));
- }finally{await act(async()=>root?.unmount())}
+ }finally{
+  try{await act(async()=>root?.unmount())}finally{
+   if(previousStorage)Object.defineProperty(globalThis,'sessionStorage',previousStorage);else delete globalThis.sessionStorage;
+  }
+ }
 });
 test('U08.root.external-agent-unknown-change-refuses-discard-and-retains-command',async()=>{
  let root;const calls=[],entries=new Map();
