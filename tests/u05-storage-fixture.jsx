@@ -14,7 +14,7 @@ window.u05Mount=(mode,config={})=>{
  return serial;
 };
 function Fixture({mode,config,serial}){
- const [state,setState]=useState({sessions:[],view:{maintenanceDraft:{}},maintenance:{},...config.state});
+ const [state,setState]=useState({client:{id:'u05-client',hostInstanceId:'u05-host',historyScope:'u05-account'},sessions:[],view:{maintenanceDraft:{}},maintenance:{},...config.state});
  useEffect(()=>{window.u05Mounted=serial},[serial]);
  // Host state the producer publishes on its own: management phase and action status.
  useEffect(()=>{window.u05SetState=patch=>setState(old=>({...old,...patch}));return()=>{delete window.u05SetState}},[]);
@@ -37,7 +37,9 @@ function Fixture({mode,config,serial}){
   if(action==='workspace.deleteFilesPreview')return ok(config.workspaceReview);
   if(action==='storage.backupDeletePreview')return ok(config.backupReview);
   if(action==='maintenance.reset'&&!args.apply){
-   setState(old=>({...old,maintenance:{...old.maintenance,resetPreview:{parts:args.parts,paths:['/fixture/recovery-only']}}}));return ok({});
+   setState(old=>({...old,maintenance:{...old.maintenance,resetPreview:{parts:args.parts,confirmationToken:'a'.repeat(32)}},
+    actionStatus:{...old.actionStatus,'maintenance.reset':{commandId:options.id,phase:'ready'}}}));
+   return {accepted:true,operationId:options.id};
   }
   if(action==='history.importFile'&&config.importHold){
    // The request is on its way: the test decides how the producer answers.
@@ -51,8 +53,9 @@ function Fixture({mode,config,serial}){
    setState(old=>({...old,view:{...old.view,maintenanceDraft:{...old.view.maintenanceDraft,importError:error}}}));
    return {...deny,error};
   }
-  if(action==='maintenance.installationRepairStatus')return ok({operation:null});
-  if(action==='maintenance.installationRepairPreview')return ok(config.installPreview||{supported:false,reason:'U05 installation source unavailable'});
+  if(action==='maintenance.repairInfo'){
+   setState(old=>({...old,maintenance:{...old.maintenance,repairInfo:{schemaVersion:1,hostInstanceId:'u05-host',commandId:options.id,hostLabel:'U05 computer',status:'unverified',message:'U05 installation could not be verified.'}}}));return ok({});
+  }
   if(config.unknownAction===action)return {unconfirmed:true,status:503,error:'U05 acknowledgement unknown'};
   return deny;
  }

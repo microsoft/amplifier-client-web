@@ -106,12 +106,13 @@ for(const [local,label] of [
  if(local.records===1)assert.doesNotMatch(html,/1 records/);
  if(local.storageError)assert.match(html,/Local diagnostic storage needs attention/);
 });
-test('recovery requires a matching preview and explicit reset text',()=>{
+test('consumer Reset ignores retained broad selections and never offers a broad apply',()=>{
  const state={view:{settingsExpanded:['reset'],maintenanceDraft:{openSections:['reset'],resetParts:['runtime'],resetConfirmation:''}},maintenance:{resetPreview:{parts:['runtime'],paths:['/private/runtime']}}};
  const html=renderToStaticMarkup(React.createElement(MaintenanceSettings,{state,act}));
- assert.match(html,/Type RESET/);assert.match(html,/disabled=""[^>]*data-action="maintenance.reset"[^>]*>Apply selected reset/);
+ assert.match(html,/Review reset/);assert.match(html,/Waiting for the connected app/);
+ assert.doesNotMatch(html,/Type RESET|Apply selected reset|Remove saved conversations|Rebuild installed runtime/);
  const changed={...state,view:{...state.view,maintenanceDraft:{...state.view.maintenanceDraft,resetParts:['settings']}}};
- assert.doesNotMatch(renderToStaticMarkup(React.createElement(MaintenanceSettings,{state:changed,act})),/Apply selected reset/);
+ assert.doesNotMatch(renderToStaticMarkup(React.createElement(MaintenanceSettings,{state:changed,act})),/Reset these preferences\?|Apply selected reset/);
 });
 
 test('module behavior validation opt-in and real results are visible through shared controls',()=>{

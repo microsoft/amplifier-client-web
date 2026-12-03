@@ -1,5 +1,6 @@
 import {NotificationSettings} from './notification-settings';
 import {HistoryCleanup} from './history-cleanup';
+import {authenticationBoundary,request} from './api';
 import {InstallationRepair} from './installation-repair.jsx';
 import {WorkingLabel} from './working-label';
 import {SettingsActions} from './settings-layout';
@@ -20,9 +21,8 @@ export function MaintenanceSettings({state,act,projectOnly=false}){
  // so that phase is not an admission fence for an import.
  const importing=pending('history.importFile');
  const set=patch=>act('view.update',{patch:{[projectOnly?'projectPermissionsDraft':'maintenanceDraft']:{...draft,...patch}}});
- const scope=projectOnly?(draft.scope==='local'?'local':'project'):'global',resetParts=draft.resetParts||[],resetPreview=state.maintenance?.resetPreview;
+ const scope=projectOnly?(draft.scope==='local'?'local':'project'):'global';
  useEffect(()=>{if(page==='permissions')act('permissions.get',{...(session?{sessionId:session.id}:{}),scope})},[page,scope,session?.workspace]);
- const matchingPreview=resetPreview&&JSON.stringify([...resetParts].sort())===JSON.stringify([...(resetPreview.parts||[])].sort());
  const call=(name,args={})=>act(name,{...(session?{sessionId:session.id}:{}),...args});
  const [savingPermissions,setSavingPermissions]=useState(false),[permissionsError,setPermissionsError]=useState(''),permissionSave=useRef(false);
  const permissionsBusy=savingPermissions||pending('permissions.save');
@@ -56,7 +56,177 @@ export function MaintenanceSettings({state,act,projectOnly=false}){
  </SettingsGroup>
  <SettingsGroup id="notifications" title="Notifications" state={state} act={act}><NotificationSettings state={state} act={act}/></SettingsGroup>
  <SettingsGroup id="automation" title="Terminal and automation" state={state} act={act}><p>Run a task without opening the web app. It uses the same Amplifier host, saved configuration, and tool permissions.</p><pre className="a-state-view">{'amplifier-unified run "Summarize the changes in this workspace"\namplifier-unified run "Review this project" --output-format json\namplifier-unified continue --resume SESSION_ID "Continue the work"'}</pre><p className="a-caption">Use --bundle to choose a bundle and --provider / --model to select a model. JSON output is suitable for scripts; json-trace also includes execution events. Headless runs cannot answer an interactive approval prompt.</p></SettingsGroup>
- <SettingsGroup id="repair" title="Backup and repair" state={state} act={act}><h4>Private backup and runtime repair</h4><p>Save a full private backup of your configuration, credentials, and conversations, or repair conversation runtime dependencies. Runtime repair waits until work is idle; it does not reinstall the Amplifier application.</p><div className="a-dialog-actions"><button className="a-soft" aria-busy={pending('maintenance.backup')||undefined} data-action="maintenance.backup" disabled={busy} onClick={()=>act('maintenance.backup')}>Create full backup</button><button className="a-soft" aria-busy={pending('maintenance.repair')||undefined} data-action="maintenance.repair" disabled={busy} onClick={()=>act('maintenance.repair')}>Repair runtime</button></div><p className="a-caption">Backups contain credentials and are not encrypted. Keep them private.</p>{state.maintenance?.backup&&<p className="a-caption a-wrap">Saved backup: {state.maintenance.backup}</p>}{state.maintenance?.detail&&<p role="status">{state.maintenance.phase==='backing-up'&&!pending('maintenance.backup')?'The previous backup did not finish. Review its status before retrying.':state.maintenance.detail}</p>}<InstallationRepair state={state} act={act}/><p className="a-caption">Reset app data is separate under Advanced. It can remove selected settings or conversations; do not use it to fix a package-source or download failure.</p></SettingsGroup>
- <SettingsGroup id="reset" title="Reset app data" state={state} act={act}><p>Reset selected app data when ordinary repair is not enough. Your workspace files and original CLI data are kept. Each successful reset replaces the previous reset recovery point, shared with command-line resets. Failed or unverified attempts and ambiguous older backups are kept for review.</p>{[['runtime','Rebuild installed runtime'],['cache','Clear downloaded bundle and module caches'],['settings','Reset app configuration and credentials'],['conversations','Remove saved conversations from the app']].map(([part,label])=><label className="a-inline-checkbox" key={part}><input type="checkbox" checked={resetParts.includes(part)} data-action="view.update" onChange={e=>set({resetParts:e.target.checked?[...resetParts,part]:resetParts.filter(value=>value!==part),resetConfirmation:''})}/>{label}</label>)}<button className="a-soft" disabled={busy||!resetParts.length} aria-busy={pending('maintenance.reset')||undefined} data-action="maintenance.reset" onClick={()=>act('maintenance.reset',{parts:resetParts})}>Preview selected reset</button>{matchingPreview&&<div className="a-selection-card"><p>These locations will be moved into a recovery folder:</p><ul className="a-catalog-list">{(resetPreview.paths||[]).map((path,index)=><li className="a-wrap" key={index}><code>{typeof path==='string'?path:JSON.stringify(path)}</code></li>)}</ul><label htmlFor="reset-confirmation">Type RESET to apply this selection</label><input id="reset-confirmation" value={draft.resetConfirmation||''} data-action="view.update" onChange={e=>set({resetConfirmation:e.target.value})}/><button className="a-soft a-danger" disabled={busy||draft.resetConfirmation!=='RESET'} aria-busy={pending('maintenance.reset')||undefined} data-action="maintenance.reset" onClick={()=>act('maintenance.reset',{parts:resetParts,apply:true,confirmation:draft.resetConfirmation})}>Apply selected reset</button></div>}{state.maintenance?.retained&&<p className="a-caption a-wrap">Original files retained at: {state.maintenance.retained}</p>}{state.maintenance?.resetOperationId&&<p role="status">{state.maintenance.detail}</p>}{state.maintenance?.resetRetention?.cleanupComplete===false&&<div><ul>{(state.maintenance.resetRetention.errors||[]).map((error,index)=><li className="a-wrap" key={index}>{error}</li>)}</ul><button className="a-soft" data-action="maintenance.resetCleanup" aria-busy={pending('maintenance.resetCleanup')||undefined} disabled={busy||pending('maintenance.resetCleanup')} onClick={()=>act('maintenance.resetCleanup')}>Retry older reset backup cleanup</button></div>}</SettingsGroup>
+ <SettingsGroup id="repair" title="Backup and repair" state={state} act={act}><InstallationRepair state={state} act={act}/><h4>Private backup</h4><p>Save a copy of your configuration, saved AI accounts, and conversations before making other changes.</p><button className="a-soft" aria-busy={pending('maintenance.backup')||undefined} data-action="maintenance.backup" disabled={busy} onClick={()=>act('maintenance.backup')}>Create full backup</button><p className="a-caption">Backups contain credentials and are not encrypted. Keep them private.</p>{state.maintenance?.backup&&<p className="a-caption a-wrap">Saved backup: {state.maintenance.backup}</p>}{state.actionStatus?.['maintenance.backup']?.phase==='error'&&<p role="alert">The backup did not finish. Your existing data was kept.</p>}<p className="a-caption">Reset is separate under Privacy and data. Use Repair to fix the app without clearing its settings or conversations.</p></SettingsGroup>
+ <SettingsGroup id="reset" title="Reset preferences" state={state} act={act}><PreferenceReset state={state} act={act}/></SettingsGroup>
  </div>;
+}
+
+const resetReferencePrefix='amplifier.preference-reset.pending.v1:';
+const resetReferenceChanges=new EventTarget();
+export async function readResetCompletion(id){
+ const path='/managementResults/'+id.replaceAll('~','~0').replaceAll('/','~1');
+ const result=await request('/api/state/detail?'+new URLSearchParams({path,limit:'3'}));
+ if(result.path!==path||result.type!=='object'||result.nextOffset!==null||!Array.isArray(result.items))return null;
+ const items=result.items,keys=items.map(item=>item.key);
+ if(![2,3].includes(keys.length)||new Set(keys).size!==keys.length||!keys.includes('phase')||!keys.includes('error')||
+   keys.some(key=>!['phase','error','preferenceEffect'].includes(key)))return null;
+ const value=Object.fromEntries(items.map(item=>[item.key,item.value]));
+ if(!['ready','error'].includes(value.phase)||value.error!==null&&typeof value.error!=='string'||
+   keys.includes('preferenceEffect')&&(value.phase!=='error'||value.preferenceEffect!=='none'))return null;
+ return value;
+}
+function resetReference(key){
+ try{
+  const text=sessionStorage.getItem(key);if(!text)return null;
+  const value=JSON.parse(text);
+  return value?.apply===true&&typeof value.commandId==='string'&&value.commandId&&
+   typeof value.host==='string'&&typeof value.account==='string'&&typeof value.client==='string'?{...value,restored:true}:{unreadable:true,apply:true};
+ }catch{return {unreadable:true,apply:true}}
+}
+function clearResetReference(key,id,notify=false){
+ const saved=resetReference(key);
+ if(saved&&saved.commandId!==id)throw Error('Another Reset request needs its own result check.');
+ sessionStorage.removeItem(key);
+ if(sessionStorage.getItem(key))throw Error('Could not clear the saved Reset request. Check its result again before another reset.');
+ if(notify)resetReferenceChanges.dispatchEvent(new Event('change'));
+}
+export function PreferenceReset(props){
+ const {client={}}=props.state;
+ return <PreferenceResetReview key={JSON.stringify([client.historyScope,client.hostInstanceId,client.id])}
+  {...props} account={client.historyScope||''} host={client.hostInstanceId||''} client={client.id||''}/>;
+}
+function PreferenceResetReview({state,act,readCompletion=readResetCompletion,account,host,client}){
+ const key=resetReferencePrefix+account,sourceReady=!!account&&!!host&&!!client;
+ const [pending,setPending]=useState(()=>sourceReady?resetReference(key):null),[review,setReview]=useState(null);
+ const [error,setError]=useState(''),[notice,setNotice]=useState(''),[checking,setChecking]=useState(false);
+ const owner=useRef(pending),alive=useRef(true),trigger=useRef(null),heading=useRef(null),focusOwner=useRef(null);
+ const operation=state.actionStatus?.['maintenance.reset'],preview=state.maintenance?.resetPreview;
+ const pendingScope=sourceReady&&pending&&!pending.unreadable&&pending.account===account;
+ const pendingSource=pendingScope&&pending.host===host&&pending.client===client;
+ // The authenticated scope includes sign-in, owner and data-root identity. It
+ // survives a host restart; only the saved command's result may follow it.
+ const canReadPending=pendingScope&&pending.apply;
+ const matching=review&&review.host===host&&review.client===client&&review.account===account&&
+  operation?.commandId===review.commandId&&operation.phase==='ready'&&preview?.confirmationToken===review.token&&
+  Array.isArray(preview.parts)&&preview.parts.length===1&&preview.parts[0]==='preferences';
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
+ const clearPending=()=>{owner.current=null;setPending(null);setChecking(false)};
+ function complete(current,result){
+  if(!alive.current||owner.current!==current)return;
+  if(result.phase!=='ready'){
+   if(current.apply&&result.phase==='error'&&result.preferenceEffect==='none'){
+    try{clearResetReference(key,current.commandId)}catch(error){setError(error.message);return}
+    clearPending();setReview(null);setError((result.error||'Reset could not use that preview.')+' Nothing was reset. Review Reset again to continue.');
+   }
+   else if(current.apply)setError('Reset could not confirm all its changes. Some preferences may have changed. Check the result; Reset will not be repeated.');
+   else{clearPending();setError((result.error||'Could not prepare Reset.')+' Nothing was changed.');}
+   return;
+  }
+  if(current.apply){
+   try{clearResetReference(key,current.commandId)}catch(error){setError('Reset completed. '+error.message);return}
+   clearPending();setError('');setNotice('Preferences reset. Your chats, drafts, queued messages, connections, and browser appearance were kept.');return;
+  }
+  // Only the current command's terminal state may lend its preview token.
+  if(operation?.commandId!==current.commandId||operation.phase!=='ready'||
+    !Array.isArray(preview?.parts)||preview.parts.length!==1||preview.parts[0]!=='preferences'||
+    typeof preview.confirmationToken!=='string'||!/^[a-f0-9]{32}$/.test(preview.confirmationToken)){
+   clearPending();setError('This Reset preview could not be confirmed. Review it again; nothing was changed.');return;
+  }
+  clearPending();setError('');setReview({...current,token:preview.confirmationToken});
+ }
+ useEffect(()=>{
+  if(!pendingSource||operation?.commandId!==pending.commandId||!['ready','error'].includes(operation.phase))return;
+  complete(pending,operation);
+ },[pending,operation?.commandId,operation?.phase,operation?.preferenceEffect,pendingSource,preview]);
+ useEffect(()=>{
+  const reconcile=()=>{
+   const current=owner.current;
+   if(current?.apply&&!resetReference(key)){
+    clearPending();setError('The earlier Reset request was refused before it started. Review Reset again to continue.');
+   }
+  };
+  resetReferenceChanges.addEventListener('change',reconcile);reconcile();
+  return()=>resetReferenceChanges.removeEventListener('change',reconcile);
+ },[key]);
+ useEffect(()=>{
+  const focused=globalThis.document?.activeElement;
+  if(review&&matching&&(focusOwner.current===focused||focused===globalThis.document?.body&&focusOwner.current&&!focusOwner.current.isConnected))heading.current?.focus({preventScroll:true});
+ },[review,matching]);
+ async function run(apply=false){
+  if(owner.current||!sourceReady||apply&&!matching)return;
+  const retained=resetReference(key);
+  if(retained){owner.current=retained;setPending(retained);setReview(null);return;}
+  const current={apply,commandId:crypto.randomUUID(),account,host,client};
+  const token=apply?review.token:null;
+  if(apply){
+   try{
+    const encoded=JSON.stringify(current);sessionStorage.setItem(key,encoded);
+    if(sessionStorage.getItem(key)!==encoded)throw Error('Reference not saved.');
+   }catch{setError('This browser could not keep track of the Reset request. Nothing was submitted. Allow session storage before trying again.');return;}
+  }
+  focusOwner.current=globalThis.document?.activeElement;owner.current=current;setPending(current);setReview(null);setError('');setNotice('');
+  try{
+   const result=await act('maintenance.reset',{parts:['preferences'],...(apply?{apply:true,confirmation:'RESET',confirmationToken:token}:{})},
+    {id:current.commandId,propagateError:true});
+   if(result?.accepted===false)throw Object.assign(Error(result.error||'Reset was not accepted.'),{accepted:false});
+   if(!alive.current||owner.current!==current)return;
+   if(result?.accepted!==true||result.operationId!==current.commandId)throw Error('Unconfirmed Reset acknowledgement.');
+  }catch(error){
+   if(error.accepted===false&&apply&&!alive.current){try{clearResetReference(key,current.commandId,true)}catch{}}
+   if(!alive.current||owner.current!==current)return;
+   if(error.accepted===false){
+    try{if(apply)clearResetReference(key,current.commandId);clearPending();setError(error.message+' Nothing was reset.');}
+    catch(error){setError(error.message)}
+   }else if(apply)setError('The Reset result is unknown. Check its result; Reset will not be sent again.');
+   else{clearPending();setError('Could not load a Reset preview. Nothing was changed. You can review it again.');}
+  }
+ }
+ async function checkResult(){
+  const current=owner.current;
+  if(!current?.apply||!canReadPending||checking)return;
+  const authentication=authenticationBoundary();
+  if(authentication.baseline?.scope&&authentication.baseline.scope!==account||authentication.generation>0&&!authentication.baseline){
+   setError('Wait for the connected app to confirm this account before checking Reset. Its result is still unknown.');return;
+  }
+  setChecking(true);setError('');
+  try{
+   const result=await readCompletion(current.commandId);
+   if(!alive.current||owner.current!==current)return;
+   const latestAuthentication=authenticationBoundary();
+   if(latestAuthentication.generation!==authentication.generation||latestAuthentication.baseline?.scope&&latestAuthentication.baseline.scope!==account){
+    setError('The app connection changed while checking Reset. Its result is still unknown; Reset will not be sent again.');return;
+   }
+   if(result&&['ready','error'].includes(result.phase))complete(current,result);
+   else setError('The Reset result is still unknown. Reset will not be sent again.');
+  }catch{if(alive.current&&owner.current===current)setError('Could not check the Reset result. Reset will not be sent again.');}
+  finally{if(alive.current&&owner.current===current)setChecking(false)}
+ }
+ function cancel(){
+  if(owner.current?.apply)return;
+  const focused=globalThis.document?.activeElement;clearPending();setReview(null);setError('');setNotice('Reset cancelled. Nothing was changed.');
+  queueMicrotask(()=>{if(alive.current&&(!focused?.isConnected||globalThis.document?.activeElement===focused))trigger.current?.focus({preventScroll:true});});
+ }
+ const cleanup=state.maintenance?.resetRetention;
+ return <section data-part="preference-reset" aria-labelledby={matching?'preference-reset-confirmation':'preference-reset-heading'}>
+  {!matching&&<><h4 id="preference-reset-heading">Reset preferences</h4>
+  <p>Restore Global appearance, suggested messages, and notification presentation to their defaults.</p>
+  <p>Your chats, drafts, queued messages, saved connections, and This browser appearance are kept. The app stays running.</p></>}
+  {!sourceReady&&<p role="status">Waiting for the connected app before Reset is available.</p>}
+  {pending&&!pendingScope&&<p role="alert">An earlier Reset belongs to another app connection or its request could not be read. Its result is unknown. No new Reset will be sent.</p>}
+  {!matching&&<SettingsActions><button ref={trigger} type="button" className="a-soft" data-action="maintenance.reset"
+   disabled={!sourceReady||!!pending} aria-busy={pending&&!pending.apply||undefined} onClick={()=>run()}>Review reset</button></SettingsActions>}
+  {matching&&<div className="a-selection-card" aria-labelledby="preference-reset-confirmation">
+   <h4 ref={heading} tabIndex={-1} id="preference-reset-confirmation">Reset these preferences?</h4>
+   <ul><li>Global appearance returns to its defaults.</li><li>Suggested messages are turned off.</li><li>How alerts, previews, and badges appear returns to the defaults. Where notifications are sent stays the same.</li></ul>
+   <p>Saved looks, browser appearance, chats, drafts, queued messages, and connections stay as they are.</p>
+   <SettingsActions><button type="button" className="a-primary" data-action="maintenance.reset" onClick={()=>run(true)}>Reset preferences</button>
+    <button type="button" className="a-soft" onClick={cancel}>Cancel</button></SettingsActions>
+  </div>}
+  {review&&!matching&&<p role="status">The preview changed. Review Reset again before confirming.</p>}
+  {pending&&!pending.apply&&<><p role="status">Reviewing the connected app’s preferences…</p><button type="button" className="a-soft" onClick={cancel}>Cancel</button></>}
+  {pending?.apply&&canReadPending&&<><p role="status">{pending.restored?'An earlier Reset result is still unknown. Check its result; it will not be sent again.':'Reset was requested. Waiting for a confirmed result…'}</p><button type="button" className="a-soft" disabled={checking} onClick={checkResult}>{checking?'Checking result…':'Check result'}</button></>}
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+  {cleanup?.cleanupComplete===false&&<details><summary>Recovery copies</summary><p>The earlier recovery copies were kept because cleanup did not finish. Cleaning them up does not repeat Reset.</p>
+   <button type="button" className="a-soft" data-action="maintenance.resetCleanup" disabled={['queued','working'].includes(state.actionStatus?.['maintenance.resetCleanup']?.phase)} onClick={()=>act('maintenance.resetCleanup')}>Clean up older recovery copies</button></details>}
+ </section>;
 }

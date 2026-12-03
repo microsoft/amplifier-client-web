@@ -225,6 +225,11 @@
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/installation-repair"}
     },
     {
+      "id": "preference-reset",
+      "command": ["node", "tests/preference-reset-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/preference-reset"}
+    },
+    {
       "id": "shared-room",
       "command": ["node", "tests/shared-room-browser.mjs"],
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/shared-room"}
