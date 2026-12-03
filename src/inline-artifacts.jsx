@@ -23,7 +23,10 @@ function Preview({item,messageId,questionBinding,state,dispatch,fullView,imageFr
  const [near,setNear]=useState(false),[attempt,setAttempt]=useState(0);
  const [loaded,setLoaded]=useState(null),[error,setError]=useState('');
  useEffect(()=>{
-  const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setNear(true);observer.disconnect()}},{rootMargin:'160px'});
+  // A margin widens only the observer's root. The transcript pane clips this
+  // element, so with the viewport as root a preview just below the pane's
+  // edge was never near. Measure against the pane it scrolls in.
+  const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setNear(true);observer.disconnect()}},{root:root.current.closest('.a-messages'),rootMargin:'160px'});
   observer.observe(root.current);return()=>observer.disconnect();
  },[]);
  useEffect(()=>{
