@@ -60,7 +60,12 @@ function Fixture(){
   };
   return()=>{delete window.readingSpaceFixture;};
  },[]);
- const allItems=Array.from({length:config.attachments},(_,i)=>({id:`file-${i}`,name:config.attachmentNames==='short'?`Image ${i+1}.gif`:`Synthetic attachment ${i} ${'long-label-'.repeat(config.attachmentNames==='long'?20:4)}.gif`,mime:'image/gif',url:`/api/attachments/${i.toString(16).padStart(32,'0')}`,size:2048}));
+ // 'excerpt' is one pasted text with a 300-character name and a 780-character
+ // excerpt, and one image with a 300-character name: far beyond any card.
+ const allItems=config.attachmentNames==='excerpt'?[
+  {id:'file-0',name:'synthetic-retained-reference-'.repeat(10)+'-paste.txt',mime:'text/plain',source:'clipboard-text',preview:'A long synthetic pasted excerpt with original text. '.repeat(15),url:`/api/attachments/${'0'.repeat(32)}`,size:4096},
+  {id:'file-1',name:'Synthetic image '+'long-label-'.repeat(25)+'final.gif',mime:'image/gif',url:`/api/attachments/${'1'.padStart(32,'0')}`,size:2048},
+ ]:Array.from({length:config.attachments},(_,i)=>({id:`file-${i}`,name:config.attachmentNames==='short'?`Image ${i+1}.gif`:`Synthetic attachment ${i} ${'long-label-'.repeat(config.attachmentNames==='long'?20:4)}.gif`,mime:'image/gif',url:`/api/attachments/${i.toString(16).padStart(32,'0')}`,size:2048}));
  const items=allItems.filter(file=>!removed.includes(file.id));
  currentItems.current=items;
  const messages=<div className="a-messages" role="log" aria-label="Synthetic transcript" onScroll={event=>{const node=event.currentTarget;setAway(node.scrollHeight-node.clientHeight-node.scrollTop>4);}}>{Array.from({length:40},(_,i)=><p key={i}>Synthetic transcript row {i}. Reading space must remain available.</p>)}

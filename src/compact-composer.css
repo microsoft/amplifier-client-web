@@ -72,6 +72,13 @@
 #amp-one.a-chat-shell .a-compact-composer .a-attachment-label{
  white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip;
 }
+/* A draft card shows at most three lines of a long name or excerpt. The text
+   stays complete for assistive technology, the name is the tooltip, and the
+   card's own action opens the whole attachment. Without the bound one long
+   label makes a card taller than the form and scrolls Remove out of it. */
+#amp-one.a-chat-shell .a-compact-composer .a-attachments[data-private] .a-attachment-label{
+ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;
+}
 #amp-one.a-chat-shell .a-compact-composer .a-attachment>.a-icon{margin-left:auto;flex:none;align-self:flex-start}
 #amp-one.a-chat-shell .a-compact-composer .a-attachment .a-icon{width:44px;min-width:44px;height:44px;padding:10px}
 #amp-one .a-compact-composer .a-upload-status{overflow-wrap:anywhere}

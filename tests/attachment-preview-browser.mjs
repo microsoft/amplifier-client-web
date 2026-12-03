@@ -143,14 +143,18 @@ try{
     const r=box(remove),hit=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2),strip=chip.parentElement;
     const range=document.createRange();range.selectNodeContents(label);
     return {kind:section.dataset.fixtureKind,strip:box(strip),chip:box(chip),control:box(control),label:box(label),metadata:box(metadata),remove:r,
-     width:label.clientWidth,scroll:label.scrollWidth,whiteSpace:getComputedStyle(label).whiteSpace,ellipsis:getComputedStyle(label).textOverflow,
+     width:label.clientWidth,scroll:label.scrollWidth,whiteSpace:getComputedStyle(label).whiteSpace,ellipsis:getComputedStyle(label).textOverflow,lineHeight:parseFloat(getComputedStyle(label).lineHeight),
      lines:[...range.getClientRects()].map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom})),stripWidth:strip.clientWidth,stripScroll:strip.scrollWidth,
      title:control.title,text:label.textContent,metadataText:metadata.textContent,removeHit:remove.contains(hit)};
    }));
    for(const m of measurements){
     assert.ok(m.width>20&&m.title&&m.text&&m.metadataText.includes('4 KB'));
-    assert.ok(m.lines.every(line=>line.left>=m.label.left-1&&line.right<=m.label.right+1&&line.top>=m.label.top-1&&line.bottom<=m.label.bottom+1),
+    // A draft label shows at most three lines. The rest of a long name or
+    // excerpt is cut below the label, never past its sides or above it.
+    assert.ok(m.lines.every(line=>line.left>=m.label.left-1&&line.right<=m.label.right+1&&line.top>=m.label.top-1),
      `${look} ${width} ${m.kind}: text leaves label: ${JSON.stringify(m)}`);
+    assert.ok(m.label.height<=m.lineHeight*3+1&&new Set(m.lines.filter(line=>line.bottom<=m.label.bottom+1).map(line=>Math.round(line.top))).size===Math.min(3,new Set(m.lines.map(line=>Math.round(line.top))).size),
+     `${look} ${width} ${m.kind}: label is not bounded to three whole lines: ${JSON.stringify(m)}`);
     assert.ok(m.scroll<=m.width+1&&m.stripScroll<=m.stripWidth+1,`${look} ${width} ${m.kind}: unexpected horizontal scroll`);
     assert.equal(m.whiteSpace,'normal');assert.equal(m.ellipsis,'clip');
     assert.equal(m.lines.length===1,m.kind==='short');

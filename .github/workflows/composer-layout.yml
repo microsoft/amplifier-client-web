@@ -10,6 +10,7 @@ on:
       - 'src/work-shell.css'
       - 'src/main-refresh.css'
       - 'src/main.jsx'
+      - 'src/transcript-viewport.jsx'
       - 'src/*suggestion*'
       - 'tests/reading-space-composer*'
       - 'tests/reading-first-browser.mjs'
@@ -69,13 +70,16 @@ jobs:
             if [ "$JOURNEY" = removal-errors ]; then
               baseline=c64cc3ddbb6b578ca44d77ee21b17982ba0d6678
             fi
-            git restore --source="$baseline" -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx
+            # The baseline is one coherent old layout: the styles and the
+            # transcript component they were written for. Old styles with the
+            # current component put End & follow under the composer.
+            git restore --source="$baseline" -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/transcript-viewport.jsx
             printf '%s\n' "$baseline" > "$AMPLIFIER_TEST_ARTIFACTS/baseline.txt"
           fi
           sha256sum --check "$AMPLIFIER_TEST_ARTIFACTS/tests.sha256"
           printf '%s\n' "$SOURCE" > "$AMPLIFIER_TEST_ARTIFACTS/source-kind.txt"
           git diff --name-only > "$AMPLIFIER_TEST_ARTIFACTS/restored-paths.txt"
-          sha256sum src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/main-refresh.css package-lock.json build-inputs.lock.json > "$AMPLIFIER_TEST_ARTIFACTS/inputs.sha256"
+          sha256sum src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/transcript-viewport.jsx src/main-refresh.css package-lock.json build-inputs.lock.json > "$AMPLIFIER_TEST_ARTIFACTS/inputs.sha256"
       - run: npm ci
       - run: npm run prepare:inputs
       - run: npx --no-install playwright install --with-deps chromium
@@ -115,7 +119,7 @@ jobs:
               assert r.get("whitespaceFailures") and all(x.startswith(("Short editor reserves extra lines:", "Duplicate tail reserve:")) for x in r["whitespaceFailures"]), r
           elif journey == "draft-attachments":
               assert len(r["cases"]) >= 12 and r["blockedRequests"] == 0, r
-              assert r.get("attachmentCardFailures") and all(x.startswith(("Short image cards stretch", "Removal leaves focus outside composer:")) for x in r["attachmentCardFailures"]), r
+              assert r.get("attachmentCardFailures") and all(x.startswith(("Short image cards stretch", "Removal leaves focus outside composer:", "Long label makes an unbounded draft card:", "Long label scrolls Remove or the editor out of the form:")) for x in r["attachmentCardFailures"]), r
           elif journey == "async-removal":
               assert len(r["cases"]) == 8 and r["blockedRequests"] == 0, r
               assert r.get("asyncRemovalFailures") and all(x.startswith("Pending removal destination reused:") for x in r["asyncRemovalFailures"]), r
