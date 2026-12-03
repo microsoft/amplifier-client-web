@@ -165,6 +165,45 @@ test('provider configuration changes refresh draft choices without retaining sta
  assert.match(root.root.findByProps({'aria-label':'Model and reasoning settings'}).props.title,/chosen-model/);
  await renderAct(async()=>root.unmount());
 });
+test('a draft asks for its connection roster again after another surface replaced it',async()=>{
+ // Settings reads the roster for its own owner. The host then publishes that
+ // read, and the draft's picker stays mounted underneath.
+ const providers=[{id:'one',module:'provider-openai',enabled:true,config:{},sharedCatalogKey:'account-one'}];
+ const own={providersRequestedWorkspace:'',providersLocation:{kind:'managed'},providers};
+ const settings={providersRequestedWorkspace:'/host/app',providersLocation:{kind:'managed'},providers,configurationTarget:{kind:'global'}};
+ const calls=[];let root,state={configurationRevision:0,
+  view:{newSessionDraft:{workspace:'',location:{kind:'managed'},bundle:'',selection:{instance:'one',model:'first'}},composerModel:{open:true,sessionId:null,instance:'one',model:'first'}},
+  setup:own,modelCatalogs:{'account-one':{phase:'ready',models:['first']}},
+  draftDefaults:{'["","","managed"]':{phase:'ready',effective:{instance:'one',model:'first'}}}};
+ const act=async(name,args)=>{calls.push({name,args});return {accepted:true}};
+ const render=()=>React.createElement(ModelControl,{state,act,working:false});
+ const settle=()=>renderAct(async()=>{await new Promise(r=>setTimeout(r,300))});
+ const lists=()=>calls.filter(row=>row.name==='providers.list');
+ const text=()=>renderedText(root.toJSON());
+ await renderAct(async()=>{root=create(render())});
+ await settle();
+ assert.equal(lists().length,0,'A draft that has its roster asks for nothing');
+ assert.deepEqual(optionValues(root,'chat-provider'),['','one']);
+ state={...state,setup:settings};
+ await renderAct(async()=>root.update(render()));
+ assert.match(text(),/Saved connection one is not available\./,'Another owner’s roster is not shown as the draft’s');
+ await settle();
+ assert.deepEqual(lists().map(row=>row.args),[{workspace:'',location:{kind:'managed'}}],'The draft asks once for its own roster');
+ await settle();
+ assert.equal(lists().length,1,'An unanswered request is not repeated');
+ state={...state,setup:own};
+ await renderAct(async()=>root.update(render()));
+ await settle();
+ assert.deepEqual(optionValues(root,'chat-provider'),['','one']);
+ assert.doesNotMatch(text(),/is not available|No connections configured/);
+ assert.equal(lists().length,1,'The answer ends the request');
+ state={...state,setup:settings};
+ await renderAct(async()=>root.update(render()));
+ await settle();
+ assert.equal(lists().length,2,'A later replacement is asked for again');
+ assert.equal(calls.filter(row=>row.name==='configuration.defaults').length,0,'Ready defaults are not read again');
+ await renderAct(async()=>root.unmount());
+});
 test('a new workspace stays idle until its model controls are explicitly opened',async()=>{
  const calls=[],session={id:'new-workspace-chat',status:'idle',deferRuntimeUntilInteraction:true};
  const act=async(name,args)=>{calls.push({name,args});return {accepted:true}},state={view:{}};
