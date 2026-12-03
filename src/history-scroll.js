@@ -26,9 +26,16 @@ function followHistory(pane,canLoad,load,direction){
   if(disposed||busy||!canLoad())return;
   armed=true;
   // Consume movement already present in this input frame even when its scroll
-  // event is delayed. The same predicate expires unused input; it never leaves
+  // event is delayed. The browser can run this callback in the frame that
+  // delivered the input, before it has applied that input's own scroll: a pane
+  // that has not moved keeps the permission for the following frame, and only
+  // that one. The same predicate then expires unused input; it never leaves
   // permission for a later anchor/focus scroll.
-  frame=window?.requestAnimationFrame?.(()=>{frame=null;scroll()})??null;
+  frame=window?.requestAnimationFrame?.(()=>{
+   frame=null;
+   if(armed&&pane.scrollTop===previous)frame=window.requestAnimationFrame(()=>{frame=null;scroll()});
+   else scroll();
+  })??null;
  };
  const input=event=>{
   if(event.type==='wheel'){
