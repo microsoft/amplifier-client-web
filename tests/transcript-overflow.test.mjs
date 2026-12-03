@@ -978,3 +978,101 @@ test('jump waits for the exact grouped message to become visible before focusing
  assert.equal(focused,true);assert.equal(h.pane.scrollTop,444);
  h.controller.dispose();
 });
+
+// React commits a work-status change and settles in one step. The boundary
+// reports a pending move before the commit changes the DOM; the settle follows.
+const commitWithBoundary=(h,change=()=>{})=>{h.controller.classifyExternalMove();change();h.settle()};
+const settleStates={
+ 'reply anchor':h=>{h.controller.submitted('input-1');h.settle()},
+ 'end and follow':h=>{h.controller.reveal()},
+ 'reading':h=>{h.scrollTo(1500);h.settle()},
+};
+const settleHarness=state=>{
+ const source=message('source',200,300),reply=message('reply',2500,80,'input-1'),h=harness({messages:[source,reply],scrollHeight:3000,clientHeight:700});
+ h.controller.select('alpha');h.settle();settleStates[state](h);
+ // A work notice of 40px appears above the transcript in the commit.
+ const notice=()=>{source.contentTop+=40;reply.contentTop+=40;h.pane.scrollHeight+=40};
+ return {h,source,reply,notice};
+};
+
+test('a settle keeps a move the reader made just before its commit, in every reading state',()=>{
+ for(const state of Object.keys(settleStates)){
+  const {h,source,notice}=settleHarness(state),before=h.pane.scrollTop;
+  assert.equal(before,state==='reading'?1500:2300,state);
+  h.pane.scrollTop=100; // Scrollbar, focus or scripted move. Its native event has not arrived.
+  commitWithBoundary(h,notice);
+  assert.equal(h.pane.scrollTop,140,`${state}: the notice is compensated from where the reader went`);
+  assert.equal(source.getBoundingClientRect().top,100,`${state}: the text the reader chose stays in place`);
+  assert.equal(h.following.current,false,state);
+  h.pane.dispatchEvent(new Event('scroll'));h.settle();
+  assert.equal(h.pane.scrollTop,140,`${state}: the late native event changes nothing`);
+  h.controller.dispose();
+
+  // The same commit without the boundary: the settle takes the move for layout.
+  const control=settleHarness(state);
+  control.h.pane.scrollTop=100;control.notice();control.h.settle();
+  assert.equal(control.h.pane.scrollTop,before+40,`${state}: without the boundary the move is undone`);
+  control.h.controller.dispose();
+
+  // Native event first, as in a frame: unchanged behavior.
+  const framed=settleHarness(state);
+  framed.h.scrollTo(100);commitWithBoundary(framed.h,framed.notice);
+  assert.equal(framed.h.pane.scrollTop,140,`${state}: event first`);
+  framed.h.controller.dispose();
+ }
+});
+
+test('the commit boundary leaves layout compensation, anchors and follow intent alone',()=>{
+ // Reading: a clamp caused by the commit itself is not a reading choice.
+ const row=message('reading',0,1300),reading=harness({messages:[row],scrollHeight:1300});
+ reading.controller.select('alpha');reading.settle();reading.scrollTo(900);
+ commitWithBoundary(reading,()=>{reading.pane.scrollHeight=1100});
+ assert.equal(reading.pane.scrollTop,800);
+ reading.pane.dispatchEvent(new Event('scroll'));
+ commitWithBoundary(reading,()=>{reading.pane.scrollHeight=1300});
+ assert.equal(reading.pane.scrollTop,900,'The clamped commit was not taken for a move');
+ assert.equal(reading.following.current,false);
+ reading.controller.dispose();
+
+ // End & follow, reply anchor and call: an earlier clamp whose native event is
+ // still pending, then growth in the commit. Before the commit the pane is
+ // still at its bottom, so the clamp is recognized and nothing is paused.
+ for(const state of ['end and follow','reply anchor','call']){
+  const {h,reply}=settleHarness(state==='call'?'end and follow':state);
+  if(state==='call'){h.controller.setCall('call-1','alpha');h.settle()}
+  const following=h.following.current;
+  h.pane.clientHeight=800; // The composer shrank: the browser clamps 2300 to 2200.
+  assert.equal(h.pane.scrollTop,2200);
+  commitWithBoundary(h,()=>{h.pane.scrollHeight=3400});
+  assert.equal(h.pane.scrollTop,state==='reply anchor'?reply.contentTop+reply.height-16:2600,`${state}: still anchored after the commit grew the transcript`);
+  assert.equal(h.following.current,following,`${state}: follow intent is unchanged`);
+  h.pane.dispatchEvent(new Event('scroll'));h.settle();
+  assert.equal(h.pane.scrollTop,state==='reply anchor'?reply.contentTop+reply.height-16:2600,state);
+  h.controller.dispose();
+ }
+
+ // Explicit End & follow after a classified move follows again.
+ const explicit=settleHarness('reply anchor');
+ explicit.h.pane.scrollTop=100;commitWithBoundary(explicit.h,explicit.notice);
+ assert.equal(explicit.h.following.current,false);
+ explicit.h.controller.reveal();
+ commitWithBoundary(explicit.h,()=>{explicit.h.pane.scrollHeight+=500});
+ assert.equal(explicit.h.pane.scrollTop,explicit.h.pane.scrollHeight-explicit.h.pane.clientHeight);
+ assert.equal(explicit.h.following.current,true);
+ explicit.h.controller.dispose();
+
+ // Downward intent near the end resumes following, as it does on the native event.
+ const resume=readingHarness();resume.scrollTo(500);
+ const wheel=new Event('wheel');Object.defineProperty(wheel,'deltaY',{value:100});resume.pane.dispatchEvent(wheel);
+ resume.pane.scrollTop=690;
+ commitWithBoundary(resume,()=>{resume.pane.scrollHeight=1200});
+ assert.equal(resume.following.current,true);
+ assert.equal(resume.pane.scrollTop,900);
+ resume.controller.dispose();
+});
+
+test('main settles a work-status change behind the boundary that reads the same status',async()=>{
+ const main=await readFile(new URL('../src/main.jsx',import.meta.url),'utf8');
+ assert.ok(main.includes('<ReadingSettleBoundary scroll={chatScroll} sessionId={session?.id} status={session?.workProjection?.status}/>'));
+ assert.ok(main.includes('useLayoutEffect(()=>{chatScroll.current?.settleLayout()},[session?.workProjection?.status,session?.id,shell.ready]);'));
+});
