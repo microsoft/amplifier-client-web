@@ -240,12 +240,20 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
  function commitEffort(){const pending=effortPending.current;effortPending.current=null;if(pending&&pending.sessionId===sessionId&&pending.instance===draft.instance&&pending.model===draft.model&&(choices.includes(pending.effort)||(defaultPosition&&pending.effort==='')))apply({effort:pending.effort},pending.revision);}
  const catalogRequest=useRef('');
  const missingCatalogs=providers.filter(row=>row.sharedCatalogKey&&!state.modelCatalogs?.[row.sharedCatalogKey]).map(row=>row.sharedCatalogKey).join('|');
+ // The remembered read is a latch for one outstanding request: renders and
+ // receipts must not repeat it. A current catalog that arrived settles it,
+ // also while the picker is closed. If the host then drops that catalog at
+ // unchanged revisions, as a bundle switch does, an open picker asks once
+ // again: one read per loss. A current error is a current catalog too: while
+ // it is there it is shown with its Retry and never asked for again by itself.
+ const catalogSettled=catalogIsCurrent&&!missingCatalogs;
+ useEffect(()=>{if(catalogSettled)catalogRequest.current=''},[catalogSettled]);
  useEffect(()=>{
   if(!open||!session||unavailable)return;
   const key=sessionId+'|'+configurationRevision+'|'+nextMessageRevision+'|'+missingCatalogs;
-  if(catalogRequest.current===key||catalogIsCurrent&&!missingCatalogs)return;
+  if(catalogRequest.current===key||catalogSettled)return;
   catalogRequest.current=key;act('runtime.control',{sessionId,operation:'configuration.catalog',args:{}});
- },[open,sessionId,configurationRevision,nextMessageRevision,unavailable,missingCatalogs]);
+ },[open,sessionId,configurationRevision,nextMessageRevision,unavailable,missingCatalogs,catalogSettled]);
  const failure=error||session?.nextMessageError||(isDraft?(discovery.error||defaults.error):(rosterIsCurrent&&catalog?.error));
  const delayed=isDraft&&checkingDefaults&&discovery.delayed;
  const impact=session?.nextMessageImpact;

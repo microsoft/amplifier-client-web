@@ -358,6 +358,81 @@ test('deleted connection remains unavailable until an explicit replacement is se
  await renderAct(async()=>root.unmount());
 });
 
+test('a picker asks once more for a catalog that the host dropped at unchanged revisions',async()=>{
+ const calls=[],reads=()=>calls.filter(call=>call.name==='runtime.control'&&call.args?.operation==='configuration.catalog').length;
+ const providers=[{id:'one',displayName:'Personal',sharedCatalogKey:'account-one',info:{defaults:{model:'model'}}}];
+ const selection={instance:'one',model:'model'},session={id:'chat',status:'idle',bundle:'work',nextMessageRevision:4};
+ const present={chat:{'configuration.catalog':{configurationRevision:0,nextMessageRevision:4,providers,effective:selection}}};
+ // A bundle switch replaces the chat's control record. No revision moves.
+ const dropped={chat:{'configuration.providers':{providers:[]}}};
+ const view=open=>({composerModel:{open,sessionId:'chat',...selection}});
+ let state={view:view(true),modelCatalogs:{'account-one':{phase:'ready',models:['model']}},runtimeControl:present},root;
+ const render=()=>React.createElement(ModelControl,{state,session,act:record(calls)});
+ const show=async next=>{state={...state,...next};await renderAct(async()=>root.update(render()))};
+ try{
+  await renderAct(async()=>root=create(render()));
+  assert.equal(reads(),0,'A current catalog needs no read');
+  await show({runtimeControl:dropped});
+  assert.equal(reads(),1,'The lost catalog is asked for once');
+  assert.match(renderedText(root.toJSON()),/Loading model settings/);
+  // Renders and accepted receipts while that read is outstanding do not repeat it.
+  for(let repeat=0;repeat<4;repeat++)await show({revision:repeat,actionStatus:{'bundle.switch':{phase:'ready',commandId:'command-'+repeat}}});
+  assert.equal(reads(),1);
+  await show({runtimeControl:present});
+  assert.equal(reads(),1);assert.deepEqual(optionValues(root,'chat-provider'),['','one']);
+  assert.doesNotMatch(renderedText(root.toJSON()),/Loading model settings/);
+  await show({runtimeControl:dropped});
+  assert.equal(reads(),2,'A second loss is read once more');
+  for(let repeat=0;repeat<3;repeat++)await show({revision:10+repeat});
+  assert.equal(reads(),2);
+  await show({runtimeControl:present});
+  // Lost while the picker is closed: reopening reads it, without a reload.
+  await show({view:view(false)});
+  await show({runtimeControl:dropped});
+  assert.equal(reads(),2,'A closed picker does not read');
+  await show({view:view(true)});
+  assert.equal(reads(),3,'Reopening reads the lost catalog');
+  await show({view:view(false)});await show({view:view(true)});
+  assert.equal(reads(),3,'Closing and reopening while that read is outstanding does not repeat it');
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('a current catalog error stays with its Retry and is not read again by itself',async()=>{
+ const calls=[],reads=()=>calls.filter(call=>call.name==='runtime.control'&&call.args?.operation==='configuration.catalog').length;
+ const providers=[{id:'one',displayName:'Personal',sharedCatalogKey:'account-one',info:{defaults:{model:'model'}}}];
+ const selection={instance:'one',model:'model'},session={id:'chat',status:'idle',bundle:'work',nextMessageRevision:4};
+ const present={chat:{'configuration.catalog':{configurationRevision:0,nextMessageRevision:4,providers,effective:selection}}};
+ const failed={chat:{'configuration.catalog':{configurationRevision:0,nextMessageRevision:4,phase:'error',error:'Model settings could not be read.'}}};
+ const dropped={chat:{'configuration.providers':{providers:[]}}};
+ const view=open=>({composerModel:{open,sessionId:'chat',...selection}});
+ let state={view:view(true),modelCatalogs:{'account-one':{phase:'ready',models:['model']}},runtimeControl:dropped},root;
+ const render=()=>React.createElement(ModelControl,{state,session,act:record(calls)});
+ const show=async next=>{state={...state,...next};await renderAct(async()=>root.update(render()))};
+ const retry=()=>root.root.findAll(node=>node.type==='button'&&renderedText(node)==='Retry model settings');
+ try{
+  await renderAct(async()=>root=create(render()));
+  assert.equal(reads(),1,'An open picker without a catalog reads it');
+  await show({runtimeControl:failed});
+  assert.match(renderedText(root.toJSON()),/Model settings could not be read\./);
+  assert.equal(retry().length,1);
+  for(let repeat=0;repeat<4;repeat++)await show({revision:repeat});
+  await show({view:view(false)});await show({view:view(true)});
+  assert.equal(reads(),1,'The error is current: renders and reopening do not retry it');
+  await renderAct(async()=>retry()[0].props.onClick());
+  assert.equal(reads(),2,'Retry is the person’s own read');
+  await show({runtimeControl:present});
+  assert.equal(retry().length,0);assert.deepEqual(optionValues(root,'chat-provider'),['','one']);
+  assert.equal(reads(),2);
+  // The error was a current catalog as well: if the host drops it, that loss is read once.
+  await show({runtimeControl:failed});
+  assert.equal(reads(),2);
+  await show({runtimeControl:dropped});
+  assert.equal(reads(),3,'A dropped error is one loss and one read, so the picker is not left loading');
+  for(let repeat=0;repeat<3;repeat++)await show({revision:20+repeat});
+  assert.equal(reads(),3);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
 test('catalog order does not select a connection when no effective connection is known',async()=>{
  const calls=[],state={view:{composerModel:{open:true,sessionId:'chat'}},modelCatalogs:{'account-first':{phase:'ready',models:['first-model']}},runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[{id:'first',sharedCatalogKey:'account-first',info:{defaults:{model:'first-model'}}}],effective:{}}}}};
  let root;await renderAct(async()=>{root=create(React.createElement(ModelControl,{state,session:{id:'chat'},act:async(name,args)=>calls.push({name,args})}))});
