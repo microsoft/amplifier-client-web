@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import React,{act} from 'react';
 import {create} from 'react-test-renderer';
@@ -91,4 +92,44 @@ test('cleanup validation explains correction, preserves blank drafts and prevent
   }
   assert.equal(root.root.findAllByProps({role:'alert'}).length,0);
  }finally{await act(async()=>root?.unmount())}
+});
+
+test('a cleanup field keeps one name while it is valid, invalid and corrected; its message stands outside the label',async()=>{
+ let root;
+ globalThis.sessionStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
+ // Everything a label contains is the field's name, not only its direct text.
+ const wholeText=node=>node.children.map(child=>typeof child==='string'?child:child.type==='input'?'':wholeText(child)).join('').trim();
+ const label=name=>root.root.findAllByType('label').find(node=>wholeText(node)===name);
+ const toggle=name=>root.root.findAllByType('label').find(node=>wholeText(node)===name).findByType('input');
+ try{
+  await act(async()=>root=create(React.createElement(StorageCleanupSettings,{act:async()=>({accepted:true,result:{policy}})})));
+  for(const [name,invalid,valid,switchOn] of [
+   ['Keep unused copies for days','-1','14',null],
+   ['Size target for unused copies (GiB)','-1','2',null],
+   ['Keep temporary test workspaces for days','0','45','Expire temporary test workspace copies'],
+   ['Keep operation output for days','0','45','Expire saved operation output'],
+  ]){
+   if(switchOn)await act(async()=>toggle(switchOn).props.onChange({target:{checked:true}}));
+   const input=()=>label(name).findByType('input');
+   assert.ok(label(name),name+': named by its label while valid');
+   assert.equal(input().props['aria-invalid'],undefined);assert.equal(input().props['aria-describedby'],undefined);
+   await act(async()=>input().props.onChange({target:{value:invalid}}));
+   assert.ok(label(name),name+': the same name while invalid');
+   assert.equal(input().props['aria-invalid'],true);
+   const messageId=input().props['aria-describedby'],message=root.root.findByProps({id:messageId});
+   assert.match(message.children.join(''),/^Enter /,name+': the field points at its message');
+   assert.equal(label(name).findAllByProps({id:messageId}).length,0,name+': the message is not inside the label');
+   assert.notEqual(message.parent.type,'label');
+   assert.equal(message.props.className,'a-storage-field-message',name+': the message keeps the label colour through its own class');
+   await act(async()=>input().props.onChange({target:{value:valid}}));
+   assert.ok(label(name),name+': the same name once corrected');
+   assert.equal(input().props['aria-invalid'],undefined);assert.equal(input().props['aria-describedby'],undefined);
+   assert.equal(root.root.findAllByProps({id:messageId}).length,0,name+': the message is gone');
+  }
+ }finally{await act(async()=>root?.unmount())}
+});
+
+test('the message beside a cleanup field keeps the label colour',async()=>{
+ const css=await readFile(new URL('../src/storage-settings.css',import.meta.url),'utf8');
+ assert.ok(css.includes('#amp-one .a-storage .a-storage-field-message{color:var(--a-muted)}'));
 });

@@ -7,3 +7,6 @@
 
 /* Keep the shared outline inside the row when Tab scrolls it flush to an edge. */
 #amp-one .a-storage .a-storage-categories button:focus-visible{outline-offset:-4px}
+
+/* A cleanup field's message stands beside its label, not inside it. It keeps the label's colour. */
+#amp-one .a-storage .a-storage-field-message{color:var(--a-muted)}
