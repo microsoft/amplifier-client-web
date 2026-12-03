@@ -298,7 +298,9 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
    {(!pending||choices.length>0)&&<div data-composer-page="effort">
    {choices.length>0?<><label htmlFor="chat-effort">Effort <strong>{effortLabel}</strong></label>{draft.effort&&!choices.includes(draft.effort)&&<small>Saved effort {effort} is not advertised for this model. Choose an available effort to replace it.</small>}<input id="chat-effort" type="range" min={defaultPosition?-1:0} max={choices.length-1} step="1" value={sliderPosition} aria-valuetext={draft.effort&&!choices.includes(draft.effort)?'Choose effort; saved value is not advertised':effortLabel} disabled={blocked||!draft.model||binding?.eligible===false} data-action={isDraft?'view.update':'conversation.configure'} onChange={previewEffort} onPointerUp={commitEffort} onKeyUp={commitEffort} onBlur={commitEffort}/><div className="a-effort-labels"><span>{defaultPosition?'Provider default':choices[0]}</span><span>{choices.at(-1)}</span></div></>:<small>{binding?.eligible===false?'Saved connection settings need review before changing effort.':entry?.metadata||selected?.configSchema||selected?.info?.config_fields?'Effort is not configurable for this model.':failure||delayed||entry?.phase==='error'?'Model capabilities unavailable.':'Loading model capabilities…'}{effort&&` Saved effort: ${effort}.`}</small>}
    </div>}
-  {(!pending||optionsContent)&&<details className="a-picker-advanced"><summary>Advanced</summary>
+  {/* The children are choices that need no connection, such as the registered
+      bundles. Without provider rows the model stays unavailable, but they do not. */}
+  {(!pending||optionsContent||children&&(!!failure||missingConnection||noProviders))&&<details className="a-picker-advanced"><summary>Advanced</summary>
    {optionsContent}
    {children}
    {usingChatGPTPlan&&<p className="a-caption">Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></p>}
