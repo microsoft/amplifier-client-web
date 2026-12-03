@@ -93,7 +93,11 @@ function BoundComputersProvider({state,session,act,onShare,children,account,host
  },[call,sid]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current++}},[]);
  useEffect(()=>{
-  const sync=()=>{const value=sourceReady?connectionReference(key,account):null;connectionOwner.current=value;setConnection(value)};
+  const sync=()=>{
+   const value=sourceReady?connectionReference(key,account):null;
+   if(connectionOwner.current&&!value){setError(error=>error?.connection?'':error);setHandoff(null)}
+   connectionOwner.current=value;setConnection(value);
+  };
   connectionChanges.addEventListener('change',sync);
   return()=>connectionChanges.removeEventListener('change',sync);
  },[key,account,sourceReady]);
@@ -126,7 +130,7 @@ function BoundComputersProvider({state,session,act,onShare,children,account,host
    if(value.request.state==='completed')clearConnection(key,account,reference);
    if(!mounted.current||binding.current!==current)return null;
    setHandoff(value);await refresh();return value;
-  }catch{if(mounted.current&&binding.current===current)setError('The connection result is unknown. Check the connection; setup will not be sent again.');return null}
+  }catch{if(mounted.current&&binding.current===current)setError({connection:true,message:'The connection result is unknown. Check the connection; setup will not be sent again.'});return null}
   finally{connecting.current=false;if(mounted.current&&binding.current===current)setPending('')}
  }
  async function checkConnection(){
@@ -146,7 +150,7 @@ function BoundComputersProvider({state,session,act,onShare,children,account,host
    const observation=result.connectionObservation;
    setHandoff(observation?.ready===true?observation:value);
    await refresh();return observation?.ready===true?observation:value;
-  }catch{if(mounted.current&&binding.current===current)setError('Could not confirm the earlier connection request. Setup will not be sent again.');return null}
+  }catch{if(mounted.current&&binding.current===current)setError({connection:true,message:'Could not confirm the earlier connection request. Setup will not be sent again.'});return null}
   finally{connecting.current=false;if(mounted.current&&binding.current===current)setPending('')}
  }
  async function run(name,args={}){
@@ -173,7 +177,7 @@ function Handoff({value}){
   {url&&<a className="a-soft" href={url} target="_blank" rel="noopener noreferrer">Open Amplifier Reach <ExternalLink aria-hidden="true"/></a>}
  </div>;
 }
-function Feedback(){const c=useContext(Computers);return c.error?<div className="a-computer-error"><p role="alert">{c.error}</p>{c.connection?!c.dialog&&!c.connection.unreadable&&<button type="button" className="a-link" disabled={!!c.pending} onClick={c.checkConnection}>Check connection</button>:<button type="button" className="a-link" onClick={c.refresh}>Refresh computer status</button>}</div>:null}
+function Feedback(){const c=useContext(Computers);return c.error?<div className="a-computer-error"><p role="alert">{c.error.message||c.error}</p>{c.error.connection&&c.connection?!c.dialog&&!c.connection.unreadable&&<button type="button" className="a-link" disabled={!!c.pending} onClick={c.checkConnection}>Check connection</button>:<button type="button" className="a-link" onClick={c.refresh}>Refresh computer status</button>}</div>:null}
 function Targets({deviceId,onSelect}){
  const c=useContext(Computers),[result,setResult]=useState(null),[error,setError]=useState('');
  useEffect(()=>{let active=true;setResult(null);setError('');c.call('targets',{deviceId}).then(value=>{if(active)setResult(value)}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[deviceId,c.call]);

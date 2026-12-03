@@ -215,3 +215,14 @@ test('a retained no-effect refusal permits a new explicit choice without replayi
  assert.ok(f.root.root.findAllByType('p').some(n=>content(n)==='Choose a configured computer before connecting.'));
  await f.click('Connect with Amplifier Reach');assert.equal(ids.length,2);assert.notEqual(ids[0],ids[1]);
 });
+
+test('unrelated computer failures keep their own recovery while Connect is uncertain',async t=>{
+ const f=await fixture(t,{initial:report('a',{selected:{deviceId:'mac',target},activity:{state:'working',canInterrupt:true}}),handle:async(name,args,options)=>{
+  if(name==='computers.connect')return connection(options.id,{},'unknown');
+  throw Error('Interrupt could not be confirmed.');
+ }});
+ await f.click('Connect a computer');await f.click('Connect with Amplifier Reach');
+ await act(()=>f.root.root.findByProps({'aria-label':'Close computer chooser'}).props.onClick());
+ await f.click('Interrupt');assert.ok(button(f.root,'Refresh computer status'));
+ assert.equal(button(f.root,'Check connection'),undefined);assert.equal(storage.size,1);
+});
