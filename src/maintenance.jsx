@@ -1,6 +1,6 @@
 import {NotificationSettings} from './notification-settings';
-import {HistoryCleanup,readCleanupCompletion as readResetCompletion} from './history-cleanup';
-import {authenticationBoundary} from './api';
+import {HistoryCleanup} from './history-cleanup';
+import {authenticationBoundary,request} from './api';
 import {InstallationRepair} from './installation-repair.jsx';
 import {WorkingLabel} from './working-label';
 import {SettingsActions} from './settings-layout';
@@ -63,6 +63,18 @@ export function MaintenanceSettings({state,act,projectOnly=false}){
 
 const resetReferencePrefix='amplifier.preference-reset.pending.v1:';
 const resetReferenceChanges=new EventTarget();
+export async function readResetCompletion(id){
+ const path='/managementResults/'+id.replaceAll('~','~0').replaceAll('/','~1');
+ const result=await request('/api/state/detail?'+new URLSearchParams({path,limit:'3'}));
+ if(result.path!==path||result.type!=='object'||result.nextOffset!==null||!Array.isArray(result.items))return null;
+ const items=result.items,keys=items.map(item=>item.key);
+ if(![2,3].includes(keys.length)||new Set(keys).size!==keys.length||!keys.includes('phase')||!keys.includes('error')||
+   keys.some(key=>!['phase','error','preferenceEffect'].includes(key)))return null;
+ const value=Object.fromEntries(items.map(item=>[item.key,item.value]));
+ if(!['ready','error'].includes(value.phase)||value.error!==null&&typeof value.error!=='string'||
+   keys.includes('preferenceEffect')&&(value.phase!=='error'||value.preferenceEffect!=='none'))return null;
+ return value;
+}
 function resetReference(key){
  try{
   const text=sessionStorage.getItem(key);if(!text)return null;
@@ -102,7 +114,11 @@ function PreferenceResetReview({state,act,readCompletion=readResetCompletion,acc
  function complete(current,result){
   if(!alive.current||owner.current!==current)return;
   if(result.phase!=='ready'){
-   if(current.apply)setError('Reset could not confirm all its changes. Some preferences may have changed. Check the result; Reset will not be repeated.');
+   if(current.apply&&result.phase==='error'&&result.preferenceEffect==='none'){
+    try{clearResetReference(key,current.commandId)}catch(error){setError(error.message);return}
+    clearPending();setReview(null);setError((result.error||'Reset could not use that preview.')+' Nothing was reset. Review Reset again to continue.');
+   }
+   else if(current.apply)setError('Reset could not confirm all its changes. Some preferences may have changed. Check the result; Reset will not be repeated.');
    else{clearPending();setError((result.error||'Could not prepare Reset.')+' Nothing was changed.');}
    return;
   }
@@ -121,7 +137,7 @@ function PreferenceResetReview({state,act,readCompletion=readResetCompletion,acc
  useEffect(()=>{
   if(!pendingSource||operation?.commandId!==pending.commandId||!['ready','error'].includes(operation.phase))return;
   complete(pending,operation);
- },[pending,operation?.commandId,operation?.phase,pendingSource,preview]);
+ },[pending,operation?.commandId,operation?.phase,operation?.preferenceEffect,pendingSource,preview]);
  useEffect(()=>{
   const reconcile=()=>{
    const current=owner.current;

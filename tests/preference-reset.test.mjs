@@ -6,7 +6,7 @@ import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {PreferenceReset}=await server.ssrLoadModule('/src/maintenance.jsx');
+const {PreferenceReset,readResetCompletion}=await server.ssrLoadModule('/src/maintenance.jsx');
 test.after(()=>server.close());globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 let storage;
 test.beforeEach(()=>{
@@ -152,6 +152,78 @@ test('terminal async error is not evidence that nothing changed and does not ena
   await act(()=>button(view.root,'Check result').props.onClick());
   assert.equal(storage.size,1);assert.equal(view.calls.length,2);
  }finally{await view.close()}
+});
+
+test('only the exact async no-effect refusal releases Apply and requires a fresh preview',async()=>{
+ const view=await mounted();
+ try{
+  await reviewed(view);await act(()=>button(view.root,'Reset preferences').props.onClick());
+  const original=view.calls.at(-1)[2].id;
+  await view.show(base({actionStatus:{'maintenance.reset':{commandId:'another-reset',phase:'error',preferenceEffect:'none'}}}));
+  assert.equal(storage.size,1);assert.equal(button(view.root,'Review reset').props.disabled,true);
+  await view.show(base({actionStatus:{'maintenance.reset':{commandId:original,phase:'error',preferenceEffect:'none',error:'Preferences changed.'}}}));
+  assert.equal(storage.size,0);assert.match(text(view.root),/Nothing was reset/);
+  assert.equal(button(view.root,'Review reset').props.disabled,false);assert.equal(buttons(view.root,'Reset preferences').length,0);
+  assert.equal(view.calls.length,2);
+  await act(()=>button(view.root,'Review reset').props.onClick());
+  assert.equal(view.calls.length,3);assert.equal(view.calls[2][1].apply,undefined);
+  assert.notEqual(view.calls[2][2].id,original);
+ }finally{await view.close()}
+});
+
+test('a lost async no-effect result is read after reload without replaying Apply',async()=>{
+ const view=await mounted(async(action,args,meta)=>{
+  if(args.apply)throw Error('lost response');
+  return {accepted:true,operationId:meta.id};
+ });
+ await reviewed(view);await act(()=>button(view.root,'Reset preferences').props.onClick());
+ const original=view.calls.at(-1)[2].id;
+ await view.close();
+ const reads=[],reopened=await mounted(null,async id=>{
+  reads.push(id);return {phase:'error',error:'Preferences changed. Preview Reset again.',preferenceEffect:'none'};
+ });
+ try{
+  assert.equal(button(reopened.root,'Review reset').props.disabled,true);
+  await act(()=>button(reopened.root,'Check result').props.onClick());
+  assert.deepEqual(reads,[original]);assert.deepEqual(reopened.calls,[]);
+  assert.equal(storage.size,0);assert.match(text(reopened.root),/Nothing was reset/);
+  assert.equal(button(reopened.root,'Review reset').props.disabled,false);
+ }finally{await reopened.close()}
+});
+
+for(const effect of [undefined,'started','unknown',false])test('non-authoritative effect stays fenced: '+String(effect),async()=>{
+ const view=await mounted(null,async()=>({phase:'error',error:'Unverified write',preferenceEffect:effect}));
+ try{
+  await reviewed(view);await act(()=>button(view.root,'Reset preferences').props.onClick());
+  await view.show(base({actionStatus:{'maintenance.reset':{commandId:view.calls.at(-1)[2].id,phase:'error',preferenceEffect:effect}}}));
+  await act(()=>button(view.root,'Check result').props.onClick());
+  assert.equal(storage.size,1);assert.equal(button(view.root,'Review reset').props.disabled,true);
+  assert.equal(view.calls.length,2);assert.match(text(view.root),/Some preferences may have changed/);
+ }finally{await view.close()}
+});
+
+test('Reset original-result reader retains the closed no-effect outcome without changing Cleanup',async()=>{
+ const originalFetch=globalThis.fetch,id='original/~reset',path='/managementResults/original~1~0reset';
+ let response={path,type:'object',nextOffset:null,items:[{key:'phase',value:'error'},
+  {key:'error',value:'Preferences changed.'},{key:'preferenceEffect',value:'none'}]};
+ const urls=[];
+ try{
+  globalThis.fetch=async url=>{urls.push(new URL(url,'http://localhost'));return new Response(JSON.stringify(response))};
+  assert.deepEqual(await readResetCompletion(id),{phase:'error',error:'Preferences changed.',preferenceEffect:'none'});
+  assert.equal(urls[0].searchParams.get('path'),path);assert.equal(urls[0].searchParams.get('limit'),'3');
+  const valid=structuredClone(response);
+  for(const changed of [
+   {...valid,nextOffset:3}, {...valid,path:'/managementResults/another'},
+   {...valid,items:[...valid.items,{key:'extra',value:true}]},
+   {...valid,items:[valid.items[0],valid.items[0],valid.items[1]]},
+   {...valid,items:valid.items.map(item=>item.key==='preferenceEffect'?{...item,value:'started'}:item)},
+   {...valid,items:valid.items.map(item=>item.key==='phase'?{...item,value:'ready'}:item)},
+  ]){response=changed;assert.equal(await readResetCompletion(id),null)}
+  response={...valid,items:[{key:'phase',value:'ready'},{key:'error',value:null}]};
+  assert.deepEqual(await readResetCompletion(id),{phase:'ready',error:null});
+  const cleanupSource=await readFile(new URL('../src/history-cleanup.jsx',import.meta.url),'utf8');
+  assert.match(cleanupSource,/limit:'2'/);assert.doesNotMatch(cleanupSource,/preferenceEffect/);
+ }finally{globalThis.fetch=originalFetch}
 });
 
 test('only a structured pre-admission refusal releases the pending identity',async()=>{

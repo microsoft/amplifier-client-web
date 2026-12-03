@@ -29,6 +29,7 @@ try{
    if(response!==undefined)return await route.fulfill({json:path==='/api/clients/attach'?{...response,historyScope:'fixture-reset-account'}:response});
    if(path==='/api/state')return await route.fulfill({json:snapshot()});
    if(path==='/api/state/detail'){
+    assert.equal(url.searchParams.get('limit'),'3');
     reads.push(url.searchParams.get('path'));
     return await route.fulfill({json:{path:url.searchParams.get('path'),type:'object',nextOffset:null,items:completion?Object.entries(completion).map(([key,value])=>({key,value})):[]}});
    }
@@ -44,6 +45,10 @@ try{
      assert.deepEqual(Object.keys(body.args).sort(),['apply','confirmation','confirmationToken','parts']);
      state.actionStatus['maintenance.reset']={commandId:body.id,phase:'working'};
      if(mode==='lost-apply')return await route.abort('failed');
+     if(mode==='stale-apply'){
+      state.actionStatus['maintenance.reset']={commandId:body.id,phase:'error',preferenceEffect:'none',error:'Preferences changed. Preview Reset again.'};
+      state.revision++;return await route.fulfill({json:{accepted:true,operationId:body.id,state:snapshot()}});
+     }
      state.maintenance={scope:'preferences',phase:'ready',operationId:'synthetic-reset'};
     }else{
      if(mode==='late-preview'){heldPreview=body.id;await new Promise(resolve=>{resolveHeld=resolve})}
@@ -84,6 +89,14 @@ try{
  completion={phase:'ready',error:null};await reset.getByRole('button',{name:'Check result',exact:true}).click();await expect(reset).toContainText('Preferences reset.');await expect(review()).toBeEnabled();
  assert.deepEqual(reads,['/managementResults/'+submitted.id,'/managementResults/'+submitted.id]);assert.equal(calls.filter(row=>row.action==='maintenance.reset').length,count);
  checks.push('Narrow layout; unknown apply survives reload; read-only result checks never resend');
+ mode='stale-apply';await review().click();await apply().click();await expect(reset.getByRole('alert')).toContainText('Nothing was reset');
+ await expect(review()).toBeEnabled();await expect(apply()).toHaveCount(0);
+ const stale=calls.findLast(row=>row.action==='maintenance.reset'&&row.args.apply),afterStale=calls.filter(row=>row.action==='maintenance.reset').length;
+ assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('amplifier.preference-reset.pending.v1:')).length),0);
+ await review().click();await expect(apply()).toBeVisible();assert.notEqual(calls.at(-1).id,stale.id);
+ await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+ assert.equal(calls.filter(row=>row.action==='maintenance.reset').length,afterStale+1);
+ checks.push('Async exact no-effect refusal releases the request and a fresh Review never replays Apply');
  mode='unsupported';await review().click();await expect(reset.getByRole('alert')).toContainText('not available on Windows yet');await expect(apply()).toHaveCount(0);
  mode='wrong-scope';await review().click();await expect(reset.getByRole('alert')).toContainText('could not be confirmed');await expect(apply()).toHaveCount(0);
  mode='late-preview';await review().click();await expect(dialog.getByRole('button',{name:'Cancel',exact:true})).toBeVisible();await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
