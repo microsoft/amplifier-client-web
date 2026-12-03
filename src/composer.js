@@ -29,14 +29,21 @@ export function observeComposerToolbar(element,anchor){
  * Aim for 75% reading space, relax to 2/3 for three lines + chrome. If those
  * cannot coexist, the form scrolls. Very large type/short panels may use up to
  * half just to fit three lines, never to expand attachment or control chrome.
+ * blockHeight is the tallest collapsed quote card of the draft, or 0.
  */
-export function composerHeightBudget({panelHeight,reservedHeight=0,chromeHeight=0,outsideHeight=0,lineHeight=24,editorInsets=20,hasTranscript=true}){
+export function composerHeightBudget({panelHeight,reservedHeight=0,chromeHeight=0,outsideHeight=0,lineHeight=24,editorInsets=20,hasTranscript=true,blockHeight=0}){
  const threeLines=Math.ceil(lineHeight*3+editorInsets);
+ // A collapsed quote card is read as one block. With one in the draft the form
+ // may ask for the room to show it whole. A third of the panel is the ordinary
+ // preference, not a wall for that: the half-panel hard limit below, with the
+ // reserved rows and margins, is. It is a wish, not a minimum: where the room
+ // is not there the three-line minimum stands and the editor scrolls.
+ const blockWish=blockHeight>0?chromeHeight+Math.ceil(blockHeight+editorInsets)+outsideHeight:0;
  // A new chat has setup controls, but no transcript to reserve reading space for.
  // Let its ordinary controls and writing capacity fit before scrolling the form.
  const hardLimit=Math.max(0,Math.floor(panelHeight/(hasTranscript?2:1)-reservedHeight-outsideHeight));
- const preferred=hasTranscript?Math.max(panelHeight/4,Math.min(panelHeight/3,chromeHeight+threeLines+outsideHeight))
-  :chromeHeight+threeLines+outsideHeight;
+ const preferred=Math.max(blockWish,hasTranscript?Math.max(panelHeight/4,Math.min(panelHeight/3,chromeHeight+threeLines+outsideHeight))
+  :chromeHeight+threeLines+outsideHeight);
  const readingSpacePossible=hardLimit>=44;
  const formMaxHeight=Math.max(0,Math.floor(readingSpacePossible
   ?Math.min(hardLimit,Math.max(preferred-outsideHeight,Math.min(threeLines,hardLimit)))
@@ -99,7 +106,19 @@ function revealComposerCaret(element){
  const form=element.closest?.('.a-composer');if(form)reveal(form);
 }
 
-function composerPanelBudget(element,lineHeight,editorInsets){
+// The tallest collapsed quote card of this editor. Its own box only: a card's
+// margins depend on where it stands, and moving a card must not change the
+// capacity. An expanded card has no bound and does not count. Only this
+// editor is read, in the resize pass.
+function quoteBlockHeight(element){
+ let tallest=0;
+ for(const card of element.querySelectorAll?.('.a-composer-quote')||[]){
+  if(!card.querySelector('[aria-expanded="true"]'))tallest=Math.max(tallest,card.getBoundingClientRect().height);
+ }
+ return tallest;
+}
+
+function composerPanelBudget(element,lineHeight,editorInsets,blockHeight=0){
  const conversation=element.closest?.('.a-conversation'),form=element.closest?.('.a-composer');
  const messages=conversation?.querySelector('.a-messages'),win=element.ownerDocument?.defaultView;
  if(!win||!form||!messages||!element.getClientRects().length)return null;
@@ -125,7 +144,7 @@ function composerPanelBudget(element,lineHeight,editorInsets){
  const scrollTop=form.scrollTop;
  form.style.maxHeight='none';
  const chromeHeight=Math.max(0,form.getBoundingClientRect().height-element.getBoundingClientRect().height);
- const budget=composerHeightBudget({panelHeight:bottom-top,reservedHeight,chromeHeight,outsideHeight:margins(form),lineHeight,editorInsets,
+ const budget=composerHeightBudget({panelHeight:bottom-top,reservedHeight,chromeHeight,outsideHeight:margins(form),lineHeight,editorInsets,blockHeight,
   hasTranscript:!conversation.classList?.contains('is-empty')});
  form.style.maxHeight=`${budget.formMaxHeight}px`;
  form.dataset.minimumLines=String(budget.minimumLines);
@@ -141,7 +160,7 @@ export function resizeComposer(element){
  const style=element.ownerDocument?.defaultView?.getComputedStyle(element);
  const lineHeight=number(style?.lineHeight)||number(style?.fontSize)*1.5||24;
  const editorInsets=style?number(style.paddingTop)+number(style.paddingBottom)+number(style.borderTopWidth)+number(style.borderBottomWidth):20;
- const budget=composerPanelBudget(element,lineHeight,editorInsets);
+ const budget=composerPanelBudget(element,lineHeight,editorInsets,quoteBlockHeight(element));
  // Three lines are writing capacity, not empty space to reserve for every
  // short prompt. Rich text grows naturally up to the same reading-space cap.
  const capacity=budget?.editorMinHeight??lineHeight*3+editorInsets;

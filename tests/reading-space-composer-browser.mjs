@@ -631,13 +631,100 @@ async function checkReadingSpace(page){
  report.cases.push({scenario:'inline-unmount-retains-main-cap',...afterInlineUnmount});
 }
 
+async function checkQuoteCapacity(page){
+ // A collapsed quote card is read as one block. The form may take the room to
+ // show it whole, up to the same half-panel limit as before. Everything here is
+ // measured against what the editor actually shows through the form's clip.
+ const measure=()=>page.locator('.a-composer').evaluate(form=>{
+  const n=value=>parseFloat(value)||0,field=form.querySelector('[role="textbox"]'),style=getComputedStyle(field);
+  const eb=field.getBoundingClientRect(),fb=form.getBoundingClientRect(),panel=form.closest('.a-conversation');
+  const top=Math.max(eb.top+n(style.borderTopWidth)+n(style.paddingTop),fb.top,visualViewport.offsetTop);
+  const bottom=Math.min(eb.bottom-n(style.borderBottomWidth)-n(style.paddingBottom),fb.bottom,visualViewport.offsetTop+visualViewport.height);
+  return {panel:panel.getBoundingClientRect().height,messages:panel.querySelector('.a-messages').getBoundingClientRect().height,
+   form:fb.height,formMax:n(form.style.maxHeight),formScrolls:form.scrollHeight>form.clientHeight+1,chromeScroll:form.dataset.chromeScroll,
+   editor:eb.height,editorMax:n(field.style.maxHeight),chrome:fb.height-eb.height,visible:Math.max(0,bottom-top),
+   cards:[...field.querySelectorAll('.a-composer-quote')].map(card=>{
+    const box=card.getBoundingClientRect();
+    return {height:box.height,expanded:!!card.querySelector('[aria-expanded="true"]'),whole:box.top>=top-1&&box.bottom<=bottom+1,above:box.top-top,below:box.bottom-bottom};
+   })};
+ });
+ // Real wheel over the editor, until that card's top (or bottom) is at the edge of what the editor shows.
+ const wheel=async(index,edge='above')=>{
+  const box=await editor(page).boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  for(let attempt=0;attempt<5;attempt++){
+   const offset=(await measure()).cards[index][edge];
+   if(Math.abs(offset)<=1)break;
+   await page.mouse.wheel(0,Math.round(offset));await settle(page);
+  }
+  return measure();
+ };
+ const roomy={height:1000,width:1440,font:16,attachments:1,attachmentNames:'short',scheme:'light',whitespace:false,suggestion:'hidden',submittedControl:false};
+ await page.evaluate(config=>{window.readingSpaceFixture.configure(config);window.readingSpaceFixture.setDraft('Synthetic commentary');},roomy);
+ await settle(page);
+ const plainDraft=await snapshot(page),plain=await measure();
+ await page.evaluate(()=>window.readingSpaceFixture.quote());await settle(page);
+ const one=await measure();
+ assert.equal(one.cards.length,1);assert.equal(one.cards[0].expanded,false);
+ assert.ok(plain.editorMax<one.cards[0].height,'Without the rule this card is taller than the editor may be: '+JSON.stringify({plain:plain.editorMax,card:one.cards[0].height}));
+ assert.ok(one.visible>=one.cards[0].height-1,'With room, what the editor shows through the form is at least one whole card: '+JSON.stringify(one));
+ assert.equal(one.formScrolls,false,'The form holds its chrome and that editor without scrolling');
+ assert.ok(Math.abs(one.editor+one.chrome-one.form)<=1&&one.form<=one.formMax+1);
+ assert.ok(one.form<=one.panel/2&&one.messages>=one.panel/2-2,'The half-panel limit and the transcript minimum hold');
+ assert.equal((await wheel(0)).cards[0].whole,true,'Scrolled to it by wheel, the whole card is in view');
+ // Two cards of different height: the taller one sets the capacity, wherever it is.
+ await page.evaluate(()=>window.readingSpaceFixture.quote('Short synthetic reference.'));await settle(page);
+ const two=await measure();
+ assert.equal(two.cards.length,2);
+ const tall=cards=>cards.findIndex(card=>card.height===Math.max(...cards.map(row=>row.height)));
+ assert.ok(Math.abs(two.editorMax-one.editorMax)<=1,'A further, shorter card does not change the capacity');
+ const first=page.locator('.a-composer .a-composer-quote').first();
+ await first.getByRole('button',{name:'Move quote later',exact:true}).click();await settle(page);
+ const moved=await measure();
+ assert.notEqual(tall(moved.cards),tall(two.cards),'The cards changed places');
+ assert.ok(Math.abs(moved.editorMax-two.editorMax)<=1&&Math.abs(moved.formMax-two.formMax)<=1,'Moving a card does not change the capacity: '+JSON.stringify({plain,one,two,moved}));
+ assert.equal((await wheel(tall(moved.cards))).cards[tall(moved.cards)].whole,true);
+ // An expanded card has no bound and does not count: the composer does not grow with it.
+ await page.locator('.a-composer').getByRole('button',{name:/^Show all \d+ characters$/}).click();await settle(page);
+ const expanded=await measure();
+ assert.equal(expanded.cards.filter(card=>card.expanded).length,1);
+ assert.ok(expanded.editorMax<one.editorMax-1&&expanded.form<one.form-1,'Only the remaining collapsed card asks for room: '+JSON.stringify({expanded:expanded.editorMax,one:one.editorMax}));
+ assert.ok(expanded.form<=expanded.panel/2&&expanded.messages>=expanded.panel/2-2);
+ await page.locator('.a-composer').getByRole('button',{name:'Collapse quote',exact:true}).click();await settle(page);
+ assert.ok(Math.abs((await measure()).editorMax-one.editorMax)<=1,'Collapsed again, the card asks for its room again');
+ report.cases.push({scenario:'quote-card-capacity-room-reorder-expand',plain,one,two,moved,expanded});
+ // A short panel with enlarged text: the limit is the old half, the card is
+ // taller than the editor shows, and it is reached by ordinary scrolling.
+ await page.evaluate(()=>window.readingSpaceFixture.configure({height:400,width:320,font:24}));await settle(page);
+ const tight=await measure(),index=tall(tight.cards);
+ assert.ok(tight.form<=tight.panel/2+1&&tight.messages>=tight.panel/2-2,'A constrained panel keeps its half for the transcript: '+JSON.stringify(tight));
+ assert.ok(tight.visible<tight.cards[index].height,'This panel cannot show the card whole');
+ assert.ok(Math.abs((await wheel(index,'above')).cards[index].above)<=1,'Its top is reached by wheel');
+ assert.ok(Math.abs((await wheel(index,'below')).cards[index].below)<=1,'Its end is reached by wheel');
+ await editor(page).click();await settle(page);
+ const lines=await reachableEditingLines(page,1);
+ report.cases.push({scenario:'quote-card-capacity-short-enlarged',tight,lines});
+ // Removing the cards keeps the commentary and returns the plain capacity.
+ await page.evaluate(config=>window.readingSpaceFixture.configure(config),roomy);await settle(page);
+ for(let left=2;left>0;left--){
+  await page.locator('.a-composer .a-composer-quote').first().getByRole('button',{name:'Remove quote',exact:true}).click();await settle(page);
+  assert.equal(await page.locator('.a-composer .a-composer-quote').count(),left-1);
+  assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('.a-composer')),true,'Focus stays in the composer after removing a quote');
+ }
+ const after=await measure(),afterDraft=await snapshot(page);
+ assert.equal(afterDraft.length,plainDraft.length,'The commentary is unchanged');
+ assert.equal(await editor(page).evaluate(node=>node.textContent),'Synthetic commentary');
+ assert.ok(Math.abs(after.editorMax-plain.editorMax)<=1&&Math.abs(after.formMax-plain.formMax)<=1,'Without cards the capacity is the plain one again: '+JSON.stringify({after:[after.editorMax,after.formMax],plain:[plain.editorMax,plain.formMax]}));
+ report.cases.push({scenario:'quote-card-capacity-removal',after});
+}
+
 try{
  const page=await fixturePage();
  if(process.argv.includes('--async-removal'))await checkAsyncRemoval(page);
  else if(process.argv.includes('--draft-attachments'))await checkAttachmentCards(page);
  else if(process.argv.includes('--whitespace'))await checkWhitespace(page);
  else if(process.argv.includes('--overflow-cues'))await checkOverflowCues(page);
- else await checkReadingSpace(page);
+ else if(process.argv.includes('--quote-capacity'))await checkQuoteCapacity(page);
+ else{await checkReadingSpace(page);await checkQuoteCapacity(page);}
  assert.deepEqual(report.errors,[]);assert.equal(report.blockedRequests,0);
  await page.screenshot({path:`${output}/reading-space.png`,mask:[page.locator('input,textarea,[contenteditable],[data-private]')]});
  report.status='passed';console.log(JSON.stringify({status:report.status,cases:report.cases.length,scope:report.scope}));
