@@ -40,6 +40,10 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,headless:true,args:['--disable-dev-shm-usage']});
   page=await browser.newPage({viewport:{width:1100,height:900}});
   page.on('pageerror',error=>errors.push(error.message));
+  // Subscribed before the page loads. Playwright switches chooser interception on when the first
+  // listener is added and does not wait for that; a key press sent right after the first
+  // subscription can reach the page first, and the chooser then opens unseen.
+  page.on('filechooser',()=>{});
   await page.route('**/api/**',route=>route.abort('blockedbyclient'));
   await page.goto(vite.resolvedUrls.local[0]+'u05-fixture');await page.waitForFunction(()=>!!window.u05Mount);
 
@@ -214,7 +218,8 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   await mark('U05-B13b','a background read while the trigger holds focus keeps focus; Enter opens the chooser');
   await chooser.setFiles(file);
   await expect(choose).toBeDisabled();await expect(choose).toHaveAttribute('aria-busy','true');await expect(choose).toContainText('Importing conversation…');
-  assert.equal(await imports(),1);
+  // The trigger is busy from the moment the file arrives; the request follows once the file is read.
+  await expect.poll(imports).toBe(1);
   await dropSecond();assert.equal(await imports(),1,'A second file is refused while the first is being received');
   // The producer admits the request and reports its own action as working, then queued behind another mutation.
   await publish(operation('history.importFile','working'));
