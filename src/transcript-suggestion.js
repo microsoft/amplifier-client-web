@@ -133,7 +133,12 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
  const alive=saved=>saved.expiresAt===null||saved.expiresAt>now();
  const retentionMatches=(saved,result)=>saved.retention===(result.retention??null)&&(saved.expiresAt===null?result.expiresAt===null:result.expiresAt!==null);
  const remember=key=>{spent.add(key);while(spent.size>128)spent.delete(spent.values().next().value)};
- function retain(value){attempts.delete(current.key);attempts.set(current.key,value);while(attempts.size>32)attempts.delete(attempts.keys().next().value)}
+ function retain(value){
+  // A readiness transition seen for this exact request stays with it across
+  // suspend and status reconciliation. It never passes to another request.
+  const prior=attempts.get(current.key);
+  if(prior?.moved&&!value.moved&&prior.key===value.key&&prior.args?.requestId===value.args?.requestId)value={...value,moved:prior.moved};
+  attempts.delete(current.key);attempts.set(current.key,value);while(attempts.size>32)attempts.delete(attempts.keys().next().value)}
  function retainDisposition(saved,status,reason=null){retain({...attempts.get(current.key),key:current.attemptKey,epoch,expiresAt:saved.expiresAt,args:saved.args,sourceKey:saved.sourceKey,configRevision:saved.configRevision,
   ...(saved.text?{text:saved.text,retention:saved.retention,finiteReady:saved.retention!=='source',generationId:saved.generationId}:{}),status,reason:publicSuggestionReason(reason)})}
  function suspend(){epoch++;candidate=null;restoring=null;if(request){remember(request.key);request=null}}
@@ -167,6 +172,14 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
   // reason-specific readiness transition may retry it; renders/focus/timers cannot.
   // Terminal provider outcomes and historical hash-only receipts never enter here.
   const readiness=readinessWitness(state),waiting=deferred.get(attemptKey);
+  // The readiness can change and be back at its earlier value before the
+  // receipt of this exact request is accepted, for example when "working"
+  // arrives first and the receipt is then reconciled by a status read. Keep
+  // that transition with the unanswered request, per reason. Another
+  // conversation, attempt or reason never marks it.
+  const unanswered=key?attempts.get(key):null;
+  if(unanswered?.key===attemptKey&&unanswered.readiness&&(unanswered.status==='pending'||unanswered.status==='uncertain'))
+   for(const reason of deferredReasons)if(readiness[reason]!==unanswered.readiness[reason])(unanswered.moved??={})[reason]=readiness[reason];
   const readyNow=waiting&&readiness[waiting.reason];
   if(waiting&&readyNow!==waiting.readiness)waiting.changed=readyNow;
   const readyForReason=waiting?.reason!=='conversation_unavailable'||JSON.parse(readyNow).every(value=>!value);
@@ -245,7 +258,8 @@ export function createSuggestionController({readState,canUse=()=>true,readStatus
     if(result.configRevision!=null&&result.configRevision!==current.configRevision||request.sourceKey&&result.sourceKey!=null&&request.sourceKey!==result.sourceKey)return false;
     if(result.status==='deferred'){
      if(result.dispatchState!=='not_started'||result.configRevision!==current.configRevision||!deferredReasons.has(result.reason))return false;
-     deferred.set(request.key,{...request,reason:result.reason,readiness:request.readiness[result.reason],changed:null});
+     const saved=attempts.get(current.key),own=saved?.key===request.key&&saved.args?.requestId===request.args.requestId;
+     deferred.set(request.key,{...request,reason:result.reason,readiness:request.readiness[result.reason],changed:own&&saved.moved?.[result.reason]||null});
      while(deferred.size>32)deferred.delete(deferred.keys().next().value);
     }
     retain({...request,status:result.status,reason:publicSuggestionReason(result.reason)});ready.delete(current.key);request=null;return true;

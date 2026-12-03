@@ -85,6 +85,62 @@ test('mounted readiness recovery starts once on a real history event and never p
  }finally{await h.close()}
 });
 
+for(const order of ['the answer arrives while the conversation is busy','the answer is held until the conversation is idle again']){
+ test('mounted: a busy and idle cycle before the deferred answer is accepted leads to exactly one fresh request; '+order,async()=>{
+  let release,requests=0;
+  const deferred=args=>({accepted:true,result:{...args,configRevision:'config',status:'deferred',reason:'conversation_busy',dispatchState:'not_started'}});
+  const h=await scenario({response:async(action,args)=>{
+   if(action!=='session.suggestion.request')return deferred(args);
+   requests++;
+   if(requests===1)return new Promise(resolve=>{release=()=>resolve(deferred(args))});
+   return deferred(args);
+  }});
+  const count=action=>h.calls.filter(row=>row.action===action).length;
+  try{
+   await h.render();assert.equal(requests,1);
+   const first=h.calls.find(row=>row.action==='session.suggestion.request').args;
+   h.state.sessions[0].status='working';await h.render();
+   if(order.startsWith('the answer arrives'))await renderAct(async()=>release());
+   h.state.sessions[0].status='idle';await h.render();
+   if(order.startsWith('the answer is held'))await renderAct(async()=>release());
+   await h.render();await h.render();
+   assert.equal(requests,2,'The cycle already seen releases the reconciled receipt once');
+   assert.equal(h.calls.filter(row=>row.action==='session.suggestion.cancel'&&row.args.requestId===first.requestId).length,1,'The withdrawn first request is cancelled once, never replayed');
+   assert.ok(count('session.suggestion.status')>=1);
+   assert.ok(h.calls.filter(row=>row.action==='session.suggestion.status').every(row=>row.args.requestId===first.requestId),'Reconciliation reads the original request only');
+   // The fresh receipt of the second request waits for a cycle of its own.
+   const cancels=count('session.suggestion.cancel'),reads=count('session.suggestion.status');
+   await h.render();await h.render();
+   assert.equal(requests,2);assert.equal(h.disposition.status,'deferred');
+   assert.equal(count('session.suggestion.cancel'),cancels);assert.equal(count('session.suggestion.status'),reads,'A deferred receipt is never polled');
+   h.state.sessions[0].status='working';await h.render();h.state.sessions[0].status='idle';await h.render();
+   assert.equal(requests,3);
+  }finally{await h.close()}
+ });
+}
+
+test('mounted: a reconciled deferral with no readiness transition makes no fresh request',async()=>{
+ let release,requests=0;
+ const deferred=args=>({accepted:true,result:{...args,configRevision:'config',status:'deferred',reason:'conversation_busy',dispatchState:'not_started'}});
+ const h=await scenario({response:async(action,args)=>{
+  if(action!=='session.suggestion.request')return deferred(args);
+  requests++;
+  if(requests===1)return new Promise(resolve=>{release=()=>resolve(deferred(args))});
+  return {accepted:true,result:{...args,configRevision:'config',status:'empty',dispatchState:'claimed'}};
+ }});
+ try{
+  await h.render();assert.equal(requests,1);
+  // Typing and clearing suspends the request; the conversation never changed.
+  await h.edit('editor-input');await h.edit('editor-change');
+  await renderAct(async()=>release());
+  await h.render();await h.render();await h.render();
+  assert.equal(requests,1,'No transition was seen, so the reconciled receipt keeps waiting');
+  assert.equal(h.disposition.status,'deferred');
+  h.state.sessions[0].status='working';await h.render();h.state.sessions[0].status='idle';await h.render();
+  assert.equal(requests,2,'A real cycle after the receipt recovers as before');
+ }finally{await h.close()}
+});
+
 for(const change of ['hostInstanceId','historyScope']){
  test('changing '+change+' never sends the old request cancellation to its successor',async()=>{
   const h=await scenario();try{
