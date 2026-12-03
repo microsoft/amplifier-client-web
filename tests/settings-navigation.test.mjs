@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {settingsSections,advancedGroups,settingsLocation,settingsPatch,settingsUnread,settingsTitle,settingsParent} from '../src/settings-navigation.js';
+import {settingsSections,advancedGroups,settingsLocation,settingsPatch,settingsUnread,settingsTitle,settingsParent,settingsScope,settingsSectionPages,searchSettings} from '../src/settings-navigation.js';
 import {settingsTrail} from '../src/settings-mobile.js';
 
 test('every destination round-trips through the existing public view action',()=>{
@@ -37,16 +37,16 @@ test('Privacy suggested-messages shortcut does not describe the synced choice as
 });
 test('destructive app reset is named explicitly without changing its route or scope',()=>{
  assert.equal(settingsTitle('reset'),'Reset app data');
- assert.equal(settingsLocation(settingsPatch('reset')).section.id,'advanced');
- assert.equal(settingsParent('reset'),'advanced');
- assert.deepEqual(settingsTrail(settingsPatch('reset')).map(row=>row.key),['index','advanced','reset']);
+ assert.equal(settingsLocation(settingsPatch('reset')).section.id,'privacy');
+ assert.equal(settingsParent('reset'),'privacy');
+ assert.deepEqual(settingsTrail(settingsPatch('reset')).map(row=>row.key),['index','privacy','reset']);
 });
 test('saved and agent navigation from the old hierarchy stays meaningful',()=>{
- assert.equal(settingsLocation({settingsSection:'maintenance',settingsExpanded:['notifications']}).section.id,'notifications');
+ assert.equal(settingsLocation({settingsSection:'maintenance',settingsExpanded:['notifications']}).section.id,'appearance');
  assert.equal(settingsPatch('loaded-modules').panel,'chat-models');
  assert.equal(settingsPatch('recall').panel,'chat-memory');
  assert.equal(settingsPatch('conversation').panel,'session-details');
- assert.equal(settingsLocation({settingsSection:'capabilities',settingsExpanded:['registries']}).section.id,'advanced');
+ assert.equal(settingsLocation({settingsSection:'capabilities',settingsExpanded:['registries']}).section.id,'ai');
  assert.equal(settingsLocation({panel:'appearance',settingsExpanded:['providers']}).page,'appearance');
  assert.equal(settingsLocation({settingsExpanded:['unknown','routing']}).page,'routing');
  assert.equal(settingsLocation({settingsSection:'maintenance',settingsExpanded:[]}).page,'updates');
@@ -56,7 +56,7 @@ test('saved and agent navigation from the old hierarchy stays meaningful',()=>{
 test('unread items follow their destination and are counted exactly once',()=>{
  const state={attention:{pages:{providers:2,routing:1,notifications:4,registries:3,'smart-tools':5}}};
  const counts=Object.fromEntries(settingsSections.map(s=>[s.id,settingsUnread(state,s)]));
- assert.equal(counts.ai,0);assert.equal(counts.advanced,6);assert.equal(counts.notifications,4);assert.equal(counts['smart-tools'],5);
+ assert.equal(counts.ai,11);assert.equal(counts.appearance,4);assert.equal(counts.privacy,0);
  assert.equal(Object.values(counts).reduce((a,b)=>a+b,0),15);
 });
 
@@ -94,3 +94,41 @@ test('appearance profiles stay on one settings page and retired appearance subpa
 });
 
 test('old desktop destination opens the single Computers page',()=>{assert.equal(settingsLocation({settingsExpanded:['desktop']}).page,'computers');assert.deepEqual(settingsPatch('desktop'),settingsPatch('computers'))});
+
+test('six ordinary groups keep distinct editors and meaningful nested destinations',()=>{
+ assert.deepEqual(settingsSections.map(section=>section.title),['General','AI & tools','Computers','Appearance & notifications','Updates & repair','Privacy & data']);
+ for(const section of settingsSections){
+  const pages=settingsSectionPages(section).map(([id])=>id);
+  assert.ok(pages.includes(section.pages[0][0]));
+  assert.ok(!pages.includes('overview'));
+  for(const [page] of section.pages){
+   if(page==='overview')continue;
+   assert.ok(pages.includes(settingsParent(page)||page),page+' has a reachable ordinary parent');
+  }
+ }
+ assert.equal(settingsTrail(settingsPatch('providers'))[1].title,'Advanced');
+ assert.equal(settingsTrail(settingsPatch('reset'))[1].title,'Privacy & files');
+});
+
+test('search finds everyday terms without duplicating the saved overview alias',()=>{
+ const before=structuredClone(settingsSections);
+ for(const [query,page] of [['API key','ai-connections'],['enter','chat-input'],['clean start','reset'],['link computer','linked-instances'],['automatic updates','updates'],['font','appearance'],['testing','testing']]){
+  assert.ok(searchSettings(query).some(row=>row.page===page),query);
+ }
+ assert.deepEqual(searchSettings('  '),[]);
+ assert.deepEqual(searchSettings('doesnotexist'),[]);
+ const results=searchSettings('AI');
+ assert.equal(new Set(results.map(row=>row.page)).size,results.length);
+ assert.ok(!results.some(row=>row.page==='overview'));
+ assert.deepEqual(settingsSections,before,'navigation/search cannot rewrite saved configuration');
+});
+
+test('scope guidance preserves browser, app, workspace and explicit reset distinctions',()=>{
+ assert.match(settingsScope('appearance'),/Global.*This browser/);
+ assert.match(settingsScope('ai-connections'),/Across workspaces/);
+ assert.match(settingsScope('chat-input'),/Each option/);
+ assert.match(settingsScope('reset'),/explicitly select/);
+ const source=readFileSync(new URL('../src/settings-everyday.jsx',import.meta.url),'utf8');
+ assert.match(source,/\['reset','Reset app data','Choose what to reset for a clean start.'/);
+ assert.match(source,/pages:\['model-capacity','ready-conversations','testing','automation','install-app'\]/);
+});

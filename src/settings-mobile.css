@@ -34,7 +34,7 @@
  #amp-one .a-settings-experience[data-compact=true][data-settings-page=appearance]{overflow:auto;overscroll-behavior:contain}
  #amp-one .a-settings-experience[data-compact=true][data-settings-page=appearance]>.a-settings-content{flex:none;overflow:visible}
 }
-#amp-one .a-settings-experience[data-compact=true] .a-settings-subnav{display:flex;flex-wrap:nowrap;margin:0 0 16px;padding:0 0 10px;gap:6px}
+#amp-one .a-settings-experience[data-compact=true] .a-settings-subnav{display:none}
 #amp-one .a-settings-experience[data-compact=true] .a-settings-subnav>button{flex:1;justify-content:center;font-size:14px}
 #amp-one .a-settings-experience[data-compact=true] .a-settings-section-picker{display:block;font-size:14px;margin:0 0 14px;color:var(--a-muted)}
 #amp-one .a-settings-experience[data-compact=true] .a-settings-section-picker select{display:block;width:100%;margin:8px 0 0}

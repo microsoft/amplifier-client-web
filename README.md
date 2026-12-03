@@ -99,6 +99,16 @@ Run `node tests/conversation-execution-browser.mjs` for the rendered synthetic
 HTTP/SSE journey, separate from actual host and provider qualification. Unified's
 integration owner selects, qualifies and releases this client.
 
+## Finding settings
+
+Settings groups the existing editors under General, AI & tools, Computers,
+Appearance & notifications, Updates & repair, and Privacy & data. Search finds
+those destinations by familiar terms without searching saved values or sending
+anything to a provider. Existing page IDs, deep links, scopes and unsaved editor
+state remain authoritative. `tests/settings-search-browser.mjs` checks desktop
+and narrow navigation, focus, search and a real dirty editor using a synthetic
+read-only host; it does not qualify an installed host or configuration changes.
+
 ## Applying a prepared update
 
 The header's update icon and Settings use the same host-selected update target.

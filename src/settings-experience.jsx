@@ -10,9 +10,9 @@ import {TestingSettings} from './testing-settings';
 import {createPortal} from 'react-dom';
 import {SetupJourney,AssistedSettingsButton} from './setup-journey';
 import {ShellSlot,useShellContext} from './shell/runtime';
-import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {SlidersHorizontal,Palette,AudioLines,Bell,Network,Layers,Plug,Download,Activity,Archive,Settings,ArrowLeft,X,Link2,Monitor} from 'lucide-react';
-import {settingsSections,settingsLocation,settingsUnread,settingsTitle,settingsParent} from './settings-navigation';
+import React,{useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {SlidersHorizontal,Palette,Network,Layers,Download,Archive,ArrowLeft,X,Monitor} from 'lucide-react';
+import {settingsSections,settingsLocation,settingsUnread,settingsTitle,settingsParent,settingsScope,settingsSectionPages,searchSettings} from './settings-navigation';
 import {AIConnections} from './ai-connections';
 import {PrivacySettings,AdvancedSettings} from './settings-everyday';
 import {SuggestionSettings,SuggestionAdvancedSettings} from './suggestion-model-settings.jsx';
@@ -36,7 +36,7 @@ import {settingsTrail,settingsBaseNavigation,mergeSettingsNavigation} from './se
 import {SettingsDraftProvider,useSettingsDrafts} from './settings-drafts';
 import {InstanceBrandingSettings} from './instance-branding.jsx';
 
-const icons={computers:Monitor,ai:Network,'external-agents':Plug,'linked-instances':Link2,privacy:Archive,workspaces:Layers,overview:SlidersHorizontal,appearance:Palette,voice:AudioLines,notifications:Bell,models:Network,bundles:Layers,'smart-tools':Plug,updates:Download,diagnostics:Activity,history:Archive,advanced:Settings};
+const icons={general:SlidersHorizontal,computers:Monitor,ai:Network,privacy:Archive,appearance:Palette,updates:Download};
 export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError}){
  useEffect(()=>{const legacy=state.view?.settingsExpanded?.find(page=>['conversation','runtime','outputs','publishing','loaded-modules','share-bundle','recall'].includes(page));if(legacy)act('view.update',{patch:{panel:'settings',settingsExpanded:[legacy]}})},[]);
  const shell=useShellContext();
@@ -53,8 +53,9 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
   const isCurrent=()=>!!owner&&confirmed.current===owner&&(!meta.suggestionIsCurrent||meta.suggestionIsCurrent());
   return isCurrent()?run(name,args,{...meta,suggestionIsCurrent:isCurrent}):Promise.resolve({accepted:false});
  },[owner,run]);
- const availableSections=keepSuggestionEditors?settingsSections:settingsSections.map(section=>section.id==='chat-input'?{...section,pages:section.pages.filter(([id])=>id!=='suggestion-advanced')}:section);
- const sections=availableSections.map(section=>section.id==='advanced'?{...section,pages:[...section.pages,...extensions.map(item=>['shell:'+item.id,shell.data.packages[item.package]?.manifest?.label||item.id])]}:section);
+ const availableSections=keepSuggestionEditors?settingsSections:settingsSections.map(section=>({...section,pages:section.pages.filter(([id])=>id!=='suggestion-advanced')}));
+ const sections=availableSections.map(section=>section.id==='ai'?{...section,pages:[...section.pages,...extensions.map(item=>['shell:'+item.id,shell.data.packages[item.package]?.manifest?.label||item.id])]}:section);
+ const [query,setQuery]=useState(''),search=useRef(null),searchId=useId(),results=searchSettings(query,sections);
  const {page,section}=settingsLocation(state.view,sections),heading=useRef(null),body=useRef(null),root=useRef(null),[footer,setFooter]=useState(null),[headerTarget,setHeaderTarget]=useState(null);
  useLayoutEffect(()=>{setHeaderTarget(root.current?.closest('.a-dialog')?.querySelector('[data-settings-help]')||null)},[]);
  const compact=useSettingsCompact(root),trail=settingsTrail(state.view,state,sections),route=trail.at(-1),index=compact&&route.key==='index',detail=compact&&trail.length>(settingsParent(page,sections)?3:2);
@@ -62,6 +63,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  const drafts=useSettingsDrafts({ownerRef:root,scope:JSON.stringify([state.client?.hostInstanceId,session?.id,!!state.view?.settingsCanvas])});
  const navigation=useSettingsHistory({compact,trail,view:state.view||{},act,close,body,heading,navigationRef,confirmClose:drafts.confirmClose,hasUnsaved:drafts.hasUnsaved});
  const navigate=(page,reset=false)=>{
+  setQuery('');
   navigation.rememberScroll();
   const destination=settingsBaseNavigation(page,sections);
   // Returning to a retained unfinished connection should reveal its work, not
@@ -78,7 +80,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
    heading.current?.focus({preventScroll:true});
    if(!compact&&body.current)body.current.scrollTop=0;
   }
- },[page,route.key,compact]);
+ },[page,route.key,compact,state.view?.settingsRootVisit]);
  const help=(headerTarget||!state.view?.settingsCanvas)&&<AssistedSettingsButton state={state} dispatch={dispatch||act} disabled={!(state.setup?.providers||[]).some(p=>p.enabled!==false&&p.config?.chat_enabled!==false&&!p.authenticationRequired&&(p.config?.default_model||p.config?.model))} onBeforeStart={drafts.confirmClose} compact={compact} setupRequest={setupRequest} onSetupError={onSetupError}/>;
  const props={state,session,act,navigate};
  // Keep visited editors mounted while the dialog is open. Private fields stay
@@ -128,10 +130,20 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
    <h3 ref={compact?heading:undefined} tabIndex={-1}>{route.title}</h3>
    <div className="a-settings-header-actions">{compact&&help}<button type="button" className="a-icon" data-action="view.update" aria-label="Close settings" onClick={navigation.dismiss}><X/></button></div>
   </header>
-  <nav className="a-settings-sidebar" aria-label="Settings sections">{sections.map((item,index)=>{const Icon=icons[item.id]||Layers;return <React.Fragment key={item.id}>{item.group&&item.group!==sections[index-1]?.group&&<div className="a-settings-category">{item.group}</div>}<button type="button" data-action="view.update" data-settings-section={item.id} aria-current={item.id===section.id?'page':undefined} onClick={()=>navigate(item.pages[0][0],true)}><Icon aria-hidden="true"/><span>{item.title}</span><AttentionBadge count={settingsUnread(state,item)}/></button></React.Fragment>})}</nav>
+  <nav className="a-settings-sidebar" aria-label="Settings sections">
+   <div className="a-settings-search"><label htmlFor={searchId}>Find a setting</label><input ref={search} id={searchId} type="search" value={query} autoComplete="off" placeholder="Search settings" onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'&&query){event.preventDefault();event.stopPropagation();setQuery('')}}}/>
+    {query&&<button type="button" className="a-link" onClick={()=>{setQuery('');search.current?.focus()}}>Clear search</button>}
+   </div>
+   {query.trim()?<><p className="a-caption" role="status">{results.length?`${results.length} ${results.length===1?'setting':'settings'} found`:'No matching settings. Try another word.'}</p>{results.map(row=><button key={row.page} type="button" className="a-settings-search-result" data-action="view.update" onClick={()=>navigate(row.page,true)}><span>{row.title}<small>{row.section}</small></span></button>)}</>:sections.map(item=>{const Icon=icons[item.id]||Layers;return <button key={item.id} type="button" data-action="view.update" data-settings-section={item.id} aria-current={item.id===section.id?'page':undefined} onClick={()=>navigate(item.pages[0][0],true)}><Icon aria-hidden="true"/><span>{item.title}</span><AttentionBadge count={settingsUnread(state,item)}/></button>})}
+  </nav>
   <div ref={body} onScroll={navigation.rememberScroll} className="a-settings-content" role="region" aria-label="Settings content">
    <header className="a-settings-page-heading"><div><h3 ref={!compact?heading:undefined} tabIndex={-1}>{settingsTitle(page,sections)}</h3></div></header>
-   {page!=='storage'&&settingsParent(page,sections)&&<button type="button" className="a-link a-settings-breadcrumb" data-action="view.update" onClick={()=>navigate(settingsParent(page,sections))}><ArrowLeft/>Back to {section.title}</button>}
+   <p className="a-settings-scope-note">{settingsScope(page)}</p>
+   {settingsSectionPages(section).length>1&&<>
+    <nav className="a-settings-subnav" aria-label={section.title+' pages'}>{settingsSectionPages(section).map(([id,title])=><button key={id} type="button" data-action="view.update" data-settings-destination={id} aria-current={id===page||id===settingsParent(page,sections)||page==='overview'&&id==='ai-connections'?'page':undefined} onClick={()=>navigate(id)}>{title}</button>)}</nav>
+    <label className="a-settings-section-picker">{section.title}<select aria-label="Settings page" value={settingsParent(page,sections)||(page==='overview'?'ai-connections':page)} onChange={event=>navigate(event.target.value)}>{settingsSectionPages(section).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label>
+   </>}
+   {page!=='storage'&&settingsParent(page,sections)&&<button type="button" className="a-link a-settings-breadcrumb" data-action="view.update" onClick={()=>navigate(settingsParent(page,sections))}><ArrowLeft/>Back to {settingsTitle(settingsParent(page,sections),sections)}</button>}
    {page!=='updates'&&<AttentionReview state={state} act={act} page={page}/>}
    {page==='ai-connections'&&<SetupJourney state={state} act={act} dispatch={dispatch||act} onBeforeStart={drafts.confirmClose} setupRequest={setupRequest} onSetupError={onSetupError}/>}
    {drafts.count>0&&<p className="a-alert" role="status">You have unsaved settings changes. They are kept while Settings stays open.</p>}

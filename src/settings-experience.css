@@ -12,6 +12,11 @@
 #amp-one .a-settings-sidebar>button>svg{width:17px;height:17px;flex-shrink:0}
 #amp-one .a-settings-sidebar>button>span:first-of-type{flex:1}
 #amp-one .a-settings-sidebar>button:hover,#amp-one .a-settings-sidebar>button[aria-current=page]{background:var(--a-tint);color:var(--a-accent)}
+#amp-one .a-settings-search{padding:4px 4px 14px;flex-shrink:0}
+#amp-one .a-settings-search label{display:block;margin-bottom:6px;font-size:var(--a-text-sm,13px)}
+#amp-one .a-settings-search input{width:100%;box-sizing:border-box;min-height:40px}
+#amp-one .a-settings-search-result small{display:block;margin-top:4px;color:var(--a-muted);font-size:var(--a-text-sm,13px)}
+#amp-one .a-settings-scope-note{margin:0 0 16px;color:var(--a-muted);font-size:var(--a-text-sm,13px);line-height:1.5}
 #amp-one .a-settings-content{padding:26px 28px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;min-height:0}
 #amp-one .a-settings-page-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:22px}
 #amp-one .a-settings-page-heading h3{font-size:26px;letter-spacing:-.6px;margin:7px 0 0;line-height:1.25}
