@@ -819,14 +819,18 @@ async function checkSendFocus(){
  const ring=locator=>locator.evaluate(el=>{
   const style=getComputedStyle(el),box=el.getBoundingClientRect(),width=parseFloat(style.outlineWidth),offset=parseFloat(style.outlineOffset);
   const name=node=>node?(node.getAttribute?.('aria-label')||(typeof node.className==='string'&&node.className)||node.tagName):'nothing';
+  // The painted ring: the border box grown by offset plus width on every side.
+  // It must fit the viewport and, on each axis an ancestor clips, that
+  // ancestor's padding box.
   const reach=offset+width,outer={left:box.left-reach,top:box.top-reach,right:box.right+reach,bottom:box.bottom+reach};
-  const cut=[];
+  const cut=[],clips=[];
   if(outer.left<0||outer.top<0||outer.right>innerWidth||outer.bottom>innerHeight)cut.push('viewport');
   for(let node=el.parentElement;node&&node!==document.documentElement;node=node.parentElement){
-   const clip=getComputedStyle(node);if(clip.overflowX==='visible'&&clip.overflowY==='visible')continue;
+   const clip=getComputedStyle(node),across=clip.overflowX!=='visible',down=clip.overflowY!=='visible';if(!across&&!down)continue;
    const edge=node.getBoundingClientRect(),left=edge.left+parseFloat(clip.borderLeftWidth),top=edge.top+parseFloat(clip.borderTopWidth),
     right=edge.right-parseFloat(clip.borderRightWidth),bottom=edge.bottom-parseFloat(clip.borderBottomWidth);
-   if(outer.left<left-.5||outer.top<top-.5||outer.right>right+.5||outer.bottom>bottom+.5)cut.push(name(node));
+   clips.push({node:name(node),across,down,room:{left:outer.left-left,top:outer.top-top,right:right-outer.right,bottom:bottom-outer.bottom}});
+   if(across&&(outer.left<left-.5||outer.right>right+.5)||down&&(outer.top<top-.5||outer.bottom>bottom+.5))cut.push(name(node));
   }
   // The middle of the ring's band on each side: what is painted there, and on what.
   const middle=offset+width/2,x=(box.left+box.right)/2,y=(box.top+box.bottom)/2;
@@ -847,7 +851,7 @@ async function checkSendFocus(){
   const ink=parse(style.outlineColor);
   const ratios=samples.map(sample=>{if(!sample.backdrop||!ink)return 0;const under=sample.backdrop,mixed={r:ink.a*ink.r+(1-ink.a)*under.r,g:ink.a*ink.g+(1-ink.a)*under.g,b:ink.a*ink.b+(1-ink.a)*under.b};const a=luminance(mixed),b=luminance(under);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)});
   return {focusVisible:el.matches(':focus-visible'),style:style.outlineStyle,width,offset,color:style.outlineColor,
-   box:{width:box.width,height:box.height},cut,covered:samples.filter(sample=>sample.covering).map(sample=>sample.top),under:samples.map(sample=>sample.top),contrast:Math.min(...ratios)};
+   box:{width:box.width,height:box.height},reach,clips,cut,covered:samples.filter(sample=>sample.covering).map(sample=>sample.top),under:samples.map(sample=>sample.top),contrast:Math.min(...ratios)};
  });
  const cases=[
   {name:'light 1280',width:1280,height:900,scheme:'light'},{name:'dark 1280',width:1280,height:900,scheme:'dark'},
@@ -889,12 +893,17 @@ async function checkSendFocus(){
    const other=await ring(add);
    assert.equal(other.offset,-2,item.name+': the add control keeps its ring inside');
    assert.ok(other.contrast>=3,`${item.name}: the add control's ring contrast ${other.contrast.toFixed(2)}`);
+   // Control: an ancestor that clips closer than the ring reaches is reported.
+   const clipping=await page.addStyleTag({content:'#amp-one .a-compact-composer .a-compose-end{overflow:hidden}'});
+   await keyboardFocus(send);
+   const clipped=await ring(send);await clipping.evaluate(node=>node.remove());
+   assert.ok(clipped.cut.some(by=>by.includes('a-compose-end')),item.name+': control, a ring cut by a clipping parent is reported '+JSON.stringify(clipped.cut));
    // Control: the same measurement with Send's ring forced inside its fill.
    await page.addStyleTag({content:'#amp-one .a-compact-composer .a-compose-end>.a-send:focus-visible{outline-offset:-2px!important}'});
    await keyboardFocus(send);
    const inside=await ring(send);
    if(!item.forced)assert.ok(inside.contrast<3,`${item.name}: control, a ring inside the accent fill measures ${inside.contrast.toFixed(2)}`);
-   report.cases.push({scenario:'send-focus-ring',case:item.name,send:focused,add:{offset:other.offset,contrast:other.contrast},insideControl:{offset:inside.offset,contrast:inside.contrast}});
+   report.cases.push({scenario:'send-focus-ring',case:item.name,clippedControl:clipped.cut,send:focused,add:{offset:other.offset,contrast:other.contrast},insideControl:{offset:inside.offset,contrast:inside.contrast}});
    if(item.name==='light 1280')await page.screenshot({path:`${output}/send-focus.png`});
   }finally{await context.close()}
  }
