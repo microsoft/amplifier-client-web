@@ -811,6 +811,103 @@ async function checkQuoteHeader(page){
  }finally{await enlarged.evaluate(node=>node.remove());}
 }
 
+async function checkSendFocus(){
+ // Keyboard focus on the primary action is visible. Send is filled with the
+ // accent, so its ring is outside the button, on the composer surface: not
+ // cut, not covered, 3:1 against what it is drawn on. The composer boundary
+ // and the other controls keep their ring inside.
+ const ring=locator=>locator.evaluate(el=>{
+  const style=getComputedStyle(el),box=el.getBoundingClientRect(),width=parseFloat(style.outlineWidth),offset=parseFloat(style.outlineOffset);
+  const name=node=>node?(node.getAttribute?.('aria-label')||(typeof node.className==='string'&&node.className)||node.tagName):'nothing';
+  // The painted ring: the border box grown by offset plus width on every side.
+  // It must fit the viewport and, on each axis an ancestor clips, that
+  // ancestor's padding box.
+  const reach=offset+width,outer={left:box.left-reach,top:box.top-reach,right:box.right+reach,bottom:box.bottom+reach};
+  const cut=[],clips=[];
+  if(outer.left<0||outer.top<0||outer.right>innerWidth||outer.bottom>innerHeight)cut.push('viewport');
+  for(let node=el.parentElement;node&&node!==document.documentElement;node=node.parentElement){
+   const clip=getComputedStyle(node),across=clip.overflowX!=='visible',down=clip.overflowY!=='visible';if(!across&&!down)continue;
+   const edge=node.getBoundingClientRect(),left=edge.left+parseFloat(clip.borderLeftWidth),top=edge.top+parseFloat(clip.borderTopWidth),
+    right=edge.right-parseFloat(clip.borderRightWidth),bottom=edge.bottom-parseFloat(clip.borderBottomWidth);
+   clips.push({node:name(node),across,down,room:{left:outer.left-left,top:outer.top-top,right:right-outer.right,bottom:bottom-outer.bottom}});
+   if(across&&(outer.left<left-.5||outer.right>right+.5)||down&&(outer.top<top-.5||outer.bottom>bottom+.5))cut.push(name(node));
+  }
+  // The middle of the ring's band on each side: what is painted there, and on what.
+  const middle=offset+width/2,x=(box.left+box.right)/2,y=(box.top+box.bottom)/2;
+  const parse=color=>{const m=/rgba?\(([^)]+)\)/.exec(color);if(!m)return null;const [r,g,b,a=1]=m[1].split(/[ ,/]+/).filter(Boolean).map(Number);return {r,g,b,a}};
+  const samples=[[x,box.top-middle],[x,box.bottom+middle],[box.left-middle,y],[box.right+middle,y]].map(([px,py])=>{
+   const top=document.elementFromPoint(px,py);let backdrop=null;
+   for(let node=top;node&&!backdrop;node=node.parentElement){const color=parse(getComputedStyle(node).backgroundColor);if(color&&color.a===1)backdrop=color}
+   // An element beside the control may reach under the ring. It covers the ring
+   // only if it, or something between it and the control's own ancestors, paints there.
+   let covering=false;
+   for(let node=top;node&&node!==el&&!node.contains(el);node=node.parentElement){
+    const paint=getComputedStyle(node),fill=parse(paint.backgroundColor);
+    if(fill&&fill.a>0||paint.backgroundImage!=='none')covering=true;
+   }
+   return {top:name(top),covering:covering||!top,backdrop};
+  });
+  const luminance=c=>[c.r,c.g,c.b].map(v=>{const s=v/255;return s<=.04045?s/12.92:((s+.055)/1.055)**2.4}).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+  const ink=parse(style.outlineColor);
+  const ratios=samples.map(sample=>{if(!sample.backdrop||!ink)return 0;const under=sample.backdrop,mixed={r:ink.a*ink.r+(1-ink.a)*under.r,g:ink.a*ink.g+(1-ink.a)*under.g,b:ink.a*ink.b+(1-ink.a)*under.b};const a=luminance(mixed),b=luminance(under);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)});
+  return {focusVisible:el.matches(':focus-visible'),style:style.outlineStyle,width,offset,color:style.outlineColor,
+   box:{width:box.width,height:box.height},reach,clips,cut,covered:samples.filter(sample=>sample.covering).map(sample=>sample.top),under:samples.map(sample=>sample.top),contrast:Math.min(...ratios)};
+ });
+ const cases=[
+  {name:'light 1280',width:1280,height:900,scheme:'light'},{name:'dark 1280',width:1280,height:900,scheme:'dark'},
+  {name:'light 390 coarse',width:390,height:844,scheme:'light',touch:true},{name:'dark 320',width:320,height:700,scheme:'dark'},
+  {name:'forced colors 1280',width:1280,height:900,scheme:'light',forced:true},{name:'forced colors 390',width:390,height:844,scheme:'light',forced:true},
+ ];
+ for(const item of cases){
+  const context=await browser.newContext({viewport:{width:item.width,height:item.height},hasTouch:!!item.touch});
+  const page=await context.newPage();
+  try{
+   page.on('pageerror',error=>report.errors.push(error.message));
+   await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    if(url.pathname.startsWith('/api/')||!['127.0.0.1','localhost'].includes(url.hostname)&&!['data:','blob:'].includes(url.protocol)){report.blockedRequests++;return route.abort('blockedbyclient');}
+    return route.continue();
+   });
+   if(item.forced)await page.emulateMedia({forcedColors:'active'});
+   await page.goto(vite.resolvedUrls.local[0]+'reading-space-composer');
+   await expect(editor(page)).toBeVisible();
+   await page.waitForFunction(()=>!!window.readingSpaceFixture);
+   await page.evaluate(item=>{window.readingSpaceFixture.configure({height:item.height,width:item.width,font:16,attachments:0,scheme:item.scheme,whitespace:false,suggestion:'hidden',submittedControl:false})},item);
+   await settle(page);
+   if(item.touch)assert.equal(await page.evaluate(()=>matchMedia('(pointer:coarse)').matches),true,item.name);
+   const send=page.getByRole('button',{name:'Synthetic primary',exact:true}),add=page.getByRole('button',{name:'Synthetic add',exact:true});
+   const keyboardFocus=async control=>{await control.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');await expect(control).toBeFocused()};
+   const resting=await send.evaluate(el=>{const box=el.getBoundingClientRect();return {width:box.width,height:box.height}});
+   await keyboardFocus(send);
+   const focused=await ring(send);
+   assert.equal(focused.focusVisible,true,item.name+': real keyboard focus on Send');
+   assert.equal(focused.style,'solid',item.name);assert.ok(focused.width>=2,item.name+': at least 2px');
+   assert.deepEqual(focused.cut,[],item.name+': the ring is not cut');
+   assert.deepEqual(focused.covered,[],item.name+': nothing is painted over the ring');
+   assert.ok(focused.contrast>=3,`${item.name}: ring contrast ${focused.contrast.toFixed(2)} against what it is drawn on`);
+   assert.deepEqual(focused.box,resting,item.name+': the target is unchanged by focus');
+   // The composer boundary keeps its ring inside while Send has focus, and another control keeps its own inside.
+   const surface=await send.evaluate(el=>{const style=getComputedStyle(el.closest('.a-compose-surface'));return {style:style.outlineStyle,width:parseFloat(style.outlineWidth),offset:parseFloat(style.outlineOffset)}});
+   assert.deepEqual(surface,{style:'solid',width:2,offset:-2},item.name+': composer boundary');
+   await keyboardFocus(add);
+   const other=await ring(add);
+   assert.equal(other.offset,-2,item.name+': the add control keeps its ring inside');
+   assert.ok(other.contrast>=3,`${item.name}: the add control's ring contrast ${other.contrast.toFixed(2)}`);
+   // Control: an ancestor that clips closer than the ring reaches is reported.
+   const clipping=await page.addStyleTag({content:'#amp-one .a-compact-composer .a-compose-end{overflow:hidden}'});
+   await keyboardFocus(send);
+   const clipped=await ring(send);await clipping.evaluate(node=>node.remove());
+   assert.ok(clipped.cut.some(by=>by.includes('a-compose-end')),item.name+': control, a ring cut by a clipping parent is reported '+JSON.stringify(clipped.cut));
+   // Control: the same measurement with Send's ring forced inside its fill.
+   await page.addStyleTag({content:'#amp-one .a-compact-composer .a-compose-end>.a-send:focus-visible{outline-offset:-2px!important}'});
+   await keyboardFocus(send);
+   const inside=await ring(send);
+   if(!item.forced)assert.ok(inside.contrast<3,`${item.name}: control, a ring inside the accent fill measures ${inside.contrast.toFixed(2)}`);
+   report.cases.push({scenario:'send-focus-ring',case:item.name,clippedControl:clipped.cut,send:focused,add:{offset:other.offset,contrast:other.contrast},insideControl:{offset:inside.offset,contrast:inside.contrast}});
+   if(item.name==='light 1280')await page.screenshot({path:`${output}/send-focus.png`});
+  }finally{await context.close()}
+ }
+}
 async function checkQuoteSourceTarget(){
  // A coarse pointer. Every control in the head of a quote card is a 44 px
  // target in both directions, the source control with a short name included,
@@ -888,6 +985,7 @@ try{
  else if(process.argv.includes('--quote-capacity'))await checkQuoteCapacity(page);
  else if(process.argv.includes('--quote-head'))await checkQuoteHeader(page);
  else if(process.argv.includes('--quote-source'))await checkQuoteSourceTarget();
+ else if(process.argv.includes('--send-focus'))await checkSendFocus();
  else{await checkReadingSpace(page);await checkQuoteCapacity(page);await checkQuoteHeader(page);await checkQuoteSourceTarget();}
  assert.deepEqual(report.errors,[]);assert.equal(report.blockedRequests,0);
  await page.screenshot({path:`${output}/reading-space.png`,mask:[page.locator('input,textarea,[contenteditable],[data-private]')]});

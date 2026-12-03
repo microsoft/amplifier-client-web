@@ -274,3 +274,16 @@ test('the resize pass reads the tallest collapsed quote card of its own editor, 
  assert.equal(f.element.style.minHeight,'44px','The empty minimum stays one line');
  assert.ok(queries.every(selector=>selector==='.a-composer-quote'),'Only quote cards of this editor are read');
 });
+
+test('Send keeps a focus ring that can be seen; the composer boundary and the other controls keep theirs inside',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const css=await readFile(new URL('../src/compact-composer.css',import.meta.url),'utf8');
+ const boundary=css.indexOf('#amp-one .a-compact-composer .a-compose-surface:focus-within{'),inside=css.indexOf('#amp-one .a-compact-composer :focus-visible{outline-offset:-2px}'),
+  send=css.indexOf('#amp-one .a-compact-composer .a-compose-end>.a-send:focus-visible{outline-offset:2px}');
+ assert.ok(boundary>=0&&/outline:2px solid var\(--a-accent\);outline-offset:-2px;/.test(css.slice(boundary,boundary+140)),'the composer boundary keeps its ring inside');
+ assert.ok(inside>boundary,'the controls of the compact composer keep their rings inside');
+ // Send is filled with the accent; its accent ring is only visible outside the fill.
+ assert.ok(send>inside,'Send overrides the inside ring after it');
+ assert.equal(css.split('.a-send:focus-visible').length,2,'one rule decides the Send ring');
+});
+

@@ -18,6 +18,9 @@
  outline:2px solid var(--a-accent);outline-offset:-2px;
 }
 #amp-one .a-compact-composer :focus-visible{outline-offset:-2px}
+/* Send is filled with the accent, so an accent ring inside it cannot be seen.
+   Its ring stays outside the button, on the composer surface. */
+#amp-one .a-compact-composer .a-compose-end>.a-send:focus-visible{outline-offset:2px}
 #amp-one .a-compact-composer .a-compose-writing{grid-area:writing;min-width:0;align-self:center}
 #amp-one .a-compact-composer .a-compose-add{grid-area:add;display:flex;align-items:center}
 #amp-one .a-compact-composer .a-compose-end{grid-area:end;display:flex;align-items:center;gap:2px;min-width:0}
