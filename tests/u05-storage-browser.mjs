@@ -115,6 +115,40 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.evidence').map(c=>c.args)),[{}, {before:'before-test-A'}]);
   await mark('U05-B08','saved evidence incomplete/expired/earlier-page exact cursor');
 
+  // Each cleanup field keeps one accessible name while its value is valid,
+  // invalid and corrected. Its message is its description, outside the label.
+  await mount('cleanup',{preview});
+  {
+   const section=page.getByRole('region',{name:'Automatic cleanup',exact:true});
+   await section.getByText('Retention and size',{exact:true}).click();
+   for(const [name,invalid,valid,switchOn] of [
+    ['Keep unused copies for days','-1','21',null],
+    ['Size target for unused copies (GiB)','-1','2',null],
+    ['Keep temporary test workspaces for days','0','45','Expire temporary test workspace copies'],
+    ['Keep operation output for days','0','45','Expire saved operation output'],
+   ]){
+    if(switchOn)await section.getByLabel(switchOn,{exact:true}).check();
+    const field=section.getByLabel(name,{exact:true});
+    await expect(field).toHaveCount(1);await expect(field).toHaveAccessibleName(name);await expect(field).toHaveAccessibleDescription('');
+    await field.fill(invalid);
+    await expect(field).toHaveCount(1);await expect(field).toHaveAccessibleName(name);
+    await expect(field).toHaveAttribute('aria-invalid','true');await expect(field).toHaveAccessibleDescription(/^Enter /);
+    const layout=await field.evaluate(input=>{
+     const message=document.getElementById(input.getAttribute('aria-describedby')),box=node=>{const {left,top,right,bottom}=node.getBoundingClientRect();return {left,top,right,bottom}};
+     const label=input.closest('label'),region=input.closest('section'),after=message.nextElementSibling;
+     return {insideLabel:label.contains(message),visible:message.getClientRects().length>0,message:box(message),input:box(input),region:box(region),after:after?box(after):null};
+    });
+    assert.equal(layout.insideLabel,false,name+': the message is outside the label');
+    assert.equal(layout.visible,true,name+': the message is shown');
+    // This loopback has no settings styles, so only what holds without them is checked here.
+    assert.ok(layout.message.left>=layout.region.left-1&&layout.message.right<=layout.region.right+1,name+': the message is inside the section');
+    // The same exact-name lookup still finds the field to correct it.
+    await section.getByLabel(name,{exact:true}).fill(valid);
+    await expect(field).toHaveAccessibleName(name);await expect(field).toHaveAccessibleDescription('');
+    await expect(field).not.toHaveAttribute('aria-invalid','true');
+   }
+   await mark('U05-B08a','each cleanup field keeps one accessible name valid, invalid and corrected; its message is its description, shown outside the label');
+  }
   await mount('cleanup',{preview});
   await page.getByRole('button',{name:'Review unused copies'}).click();
   await expect(page.getByText('The inspection was limited.',{exact:false})).toBeVisible();
