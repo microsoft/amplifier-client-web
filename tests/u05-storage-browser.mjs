@@ -158,6 +158,55 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   }
   await mark('U05-B13','malformed JSON and partial JSONL exact bytes forwarded; authoritative refusal shown');
 
+  // The import trigger follows its own import. A read of another settings page
+  // turns the page-wide management phase to working for a moment; a disabled
+  // button takes no focus and drops the focus it has.
+  const choose=page.locator('.a-file-drop button[data-action="history.importFile"]');
+  const publish=patch=>page.evaluate(patch=>window.u05SetState(patch),patch);
+  const operation=(action,phase)=>({management:{phase,operation:action,error:null},actionStatus:{[action]:{phase,error:null,commandId:'u05-'+action}}});
+  const imports=()=>page.evaluate(()=>window.u05Calls.filter(c=>c.action==='history.importFile').length);
+  const dropSecond=()=>page.evaluate(()=>{const data=new DataTransfer();data.items.add(new File(['{"messages":[]}'],'second.json',{type:'application/json'}));document.querySelector('.a-file-drop').dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}))});
+  const file={name:'held.json',mimeType:'application/json',buffer:Buffer.from('{"messages":[]}')};
+  await mount('history',{importHold:true});
+  await publish(operation('routing.list','working'));
+  await expect(choose).toBeEnabled();
+  await choose.focus();await expect(choose).toBeFocused();
+  await publish(operation('routing.list','ready'));await expect(choose).toBeFocused();
+  await mark('U05-B13a','a background read before focus leaves the import trigger enabled and focusable');
+  await publish(operation('providers.decisionModels','working'));
+  await expect(choose).toBeEnabled();await expect(choose).toBeFocused();
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.keyboard.press('Enter')]);
+  await publish(operation('providers.decisionModels','ready'));
+  await mark('U05-B13b','a background read while the trigger holds focus keeps focus; Enter opens the chooser');
+  await chooser.setFiles(file);
+  await expect(choose).toBeDisabled();await expect(choose).toHaveAttribute('aria-busy','true');await expect(choose).toContainText('Importing conversation…');
+  assert.equal(await imports(),1);
+  await dropSecond();assert.equal(await imports(),1,'A second file is refused while the first is being received');
+  // The producer admits the request and reports its own action as working, then queued behind another mutation.
+  await publish(operation('history.importFile','working'));
+  await page.evaluate(()=>window.u05ReleaseImport('accepted'));
+  await expect(choose).not.toHaveAttribute('aria-busy','true');await expect(choose).toBeDisabled();
+  await dropSecond();assert.equal(await imports(),1,'A second file is refused while the import action is working');
+  await publish({actionStatus:{'history.importFile':{phase:'queued',error:null,commandId:'u05-history.importFile'}},management:{phase:'working',operation:'maintenance.backup',error:null}});
+  await expect(choose).toBeDisabled();
+  await publish(operation('history.importFile','ready'));
+  await expect(choose).toBeEnabled();assert.equal(await imports(),1);
+  await mark('U05-B13c','one import: the trigger is held while receiving and while its own action is queued or working');
+  for(const [outcome,alert] of [['refused','parser refused malformed transcript'],['unknown',null]]){
+   await mount('history',{importHold:true});
+   await page.locator('input[type=file]').setInputFiles(file);
+   await expect(choose).toBeDisabled();
+   await page.evaluate(outcome=>window.u05ReleaseImport(outcome),outcome);
+   await expect(choose).toBeEnabled();
+   if(alert)await expect(page.getByRole('alert')).toContainText(alert);else await expect(page.getByRole('alert')).toHaveCount(0);
+   assert.equal(await imports(),1,`${outcome}: the request is not sent again`);
+  }
+  await mark('U05-B13d','a refused import shows the producer error as before; an unconfirmed one is not replayed');
+  await mount('repair');
+  await publish(operation('routing.list','working'));
+  await expect(page.getByRole('button',{name:'Create full backup',exact:true})).toBeDisabled();
+  await mark('U05-B13e','the other maintenance controls keep the page-wide phase');
+
   await mount('reset');
   await expect(page.getByRole('button',{name:'Preview selected reset'})).toBeDisabled();
   await page.getByRole('checkbox',{name:'Clear downloaded bundle and module caches'}).check();
