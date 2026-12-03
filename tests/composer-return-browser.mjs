@@ -49,11 +49,17 @@ async function compactHelpLayout(page,composer,expectedHelp,scenario){
   const field=el.querySelector('[role="textbox"]'),form=el.closest('form'),help=form.querySelector('[data-part="composer-return-help"]');
   const layout=el.closest('[data-part="workspace"]'),navigation=layout.querySelector('#workspace-navigation');
   const model=el.querySelector('.a-model-trigger'),modelBox=rect(model);
-  return {surface:rect(el),editor:rect(field),help:rect(help),configuration:rect(form.querySelector('.a-compose-configuration')),
+  const hit=node=>{const box=rect(node);return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));};
+  const fieldStyle=getComputedStyle(field),px=name=>Number.parseFloat(fieldStyle[name])||0;
+  const configuration=form.querySelector('.a-compose-configuration');
+  return {surface:rect(el),editor:rect(field),help:rect(help),configuration:rect(configuration),
+   editorLine:px('lineHeight'),editorInsets:px('paddingTop')+px('paddingBottom')+px('borderTopWidth')+px('borderBottomWidth'),
+   controls:[...configuration.querySelectorAll('button')].filter(button=>button.getClientRects().length).map(button=>({...rect(button),hit:hit(button)})),
+   form:rect(form),panel:rect(el.closest('.a-conversation')),
    model:{...modelBox,hit:model.contains(document.elementFromPoint(modelBox.x+modelBox.width/2,modelBox.y+modelBox.height/2))},
    finePointer:matchMedia('(pointer:fine)').matches,
    narrowConversation:el.closest('.a-conversation').clientWidth<=360,
-   actionButtons:[...el.querySelectorAll('.a-compose-add>button,.a-compose-end>button,.a-dictation>button')].filter(button=>button.getClientRects().length).map(rect),
+   actionButtons:[...el.querySelectorAll('.a-compose-add>button,.a-compose-end>button,.a-dictation>button')].filter(button=>button.getClientRects().length).map(button=>({...rect(button),hit:hit(button)})),
    responsive:{navigationNarrow:layout.dataset.navigationNarrow,narrow:layout.dataset.narrow,
     navigationHidden:navigation.hidden,navigationDocked:navigation.dataset.docked,navigation:rect(navigation),
     navigationQuery:matchMedia('(max-width: 640px)').matches,canvasQuery:matchMedia('(max-width: 900px)').matches},
@@ -65,12 +71,24 @@ async function compactHelpLayout(page,composer,expectedHelp,scenario){
    buttons:[...el.querySelectorAll('button')].filter(button=>button.getClientRects().length).map(rect)};
  });
  const check=geometry=>{
-  // Accepted PR98 keeps writing above one action row at every width. Bound
-  // those two rows explicitly, rather than carrying the retired single-row cap.
+  // Writing sits above the controls at every width. An empty editor is one
+  // natural line plus its insets (PR145), not a reserved 44px. The controls
+  // take one row, or two when their labels and pointer targets do not fit in
+  // one; there is no promise of a single row and no blank row.
   const actionHeight=geometry.finePointer?32:44;
-  assert.ok(Math.abs(geometry.editor.height-44)<=1,'The shared resize owner retains the 44px empty editor minimum');
+  const emptyEditor=Math.ceil(geometry.editorLine+geometry.editorInsets);
+  assert.ok(geometry.editorLine>0&&Math.abs(geometry.editor.height-emptyEditor)<=1,'An empty editor is one natural line plus its insets, with no reserved blank lines');
   const frame=geometry.narrowConversation?14:8; // Narrow: 10px padding + 2px gap + 2px border.
-  assert.ok(Math.abs(geometry.surface.height-(44+actionHeight+frame))<=1,'Exactly writing and action rows plus their declared frame; no blank spacer');
+  // Controls of one row share a centre line; their own heights may differ.
+  const centres=geometry.controls.map(box=>box.y+box.height/2).sort((a,b)=>a-b);
+  const rows=centres.filter((centre,index)=>index===0||centre-centres[index-1]>actionHeight/2).length;
+  assert.ok(rows>=1&&Math.abs(geometry.configuration.height-rows*actionHeight)<=1,'The configuration cell is exactly its rows of controls; no blank row');
+  const oneRowWidth=geometry.controls.reduce((sum,box)=>sum+box.width,0);
+  assert.equal(rows>1,oneRowWidth>geometry.configuration.width+1,'Controls wrap to another row only when they do not fit in one');
+  assert.ok(Math.abs(geometry.surface.height-(emptyEditor+geometry.configuration.height+frame))<=1,'Exactly the writing row, the rows of controls and their declared frame; no blank spacer');
+  assert.ok(geometry.form.y>=geometry.panel.y-1&&geometry.form.y+geometry.form.height<=geometry.panel.y+geometry.panel.height+1&&geometry.form.height<=geometry.panel.height/2,
+   'The whole composer stays inside its panel and within half of it');
+  assert.ok([...geometry.controls,...geometry.actionButtons].every(box=>box.hit),'Every composer control is visible and an actual hit target');
   assert.equal(geometry.responsive.navigationNarrow,String(geometry.responsive.navigationQuery),'Measure only after the rendered navigation breakpoint matches this viewport');
   assert.equal(geometry.responsive.narrow,String(geometry.responsive.canvasQuery),'Measure only after the rendered workspace breakpoint matches this viewport');
   if(geometry.responsive.navigationQuery){
@@ -96,7 +114,7 @@ async function compactHelpLayout(page,composer,expectedHelp,scenario){
   assert.ok(geometry.actionButtons.length>=2,'Frequent add/primary actions remain present');
   for(const box of geometry.actionButtons){
    assert.ok(box.width>=actionHeight&&box.height>=actionHeight,'Frequent actions retain 44px coarse-pointer or 32px fine-pointer targets');
-   assert.ok(Math.abs(box.y+box.height/2-(geometry.configuration.y+geometry.configuration.height/2))<=1,'Action and model controls share one aligned row');
+   assert.ok(Math.abs(box.y+box.height/2-(geometry.configuration.y+geometry.configuration.height/2))<=1,'Action buttons are centred on the rows of model controls');
    assert.ok(box.x>=geometry.surface.x&&box.x+box.width<=geometry.surface.x+geometry.surface.width+1);
    assert.ok(box.x+box.width<=geometry.model.x||box.x>=geometry.model.x+geometry.model.width,'Model never overlaps an adjacent action');
   }
@@ -117,6 +135,15 @@ async function compactHelpLayout(page,composer,expectedHelp,scenario){
   assert.throws(()=>check(broken),/Model settings minimum target/);
   compactGeometry.push({scenario,negativeControl:'undersized model target',rejected:true,...broken});
  }finally{await model.evaluate((node,value)=>value===null?node.removeAttribute('style'):node.setAttribute('style',value),modelStyle)}
+ check(await measure());
+ // A blank row under the controls must be rejected, whatever the row count.
+ const cell=surface.locator('.a-compose-configuration'),cellStyle=await cell.getAttribute('style');
+ try{
+  await cell.evaluate(node=>{node.style.minHeight=`${node.getBoundingClientRect().height+44}px`});
+  const padded=await measure();
+  assert.throws(()=>check(padded),/no blank row/);
+  compactGeometry.push({scenario,negativeControl:'blank row under the controls',rejected:true,...padded});
+ }finally{await cell.evaluate((node,value)=>value===null?node.removeAttribute('style'):node.setAttribute('style',value),cellStyle)}
  check(await measure());
  // The former visible-help requirement was explicitly replaced by the user.
  // Restore that caption temporarily: the same no-visible-hint/no-spacer oracle
