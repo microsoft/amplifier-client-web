@@ -8,6 +8,9 @@ export function useDraftDiscovery({enabled,setup,defaults,configurationRevision,
  latest.current={act,needsProviders};
  const key=JSON.stringify([draftDefaultsKey(setup),configurationRevision,hostInstanceId]);
  const managed=setup.location?.kind==='managed';
+ // The published roster has one owner at a time. Settings reads it for its own
+ // owner while this draft stays mounted, so the draft asks for its own again.
+ const reacquire=defaults.phase==='ready'&&!!needsProviders;
  useEffect(()=>{
   if(!enabled||defaults.phase==='ready'||typeof window==='undefined')return;
   const reconnect=()=>retry(value=>value+1);
@@ -35,7 +38,7 @@ export function useDraftDiscovery({enabled,setup,defaults,configurationRevision,
    if(needsProviders)Promise.resolve().then(()=>act('providers.list',{workspace:setup.workspace,...location})).catch(()=>{});
   },250);
   return()=>{live=false;clearTimeout(timer);clearTimeout(slow)};
- },[enabled,key,defaults.phase,attempt]);
+ },[enabled,key,defaults.phase,attempt,reacquire]);
  const current=status.key===key&&status.attempt===attempt&&defaults.phase!=='ready'?status:{};
  return {...current,retry:()=>retry(value=>value+1)};
 }
