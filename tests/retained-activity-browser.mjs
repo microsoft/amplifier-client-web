@@ -62,6 +62,8 @@ try{
   if(path==='/api/actions'){
    const envelope=request.postDataJSON(),body=envelope.action==='shell.command'?(envelope.args.command||envelope.args):envelope;
    calls.push(body);
+   // The computer chooser reads its list on its own; the read changes nothing.
+   if(body.action==='computers.list')return route.fulfill({json:{accepted:true,result:{sessionId:body.args?.sessionId||null,devices:[]}}});
    assert.ok(['shell.report','runtime.control','theme.list'].includes(body.action),'Passive details must not mutate: '+body.action);
    return route.fulfill({json:{accepted:true,state:decorate(shell.state()),result:{}}});
   }
@@ -121,7 +123,7 @@ try{
  await expect(detailStatus).toHaveText('Working');
  await page.screenshot({path:artifacts+'/fresh.png'});
  assert.deepEqual(errors,[]);
- assert.ok(calls.every(row=>['shell.report','runtime.control','theme.list'].includes(row.action)));
+ assert.ok(calls.every(row=>['shell.report','runtime.control','theme.list','computers.list'].includes(row.action)));
  proof.status='PASS';proof.errors=errors;proof.calls=calls;
  console.log(JSON.stringify(proof,null,2));
 }catch(error){

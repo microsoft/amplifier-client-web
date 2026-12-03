@@ -43,6 +43,9 @@ try{
    // The mobile header opens navigation and closes its toolbar menu together.
    // Rail-dismiss actions contain only navExpanded; neither starts session work.
    state={...state,revision:state.revision+1,view:{...state.view,...body.args.patch}};
+  }else if(body.action==='computers.list'){
+   // The computer chooser reads its list on its own; the read changes nothing.
+   return route.fulfill({json:{accepted:true,result:{sessionId:body.args?.sessionId||null,devices:[]}}});
   }else if(!['shell.report','attention.read','bundles.list','configuration.defaults','providers.list','theme.list'].includes(body.action)&&
      !(body.action==='runtime.control'&&body.args.operation==='configuration.catalog')){
    unexpectedActions.push(body.action);
@@ -86,7 +89,7 @@ try{
   const range=document.createRange();
   range.selectNodeContents(node);
   const notice=node.closest('[data-part="context-degradation"]'),button=notice.querySelector('button').getBoundingClientRect();
-  const composer=notice.parentElement.querySelector('[data-part="composer"]').getBoundingClientRect();
+  const composer=document.querySelector('[data-part="composer"]').getBoundingClientRect();
   return {lines:range.getClientRects().length,copyFits:node.scrollWidth<=node.clientWidth,
    noticeBottom:notice.getBoundingClientRect().bottom,composerTop:composer.top,width:button.width,height:button.height};
  });

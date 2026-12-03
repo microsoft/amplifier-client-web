@@ -227,6 +227,9 @@ async function runCase(fault){
      drafts.set(id,{draft:patch.draft,draftDocument:patch.draftDocument??null});
     }
     state.view={...state.view,...patch};state.revision++;
+   }else if(body.action==='computers.list'){
+    // The computer chooser reads its list on its own; the read changes nothing.
+    return route.fulfill({json:{accepted:true,result:{sessionId:body.args?.sessionId||null,devices:[]}}});
    }else if(!['shell.report','attention.read','bundles.list','configuration.defaults','providers.list','theme.list'].includes(body.action)&&
             !(body.action==='runtime.control'&&body.args.operation==='configuration.catalog')){
     result.blockedRequests.push(body.action);
