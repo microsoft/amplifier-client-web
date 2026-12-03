@@ -1226,6 +1226,42 @@ test('an older own ACK echo still admits navigation without replaying its conten
  }finally{await e.close()}
 });
 
+test('a waiting toggle keeps its navigation field across the delayed echo of an earlier own write',async()=>{
+ // Actual queue, three toggles of Provider & access: A opens, B closes while A
+ // is outstanding, the host's state for A arrives, C toggles what is displayed.
+ for(const [order,expectedWrites] of [['accept-stream-first',[true,true]],['accept',[true,false,true]]]){
+  const e=await editor({optimistic:true,queued:true});
+  const access=()=>e.root.root.find(node=>node.type==='details'&&node.props.className==='a-provider-access');
+  const toggle=()=>renderAct(async()=>access().findByType('summary').props.onClick({preventDefault(){}}));
+  const writes=()=>e.executed.map(call=>call.args.patch.providerEditor.accessOpen);
+  const advancedShown=()=>e.root.root.findAll(node=>node.type==='textarea'&&node.props.id==='provider-config').length===1;
+  try{
+   assert.equal(access().props.open,false,order);
+   await toggle();assert.equal(access().props.open,true,order+': A is painted');
+   await toggle();assert.equal(access().props.open,false,order+': B is painted');
+   assert.deepEqual(writes(),[true],order+': B waits behind the outstanding A');
+   e.receiptMode(order);await e.settleNext();
+   assert.equal(e.authoritative().view.providerEditor.accessOpen,true,order+': the host holds A');
+   assert.equal(access().props.open,false,order+': the echo of A cannot reopen what the waiting B closed');
+   // Another producer's change to a navigation field that B did not touch
+   // still applies, together with the host's older value of the one B owns.
+   assert.equal(advancedShown(),true);
+   await e.fresh({providerEditor:{...e.authoritative().view.providerEditor,advanced:false}});
+   assert.equal(advancedShown(),false,order+': untouched shared navigation still applies');
+   assert.equal(access().props.open,false,order+': the owned field stays with the waiting patch');
+   await toggle();assert.equal(access().props.open,true,order+': C toggles the displayed state');
+   for(let step=0;step<4;step++)await e.settleNext();
+   assert.deepEqual(writes(),expectedWrites,order+': the write after C carries the displayed value');
+   assert.equal(e.authoritative().view.providerEditor.accessOpen,true,order+': the host ends with C');
+   assert.equal(e.authoritative().view.providerEditor.advanced,false,order);
+   assert.equal(access().props.open,true,order+': the editor ends with C');
+   // After settlement the shared view owns navigation again.
+   await e.fresh({providerEditor:{...e.authoritative().view.providerEditor,accessOpen:false}});
+   assert.equal(access().props.open,false,order+': navigation follows the shared view after settlement');
+  }finally{await e.close()}
+ }
+});
+
 test('UI projection strips incoming attribution fields instead of trusting wire-supplied metadata',()=>{
  const tracker=createProviderEditorRevisions();
  const empty={revision:1,client:{hostInstanceId:'host'},view:{},providerEditorRevisions:{global:{from:999,to:999}},providerEditorRevision:{from:999,to:999}};

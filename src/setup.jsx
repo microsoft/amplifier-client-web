@@ -55,7 +55,11 @@ function useDraft(state,key,defaults,act){
   const incoming=switched&&pending.current||preserveUnknown||olderOwn?Object.fromEntries(Object.entries(shared).filter(([field])=>draftNavigation.has(field))):shared;
   const next={...current,...incoming};
   if(incoming.id!==undefined&&incoming.selectionKey===undefined&&incoming.id!==current.id)next.selectionKey=incoming.id;
-  for(const [field,value] of Object.entries(pending.current?.patch||{}))if(!draftNavigation.has(field))next[field]=value;
+  // The waiting local patch owns every field it changed, navigation included:
+  // the echo of an earlier own write must not move the editor back before the
+  // newer value is published. Navigation it did not touch still follows the
+  // shared view, and all of it does again once the patch settles.
+  for(const [field,value] of Object.entries(pending.current?.patch||{}))next[field]=value;
   latest.current=next;setDraft(next);
  },[shared,state.revision,branchRevision,host,settled]);
  const edit=patch=>{
