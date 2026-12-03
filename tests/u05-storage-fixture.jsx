@@ -16,6 +16,8 @@ window.u05Mount=(mode,config={})=>{
 function Fixture({mode,config,serial}){
  const [state,setState]=useState({sessions:[],view:{maintenanceDraft:{}},maintenance:{},...config.state});
  useEffect(()=>{window.u05Mounted=serial},[serial]);
+ // Host state the producer publishes on its own: management phase and action status.
+ useEffect(()=>{window.u05SetState=patch=>setState(old=>({...old,...patch}));return()=>{delete window.u05SetState}},[]);
  async function act(action,args={},options={}){
   window.u05Calls.push({action,args:structuredClone(args),options:structuredClone(options)});
   const ok=result=>({accepted:true,result});
@@ -36,6 +38,12 @@ function Fixture({mode,config,serial}){
   if(action==='storage.backupDeletePreview')return ok(config.backupReview);
   if(action==='maintenance.reset'&&!args.apply){
    setState(old=>({...old,maintenance:{...old.maintenance,resetPreview:{parts:args.parts,paths:['/fixture/recovery-only']}}}));return ok({});
+  }
+  if(action==='history.importFile'&&config.importHold){
+   // The request is on its way: the test decides how the producer answers.
+   const outcome=await new Promise(resolve=>{window.u05ReleaseImport=value=>{delete window.u05ReleaseImport;resolve(value)}});
+   if(outcome==='accepted')return ok({});
+   if(outcome==='unknown')return {unconfirmed:true,status:503,error:'U05 acknowledgement unknown'};
   }
   if(action==='history.importFile'){
    // Simulates the authoritative parser refusing malformed/partial content.

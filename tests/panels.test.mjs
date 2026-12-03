@@ -189,3 +189,21 @@ test('saved observation windows and partial live tails do not invent whole-turn 
   assert.match(html,flags.observationWindow?/Recent saved work/:/Working/);
  }
 });
+
+test('the history import follows its own action, not the page-wide management phase',()=>{
+ const base={view:{settingsSection:'maintenance',settingsExpanded:['history']},sessions:[{id:'native',title:'CLI chat'}],selectedSessionId:'native'};
+ const tags=(state,action)=>[...renderToStaticMarkup(React.createElement(MaintenanceSettings,{state,act:()=>{}})).matchAll(new RegExp('<(?:button|input)[^>]*data-action="'+action.replace('.','\\.')+'"[^>]*>','g'))].map(match=>/\sdisabled=""/.test(match[0]));
+ // The visible trigger and its file input.
+ assert.deepEqual(tags(base,'history.importFile'),[false,false]);
+ for(const operation of ['routing.list','providers.decisionModels','providers.list','modules.diagnostics']){
+  const reading={...base,management:{phase:'working',operation,error:null},actionStatus:{[operation]:{phase:'working',error:null}}};
+  assert.deepEqual(tags(reading,'history.importFile'),[false,false],`${operation} is not an import in progress`);
+ }
+ for(const phase of ['queued','working']){
+  const importing={...base,management:{phase:'working',operation:'history.importFile',error:null},actionStatus:{'history.importFile':{phase,error:null}}};
+  assert.deepEqual(tags(importing,'history.importFile'),[true,true],`its own ${phase} action holds the trigger`);
+ }
+ for(const [phase,error] of [['ready',null],['error','The file could not be imported.']])
+  assert.deepEqual(tags({...base,management:{phase,operation:'history.importFile',error},actionStatus:{'history.importFile':{phase,error}}},'history.importFile'),[false,false],phase);
+});
+
