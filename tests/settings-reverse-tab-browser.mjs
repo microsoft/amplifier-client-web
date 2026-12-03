@@ -150,6 +150,7 @@ async function journey(row){
   const options=page.getByRole('button',{name:'App options',exact:true});
   const composer=page.locator('.ProseMirror[contenteditable=true]');
   const section=id=>settings.locator(`button[data-settings-section="${id}"]`);
+  const search=settings.getByRole('searchbox',{name:'Find a setting',exact:true});
   const focused=locator=>locator.evaluate(n=>n===document.activeElement);
   active=()=>page.evaluate(()=>{
    const el=document.activeElement,r=el.getBoundingClientRect();
@@ -241,7 +242,6 @@ async function journey(row){
   }
   async function returnFrom(parent,title,destination,beforeBack){
    await activate(section(parent),`Open ${title}`);
-   if(parent==='advanced')await activate(settings.locator('summary:visible').filter({hasText:'Troubleshooting & recovery'}),'Open recovery disclosure');
    await activate(settings.locator(`[data-settings-destination="${destination}"]:visible`),`Open ${destination}`);
    await expect(settings).toHaveAttribute('data-settings-page',destination);
    await beforeBack();
@@ -293,24 +293,24 @@ async function journey(row){
     row.nextReverse=await key('Shift+Tab','Diagnostic: next reverse Tab after escape');
    }
    assert.ok(row.firstReverse.inDialog,`Shift+Tab after Back escaped to ${row.firstReverse.name} (${row.firstReverse.hits}/9 hits)`);
-   await expect(section('advanced')).toBeFocused();
+   await expect(section('privacy')).toBeFocused();
    assert.ok(row.firstReverse.hits>0,'Wrapped target is not covered');
-   row.advancedOutline=await captureOutline(section('advanced'),'advanced-after-back');
+   row.privacyOutline=await captureOutline(section('privacy'),'privacy-after-back');
    await key('Tab','Wrap forward to Close',true);
    await expect(close).toBeFocused();
-   await key('Shift+Tab','Wrap reverse to Advanced',true);
-   await expect(section('advanced')).toBeFocused();
+   await key('Shift+Tab','Wrap reverse to Privacy & data',true);
+   await expect(section('privacy')).toBeFocused();
    await key('Tab','Wrap forward again',true);
    await expect(close).toBeFocused();
    await key('Tab','Traverse forward from Close',true);
-   await expect(section('ai')).toBeFocused();
-   row.aiOutline=await captureOutline(section('ai'),'ai-from-close');
+   await expect(search).toBeFocused();
+   row.searchOutline=await captureOutline(search,'search-from-close');
    await key('Shift+Tab','Traverse reverse to Close',true);
   }else{
    await expect(dialog.getByRole('button',{name:'Back to Settings',exact:true})).toHaveCount(0);
    await reach(close,'Desktop reverse traversal from System to Close','Shift+Tab',true);
    await key('Tab','Desktop forward from Close',true);
-   await expect(section('ai')).toBeFocused();
+   await expect(search).toBeFocused();
    await key('Shift+Tab','Desktop reverse to Close',true);
   }
   await expect(close).toBeFocused();
@@ -318,7 +318,12 @@ async function journey(row){
   await returned(opener);
   opener=await open();
   if(compact){
-   await activate(section('advanced'),'Open Advanced');
+   await activate(section('ai'),'Open AI & tools');
+   const picker=settings.getByRole('combobox',{name:'Settings page',exact:true});
+   await reach(picker,'AI Settings page','Tab',true);
+   await key('End','Choose Advanced Settings page',true);
+   await expect(picker).toHaveValue('advanced');
+   await expect(settings).toHaveAttribute('data-settings-page','advanced');
    // Traverse forward past the last visible summary with disclosures closed.
    // Still run the exact Back/reverse sequence if baseline traversal escapes.
    const last=settings.locator('summary:visible').filter({hasText:'Troubleshooting & recovery'});
@@ -330,7 +335,7 @@ async function journey(row){
    await expect(settings).toHaveAttribute('data-settings-route','index');
    await expect(heading('Settings')).toBeFocused();
    row.reverseAfterAdvanced=await key('Shift+Tab','First reverse Tab after Back from Advanced',true);
-   await expect(section('advanced')).toBeFocused();
+   await expect(section('privacy')).toBeFocused();
   }else{
    await returnFrom('privacy','Privacy & files','diagnostics',async()=>{
     await activate(dialog.getByRole('button',{name:'Read records',exact:true}),'Read synthetic diagnostics');
@@ -359,10 +364,10 @@ async function journey(row){
   if(compact)assert.ok(row.forwardFromAdvanced.inDialog,'Forward Tab from a closed Advanced disclosure escaped Settings');
   assert.ok(row.afterCoveredFocusAttempt.inDialog,'Covered composer could take focus while Settings was modal');
   if(compact){
-   const {outline,outlineWithinClip,clearance}=row.advancedOutline;
-   assert.ok(row.firstReverse.focusVisible,'Advanced is keyboard focus-visible');
-   assert.ok(outline.style==='solid'&&outline.width>=2&&!['transparent','rgba(0, 0, 0, 0)'].includes(outline.color),'Advanced retains a solid visible focus ring');
-   assert.ok(outlineWithinClip,`Advanced focus outline extends beyond the clip: ${JSON.stringify(clearance)}`);
+   const {outline,outlineWithinClip,clearance}=row.privacyOutline;
+   assert.ok(row.firstReverse.focusVisible,'Privacy & data is keyboard focus-visible');
+   assert.ok(outline.style==='solid'&&outline.width>=2&&!['transparent','rgba(0, 0, 0, 0)'].includes(outline.color),'Privacy & data retains a solid visible focus ring');
+   assert.ok(outlineWithinClip,`Privacy & data focus outline extends beyond the clip: ${JSON.stringify(clearance)}`);
   }
  }catch(error){
   row.failureFocus=await active?.().catch(()=>null);
