@@ -139,7 +139,7 @@ try{
   await until(()=>state.view.messageEdit?.text===text+'Editable again','Rejected edit accepts new typing');
   await editor().fill(text);await until(()=>state.view.messageEdit?.text===text,'Original submitted edit can be restored');
  }
- const send=async text=>{await composer().fill(text);await page.getByRole('button',{name:'Send message',exact:true}).click();assert.equal(await readComposerDraft(composer()),'');await page.locator('.a-user').filter({hasText:text}).waitFor();return next()};
+ const send=async text=>{await composer().fill(text);await page.getByRole('button',{name:/^Send (message|now)$/}).click();assert.equal(await readComposerDraft(composer()),'');await page.locator('.a-user').filter({hasText:text}).waitFor();return next()};
  await page.goto(vite.resolvedUrls.local[0]);await composer().waitFor();
  // An assignment can stop before the browser hears about it. Recover the
  // saved submission in place, then exercise a fresh send from a paused chat.
@@ -332,7 +332,7 @@ assert.equal(fork.body.action,'message.edit');assert.equal(fork.body.args.mode,'
  }
  // A stale active projection must not choose the execution route or pin the run.
  chat().status='working';chat().collaborationGeneration={id:'stale-browser-run',terminal:false};chat().nextMessageRevision=7;await emit();
- await composer().fill('Please find a good pause point.');await page.getByRole('button',{name:'Send message',exact:true}).click();
+ await composer().fill('Please find a good pause point.');await page.getByRole('button',{name:'Send now',exact:true}).click();
  const correction=await next();assert.equal(correction.body.args.sessionId,'chat');assert.equal(correction.body.args.expectedConfigurationRevision,7);
  const capturedCorrection=(await outbox()).find(row=>row.commandId===correction.body.id);
  assert.equal(Object.hasOwn(capturedCorrection,'expectedGenerationId'),false);assert.equal(Object.hasOwn(capturedCorrection,'allowNextTurn'),false);

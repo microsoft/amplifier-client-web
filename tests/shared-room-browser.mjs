@@ -99,8 +99,8 @@ async function runCase(kind){
   if(kind==='busy-and-recovery'){
    assert.ok(room().externalAgent.participants.every(agent=>agent.status==='working'));
    await composer.fill('Beta, another thought while both of you work');
-   await expect(page.getByRole('button',{name:'Send message',exact:true})).toBeEnabled();
-   await page.getByRole('button',{name:'Send message',exact:true}).click();
+   await expect(page.getByRole('button',{name:'Send now',exact:true})).toBeEnabled();
+   await page.getByRole('button',{name:'Send now',exact:true}).click();
    await expect.poll(async()=>(await outbox())[0]?.status).toBe('unknown');
    const held=(await outbox())[0],send=report.actions.filter(row=>row.action==='conversation.send')[1];
    assert.equal(held.commandId,send.id);assert.equal(held.sessionId,'shared');assert.equal(Object.hasOwn(held,'recipientAgentId'),false);
