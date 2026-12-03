@@ -1,22 +1,51 @@
 export const chatSettingsPages={"conversation": "session-details", "runtime": "chat-advanced", "loaded-modules": "chat-models", "share-bundle": "chat-models", "recall": "chat-memory"};
 // Unknown or retired saved destinations fall back without migrating configuration.
 export const settingsSections=[
- {id:'ai',title:'AI connections',scope:'Across workspaces on this Amplifier host',pages:[['ai-connections','AI connections'],['overview','AI connections']]},
- {id:'computers',title:'Computers',scope:'Computers connected through Amplifier Reach',pages:[['computers','Computers']]},
- {id:'external-agents',title:'External agents',scope:'Connections on this Amplifier host',pages:[['external-agents','External agents']]},
- {id:'linked-instances',title:'Linked instances',scope:'Connections between Amplifiers',pages:[['linked-instances','Linked instances']]},
- {id:'smart-tools',title:'Smart Tools',scope:'This Amplifier host',pages:[['smart-tools','Smart Tools']]},
- {id:'chat-input',title:'Chat & input',scope:'This browser on this host and account',pages:[['chat-input','Chat & input'],['suggestion-advanced','Suggested messages · Advanced settings']]},
- {id:'appearance',title:'Appearance',scope:'This interface',pages:[['appearance','Appearance']]},
- {id:'instance-branding',title:'App name & icon',scope:'Everyone using this server and port',pages:[['instance-branding','App name & icon']]},
- {id:'workspaces',title:'Workspaces',scope:'New workspaces on this host',pages:[['workspaces','Workspaces'],['workspace-starters','Workspace starters']]},
- {id:'voice',title:'Voice',scope:'Future voice connections',pages:[['voice','Voice']]},
- {id:'notifications',title:'Notifications',scope:'This app',pages:[['notifications','Notifications']]},
- {id:'privacy',title:'Privacy & files',scope:'Your work and access choices',pages:[['privacy','Privacy & files'],['access-approvals','App default for access & approvals'],['permissions','File access'],['diagnostics','App diagnostic capture'],['history','Saved work'],['storage','Storage']]},
- {id:'testing',title:'Testing & resources',scope:'Across workspaces on this Amplifier installation',pages:[['testing','Testing & resources']]},
- {id:'updates',title:'Updates',scope:'This Amplifier host',pages:[['updates','Updates']]},
- {id:'advanced',title:'Advanced',scope:'Full configuration',pages:[['advanced','Advanced'],['model-capacity','Model capacity'],['providers','Provider configuration'],['routing','Model rules'],['app-bundles','Configured bundles'],['add-bundles','Discover bundles'],['defaults','Conversation defaults'],['registries','Module & source registries'],['tool-connections','Tool connections'],['repair','Backup & repair'],['reset','Reset app data'],['ready-conversations','Ready conversations'],['automation','Terminal & automation'],['install-app','Install app'],]},
+ {id:'general',title:'General',pages:[['chat-input','Chat & input'],['workspaces','Workspaces'],['workspace-starters','Workspace starters'],['instance-branding','App name & icon'],['voice','Voice'],['automation','Terminal & automation'],['install-app','Install app'],['suggestion-advanced','Suggested messages · Advanced settings']]},
+ {id:'ai',title:'AI & tools',pages:[['ai-connections','AI connections'],['overview','AI connections'],['smart-tools','Smart Tools'],['external-agents','External agents'],['advanced','Advanced'],['model-capacity','Model capacity'],['providers','Provider configuration'],['routing','Model rules'],['app-bundles','Configured bundles'],['add-bundles','Discover bundles'],['defaults','Conversation defaults'],['registries','Module & source registries'],['tool-connections','Tool connections'],['ready-conversations','Ready conversations'],['testing','Testing & resources']]},
+ {id:'computers',title:'Computers',pages:[['computers','Computers'],['linked-instances','Linked instances']]},
+ {id:'appearance',title:'Appearance & notifications',pages:[['appearance','Appearance'],['notifications','Notifications']]},
+ {id:'updates',title:'Updates & repair',pages:[['updates','Updates'],['repair','Backup & repair']]},
+ {id:'privacy',title:'Privacy & data',pages:[['privacy','Privacy & files'],['access-approvals','App default for access & approvals'],['permissions','File access'],['diagnostics','App diagnostic capture'],['history','Saved work'],['storage','Storage'],['reset','Reset app data']]},
 ];
+// Navigation groups do not change a preference's owner or editor. Existing page
+// identities remain the deep-link and draft boundary, including saved aliases.
+const parents={
+ 'suggestion-advanced':'chat-input','workspace-starters':'workspaces',
+ 'access-approvals':'privacy',permissions:'privacy',diagnostics:'privacy',history:'privacy',storage:'privacy',reset:'privacy',
+ providers:'advanced',routing:'advanced','model-capacity':'advanced','app-bundles':'advanced','add-bundles':'advanced',defaults:'advanced',registries:'advanced','tool-connections':'advanced','ready-conversations':'advanced',testing:'advanced',
+};
+const scopes={
+ 'ai-connections':'Across workspaces on this Amplifier',overview:'Across workspaces on this Amplifier',
+ computers:'Computers connected through Amplifier Reach','linked-instances':'Connections between Amplifiers',
+ 'external-agents':'Connections on this Amplifier','smart-tools':'This Amplifier',
+ 'chat-input':'Each option names whether it affects this browser or this Amplifier',
+ 'suggestion-advanced':'Suggested messages on this Amplifier',
+ appearance:'Global and This browser profiles remain separate','instance-branding':'Everyone using this server and port',
+ workspaces:'New workspaces on this host','workspace-starters':'New workspaces on this host',voice:'Future voice connections',
+ notifications:'This app',privacy:'Your work and access choices','access-approvals':'App defaults for new work',
+ permissions:'File access on this Amplifier',diagnostics:'Diagnostic capture on this Amplifier',history:'Saved work on this Amplifier',
+ storage:'Storage on this Amplifier',testing:'Across workspaces on this Amplifier installation',updates:'This Amplifier',
+ repair:'Repair keeps your chats and settings',reset:'Only the data you explicitly select on this Amplifier',
+ automation:'This Amplifier','install-app':'This browser and device',
+};
+const aliases={
+ 'ai-connections':['AI service','provider','API key','model','account'],
+ 'smart-tools':['tools','MCP'],computers:['desktop','Reach','computer use','browser use'],
+ 'linked-instances':['link computer','remote','Tempo'],
+ 'chat-input':['Enter','Return','send','keyboard','suggestions'],
+ 'instance-branding':['name','icon','identity'],appearance:['theme','color','font','readability'],
+ notifications:['sound','alerts'],updates:['version','channel','automatic updates'],
+ repair:['fix','reinstall','recovery','backup'],reset:['clean start','delete data'],
+ storage:['disk','files','cleanup'],privacy:['privacy & files','access'],
+};
+export function settingsScope(page){return scopes[page]||'The options below show what each change affects';}
+export function settingsSectionPages(section){return section.pages.filter(([page])=>page!=='overview'&&!parents[page]&&!page.startsWith('shell:'));}
+export function searchSettings(query,sections=settingsSections){
+ const words=query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);if(!words.length)return [];
+ return sections.flatMap(section=>section.pages.filter(([id])=>id!=='overview').map(([page,title])=>({page,title,section:section.title})))
+  .filter(row=>{const terms=[row.title,row.section,...(aliases[row.page]||[])].join(' ').toLocaleLowerCase();return words.every(word=>terms.includes(word))});
+}
 export const advancedGroups=[
  {title:'AI configuration',pages:['providers','routing','suggestion-advanced']},
  {title:'Bundles & modules',pages:['app-bundles','add-bundles','defaults','registries']},
@@ -38,4 +67,4 @@ export function settingsPatch(page,sections=settingsSections){
 }
 export function settingsUnread(state,section){return section.pages.reduce((sum,[page])=>sum+(state.attention?.pages?.[page]||0),0);}
 export function settingsTitle(page,sections=settingsSections){return sections.flatMap(s=>s.pages).find(([id])=>id===page)?.[1]||'Settings';}
-export function settingsParent(page,sections=settingsSections){const section=sections.find(s=>s.pages.some(([id])=>id===page));return ['privacy','advanced','workspaces','appearance','chat-input'].includes(section?.id)&&page!==section.id?section.id:null;}
+export function settingsParent(page,sections=settingsSections){const parent=page.startsWith('shell:')?'advanced':parents[page];return parent&&sections.some(section=>section.pages.some(([id])=>id===parent))?parent:null;}

@@ -1,4 +1,4 @@
-import {settingsSections} from '../src/settings-navigation.js';
+import {settingsSections,settingsParent} from '../src/settings-navigation.js';
 // The menu's attention badge adds its own accessible unread-item label.
 // Keep an anchored match so unrelated Settings actions cannot satisfy it.
 export const settingsButton=scope=>scope.getByRole('button',{name:/^Settings(?: \d+ unread items)?$/});
@@ -40,17 +40,25 @@ export async function openSettingsSection(page,id,options={}){
  await panel.locator('.a-settings-page-content:not([hidden])').waitFor({state:'visible'});
 }
 export async function openSettingsPage(page,destination,options={}){
+ if(destination==='overview')destination='ai-connections';
  const section=settingsSections.find(section=>section.pages.some(([id])=>id===destination));
  if(!section)throw new Error('Unknown settings test destination: '+destination);
  const activate=options.activate||click;
  await openSettingsSection(page,section.id,options);
- if(section.pages[0][0]!==destination){
-  const link=page.locator(`.a-settings-page-content:not([hidden]) [data-settings-destination="${destination}"]`);
+ for(const target of [...new Set([settingsParent(destination)||destination,destination])]){
+  if(await page.locator('.a-settings-experience').getAttribute('data-settings-page')===target)continue;
+  const tab=page.locator(`.a-settings-subnav [data-settings-destination="${target}"]`);
+  if(await tab.isVisible()){await activate('Open '+target+' Settings page',tab);continue;}
+  const picker=page.getByRole('combobox',{name:'Settings page',exact:true});
+  if(await picker.isVisible()&&await picker.locator(`option[value="${target}"]`).count()){
+   // A real native select gesture, never a replacement view dispatch.
+   await picker.selectOption(target);continue;
+  }
+  const link=page.locator(`.a-settings-page-content:not([hidden]) [data-settings-destination="${target}"]`);
   const group=link.locator('xpath=ancestor::details');
-  if(await group.count()&&!await link.isVisible())await activate('Expand '+destination+' Settings group',group.locator('summary'));
-  if(await link.isVisible())await activate('Open '+destination+' Settings page',link);
-  else if(options.activate)throw new Error('Settings destination has no visible control: '+destination);
-  else await page.evaluate(destination=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsExpanded:[destination]}}),destination);
+  if(await group.count()&&!await link.isVisible())await activate('Expand '+target+' Settings group',group.locator('summary'));
+  if(await link.isVisible())await activate('Open '+target+' Settings page',link);
+  else throw new Error('Settings destination has no visible control: '+target);
  }
 
  await page.locator(`.a-settings-experience[data-settings-page="${destination}"]`).waitFor();

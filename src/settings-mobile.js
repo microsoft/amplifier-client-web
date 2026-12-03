@@ -26,7 +26,7 @@ export function settingsTrail(view={},state={},sections){
  if(view.settingsSection==='index'&&view.panel!=='appearance')return trail;
  const base=settingsBaseNavigation(page,sections);
  const parent=settingsParent(page,sections);
- if(parent)trail.push({key:parent,title:section.title,navigation:settingsBaseNavigation(parent,sections)});
+ if(parent)trail.push({key:parent,title:settingsTitle(parent,sections),navigation:settingsBaseNavigation(parent,sections)});
  trail.push({key:page,title:settingsTitle(page,sections),navigation:base});
  const add=(key,title,editor,patch)=>trail.push({key,title,navigation:{...base,[editor]:{...base[editor],...patch}}});
  if(['ai-connections','overview'].includes(page)){
