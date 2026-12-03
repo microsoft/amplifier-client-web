@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import React,{act} from 'react';
 import {create} from 'react-test-renderer';
@@ -119,6 +120,7 @@ test('a cleanup field keeps one name while it is valid, invalid and corrected; i
    assert.match(message.children.join(''),/^Enter /,name+': the field points at its message');
    assert.equal(label(name).findAllByProps({id:messageId}).length,0,name+': the message is not inside the label');
    assert.notEqual(message.parent.type,'label');
+   assert.equal(message.props.className,'a-storage-field-message',name+': the message keeps the label colour through its own class');
    await act(async()=>input().props.onChange({target:{value:valid}}));
    assert.ok(label(name),name+': the same name once corrected');
    assert.equal(input().props['aria-invalid'],undefined);assert.equal(input().props['aria-describedby'],undefined);
@@ -127,3 +129,7 @@ test('a cleanup field keeps one name while it is valid, invalid and corrected; i
  }finally{await act(async()=>root?.unmount())}
 });
 
+test('the message beside a cleanup field keeps the label colour',async()=>{
+ const css=await readFile(new URL('../src/storage-settings.css',import.meta.url),'utf8');
+ assert.ok(css.includes('#amp-one .a-storage .a-storage-field-message{color:var(--a-muted)}'));
+});

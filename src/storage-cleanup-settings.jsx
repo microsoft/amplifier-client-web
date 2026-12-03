@@ -28,7 +28,7 @@ export function StorageCleanupSettings({act,navigate=()=>{}}){
  const validation=name=>({'aria-invalid':!!errors[name]||undefined,'aria-describedby':errors[name]?`${fieldPrefix}-${name}-error`:undefined});
  // The message stands beside its field's label, not inside it: inside, it
  // would become part of the field's name. The field points at it instead.
- const fieldError=name=>errors[name]&&<small id={`${fieldPrefix}-${name}-error`}>{errors[name]}</small>;
+ const fieldError=name=>errors[name]&&<small className="a-storage-field-message" id={`${fieldPrefix}-${name}-error`}>{errors[name]}</small>;
  async function send(action,args){
   if(flight.current||busy||!pending&&action==='storage.cleanup.save'&&!valid)return;flight.current=true;const request=pending||{id:crypto.randomUUID(),action,args};if(!retain(request)){flight.current=false;return}setBusy(true);setError('');setNotice('');const version=++epoch.current;
   try{const response=await act(request.action,request.args,{id:request.id,feedback:false,propagateError:true});if(!response?.accepted){const failure=Error(response?.error||'The request was not confirmed.');failure.status=response?.status;failure.accepted=response?.accepted;failure.unconfirmed=response?.unconfirmed;throw failure}
