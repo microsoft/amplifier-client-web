@@ -18,7 +18,7 @@ const compiled=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',content
  const access={revision:4,mode:'ask',source:'app',overrides:{app:{mode:'inherit'},workspace:{mode:'ask'},session:{mode:'full'}}};
  const provider={id:'fixture-ai',module:'provider-openai',credentialsConfigured:true,config:{default_model:'saved-model'}};
  const decisions={catalog:[{id:'fixed',label:'Fixed fixture',default_model:'a',models:['a','b'],fixed_models:true,cost_note:'Fixture cost unknown until actual task.'},{id:'local',label:'Local fixture',default_model:'local-model',endpoint_optional:true}],selection:{browser:{mode:'standard'},computer:{mode:'standard'}},backends:{},services:[]};
- const stateFor=(kind,o)=>({client:{historyScope:'inert-account',hostInstanceId:'inert-host'},
+ const stateFor=(kind,o)=>({client:{historyScope:'inert-account',hostInstanceId:'inert-host',id:'inert-browser'},
   selectedSessionId:'inert-chat',sessions:[{id:'inert-chat',workspace:'/fixture/work'}],
   view:{panel:'settings',settingsExpanded:[kind==='root'?(o.initialPage||'ai-connections'):'permissions'],
    aiConnectionEditor:o.initialPage?{step:'list'}:{id:provider.id,module:provider.module,step:'model',model:'unfinished-model',settingDefault:true},maintenanceDraft:{},projectPermissionsDraft:{scope:'project'}},
@@ -39,7 +39,9 @@ const compiled=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',content
    if(name==='permissions.get'){if(options.failedRead){setState(old=>({...old,permissions:null}));return {accepted:false,error:'Fixture read unavailable'}}setState(old=>({...old,permissions:{...old.permissions,scope:args.scope,allowed:[],denied:[]}}));return {accepted:true}};
    if(name==='permissions.save')return window.reject?{accepted:false,error:'Fixture permission refusal'}:{accepted:true};
    if(name==='computers.list')return {accepted:true,result:{sessionId:args.sessionId||null,devices:[]}};
-   if(name==='computers.connect')return {accepted:true,result:{ready:false,url:'https://reach.invalid/setup',reason:'Choose access in Amplifier Reach.'}};
+   // Connect is sent once under its own request id, and its result counts only
+   // when it names that request (client src/computers.jsx, connectionResult).
+   if(name==='computers.connect')return {accepted:true,result:{ready:false,url:'https://reach.invalid/setup',reason:'Choose access in Amplifier Reach.',request:{id:meta.id,state:'completed'}}};
    if(name==='notifications.save'){window.notificationRequest=args;return {accepted:true,operationId:'inert-notification-save'}};
    if(name==='externalAgents.list')return {accepted:true,result:{agents:[]}};
    if(name==='externalAgents.save')return {accepted:false,status:403,unconfirmed:true,error:'Fixture external change unconfirmed'};
@@ -156,6 +158,9 @@ try{
    await expect(link).toHaveAttribute('href','https://reach.invalid/setup');
    await expect(link).toHaveAttribute('rel','noopener noreferrer');
    assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name!=='computers.list').map(c=>({name:c.name,args:c.args}))),[{name:'computers.connect',args:{sessionId:'inert-chat'}}]);
+   const request=await page.evaluate(()=>window.calls.find(c=>c.name==='computers.connect').meta);
+   assert.match(request.id,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);assert.equal(request.propagateError,true);
+   assert.equal(await page.evaluate(()=>sessionStorage.getItem('amplifier.computers.pending.v1:inert-account')),null,'the completed result releases the saved request');
    await page.keyboard.press('Escape');
    await expect(page.getByRole('button',{name:'Connect a computer',exact:true})).toBeFocused();
   });
