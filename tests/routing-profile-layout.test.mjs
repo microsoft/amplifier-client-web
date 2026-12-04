@@ -36,6 +36,46 @@ test('desktop profile fields remain reachable while compact disclosure and unsav
  }finally{if(root)await act(async()=>root.unmount())}
 });
 
+test('profile settings takes a close made by the page on a compact panel and stays open on a wide one',async()=>{
+ const state={view:{routingEditor:{name:'fixture',profileKey:'fixture',scope:'global',matrix:{name:'fixture',roles:{general:{candidates:[]}}}}},setup:{providers:[],matrices:[]}};
+ const calls=[];
+ const dispatch=(name,args)=>{calls.push([name,args]);return Promise.resolve({accepted:true})};
+ const render=compact=>React.createElement(SettingsLayoutContext.Provider,{value:{compact,active:true,footer:null}},React.createElement(RoutingSettings,{state,act:dispatch}));
+ let root;
+ try{
+  await act(async()=>{root=create(render(true))});
+  const details=()=>root.root.findByProps({className:'a-routing-profile-options'});
+  const click=()=>act(async()=>details().findByType('summary').props.onClick({preventDefault(){}}));
+  // The browser fires toggle after every change of the element. A Settings
+  // root visit closes the element itself; the draft is not asked.
+  const toggled=(element,target=element)=>act(async()=>details().props.onToggle?.({target,currentTarget:element}));
+  const published=()=>calls.filter(([name])=>name==='view.update').length;
+  await click();assert.equal(details().props.open,true);
+  let sent=published();
+  await toggled({open:true});
+  assert.equal(published(),sent,'The toggle after the editor\'s own repaint publishes nothing');
+  await toggled({open:false});
+  assert.equal(details().props.open,false,'Compact: the draft takes the page\'s close');
+  assert.equal(published(),sent+1);
+  await click();assert.equal(details().props.open,true,'Compact: one tap opens what the page closed');
+  sent=published();
+  await toggled({open:false},{open:false});
+  assert.equal(details().props.open,true,'A nested toggle is ignored');
+  assert.equal(published(),sent);
+  // Desktop hides the summary, so a close by the page is undone on the
+  // element and the draft keeps what the person chose for compact.
+  await act(async()=>root.update(render(false)));
+  const element={open:false};
+  await toggled(element);
+  assert.equal(element.open,true,'Desktop: the section is opened again');
+  assert.equal(details().props.open,true);
+  assert.equal(published(),sent,'Desktop: nothing is published');
+  await act(async()=>root.update(render(true)));
+  assert.equal(details().props.open,true,'The compact choice survived the desktop close');
+  assert.equal(calls.some(([name])=>name==='routing.save'),false);
+ }finally{if(root)await act(async()=>root.unmount())}
+});
+
 test('JSON fields retain visible labels, help and local apply actions without saving invalid edits',async()=>{
  const matrix={name:'fixture',roles:{general:{candidates:[{provider:'fixture',model:'model'}]},fast:{candidates:[{provider:'fixture',model:'fast'}]}}};
  const state={view:{routingEditor:{name:'fixture',profileKey:'fixture',scope:'global',matrix,role:'general',candidateRaw:true,candidateText:'{broken',raw:true,rawText:'{also broken'}},setup:{providers:[],matrices:[]}};

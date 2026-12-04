@@ -1262,6 +1262,49 @@ test('a waiting toggle keeps its navigation field across the delayed echo of an 
  }
 });
 
+test('the editor takes a close made by the page, and no later event undoes the click that follows',async()=>{
+ // Actual queue. A opens Provider & access. The page then closes the element
+ // (a Settings root visit) while A is outstanding; the browser reports that
+ // with a toggle event, B. C is the next click.
+ for(const order of ['accept-stream-first','accept']){
+  const e=await editor({optimistic:true,queued:true});
+  const access=()=>e.root.root.find(node=>node.type==='details'&&node.props.className==='a-provider-access');
+  const click=()=>renderAct(async()=>access().findByType('summary').props.onClick({preventDefault(){}}));
+  // The browser fires toggle after every change of the element, whoever made it.
+  const toggled=(open,target)=>renderAct(async()=>{const element={open};access().props.onToggle?.({target:target||element,currentTarget:element})});
+  const writes=()=>e.executed.map(call=>call.args.patch.providerEditor.accessOpen);
+  try{
+   assert.equal(access().props.open,false,order);
+   await click();assert.equal(access().props.open,true,order+': A is painted');
+   let sent=e.calls.length;
+   await toggled(true);
+   assert.equal(e.calls.length,sent,order+': the toggle after the editor\'s own repaint publishes nothing');
+   await toggled(false);
+   assert.equal(access().props.open,false,order+': B, the editor takes the page\'s close');
+   assert.deepEqual(writes(),[true],order+': B waits behind the outstanding A');
+   await click();assert.equal(access().props.open,true,order+': C, one click opens what the page closed');
+   sent=e.calls.length;
+   await toggled(true);
+   assert.equal(e.calls.length,sent,order+': the toggle after the repaint of C publishes nothing');
+   e.receiptMode(order);await e.settleNext();
+   assert.equal(e.authoritative().view.providerEditor.accessOpen,true,order+': the host holds A');
+   assert.equal(access().props.open,true,order+': the delayed echo of A leaves C in place');
+   for(let step=0;step<4;step++)await e.settleNext();
+   assert.equal(writes().at(-1),true,order+': the last write carries C');
+   assert.equal(e.authoritative().view.providerEditor.accessOpen,true,order+': the host ends with C');
+   assert.equal(access().props.open,true,order+': the editor ends with C');
+   // A toggle that belongs to a disclosure inside the section is not its own.
+   sent=e.calls.length;
+   await toggled(false,{open:false});
+   assert.equal(access().props.open,true,order+': a nested toggle is ignored');
+   assert.equal(e.calls.length,sent,order);
+   // A later close by the page is taken again, and one click reopens.
+   await toggled(false);assert.equal(access().props.open,false,order+': a later close by the page is taken');
+   await click();assert.equal(access().props.open,true,order+': and one click opens it');
+  }finally{await e.close()}
+ }
+});
+
 test('UI projection strips incoming attribution fields instead of trusting wire-supplied metadata',()=>{
  const tracker=createProviderEditorRevisions();
  const empty={revision:1,client:{hostInstanceId:'host'},view:{},providerEditorRevisions:{global:{from:999,to:999}},providerEditorRevision:{from:999,to:999}};
