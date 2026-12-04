@@ -9,6 +9,7 @@ import {DiagnosticsSettings} from './diagnostics';
 import {SettingsGroup,SettingsPageContext,FileDrop,PathField,ResultNotice} from './settings-ui';
 import React,{useRef,useState,useContext,useEffect} from 'react';
 import {transcriptFileArgs} from './history-import';
+import {cleanStartKey,cleanStartReference,saveCleanStartReference,clearCleanStartReference,readCleanStartCompletion} from '../public/reset-status.js';
 export function MaintenanceSettings({state,act,projectOnly=false}){
  const page=useContext(SettingsPageContext);
  useEffect(()=>{if(page==='notifications')act('notifications.get');},[page]);
@@ -57,7 +58,7 @@ export function MaintenanceSettings({state,act,projectOnly=false}){
  <SettingsGroup id="notifications" title="Notifications" state={state} act={act}><NotificationSettings state={state} act={act}/></SettingsGroup>
  <SettingsGroup id="automation" title="Terminal and automation" state={state} act={act}><p>Run a task without opening the web app. It uses the same Amplifier host, saved configuration, and tool permissions.</p><pre className="a-state-view">{'amplifier-unified run "Summarize the changes in this workspace"\namplifier-unified run "Review this project" --output-format json\namplifier-unified continue --resume SESSION_ID "Continue the work"'}</pre><p className="a-caption">Use --bundle to choose a bundle and --provider / --model to select a model. JSON output is suitable for scripts; json-trace also includes execution events. Headless runs cannot answer an interactive approval prompt.</p></SettingsGroup>
  <SettingsGroup id="repair" title="Backup and repair" state={state} act={act}><InstallationRepair state={state} act={act}/><h4>Private backup</h4><p>Save a copy of your configuration, saved AI accounts, and conversations before making other changes.</p><button className="a-soft" aria-busy={pending('maintenance.backup')||undefined} data-action="maintenance.backup" disabled={busy} onClick={()=>act('maintenance.backup')}>Create full backup</button><p className="a-caption">Backups contain credentials and are not encrypted. Keep them private.</p>{state.maintenance?.backup&&<p className="a-caption a-wrap">Saved backup: {state.maintenance.backup}</p>}{state.actionStatus?.['maintenance.backup']?.phase==='error'&&<p role="alert">The backup did not finish. Your existing data was kept.</p>}<p className="a-caption">Reset is separate under Privacy and data. Use Repair to fix the app without clearing its settings or conversations.</p></SettingsGroup>
- <SettingsGroup id="reset" title="Reset preferences" state={state} act={act}><PreferenceReset state={state} act={act}/></SettingsGroup>
+ <SettingsGroup id="reset" title="Reset" state={state} act={act}><ResetSettings state={state} act={act}/></SettingsGroup>
  </div>;
 }
 
@@ -95,53 +96,90 @@ export function PreferenceReset(props){
  return <PreferenceResetReview key={JSON.stringify([client.historyScope,client.hostInstanceId,client.id])}
   {...props} account={client.historyScope||''} host={client.hostInstanceId||''} client={client.id||''}/>;
 }
-function PreferenceResetReview({state,act,readCompletion=readResetCompletion,account,host,client}){
- const key=resetReferencePrefix+account,sourceReady=!!account&&!!host&&!!client;
- const [pending,setPending]=useState(()=>sourceReady?resetReference(key):null),[review,setReview]=useState(null);
- const [error,setError]=useState(''),[notice,setNotice]=useState(''),[checking,setChecking]=useState(false);
+export function CleanStartReset(props){
+ const {client={}}=props.state;
+ return <PreferenceResetReview key={JSON.stringify([client.historyScope,client.hostInstanceId,client.id])}
+  {...props} scope="cleanStart" account={client.historyScope||''} host={client.hostInstanceId||''} client={client.id||''}/>;
+}
+export function ResetSettings(props){
+ const [scope,setScope]=useState(()=>cleanStartReference()?'cleanStart':'preferences'),[busy,setBusy]=useState(false);
+ return <><fieldset disabled={busy}><legend>What would you like to reset?</legend>
+  <label><input type="radio" name="reset-scope" checked={scope==='preferences'} onChange={()=>setScope('preferences')}/> Preferences only</label>
+  <label><input type="radio" name="reset-scope" checked={scope==='cleanStart'} onChange={()=>setScope('cleanStart')}/> Start fresh</label>
+ </fieldset>{scope==='cleanStart'?<CleanStartReset {...props} onBusyChange={setBusy}/>:<PreferenceReset {...props} onBusyChange={setBusy}/>}</>;
+}
+function validCleanPreview(value){
+ const shared=value.sharedScope,validShared=shared&&typeof shared.path==='string'&&shared.path.length<=4096&&
+  typeof shared.detail==='string'&&shared.detail.length<=4096&&typeof shared.affectsOtherApps==='boolean';
+ return typeof value.allowed==='boolean'&&typeof value.sharedHome==='boolean'&&typeof value.requiresSharedHomeConsent==='boolean'&&
+  typeof value.message==='string'&&value.message.length<=4096&&
+  ['changes','retained','externalCredentialsRetained'].every(key=>Array.isArray(value[key])&&value[key].length<=40&&value[key].every(row=>typeof row==='string'&&row.length<=4096))&&
+  (value.allowed?validShared&&!value.requiresSharedHomeConsent&&(!shared.affectsOtherApps||value.sharedHome)&&
+    ['confirmationToken','operationId'].every(key=>typeof value[key]==='string'&&/^[a-f0-9]{32}$/.test(value[key])):
+    !value.confirmationToken&&!value.operationId&&(!value.requiresSharedHomeConsent||validShared));
+}
+function PreferenceResetReview({state,act,readCompletion=readResetCompletion,readCleanCompletion=readCleanStartCompletion,scope='preferences',account,host,client,onBusyChange}){
+ const full=scope==='cleanStart',key=full?cleanStartKey:resetReferencePrefix+account,sourceReady=!!account&&!!host&&!!client;
+ const readReference=()=>full?cleanStartReference():resetReference(key);
+ const clearReference=id=>full?clearCleanStartReference(id):clearResetReference(key,id);
+ const [pending,setPending]=useState(()=>full?readReference():sourceReady?readReference():null),[review,setReview]=useState(null);
+ const [sharedConsent,setSharedConsent]=useState(false);
+ const [error,setError]=useState(''),[notice,setNotice]=useState(''),[checking,setChecking]=useState(false),[finished,setFinished]=useState(false);
  const owner=useRef(pending),alive=useRef(true),trigger=useRef(null),heading=useRef(null),focusOwner=useRef(null);
  const operation=state.actionStatus?.['maintenance.reset'],preview=state.maintenance?.resetPreview;
- const pendingScope=sourceReady&&pending&&!pending.unreadable&&pending.account===account;
+ const pendingScope=pending&&!pending.unreadable&&(full||sourceReady&&pending.account===account);
  const pendingSource=pendingScope&&pending.host===host&&pending.client===client;
  // The authenticated scope includes sign-in, owner and data-root identity. It
  // survives a host restart; only the saved command's result may follow it.
  const canReadPending=pendingScope&&pending.apply;
- const matching=review&&review.host===host&&review.client===client&&review.account===account&&
-  operation?.commandId===review.commandId&&operation.phase==='ready'&&preview?.confirmationToken===review.token&&
-  Array.isArray(preview.parts)&&preview.parts.length===1&&preview.parts[0]==='preferences';
+ const currentReview=review&&review.host===host&&review.client===client&&review.account===account&&
+  operation?.commandId===review.commandId&&operation.phase==='ready'&&
+  Array.isArray(preview?.parts)&&preview.parts.length===1&&preview.parts[0]===scope&&(!full||validCleanPreview(preview));
+ const matching=currentReview&&preview?.confirmationToken===review.token&&(!full||preview.allowed===true&&preview.operationId===review.operationId&&preview.sharedHome===review.sharedHome);
+ const consentRequired=full&&currentReview&&preview.allowed===false&&preview.requiresSharedHomeConsent===true;
  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
+ useEffect(()=>{onBusyChange?.(!!pending?.apply);return()=>onBusyChange?.(false)},[!!pending?.apply,onBusyChange]);
  const clearPending=()=>{owner.current=null;setPending(null);setChecking(false)};
  function complete(current,result){
   if(!alive.current||owner.current!==current)return;
+  if(full&&current.apply&&result.phase==='unchanged'){
+   if(result.operationId!==current.operationId||result.scope!=='cleanStart')return;
+   try{clearReference(current.commandId)}catch(error){setError(error.message);return}
+   clearPending();setReview(null);setError('');setNotice('Start fresh did not change settings or access. Review it again after current work finishes.');return;
+  }
   if(result.phase!=='ready'){
-   if(current.apply&&result.phase==='error'&&result.preferenceEffect==='none'){
-    try{clearResetReference(key,current.commandId)}catch(error){setError(error.message);return}
+   if(!full&&current.apply&&result.phase==='error'&&result.preferenceEffect==='none'){
+    try{clearReference(current.commandId)}catch(error){setError(error.message);return}
     clearPending();setReview(null);setError((result.error||'Reset could not use that preview.')+' Nothing was reset. Review Reset again to continue.');
    }
-   else if(current.apply)setError('Reset could not confirm all its changes. Some preferences may have changed. Check the result; Reset will not be repeated.');
+   else if(current.apply)setError('Reset could not confirm all its changes. '+(full?'Some settings or access may have changed.':'Some preferences may have changed.')+' Check the result; Reset will not be repeated.');
    else{clearPending();setError((result.error||'Could not prepare Reset.')+' Nothing was changed.');}
    return;
   }
   if(current.apply){
-   try{clearResetReference(key,current.commandId)}catch(error){setError('Reset completed. '+error.message);return}
-   clearPending();setError('');setNotice('Preferences reset. Your chats, drafts, queued messages, connections, and browser appearance were kept.');return;
+   if(full&&(result.operationId!==current.operationId||result.scope!=='cleanStart'))return;
+   try{clearReference(current.commandId)}catch(error){setError('Reset completed. '+error.message);return}
+   clearPending();setError('');setFinished(full);setNotice(full?'Start fresh finished. Your chats and files were kept. Sign in to set up your connections again.':'Preferences reset. Your chats, drafts, queued messages, connections, and browser appearance were kept.');return;
   }
   // Only the current command's terminal state may lend its preview token.
   if(operation?.commandId!==current.commandId||operation.phase!=='ready'||
-    !Array.isArray(preview?.parts)||preview.parts.length!==1||preview.parts[0]!=='preferences'||
-    typeof preview.confirmationToken!=='string'||!/^[a-f0-9]{32}$/.test(preview.confirmationToken)){
+    !Array.isArray(preview?.parts)||preview.parts.length!==1||preview.parts[0]!==scope||
+    (full?!validCleanPreview(preview):typeof preview.confirmationToken!=='string'||!/^[a-f0-9]{32}$/.test(preview.confirmationToken))){
    clearPending();setError('This Reset preview could not be confirmed. Review it again; nothing was changed.');return;
   }
-  clearPending();setError('');setReview({...current,token:preview.confirmationToken});
+  clearPending();setError('');setSharedConsent(false);setReview({...current,token:preview.confirmationToken,...(full?{operationId:preview.operationId,sharedHome:preview.sharedHome}:{})});
  }
  useEffect(()=>{
   if(!pendingSource||operation?.commandId!==pending.commandId||!['ready','error'].includes(operation.phase))return;
-  complete(pending,operation);
- },[pending,operation?.commandId,operation?.phase,operation?.preferenceEffect,pendingSource,preview]);
+  // Clean-start sign-out and its private journal have a separate commit. A
+  // live state update is a cue to read that outcome, not completion authority.
+  if(full&&pending.apply){void checkResult()}
+  else complete(pending,operation);
+ },[pending,operation?.commandId,operation?.phase,operation?.preferenceEffect,pendingSource,preview,state.maintenance?.operationId,state.maintenance?.phase]);
  useEffect(()=>{
   const reconcile=()=>{
    const current=owner.current;
-   if(current?.apply&&!resetReference(key)){
+   if(current?.apply&&!readReference()){
     clearPending();setError('The earlier Reset request was refused before it started. Review Reset again to continue.');
    }
   };
@@ -150,32 +188,37 @@ function PreferenceResetReview({state,act,readCompletion=readResetCompletion,acc
  },[key]);
  useEffect(()=>{
   const focused=globalThis.document?.activeElement;
-  if(review&&matching&&(focusOwner.current===focused||focused===globalThis.document?.body&&focusOwner.current&&!focusOwner.current.isConnected))heading.current?.focus({preventScroll:true});
- },[review,matching]);
- async function run(apply=false){
+  if(review&&(matching||consentRequired)&&(focusOwner.current===focused||focused===globalThis.document?.body&&focusOwner.current&&!focusOwner.current.isConnected))heading.current?.focus({preventScroll:true});
+ },[review,matching,consentRequired]);
+ async function run(apply=false,sharedHome=false){
   if(owner.current||!sourceReady||apply&&!matching)return;
-  const retained=resetReference(key);
+  if(!full&&cleanStartReference()||full&&resetReference(resetReferencePrefix+account)){
+   setError('Check the earlier Reset result before starting another reset.');return;
+  }
+  const retained=readReference();
   if(retained){owner.current=retained;setPending(retained);setReview(null);return;}
-  const current={apply,commandId:crypto.randomUUID(),account,host,client};
+  const current={apply,commandId:crypto.randomUUID(),account,host,client,...(full&&apply?{token:review.token,operationId:review.operationId}:{})};
   const token=apply?review.token:null;
+  if(full&&apply)sharedHome=review.sharedHome;
   if(apply){
    try{
-    const encoded=JSON.stringify(current);sessionStorage.setItem(key,encoded);
-    if(sessionStorage.getItem(key)!==encoded)throw Error('Reference not saved.');
+    if(full)saveCleanStartReference(current);
+    else{const encoded=JSON.stringify(current);sessionStorage.setItem(key,encoded);
+    if(sessionStorage.getItem(key)!==encoded)throw Error('Reference not saved.');}
    }catch{setError('This browser could not keep track of the Reset request. Nothing was submitted. Allow session storage before trying again.');return;}
   }
-  focusOwner.current=globalThis.document?.activeElement;owner.current=current;setPending(current);setReview(null);setError('');setNotice('');
+  focusOwner.current=globalThis.document?.activeElement;owner.current=current;setPending(current);setReview(null);setError('');setNotice('');setFinished(false);
   try{
-   const result=await act('maintenance.reset',{parts:['preferences'],...(apply?{apply:true,confirmation:'RESET',confirmationToken:token}:{})},
+   const result=await act('maintenance.reset',{parts:[scope],...(full?{sharedHome}:{}),...(apply?{apply:true,confirmation:'RESET',confirmationToken:token,...(full?{operationId:current.operationId}:{})}:{})},
     {id:current.commandId,propagateError:true});
    if(result?.accepted===false)throw Object.assign(Error(result.error||'Reset was not accepted.'),{accepted:false});
    if(!alive.current||owner.current!==current)return;
    if(result?.accepted!==true||result.operationId!==current.commandId)throw Error('Unconfirmed Reset acknowledgement.');
   }catch(error){
-   if(error.accepted===false&&apply&&!alive.current){try{clearResetReference(key,current.commandId,true)}catch{}}
+   if(error.accepted===false&&apply&&!alive.current){try{if(full)clearReference(current.commandId);else clearResetReference(key,current.commandId,true)}catch{}}
    if(!alive.current||owner.current!==current)return;
    if(error.accepted===false){
-    try{if(apply)clearResetReference(key,current.commandId);clearPending();setError(error.message+' Nothing was reset.');}
+    try{if(apply)clearReference(current.commandId);clearPending();setError(error.message+' Nothing was reset.');}
     catch(error){setError(error.message)}
    }else if(apply)setError('The Reset result is unknown. Check its result; Reset will not be sent again.');
    else{clearPending();setError('Could not load a Reset preview. Nothing was changed. You can review it again.');}
@@ -184,6 +227,19 @@ function PreferenceResetReview({state,act,readCompletion=readResetCompletion,acc
  async function checkResult(){
   const current=owner.current;
   if(!current?.apply||!canReadPending||checking)return;
+  if(full){
+   setChecking(true);setError('');
+   try{
+    const result=await readCleanCompletion(current);
+    if(!alive.current||owner.current!==current)return;
+    const saved=readReference();
+    if(!saved||saved.commandId!==current.commandId||saved.token!==current.token){setError('The saved request changed. Reload this page to check it.');return}
+    if(['ready','unchanged'].includes(result?.phase))complete(current,result);
+    else setError(result?.phase==='accepted'?'Start fresh is still being checked. It will not be repeated.':'The Start fresh result is still unknown. It will not be repeated.');
+   }catch{if(alive.current&&owner.current===current)setError('Could not check the Start fresh result. It will not be repeated.');}
+   finally{if(alive.current&&owner.current===current)setChecking(false)}
+   return;
+  }
   const authentication=authenticationBoundary();
   if(authentication.baseline?.scope&&authentication.baseline.scope!==account||authentication.generation>0&&!authentication.baseline){
    setError('Wait for the connected app to confirm this account before checking Reset. Its result is still unknown.');return;
@@ -203,30 +259,48 @@ function PreferenceResetReview({state,act,readCompletion=readResetCompletion,acc
  }
  function cancel(){
   if(owner.current?.apply)return;
-  const focused=globalThis.document?.activeElement;clearPending();setReview(null);setError('');setNotice('Reset cancelled. Nothing was changed.');
+  const focused=globalThis.document?.activeElement;clearPending();setReview(null);setError('');setFinished(false);setNotice('Reset cancelled. Nothing was changed.');
   queueMicrotask(()=>{if(alive.current&&(!focused?.isConnected||globalThis.document?.activeElement===focused))trigger.current?.focus({preventScroll:true});});
  }
  const cleanup=state.maintenance?.resetRetention;
- return <section data-part="preference-reset" aria-labelledby={matching?'preference-reset-confirmation':'preference-reset-heading'}>
-  {!matching&&<><h4 id="preference-reset-heading">Reset preferences</h4>
+ const label=full?'clean-start':'preference-reset';
+ return <section data-part={label} aria-labelledby={matching||consentRequired?label+'-confirmation':label+'-heading'}>
+  {full&&!matching&&!consentRequired&&<><h4 id="clean-start-heading">Start fresh</h4>
+   <p>Clear saved setup and local access on this Amplifier. You will be signed out and can set up your connections again.</p>
+   <p>Your chats, drafts, queued messages, files, and installed software stay. Review exactly what will change before continuing.</p></>}
+  {!full&&!matching&&<><h4 id="preference-reset-heading">Reset preferences</h4>
   <p>Restore Global appearance, suggested messages, and notification presentation to their defaults.</p>
   <p>Your chats, drafts, queued messages, saved connections, and This browser appearance are kept. The app stays running.</p></>}
   {!sourceReady&&<p role="status">Waiting for the connected app before Reset is available.</p>}
   {pending&&!pendingScope&&<p role="alert">An earlier Reset belongs to another app connection or its request could not be read. Its result is unknown. No new Reset will be sent.</p>}
-  {!matching&&<SettingsActions><button ref={trigger} type="button" className="a-soft" data-action="maintenance.reset"
-   disabled={!sourceReady||!!pending} aria-busy={pending&&!pending.apply||undefined} onClick={()=>run()}>Review reset</button></SettingsActions>}
-  {matching&&<div className="a-selection-card" aria-labelledby="preference-reset-confirmation">
+  {!matching&&!consentRequired&&<SettingsActions><button ref={trigger} type="button" className="a-soft" data-action="maintenance.reset"
+   disabled={!sourceReady||!!pending} aria-busy={pending&&!pending.apply||undefined} onClick={()=>run()}>{full?'Review Start fresh':'Review reset'}</button></SettingsActions>}
+  {full&&currentReview&&<div className="a-selection-card" aria-labelledby={matching||consentRequired?'clean-start-confirmation':undefined}>
+   {(matching||consentRequired)&&<h4 ref={heading} tabIndex={-1} id="clean-start-confirmation">{matching?'Start fresh on this Amplifier?':'Review shared settings'}</h4>}
+   <p>{preview.message}</p>
+   {!!preview.changes.length&&<><h5>Will be cleared</h5><ul>{preview.changes.map((item,index)=><li key={index}>{item}</li>)}</ul></>}
+   {!!preview.retained.length&&<><h5>Will be kept</h5><ul>{preview.retained.map((item,index)=><li key={index}>{item}</li>)}</ul></>}
+   {!!preview.externalCredentialsRetained.length&&<><h5>Managed separately</h5><ul>{preview.externalCredentialsRetained.map((item,index)=><li key={index}>{item}</li>)}</ul></>}
+   {consentRequired&&<><p>{preview.sharedScope.detail}</p><p className="a-caption a-wrap">{preview.sharedScope.path}</p>
+    <label><input type="checkbox" checked={sharedConsent} onChange={event=>setSharedConsent(event.target.checked)}/> Also clear the listed shared settings and saved connections used by other Amplifier apps.</label></>}
+   {matching&&preview.sharedHome&&<p>The listed shared settings and connections are included, as you chose.</p>}
+   <SettingsActions>{matching&&<button type="button" className="a-primary" data-action="maintenance.reset" onClick={()=>run(true)}>Start fresh</button>}
+    {consentRequired&&<button type="button" className="a-primary" data-action="maintenance.reset" disabled={!sharedConsent} onClick={()=>{if(sharedConsent)void run(false,true)}}>Review shared settings</button>}
+    <button type="button" className="a-soft" onClick={cancel}>Cancel</button></SettingsActions>
+  </div>}
+  {!full&&matching&&<div className="a-selection-card" aria-labelledby="preference-reset-confirmation">
    <h4 ref={heading} tabIndex={-1} id="preference-reset-confirmation">Reset these preferences?</h4>
    <ul><li>Global appearance returns to its defaults.</li><li>Suggested messages are turned off.</li><li>How alerts, previews, and badges appear returns to the defaults. Where notifications are sent stays the same.</li></ul>
    <p>Saved looks, browser appearance, chats, drafts, queued messages, and connections stay as they are.</p>
    <SettingsActions><button type="button" className="a-primary" data-action="maintenance.reset" onClick={()=>run(true)}>Reset preferences</button>
     <button type="button" className="a-soft" onClick={cancel}>Cancel</button></SettingsActions>
   </div>}
-  {review&&!matching&&<p role="status">The preview changed. Review Reset again before confirming.</p>}
-  {pending&&!pending.apply&&<><p role="status">Reviewing the connected app’s preferences…</p><button type="button" className="a-soft" onClick={cancel}>Cancel</button></>}
+  {review&&!currentReview&&<p role="status">The preview changed. Review Reset again before confirming.</p>}
+  {pending&&!pending.apply&&<><p role="status">{full?'Reviewing this Amplifier’s settings and access…':'Reviewing the connected app’s preferences…'}</p><button type="button" className="a-soft" onClick={cancel}>Cancel</button></>}
   {pending?.apply&&canReadPending&&<><p role="status">{pending.restored?'An earlier Reset result is still unknown. Check its result; it will not be sent again.':'Reset was requested. Waiting for a confirmed result…'}</p><button type="button" className="a-soft" disabled={checking} onClick={checkResult}>{checking?'Checking result…':'Check result'}</button></>}
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
-  {cleanup?.cleanupComplete===false&&<details><summary>Recovery copies</summary><p>The earlier recovery copies were kept because cleanup did not finish. Cleaning them up does not repeat Reset.</p>
+  {finished&&<p><a href="/">Sign in to Amplifier</a></p>}
+  {!full&&cleanup?.cleanupComplete===false&&<details><summary>Recovery copies</summary><p>The earlier recovery copies were kept because cleanup did not finish. Cleaning them up does not repeat Reset.</p>
    <button type="button" className="a-soft" data-action="maintenance.resetCleanup" disabled={['queued','working'].includes(state.actionStatus?.['maintenance.resetCleanup']?.phase)} onClick={()=>act('maintenance.resetCleanup')}>Clean up older recovery copies</button></details>}
  </section>;
 }

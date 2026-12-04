@@ -6,7 +6,7 @@ export const settingsSections=[
  {id:'computers',title:'Computers',pages:[['computers','Computers'],['linked-instances','Linked instances']]},
  {id:'appearance',title:'Appearance & notifications',pages:[['appearance','Appearance'],['notifications','Notifications']]},
  {id:'updates',title:'Updates & repair',pages:[['updates','Updates'],['repair','Backup & repair']]},
- {id:'privacy',title:'Privacy & data',pages:[['privacy','Privacy & files'],['access-approvals','App default for access & approvals'],['permissions','File access'],['diagnostics','App diagnostic capture'],['history','Saved work'],['storage','Storage'],['reset','Reset preferences']]},
+ {id:'privacy',title:'Privacy & data',pages:[['privacy','Privacy & files'],['access-approvals','App default for access & approvals'],['permissions','File access'],['diagnostics','App diagnostic capture'],['history','Saved work'],['storage','Storage'],['reset','Reset']]},
 ];
 // Navigation groups do not change a preference's owner or editor. Existing page
 // identities remain the deep-link and draft boundary, including saved aliases.
@@ -26,7 +26,7 @@ const scopes={
  notifications:'This app',privacy:'Your work and access choices','access-approvals':'App defaults for new work',
  permissions:'File access on this Amplifier',diagnostics:'Diagnostic capture on this Amplifier',history:'Saved work on this Amplifier',
  storage:'Storage on this Amplifier',testing:'Across workspaces on this Amplifier installation',updates:'This Amplifier',
- repair:'Repair keeps your chats and settings',reset:'Global appearance, suggested messages, and notification presentation on this Amplifier',
+ repair:'Repair keeps your chats and settings',reset:'Review preferences or saved setup and access to clear; chats and files stay',
  automation:'This Amplifier','install-app':'This browser and device',
 };
 const aliases={
@@ -36,7 +36,7 @@ const aliases={
  'chat-input':['Enter','Return','send','keyboard','suggestions'],
  'instance-branding':['name','icon','identity'],appearance:['theme','color','font','readability'],
  notifications:['sound','alerts'],updates:['version','channel','automatic updates'],
- repair:['fix','reinstall','recovery','backup'],reset:['preferences','defaults','global appearance','suggested messages','notification presentation'],
+ repair:['fix','reinstall','recovery','backup'],reset:['reset preferences','start fresh','connections','access','defaults','global appearance','suggested messages','notification presentation'],
  storage:['disk','files','cleanup'],privacy:['privacy & files','access'],
 };
 export function settingsScope(page){return scopes[page]||'The options below show what each change affects';}
@@ -68,3 +68,9 @@ export function settingsPatch(page,sections=settingsSections){
 export function settingsUnread(state,section){return section.pages.reduce((sum,[page])=>sum+(state.attention?.pages?.[page]||0),0);}
 export function settingsTitle(page,sections=settingsSections){return sections.flatMap(s=>s.pages).find(([id])=>id===page)?.[1]||'Settings';}
 export function settingsParent(page,sections=settingsSections){const parent=page.startsWith('shell:')?'advanced':parents[page];return parent&&sections.some(section=>section.pages.some(([id])=>id===parent))?parent:null;}
+
+// A native Open link chooses a settings page, never an action or target host.
+export function settingsEntry(search){
+ const query=new URLSearchParams(search),pages=query.getAll('settings');
+ return pages.length===1&&['reset','repair','computers'].includes(pages[0])?pages[0]:null;
+}
