@@ -35,8 +35,8 @@ test('Privacy suggested-messages shortcut does not describe the synced choice as
  assert.doesNotMatch(shortcut[1],/\bbrowser\b/i);
  assert.equal(shortcut[1],'Review suggested messages, text sharing, and provider charges in Chat & input.');
 });
-test('preference reset names its scope without changing its route',()=>{
- assert.equal(settingsTitle('reset'),'Reset preferences');
+test('Reset names both scopes without changing its route',()=>{
+ assert.equal(settingsTitle('reset'),'Reset');
  assert.equal(settingsLocation(settingsPatch('reset')).section.id,'privacy');
  assert.equal(settingsParent('reset'),'privacy');
  assert.deepEqual(settingsTrail(settingsPatch('reset')).map(row=>row.key),['index','privacy','reset']);
@@ -127,8 +127,8 @@ test('scope guidance preserves browser, app, workspace and explicit reset distin
  assert.match(settingsScope('appearance'),/Global.*This browser/);
  assert.match(settingsScope('ai-connections'),/Across workspaces/);
  assert.match(settingsScope('chat-input'),/Each option/);
- assert.match(settingsScope('reset'),/Global appearance, suggested messages, and notification presentation/);
+ assert.match(settingsScope('reset'),/preferences or saved setup and access.*chats and files stay/);
  const source=readFileSync(new URL('../src/settings-everyday.jsx',import.meta.url),'utf8');
- assert.match(source,/\['reset','Reset preferences','Restore Global appearance, suggested messages, and notification presentation.'/);
+ assert.match(source,/\['reset','Reset','Restore preferences or start fresh while keeping chats and files.'/);
  assert.match(source,/pages:\['model-capacity','ready-conversations','testing','automation','install-app'\]/);
 });

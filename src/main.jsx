@@ -19,7 +19,7 @@ import {ChatPages,chatPageTitles} from './chat-pages';
 import {MarkdownComposer} from './markdown-composer.jsx';
 import {useTranscriptSuggestion} from './use-transcript-suggestion.jsx';
 import {SuggestionStatus} from './suggestion-status.jsx';
-import {settingsPatch} from './settings-navigation.js';
+import {settingsPatch,settingsEntry} from './settings-navigation.js';
 import {createActionCatalogReader} from './action-catalog.js';
 import {suggestionScope,suggestionOutboxPending,supportsTranscriptSuggestions,suggestionSettingsState} from './transcript-suggestion.js';
 import {clearSuggestionModels} from './suggestion-model-settings.jsx';
@@ -731,6 +731,16 @@ function App(){
  useEffect(()=>{if(streamClient)layoutStarts.current.resume(serverState.current,clientResume())},[streamClient,state?.client?.historyScope,state?.client?.hostInstanceId]);
  useEffect(()=>root.current?actionFeedback.current.attach(root.current):undefined,[!!state,shell.ready]);
  const act=useCallback((name,args={},meta={})=>dispatch(name,args,meta).catch(e=>{if(meta.propagateError)throw e;return reportError(e)}),[dispatch,reportError]);
+ const settingsEntryIntent=useRef(settingsEntry(location.search)),settingsEntryStarted=useRef(false);
+ useEffect(()=>{
+  if(!state?.client?.historyScope||!state?.client?.hostInstanceId||!settingsEntryIntent.current||settingsEntryStarted.current)return;
+  settingsEntryStarted.current=true;
+  const destination=settingsEntryIntent.current;
+  void dispatch('view.update',{patch:settingsPatch(destination)}).then(result=>{
+   if(result?.accepted!==true||settingsEntry(location.search)!==destination)return;
+   const url=new URL(location.href);url.searchParams.delete('settings');history.replaceState(history.state,'',url);
+  }).catch(reportError);
+ },[state?.client?.historyScope,state?.client?.hostInstanceId,dispatch,reportError]);
  // Warm only the small catalog after attachment, without blocking chat startup
  // or reading full appearance CSS. Settings observes this same page-local owner.
  useEffect(()=>{
