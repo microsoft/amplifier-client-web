@@ -123,9 +123,16 @@ try{
   });
  }
  await install(a,aURL.origin,'A');await install(b,bURL.origin,'B');await install(old,aURL.origin,'old');
+ // Linked instances is a page of the Computers destination: open the destination
+ // in the sidebar, then the page's tab.
+ const openLinkedInstances=async page=>{
+  await page.locator('.a-settings-sidebar').getByRole('button',{name:'Computers',exact:true}).click();
+  await page.locator('.a-settings-subnav').getByRole('button',{name:'Linked instances',exact:true}).click();
+  await expect(page.locator('.a-settings-experience')).toHaveAttribute('data-settings-page','linked-instances');
+ };
  async function open(page,url){
   await page.goto(url.href);
-  await page.getByRole('button',{name:'Linked instances',exact:true}).click();
+  await openLinkedInstances(page);
  }
  await open(old,aURL);
  await expect(old.getByText('Linking is not available on this Amplifier.')).toBeVisible();
@@ -200,9 +207,14 @@ try{
  }
  await join.click();
  await expectPending(1);
- await b.getByRole('button',{name:'External agents',exact:true}).click();
+ // External agents is a page of AI & tools. The sidebar entry of that destination
+ // opens AI connections first, whose reads this fixture refuses. Settings search
+ // opens the page itself.
+ await b.getByRole('searchbox',{name:'Find a setting',exact:true}).fill('External agents');
+ await b.locator('.a-settings-search-result').filter({hasText:'External agents'}).click();
+ await expect(b.locator('.a-settings-experience')).toHaveAttribute('data-settings-page','external-agents');
  await expect(target).toHaveCount(0);
- await b.getByRole('button',{name:'Linked instances',exact:true}).click();
+ await openLinkedInstances(b);
  await expectPending(1);
  for(let count=2;count<=8;count++){await retry.click();await expectPending(count);}
  await retry.click();

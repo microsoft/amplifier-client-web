@@ -276,6 +276,11 @@ try{
  state.view={...state.view,panel:'settings',settingsSection:'maintenance',settingsExpanded:['updates']};await emit();
  const blockers=page.locator('[data-part="update-blockers"]'),summary=blockers.locator(':scope > summary');
   const restart=page.getByRole('button',{name:'Interrupt work and restart',exact:true});
+  // Updates keeps this control under "Advanced details", which is closed while an
+  // update only waits for work. Open it as a keyboard user does.
+  const advanced=page.locator('[data-part="ecosystem-update-details"]'),advancedSummary=advanced.locator(':scope > summary');
+  await advancedSummary.focus();await advancedSummary.press('Enter');
+  await expect(advanced).toHaveJSProperty('open',true);
   await expect(restart).toBeVisible();
   await expect(restart).toHaveAccessibleDescription(/prepared Amplifier 99\.0\.0[\s\S]*will be interrupted[\s\S]*will not be replayed automatically/);
   await page.locator('.a-update-force-restart').screenshot({path:artifact+'/restart-action-mobile.png'});
