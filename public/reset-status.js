@@ -47,7 +47,7 @@ export async function readCleanStartCompletion(reference,fetcher=globalThis.fetc
  let value;try{value=JSON.parse(text)}catch{return null}
  if(!value||Array.isArray(value)||Object.keys(value).length!==3||
   !['scope','phase','operationId'].every(key=>Object.hasOwn(value,key))||value.scope!=='cleanStart'||
-  value.operationId!==reference.operationId||!['accepted','ready','unknown'].includes(value.phase))return null;
+  value.operationId!==reference.operationId||!['accepted','ready','unchanged','unknown'].includes(value.phase))return null;
  return value;
  }finally{clearTimeout(timer)}
 }
@@ -70,9 +70,9 @@ export function mountResetOutcome(element,{storage,read=readCleanStartCompletion
    const result=await read(saved);
    const latest=cleanStartReference(storage);
    if(!latest||latest.commandId!==saved.commandId||latest.token!==saved.token){message.textContent='The saved request changed. Reload this page to check it.';return}
-   if(result?.phase==='ready'){
+   if(result?.operationId===saved.operationId&&result.scope==='cleanStart'&&['ready','unchanged'].includes(result.phase)){
     clearCleanStartReference(saved.commandId,storage);
-    message.textContent='Start fresh finished. Your chats and files were kept. Sign in to set up your connections again.';button.remove();
+    message.textContent=result.phase==='ready'?'Start fresh finished. Your chats and files were kept. Sign in to set up your connections again.':'Start fresh did not change settings or access. Sign in to review it again after current work finishes.';button.remove();
    }else message.textContent=result?.phase==='accepted'?'Start fresh is still being checked. It will not be repeated.':'The Start fresh result is still unknown. It will not be repeated.';
   }catch{message.textContent='Could not confirm the Start fresh result. It will not be repeated.'}
   finally{checking=false;button.disabled=false}

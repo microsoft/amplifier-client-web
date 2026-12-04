@@ -142,6 +142,11 @@ function PreferenceResetReview({state,act,readCompletion=readResetCompletion,rea
  const clearPending=()=>{owner.current=null;setPending(null);setChecking(false)};
  function complete(current,result){
   if(!alive.current||owner.current!==current)return;
+  if(full&&current.apply&&result.phase==='unchanged'){
+   if(result.operationId!==current.operationId||result.scope!=='cleanStart')return;
+   try{clearReference(current.commandId)}catch(error){setError(error.message);return}
+   clearPending();setReview(null);setError('');setNotice('Start fresh did not change settings or access. Review it again after current work finishes.');return;
+  }
   if(result.phase!=='ready'){
    if(!full&&current.apply&&result.phase==='error'&&result.preferenceEffect==='none'){
     try{clearReference(current.commandId)}catch(error){setError(error.message);return}
@@ -229,7 +234,7 @@ function PreferenceResetReview({state,act,readCompletion=readResetCompletion,rea
     if(!alive.current||owner.current!==current)return;
     const saved=readReference();
     if(!saved||saved.commandId!==current.commandId||saved.token!==current.token){setError('The saved request changed. Reload this page to check it.');return}
-    if(result?.phase==='ready')complete(current,result);
+    if(['ready','unchanged'].includes(result?.phase))complete(current,result);
     else setError(result?.phase==='accepted'?'Start fresh is still being checked. It will not be repeated.':'The Start fresh result is still unknown. It will not be repeated.');
    }catch{if(alive.current&&owner.current===current)setError('Could not check the Start fresh result. It will not be repeated.');}
    finally{if(alive.current&&owner.current===current)setChecking(false)}

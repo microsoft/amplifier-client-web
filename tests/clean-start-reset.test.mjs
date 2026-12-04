@@ -109,6 +109,21 @@ test('other Reset scopes cannot execute while clean-start outcome is unknown',as
  }finally{await view.close()}
 });
 
+test('confirmed no-participant effect releases only the original receipt for a new explicit review',async()=>{
+ const view=await mounted({dispatch:async(action,args,meta)=>{if(args.apply)throw Error('lost');return {accepted:true,operationId:meta.id}},
+  read:async()=>({scope:'cleanStart',phase:'unchanged',operationId})});
+ try{
+  await reviewed(view);await act(()=>button(view.root,'Start fresh').props.onClick());
+  assert.equal(view.calls.length,2);assert.equal(storage.size,1);
+  await act(()=>button(view.root,'Check result').props.onClick());
+  assert.equal(storage.size,0);assert.equal(view.calls.length,2);
+  assert.match(text(view.root),/did not change settings or access/);assert.doesNotMatch(text(view.root),/Start fresh finished/);
+  await act(()=>button(view.root,'Review Start fresh').props.onClick());
+  assert.equal(view.calls.length,3);assert.deepEqual(view.calls[2][1],{parts:['cleanStart'],sharedHome:false});
+  assert.notEqual(view.calls[2][2].id,view.calls[1][2].id);
+ }finally{await view.close()}
+});
+
 test('outcome reader sends no cookie/token in URL and accepts only exact bounded fixed status',async()=>{
  const ref={operationId,token,client:'original-client'},calls=[];let body={scope:'cleanStart',phase:'ready',operationId},status=200;
  const fetcher=async(...args)=>{calls.push(args);return new Response(typeof body==='string'?body:JSON.stringify(body),{status})};
@@ -116,6 +131,7 @@ test('outcome reader sends no cookie/token in URL and accepts only exact bounded
  const [url,opts]=calls[0];assert.equal(url,'/api/maintenance/reset-result/'+operationId);assert.ok(!url.includes(token));
  assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');assert.equal(opts.mode,'same-origin');assert.equal(opts.method,'GET');
  assert.deepEqual(opts.headers,{'X-Amplifier-Reset-Token':token,'X-Amplifier-Client':'original-client'});
+ body={scope:'cleanStart',phase:'unchanged',operationId};assert.deepEqual(await readCleanStartCompletion(ref,fetcher),body);
  for(const invalid of [{scope:'other',phase:'ready',operationId},{scope:'cleanStart',phase:'ready',operationId:'c'.repeat(32)},
   {scope:'cleanStart',phase:'ready',operationId,credentials:'secret'},{scope:'cleanStart',phase:'error',operationId},'x'.repeat(1100),'not JSON']){
   body=invalid;assert.equal(await readCleanStartCompletion(ref,fetcher),null);
@@ -123,14 +139,15 @@ test('outcome reader sends no cookie/token in URL and accepts only exact bounded
  body={scope:'cleanStart',phase:'ready',operationId};status=404;assert.equal(await readCleanStartCompletion(ref,fetcher),null);
 });
 
-test('login page observes original result only, handles double click and never signs in or resends',async()=>{
+for(const phase of ['ready','unchanged'])test('login page observes original '+phase+' result only, handles double click and never signs in or resends',async()=>{
  const node=()=>({children:[],hidden:true,setAttribute(){},replaceChildren(...children){this.children=children},append(child){this.children.push(child)},remove(){this.removed=true}});
  const element=node();element.ownerDocument={createElement:()=>node()};let finish,reads=0;
  saveCleanStartReference({apply:true,commandId:'saved',operationId,token,account:'account-one',host:'host-one',client:'client-one'});
  mountResetOutcome(element,{read:async()=>{reads++;return new Promise(resolve=>{finish=resolve})}});
  const button=element.children[1];const first=button.onclick();await button.onclick();assert.equal(reads,1);
- finish({scope:'cleanStart',phase:'ready',operationId});await first;
+ finish({scope:'cleanStart',phase,operationId});await first;
  assert.equal(storage.size,0);assert.equal(button.removed,true);assert.match(element.children[0].textContent,/Sign in/);
+ if(phase==='unchanged'){assert.match(element.children[0].textContent,/did not change settings or access/);assert.doesNotMatch(element.children[0].textContent,/finished/)}
 });
 
 test('native settings links select only closed navigation and never a reset operation',()=>{
