@@ -106,13 +106,18 @@ for(const [local,label] of [
  if(local.records===1)assert.doesNotMatch(html,/1 records/);
  if(local.storageError)assert.match(html,/Local diagnostic storage needs attention/);
 });
-test('consumer Reset ignores retained broad selections and never offers a broad apply',()=>{
+test('consumer Reset ignores retained broad selections and never offers a broad apply',t=>{
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage'),storage=new Map();
+ // No earlier Reset is pending in this browser; missing storage means unknown.
+ Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)}});
+ t.after(()=>{if(previous)Object.defineProperty(globalThis,'sessionStorage',previous);else delete globalThis.sessionStorage});
  const state={view:{settingsExpanded:['reset'],maintenanceDraft:{openSections:['reset'],resetParts:['runtime'],resetConfirmation:''}},maintenance:{resetPreview:{parts:['runtime'],paths:['/private/runtime']}}};
  const html=renderToStaticMarkup(React.createElement(MaintenanceSettings,{state,act}));
  assert.match(html,/Review reset/);assert.match(html,/Waiting for the connected app/);
  assert.doesNotMatch(html,/Type RESET|Apply selected reset|Remove saved conversations|Rebuild installed runtime/);
  const changed={...state,view:{...state.view,maintenanceDraft:{...state.view.maintenanceDraft,resetParts:['settings']}}};
  assert.doesNotMatch(renderToStaticMarkup(React.createElement(MaintenanceSettings,{state:changed,act})),/Reset these preferences\?|Apply selected reset/);
+ assert.equal(storage.size,0);
 });
 
 test('module behavior validation opt-in and real results are visible through shared controls',()=>{

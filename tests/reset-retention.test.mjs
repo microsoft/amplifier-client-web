@@ -9,7 +9,11 @@ const {SettingsPageContext}=await server.ssrLoadModule('/src/settings-ui.jsx');
 test.after(()=>server.close());
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
-test('Consumer reset has a fixed preference scope and recovery cleanup never repeats Reset',async()=>{
+test('Consumer reset has a fixed preference scope and recovery cleanup never repeats Reset',async t=>{
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage'),storage=new Map();
+ // This cleanup case has no unresolved Start fresh request in browser storage.
+ Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)}});
+ t.after(()=>{if(previous)Object.defineProperty(globalThis,'sessionStorage',previous);else delete globalThis.sessionStorage});
  const calls=[],state={sessions:[],view:{},maintenance:{resetOperationId:'fixture',
   retained:'/fixture/backups/reset-fixture',detail:'Reset succeeded; older-backup cleanup incomplete.',
   resetRetention:{cleanupComplete:false,errors:['Fixture access denied']}}};
@@ -28,5 +32,6 @@ test('Consumer reset has a fixed preference scope and recovery cleanup never rep
   await act(()=>renderer.update(React.createElement(SettingsPageContext.Provider,{value:'reset'},
    React.createElement(MaintenanceSettings,{state,act:async(...args)=>calls.push(args)}))));
   assert.equal(renderer.root.findByProps({'data-action':'maintenance.resetCleanup'}).props.disabled,true);
+  assert.equal(storage.size,0);
  }finally{await act(()=>renderer.unmount())}
 });
