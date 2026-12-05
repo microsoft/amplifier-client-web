@@ -8,7 +8,7 @@ globalThis.window=new EventTarget();
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {useConnectionSetup}=await server.ssrLoadModule('/src/setup-journey.jsx');
 test.after(()=>server.close());
-function Probe({state,session,dispatch}){useConnectionSetup(state,session,dispatch);return null}
+function Probe({state,session,dispatch,settingsEntryPending}){useConnectionSetup(state,session,dispatch,settingsEntryPending);return null}
 async function fixture(){
  const state={view:{setupJourney:'done',panel:null},settings:{workspace:'/one'},setup:{providersLoadedAt:1,providersWorkspace:'/one',providers:[]}};
  let session={id:'chat',workspace:'/one'},component;const calls=[];
@@ -82,5 +82,22 @@ test('late empty discovery cannot replace another Settings destination',async()=
   assert.deepEqual(calls,[]);
   state.view.panel=null;await act(async()=>root.update(render()));
   assert.deepEqual(calls,[],'Closing the chosen page does not reopen onboarding');
+ }finally{await act(async()=>root?.unmount())}
+});
+
+test('an explicit settings entry holds off onboarding until its navigation is acknowledged',async()=>{
+ const calls=[],dispatch=async(action,args)=>{calls.push({action,args});return {accepted:true}};
+ let state={settings:{workspace:'/one'},view:{panel:null,setupJourney:'welcome',draft:'KEEP DRAFT'},setup:{providersLoadedAt:1,providersWorkspace:'/one',providers:[]}},settingsEntryPending=true,root;
+ const render=()=>React.createElement(Probe,{state,session:{id:'chat',workspace:'/one'},dispatch,settingsEntryPending});
+ try{
+  await act(async()=>{root=create(render())});assert.deepEqual(calls,[]);
+  state={...state,setup:{...state.setup,providersLoadedAt:2}};
+  await act(async()=>{root.update(render());window.dispatchEvent(new Event('focus'))});
+  assert.deepEqual(calls,[{action:'providers.list',args:{sessionId:'chat'}}],'Discovery remains available without replacing the pending entry');
+  settingsEntryPending=false;state={...state,view:{...state.view,panel:'settings',settingsExpanded:['reset']}};
+  await act(async()=>root.update(render()));
+  state={...state,view:{...state.view,panel:null}};await act(async()=>root.update(render()));
+  assert.equal(calls.filter(row=>row.action==='view.update').length,0,'Acknowledging or closing Reset does not reopen onboarding');
+  assert.equal(state.view.draft,'KEEP DRAFT');
  }finally{await act(async()=>root?.unmount())}
 });
