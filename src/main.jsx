@@ -739,7 +739,7 @@ function App(){
   void dispatch('view.update',{patch:settingsPatch(destination)}).then(result=>{
    if(result?.accepted!==true||settingsEntry(location.search)!==destination)return;
    const url=new URL(location.href);url.searchParams.delete('settings');history.replaceState(history.state,'',url);
-  }).catch(reportError);
+  }).catch(reportError).finally(()=>{settingsEntryIntent.current=null});
  },[state?.client?.historyScope,state?.client?.hostInstanceId,dispatch,reportError]);
  // Warm only the small catalog after attachment, without blocking chat startup
  // or reading full appearance CSS. Settings observes this same page-local owner.
@@ -923,7 +923,7 @@ function App(){
  const execution=useMemo(()=>splitWork(messages,executionData(session)),[messages,session?.id,session?.execution,session?.workers,session?.workerSummary?.bounded,session?.runtimeEvents,session?.status]);
  // Draft/setup/settings surfaces own provider discovery. Reading an existing
  // conversation must not refresh a workspace's complete provider inventory.
- useConnectionSetup(state,session,act);
+ useConnectionSetup(state,session,act,!!settingsEntryIntent.current);
  const availableAttachments=(session?.draftAttachments||state?.draftAttachments||[]).filter(file=>!outbox.entries.some(row=>outboxMatches(row,outboxSource)&&row.sessionId===session?.id&&row.attachmentIds.includes(file.id)));
  useEffect(()=>{for(const entry of outbox.entries){const owner=state?.sessions?.find(row=>row.id===entry.sessionId);if(!outboxMatches(entry,deliveryScope(state,owner)))continue;const saved=owner?.messages?.find(row=>row.inputId===entry.commandId);if(['accepted','queued_for_update','held'].includes(saved?.delivery?.status)||owner?.queuedMessages?.items?.some(item=>item.id===entry.commandId))outbox.update(entry.id,null)}},[state]);
  const turnEnds=useMemo(()=>completedTurnEnds(session),[session?.messages,session?.sharedHistoryUserTurnOffset,session?.execution?.turns,session?.status]);

@@ -6,7 +6,7 @@ import {draftExternalAgentIds} from './external-participants';
 import './setup-journey.css';
 import {fitPanels} from './panel-layout';
 
-export function useConnectionSetup(state,session,act){
+export function useConnectionSetup(state,session,act,settingsEntryPending=false){
  const prompted=useRef(null);
  const setup=state?.setup||{},workspace=session?.workspace||state?.settings?.workspace;
  const view=state?.view||{};
@@ -20,14 +20,15 @@ export function useConnectionSetup(state,session,act){
   // Remote agents own their providers. A late local catalog must not replace
   // their editor or reopen onboarding immediately after that editor closes.
   if(external){prompted.current=workspace;return;}
-  // A late empty catalog must not replace a Settings page deliberately chosen.
-  if(settingsOpen&&!view.settingsExpanded?.includes('ai-connections')){prompted.current=workspace;return;}
+  // A deliberate entry wins even before its Settings patch is acknowledged.
+  // The same render's empty catalog must not queue onboarding behind that entry.
+  if(settingsEntryPending||(settingsOpen&&!view.settingsExpanded?.includes('ai-connections'))){prompted.current=workspace;return;}
   if(!loaded)return;
   if(any&&state?.view?.setupJourney!=='welcome'){prompted.current=null;return;}
   if(prompted.current===workspace)return;
   prompted.current=workspace;
   act('view.update',{patch:{...settingsPatch('ai-connections'),settingsCanvas:false,setupJourney:'connect'}});
- },[external,loaded,any,workspace,state?.view?.setupJourney,setup.providersLoadedAt,settingsOpen,view.settingsExpanded]);
+ },[external,loaded,any,workspace,state?.view?.setupJourney,setup.providersLoadedAt,settingsEntryPending,settingsOpen,view.settingsExpanded]);
 }
 
 export const assistedSetupPrompt='Help me finish setting up Amplifier. Show me how you can help with settings, then offer a quick tour or let me start my own chat.';

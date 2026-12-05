@@ -5,15 +5,18 @@ import {chromium,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
 import {mkdir,writeFile,rm} from 'node:fs/promises';
 import assert from 'node:assert/strict';
-const state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{navPinned:true,draft:'KEEP DRAFT'},
+const initialView={navPinned:true,draft:'KEEP DRAFT',setupJourney:'welcome'};
+const state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{...initialView},
  sessions:[{id:'chat',title:'Kept chat',sessionKind:'root',workspace:'/fixture',workspaceId:'project',status:'idle',historyManaged:true,historyLoaded:true,messages:[],workers:[],inputQueue:[{text:'KEEP HELD INPUT'}],stopRequested:true}],
  workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],selectedSessionId:'chat',selectedWorkspaceId:'project',
- setup:{providers:[{id:'fixture',module:'provider-fixture',config:{default_model:'fixture-model'}}],providersLoadedAt:1,providersWorkspace:'/fixture'},canvas:{open:false},maintenance:{},actionStatus:{}};
+ setup:{providers:[],providersLoadedAt:1,providersWorkspace:'/fixture'},canvas:{open:false},maintenance:{},actionStatus:{}};
 const token='a'.repeat(32),operationId='b'.repeat(32),shell=createShellHttpFixture(()=>state),calls=[],errors=[],reads=[],checks=[];
 const original=structuredClone({sessions:state.sessions,draft:state.view.draft});
 const snapshot=()=>{const value=shell.state();return {...value,client:{...value.client,historyScope:'clean-start-account'}}};
 const evidence=process.env.AMPLIFIER_TEST_ARTIFACTS,cache=fileURLToPath(new URL('../output/.vite-clean-start-fixture',import.meta.url));
 let vite,browser,page,passed=false,failure=null,outcome='unknown',originalClient;
+let holdEntry=false,releaseEntry;
+const entryReleased=new Promise(resolve=>{releaseEntry=resolve});
 async function capture(name){if(evidence){await mkdir(evidence,{recursive:true});await page.screenshot({path:evidence+'/'+name+'.png',animations:'disabled'})}}
 try{
  vite=await createServer({configFile:false,root:fileURLToPath(new URL('../',import.meta.url)),cacheDir:cache,server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{include:['react','react-dom/client','react/jsx-dev-runtime']}});
@@ -34,7 +37,10 @@ try{
    if(path!=='/api/actions')return await route.fulfill({json:{ok:true}});
    const body=request.postDataJSON();calls.push(body);
    assert.ok(['view.update','maintenance.reset','theme.list','computers.list','shell.report','modules.diagnostics','providers.decisionModels','providers.list','routing.list'].includes(body.action),'No unrelated mutation');
-   if(body.action==='view.update')state.view={...state.view,...body.args.patch};
+   if(body.action==='view.update'){
+    if(holdEntry&&body.args.patch.settingsExpanded?.includes('reset'))await entryReleased;
+    state.view={...state.view,...body.args.patch};
+   }
    if(body.action==='maintenance.reset'){
     assert.deepEqual(body.args.parts,['cleanStart']);
     if(body.args.apply){
@@ -53,11 +59,30 @@ try{
    state.revision++;await route.fulfill({json:{accepted:true,operationId:body.id,state:snapshot()}});
   }catch(error){errors.push(String(error.stack||error));await route.abort('failed')}
  });
+ await page.goto(vite.resolvedUrls.local[0]);
+ const dialog=page.getByRole('dialog',{name:'Settings',exact:true});
+ await expect(dialog.getByRole('heading',{name:'Welcome to Amplifier',exact:true})).toBeVisible();
+ await expect.poll(()=>calls.some(row=>row.action==='view.update'&&row.args.patch.settingsExpanded?.includes('ai-connections'))).toBe(true);
+ checks.push('Ordinary no-query entry still opens first-connection setup');
+ state.view={...initialView};state.revision++;calls.length=0;holdEntry=true;
  await page.goto(vite.resolvedUrls.local[0]+'?settings=reset');
- const dialog=page.getByRole('dialog',{name:'Settings',exact:true});await expect(dialog).toBeVisible();
+ await expect.poll(()=>calls.some(row=>row.action==='view.update'&&row.args.patch.settingsExpanded?.includes('reset'))).toBe(true);
+ state.setup.providersLoadedAt=2;state.revision++;
+ await page.evaluate(value=>{window.emitFixtureState(value);window.dispatchEvent(new Event('focus'))},snapshot());
+ const startFresh=dialog.getByRole('radio',{name:'Start fresh',exact:true});await expect(startFresh).toBeVisible();
+ await expect(page).toHaveURL(/settings=reset/);
+ assert.deepEqual(state.view,initialView,'The explicit entry is still awaiting host acknowledgement');
+ releaseEntry();holdEntry=false;
  await expect(page).not.toHaveURL(/settings=reset/);
- assert.equal(calls.filter(row=>row.action==='maintenance.reset').length,0);checks.push('Native reset link opens only the existing authenticated Settings page');
- await dialog.getByRole('radio',{name:'Start fresh',exact:true}).check();
+ await expect.poll(()=>calls.filter(row=>row.action==='providers.list').length).toBeGreaterThan(0);
+ state.setup.providersLoadedAt=3;state.revision++;
+ await page.evaluate(value=>window.emitFixtureState(value),snapshot());await expect(startFresh).toBeVisible();
+ assert.equal(calls.filter(row=>row.action==='view.update'&&row.args.patch.settingsExpanded?.includes('ai-connections')).length,0);
+ assert.equal(calls.filter(row=>row.action==='maintenance.reset').length,0);
+ assert.deepEqual({sessions:state.sessions,draft:state.view.draft},original);
+ assert.equal(await page.evaluate(()=>window.amplifier.getState().view.draft),'KEEP DRAFT');
+ checks.push('Explicit Reset wins over empty-provider onboarding before and after delayed acknowledgement without changing drafts, held input or Stop');
+ await startFresh.check();
  const reset=dialog.locator('[data-part="clean-start"]');
  await dialog.getByRole('button',{name:'Review Start fresh',exact:true}).click();
  await expect(reset.locator('#clean-start-confirmation')).toBeFocused();
@@ -81,6 +106,7 @@ try{
  await capture('clean-start-login-result');passed=true;console.log('PASS clean-start rendered shared consent, recovery, native Settings link and sign-in outcome; synthetic peer only.');
 }catch(error){failure=String(error.stack||error);console.error(failure);process.exitCode=1;try{await capture('clean-start-failure')}catch{}}
 finally{
+ releaseEntry();
  if(evidence){await mkdir(evidence,{recursive:true});await writeFile(evidence+'/receipt.json',JSON.stringify({passed,failure,scope:'Real browser with synthetic authenticated peer; no installed Reset, credentials or device effect',checks,commands:calls.map(({action,id})=>({action,id})),reads,errors},null,2)+'\n')}
  await browser?.close();await vite?.close();await rm(cache,{recursive:true,force:true});
 }
