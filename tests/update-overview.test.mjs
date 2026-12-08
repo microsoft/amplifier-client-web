@@ -8,6 +8,40 @@ test('only a completed whole sequence is described as up to date',()=>{
  assert.equal(updateOverview({application:{status:'current'},sequence:{stage:'complete'}}).tone,'ready');
 });
 
+const prebuiltDetail='No packaged update covers your configured components yet. Your existing setup is unchanged.';
+const unavailableComponents={application:{status:'current'},sequence:{stage:'complete'},
+ items:[{id:'work-profile',status:'unavailable',prebuiltUnavailable:true,detail:prebuiltDetail}]};
+test('unavailable components prevent fallback completion without becoming an installable or failed operation',()=>{
+ for(const row of [unavailableComponents.items[0],{id:'fixed',status:'pinned',prebuiltUnavailable:true,detail:'Fixed revision.',prebuiltDetail}]){
+  const updates={...unavailableComponents,items:[row]},before=structuredClone(updates),result=updateOverview(updates);
+  assert.equal(result.title,'Component update unavailable');
+  assert.equal(result.detail,prebuiltDetail);
+  assert.equal(result.tone,'neutral');
+  assert.equal(result.installable,false);assert.equal(result.failed,false);assert.equal(result.busy,false);
+  assert.deepEqual(updates,before);
+ }
+ assert.equal(updateOverview({...unavailableComponents,items:[{id:'fixed',status:'pinned'}]}).title,'You’re up to date');
+});
+test('unavailable component presentation preserves host, active, failure, app and tool precedence',()=>{
+ for(const [patch,title] of [
+  [{currentStatus:{status:'protected',title:'Host-owned current outcome',detail:'Host-owned explanation',actionRequired:true,action:'sources'}},'Host-owned current outcome'],
+  [{currentStatus:{status:'current',title:'Host-owned settled outcome',detail:'Host-owned explanation',actionRequired:false}},'Host-owned settled outcome'],
+  [{phase:'checking'},'Checking for updates'],
+  [{pendingApp:{}},'Waiting for work to finish'],
+  [{phase:'error',error:'The current operation failed.'},'Updates need attention'],
+  [{application:{status:'update'}},'Updates available'],
+  [{pendingSmartTools:[{failure:{reason:'tool-update-failed'}}]},'Some tools were not updated'],
+  [{componentResults:[{id:'failed',status:'failed'}]},'Some components kept their working versions'],
+  [{application:{status:'check_failed'}},'Application check needs attention'],
+  [{application:{status:'release_channel_needed'}},'Automatic app updates aren’t configured'],
+ ]){
+  const updates={...unavailableComponents,...patch},before=structuredClone(updates),result=updateOverview(updates);
+  assert.equal(result.title,title);
+  if(patch.currentStatus)assert.equal(result.detail,patch.currentStatus.detail);
+  assert.deepEqual(updates,before);
+ }
+});
+
 test('a pending update preserves host-owned attention instead of promising automatic progress',()=>{
  const currentStatus={status:'action-required',actionRequired:true,title:'Update needs attention',
   detail:'The app cannot confirm that earlier work has stopped. Review update diagnostics before continuing.',action:'diagnostics'};
