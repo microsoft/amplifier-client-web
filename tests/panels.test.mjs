@@ -213,3 +213,21 @@ test('the history import follows its own action, not the page-wide management ph
   assert.deepEqual(tags({...base,management:{phase,operation:'history.importFile',error},actionStatus:{'history.importFile':{phase,error}}},'history.importFile'),[false,false],phase);
 });
 
+test('the backup button follows its own action, not the page-wide management phase',()=>{
+ const base={client:{hostInstanceId:'host-one'},view:{settingsSection:'maintenance',settingsExpanded:['repair']}};
+ // [disabled, busy] of the one backup button.
+ const tags=state=>[...renderToStaticMarkup(React.createElement(MaintenanceSettings,{state,act:()=>{}})).matchAll(/<button[^>]*data-action="maintenance\.backup"[^>]*>/g)].map(match=>[/\sdisabled=""/.test(match[0]),/\saria-busy="true"/.test(match[0])]);
+ assert.deepEqual(tags(base),[[false,false]]);
+ // Backup and repair sends the repair read by itself when it opens.
+ for(const operation of ['maintenance.repairInfo','providers.list','permissions.get']){
+  const reading={...base,management:{phase:'working',operation,error:null},actionStatus:{[operation]:{phase:'working',error:null}}};
+  assert.deepEqual(tags(reading),[[false,false]],`${operation} is not a backup in progress`);
+ }
+ for(const phase of ['queued','working']){
+  const backingUp={...base,management:{phase:'working',operation:'maintenance.backup',error:null},actionStatus:{'maintenance.backup':{phase,error:null}}};
+  assert.deepEqual(tags(backingUp),[[true,true]],`its own ${phase} action holds the button`);
+ }
+ for(const [phase,error] of [['ready',null],['error','The backup did not finish.']])
+  assert.deepEqual(tags({...base,management:{phase,operation:'maintenance.backup',error},actionStatus:{'maintenance.backup':{phase,error}}}),[[false,false]],phase);
+});
+
