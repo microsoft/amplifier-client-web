@@ -656,6 +656,72 @@ test('component check failures and explicit source policies remain visible in th
  assert.match(html,/1 kept as configured/);
 });
 
+const prebuiltDetail='No packaged update covers your configured components yet. Your existing setup is unchanged.';
+const unavailableComponent={id:'work-profile',label:'Work profile',kind:'bundle',status:'unavailable',
+ prebuiltUnavailable:true,detail:prebuiltDetail,updateTier:'included',usage:'configured',
+ ref:'main',current:'a'.repeat(40)};
+test('unavailable components show their explanation and a held icon without opening the full source inventory',()=>{
+ const currentStatus={status:'protected',title:'Component update unavailable',detail:prebuiltDetail,actionRequired:true,action:'sources'};
+ const updates={phase:'checked',lastCheck:100,items:[unavailableComponent],currentStatus,
+  sequence:{stage:'complete',included:{status:'attention'},other:{status:'waiting'}}};
+ const before=structuredClone(updates),html=render(updates);
+ const start=html.indexOf('<ul id="update-issues-list"'),list=html.slice(start,html.indexOf('</ul>',start));
+ assert.notEqual(start,-1);
+ assert.match(list,/<svg[^>]*lucide-clock3[^>]*aria-label="Component update unavailable"/);
+ assert.doesNotMatch(list,/lucide-check/);
+ assert.ok(list.includes(`<strong>Component update unavailable</strong><small>${prebuiltDetail}</small>`));
+ assert.match(list,/<strong title="Work profile">Work profile<\/strong>/);
+ assert.match(list,/<span class="a-source-ref">main<\/span><code>aaaaaaa<\/code>/);
+ assert.match(html,/<span>Included components<\/span><strong>Component update unavailable<\/strong>/);
+ assert.match(html,/data-part="ecosystem-update-details" open=""/);
+ assert.match(html,/Review source details/);
+ assert.doesNotMatch(html,/id="update-sources-list"|You’re up to date|Up to date|data-action="updates.install"/);
+ assert.deepEqual(updates,before);
+});
+test('bundled availability explains pinned and failed sources without replacing their status or failure detail',()=>{
+ for(const [status,label,icon] of [['pinned','Fixed version (kept as configured)','pin'],['check_failed','Check failed','circle-alert'],['local_changes','Local changes','circle-alert']]){
+  const detail=status==='pinned'?'This source is fixed to the configured revision.':'The source check did not finish.';
+  const row={...unavailableComponent,status,detail,prebuiltDetail};
+  const before=structuredClone(row),html=render({items:[row]});
+  const start=html.indexOf('<ul id="update-issues-list"'),list=html.slice(start,html.indexOf('</ul>',start));
+  assert.notEqual(start,-1);
+  assert.ok(list.includes(`aria-label="${label}"`));
+  assert.ok(list.includes(`lucide-${icon}`));
+  assert.ok(list.includes(`<strong>Component update unavailable</strong><small>${prebuiltDetail}</small>`));
+  if(status!=='pinned')assert.ok(list.includes(`<strong>${detail}</strong>`));
+  assert.deepEqual(row,before);
+ }
+});
+test('unavailable cached sources are listed and searchable by their bundled explanation',()=>{
+ const row={...unavailableComponent,status:'pinned',detail:undefined,prebuiltDetail,usage:'unknown'};
+ const html=render({items:[row]},{settingsFilters:{'unknown-source-issues':'packaged update'}});
+ const start=html.indexOf('<ul id="unknown-source-issues-list"'),list=html.slice(start,html.indexOf('</ul>',start));
+ assert.notEqual(start,-1);
+ assert.match(list,/Work profile/);
+ assert.ok(list.includes(`<small>${prebuiltDetail}</small>`));
+ assert.match(html,/1 of 1/);
+ const unavailable=render({items:[{...unavailableComponent,usage:'unknown'}]});
+ assert.match(unavailable,/1 sources: 1 with component updates unavailable/);
+ assert.match(unavailable,/id="unknown-source-issues-list"/);
+});
+test('component summaries cannot label unavailable rows current and retain live work and failure precedence',()=>{
+ for(const summary of [undefined,{status:'current'},{status:'attention'},{status:'waiting',protected:1}]){
+  const html=render({lastCheck:100,items:[{...unavailableComponent,status:'pinned',detail:undefined,prebuiltDetail}],
+   sequence:{stage:'complete',included:summary}});
+  assert.match(html,/<span>Included components<\/span><strong>Component update unavailable<\/strong>/);
+ }
+ for(const [patch,text] of [
+  [{phase:'checking',sequence:{stage:'included'}},'Checking…'],
+  [{componentResults:[{id:unavailableComponent.id,status:'awaiting-adoption'}]},'1 awaiting adoption'],
+  [{sequence:{stage:'included',included:{status:'available',available:1}}},'1 available'],
+  [{componentResults:[{id:unavailableComponent.id,status:'failed'}]},'1 need attention'],
+  [{sequence:{stage:'included',included:{status:'failed'}}},'Needs attention'],
+ ]){
+  const html=render({lastCheck:100,items:[unavailableComponent],...patch});
+  assert.ok(html.includes(`<span>Included components</span><strong>${text}</strong>`));
+ }
+});
+
 const partialItems=[
  {id:'a',label:'Source A',status:'check_failed',sourceUpdate:'failed',current:'a'.repeat(40),updateTier:'included',
   detail:'The working version was retained because its source download failed.'},

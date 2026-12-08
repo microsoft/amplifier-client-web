@@ -76,6 +76,8 @@ function sequenceOverview(updates={},options={}){
  if((updates.componentResults||[]).some(row=>row.status==='awaiting-adoption'))return {...result,title:'Components awaiting adoption',detail:'The prepared components have not been confirmed active. Review their results below.',tone:'working'};
  if(app.status==='check_failed')return {...result,failed:true,title:'Application check needs attention',detail:app.detail||'The application release could not be checked. Component results are separate; check for updates again.',tone:'error'};
  if(app.status==='release_channel_needed')return {...result,title:'Automatic app updates aren’t configured',detail:'This installation needs a release channel. Component updates and technical details are available below.'};
+ const unavailable=rows.find(row=>row.prebuiltUnavailable||row.status==='unavailable');
+ if(unavailable)return {...result,title:'Component update unavailable',detail:unavailable.prebuiltDetail||unavailable.detail||'Your current components are kept. Review the source details below.'};
  if(seq.stage==='complete')return {...result,title:updates.adoption?.pendingWorkers>0?'Ready for new work':'You’re up to date',detail:updates.adoption?.pendingWorkers>0?'New work uses the updated components. Running conversations switch after their current work finishes. No app restart is needed.':'Amplifier and its eligible components are up to date.',tone:'ready'};
  if(updates.lastCheck)return {...result,title:'App checked · components not fully checked',detail:'Run a check to confirm the full update status.'};
  return result;
