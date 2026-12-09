@@ -1,6 +1,7 @@
 import './composer-test-helpers.mjs';
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
 import {createServer} from 'vite';
+import {openSettingsPage} from './browser-settings.mjs';
 import {chromium,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
 import {mkdir,writeFile} from 'node:fs/promises';
@@ -103,7 +104,50 @@ try{
  await expect.poll(()=>updateCalls().length).toBe(4);assert.equal(updateCalls()[3].action,'updates.safeResume');
  await expect(dialog).toHaveCount(0);await draftKept();cases.push('Only the qualified suspension projection offers Suspend and update');
  phase='settled';await project({...ready,target:null,phase:'unavailable',canApply:false});await expect(entry()).toHaveCount(0);
- await draftKept();assert.deepEqual(errors,[]);passed=true;
+ await draftKept();
+ phase='current installation with retained update history';
+ const historical={id:'a'.repeat(32),attemptId:'b'.repeat(32),kind:'ecosystem',phase:'ecosystem-runtime-lock',status:'failed',at:1};
+ state.updates={...state.updates,phase:'checked',sequence:{stage:'complete'},
+  application:{current:'0.142.9',latest:'v0.142.9',status:'current',releaseNotes:[]},
+  currentStatus:{status:'current',title:'You’re up to date',detail:'Amplifier is ready.',actionRequired:false},
+  diagnostics:{attemptId:'c'.repeat(32),lastFailure:historical,events:[historical],
+   activeFailures:{old:{id:'old',latest:historical,occurrences:39}},
+   failureDispositions:[{id:'old-review',target:'updates:failure:old',at:2,occurrences:1,status:'acknowledged-uncertainty',recoveryVerified:false}]}};
+ await project(state.updates.updateAction);await openSettingsPage(page,'updates');
+ const updates=page.locator('[data-part="updates"]'),advanced=updates.locator('[data-part="ecosystem-update-details"]');
+ await expect(updates.getByRole('heading',{name:'You’re up to date',exact:true})).toBeVisible();
+ await expect(advanced).toHaveJSProperty('open',false);
+ await expect(updates.getByRole('button',{name:/Mark as reviewed|Close unresolved notice/})).toHaveCount(0);
+ await expect(updates.locator('[data-part="update-attempt-history"]')).toHaveCount(0);
+ await expect(updates.getByText(historical.attemptId,{exact:true})).toHaveCount(0);
+ await advanced.locator(':scope > summary').focus();await page.keyboard.press('Enter');
+ await expect(advanced).toHaveJSProperty('open',true);
+ await expect(updates.locator('[data-part="update-attempt-history"]')).toHaveCount(0);
+ await updates.getByRole('button',{name:'View update log',exact:true}).focus();await page.keyboard.press('Enter');
+ const receipt=updates.locator('#update-diagnostic-receipt');await expect(receipt).toBeVisible();
+ assert.deepEqual(JSON.parse(await receipt.inputValue()).lastFailure,historical);
+ await expect(updates.locator('[data-part="update-attempt-history"] summary')).toHaveText('Previous failed attempts (39)');
+ await updates.getByRole('button',{name:'Hide update log',exact:true}).click();
+ await expect(receipt).toHaveCount(0);assert.equal(updateCalls().length,4);
+ cases.push('Current installation keeps 39 old failures and reviews only in a deliberately opened log');
+
+ phase='current issue and confirmed recovery';
+ state.updates.currentStatus={status:'action-required',title:'Update could not finish',detail:'Check your connection and try again.',actionRequired:true,action:'check',
+  failureKind:'ecosystem',failureAttemptId:historical.attemptId,failurePhase:historical.phase};
+ await project(state.updates.updateAction);
+ await expect(updates.getByRole('heading',{name:'Update could not finish',exact:true})).toBeVisible();
+ await expect(advanced).toHaveJSProperty('open',true);
+ await expect(updates.locator('.a-update-current-action button')).toBeEnabled();
+ await expect(updates.getByText(historical.attemptId,{exact:true})).toHaveCount(0);
+ await expect(updates.locator('[data-part="update-attempt-history"]')).toHaveCount(0);
+ state.updates.currentStatus={status:'current',title:'You’re up to date',detail:'Amplifier is ready.',actionRequired:false};
+ await project(state.updates.updateAction);
+ await expect(updates.getByRole('heading',{name:'You’re up to date',exact:true})).toBeVisible();
+ await expect(updates.getByRole('heading',{name:'Update could not finish',exact:true})).toHaveCount(0);
+ await expect(updates.getByRole('button',{name:/Mark as reviewed|Close unresolved notice/})).toHaveCount(0);
+ assert.equal(updateCalls().length,4);assert.deepEqual(state.updates.diagnostics.lastFailure,historical);
+ cases.push('A current issue keeps its action and clears on confirmed current state without review or replay');
+ assert.deepEqual(errors,[]);passed=true;
 }catch(error){failure=String(error.stack||error);process.exitCode=1;console.error(failure);await capture('failure').catch(()=>{})}
 finally{
  await browser?.close();await vite?.close();

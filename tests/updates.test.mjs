@@ -7,7 +7,7 @@ import {createServer} from 'vite';
 
 const server=await createServer({server:{host:'127.0.0.1',middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {UpdateSettings}=await server.ssrLoadModule('/src/updates.jsx');
-const {diagnosticReceipt,reconciledFailure,UpdateDiagnostics,UpdateIssueSummary}=await server.ssrLoadModule('/src/update-diagnostics.jsx');
+const {diagnosticReceipt,UpdateDiagnostics}=await server.ssrLoadModule('/src/update-diagnostics.jsx');
 test.after(()=>server.close());
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
@@ -42,9 +42,9 @@ test('current batch names progress and completed batches remain visible without 
  assert.match(html,/Installation history/);assert.match(html,/Included components installed at/);
  assert.doesNotMatch(html,/Other components installed at/);
 });
-test('prior failure is labeled historical while a different attempt is progressing',()=>{
+test('a different attempt progresses without bringing old failures into the page',()=>{
  const html=render({phase:'validating',diagnostics:{attemptId:'new',lastFailure:{attemptId:'old',phase:'ecosystem-prepare',status:'failed'}}});
- assert.match(html,/This is a different update attempt/);assert.doesNotMatch(html,/Last update did not finish:/);
+ assert.doesNotMatch(html,/This is a different update attempt|Last update did not finish:|Last recorded failure/);
 });
 
 test('update frequency defaults to four hours and submits each supported interval through settings',async()=>{
@@ -385,11 +385,11 @@ test('staged app, restart, interrupted install and successful restart report the
  assert.match(restarting,/Application installed. Restarting the local host/);
  assert.match(restarting,/a-progress-spinner/);
  assert.match(restarting,/id="update-action-status"[^>]*>Waiting for a healthy restarted app/);
- const interrupted=render({phase:'interrupted',detail:'Application installation was interrupted.'});
- assert.match(interrupted,/a-check-result error/);
+ const interrupted=render({phase:'interrupted',currentStatus:{status:'action-required',actionRequired:true,action:'check',title:'Update could not finish',detail:'Application installation was interrupted.'}});
+ assert.match(interrupted,/<h4>Update could not finish<\/h4>/);
  assert.match(interrupted,/Application installation was interrupted/);
- const installed=render({phase:'installed',detail:'Application update installed and restarted successfully.'});
- assert.match(installed,/a-check-result success/);
+ const installed=render({phase:'installed',currentStatus:{status:'current',actionRequired:false,title:'You’re up to date',detail:'Application update installed and restarted successfully.'}});
+ assert.match(installed,/<h4>You’re up to date<\/h4>/);
  assert.match(installed,/installed and restarted successfully/);
 });
 
@@ -458,14 +458,17 @@ test('visible update controls use the shared action registry and only promise ec
 });
 
 const failure={id:'failure',at:100,attemptId:'a'.repeat(32),commandId:'b'.repeat(32),kind:'application',phase:'replacement-probe',status:'failed',exitCode:1,durationMs:250,probe:{ok:false,stage:'imports',errorType:'ModuleNotFoundError'}};
-test('failed update shows its phase and correlation ID with details collapsed',()=>{
- const html=render({diagnostics:{attemptId:failure.attemptId,lastFailure:failure,events:[failure]}});
- assert.match(html,/Check installed package/);
- assert.match(html,/ModuleNotFoundError/);
- assert.match(html,/Exit 1/);
- assert.match(html,new RegExp(failure.attemptId));
- assert.match(html,/View update details/);
- assert.doesNotMatch(html,/update-diagnostic-receipt/);
+test('historical phases and correlation IDs appear only after opening the log',()=>{
+ const updates={diagnostics:{attemptId:failure.attemptId,lastFailure:failure,events:[failure]}};
+ const closed=render(updates);
+ assert.match(closed,/View update log/);
+ assert.doesNotMatch(closed,/Check installed package|ModuleNotFoundError|Exit 1|update-diagnostic-receipt/);
+ assert.doesNotMatch(closed,new RegExp(failure.attemptId));
+ const opened=render(updates,{maintenanceDraft:{updateDiagnosticsExpanded:true}});
+ assert.match(opened,/Check installed package/);
+ assert.match(opened,/ModuleNotFoundError/);
+ assert.match(opened,/Exit 1/);
+ assert.match(opened,new RegExp(failure.attemptId));
 });
 
 test('diagnostic disclosure is agent-controllable and displays only sanitized receipt fields',async()=>{
@@ -491,7 +494,7 @@ test('diagnostic disclosure is agent-controllable and displays only sanitized re
 test('completed retry retains history without showing an active failure notice',()=>{
  const done={...failure,id:'done',phase:'restart-ack',status:'succeeded',exitCode:0,probe:undefined};
  const html=render({diagnostics:{attemptId:done.attemptId,events:[failure,done],latest:done}});
- assert.match(html,/View update details/);
+ assert.match(html,/View update log/);
  assert.doesNotMatch(html,/a-update-failure"/);
 });
 
@@ -510,46 +513,14 @@ test('restart request acceptance is distinct from readiness and acknowledgement'
 });
 
 const reconciliation={attemptId:failure.attemptId,version:application.current,revision:'c'.repeat(40),verifiedAt:101};
-function reconciledUpdates(patch={}){
- const oldFailure={...failure,phase:'service-restart',exitCode:-15};
- return {phase:'installed',error:null,application:{...application,runningRevision:reconciliation.revision},
-  reconciliation,diagnostics:{attemptId:failure.attemptId,lastFailure:oldFailure,events:[oldFailure,{id:'reconciled',attemptId:failure.attemptId,phase:'restart-reconcile',status:'succeeded'}]},...patch};
-}
-test('verified current installation labels retained restart failure as resolved historical evidence',()=>{
- const updates=reconciledUpdates();
- const html=render(updates,{maintenanceDraft:{updateDiagnosticsExpanded:true}});
- assert.equal(reconciledFailure(updates),true);
- assert.match(html,/a-update-failure resolved/);
- assert.match(html,/Previous update issue resolved/);
- assert.match(html,/current installation is verified healthy/);
- assert.match(html,/<li class="failed historical">/);
- assert.match(html,/Failed \(historical\)/);
- assert.match(html,/Exit -15/);
- assert.doesNotMatch(html,/Last update issue:|Confirm restarted version/);
- const receipt=JSON.parse(diagnosticReceipt(updates.diagnostics,updates.reconciliation));
- assert.equal(receipt.lastFailure.status,'failed');
- assert.equal(receipt.lastFailure.exitCode,-15);
- assert.deepEqual(receipt.reconciliation,reconciliation);
-});
-
-test('stale or incomplete reconciliation cannot hide a current failure',()=>{
- for(const patch of [
-  {reconciliation:{...reconciliation,attemptId:'different'}},
-  {reconciliation:{...reconciliation,version:'0.0.0'}},
-  {reconciliation:{...reconciliation,revision:'different'}},
-  {reconciliation:{...reconciliation,verifiedAt:undefined}},
-  {error:'A new error'},
-  {diagnostics:{lastFailure:{...failure,attemptId:'new-failed-attempt'}}},
-  {pendingRestart:{version:application.current}},
-  {pendingApp:{version:application.current}},
-  {pendingReplacement:{}},
- ]){
-  const updates=reconciledUpdates(patch);
-  assert.equal(reconciledFailure(updates),false);
-  const html=render(updates);
-  assert.match(html,/Last update issue:/);
-  assert.doesNotMatch(html,/Previous update issue resolved|a-update-failure resolved/);
- }
+test('diagnostics preserve original failed and successful events without classifying current health',()=>{
+ const diagnostics={attemptId:failure.attemptId,lastFailure:failure,events:[failure,
+  {id:'reconciled',attemptId:failure.attemptId,phase:'restart-reconcile',status:'succeeded'}]};
+ const html=render({reconciliation,diagnostics},{maintenanceDraft:{updateDiagnosticsExpanded:true}});
+ assert.match(html,/<li class="failed">/);assert.match(html,/<li class="succeeded">/);
+ assert.doesNotMatch(html,/a-update-failure|Previous update issue resolved|Mark as reviewed/);
+ const receipt=JSON.parse(diagnosticReceipt(diagnostics,reconciliation));
+ assert.deepEqual(receipt.lastFailure,failure);assert.deepEqual(receipt.reconciliation,reconciliation);
 });
 
 test('uncertain replacement never appears current or offers another installation',()=>{
@@ -567,15 +538,6 @@ test('uncertain replacement never appears current or offers another installation
  }
 });
 
-test('a new update check does not turn a verified historical failure back into an active issue',()=>{
- for(const phase of ['checking','checked','available']){
-  const updates=reconciledUpdates({phase});
-  assert.equal(reconciledFailure(updates),true);
-  const html=render(updates);
-  assert.match(html,/Previous update issue resolved/);
-  assert.doesNotMatch(html,/Last update issue:/);
- }
-});
 
 test('copied receipts include version revisions but exclude raw output and extra reconciliation fields',()=>{
  const event={...failure,expectedRevision:'c'.repeat(40),observedRevision:'d'.repeat(40),stdout:'secret output',path:'/private/folder'};
@@ -623,7 +585,7 @@ test('runtime preflight identifies the module and recovery action and completes 
  const events=[parent,{id:'checkout',attemptId,phase:'ecosystem-checkout',status:'succeeded'},preflight,{...parent,id:'end',status:'failed'}];
  const diagnostics={attemptId,lastFailure:preflight,events};
  const html=render({phase:'error',diagnostics},{maintenanceDraft:{updateDiagnosticsExpanded:true}});
- assert.match(html,/Last update issue: Check installed worker sources/);
+ assert.match(html,/Last recorded failure: Check installed worker sources/);
  assert.match(html,/amplifier-legacy-hooks/);
  assert.match(html,/Local source changes or an explicit dependency override were preserved/);
  assert.match(html,/Bundles &amp; modules/);
@@ -975,7 +937,7 @@ test('prepared source mismatch explains preservation and exports only mismatch f
   expectedRevision:'a'.repeat(40),observedRevision:'b'.repeat(40),
   path:'/private/cache',message:'credential-bearing failure'};
  const diagnostics={attemptId:'candidate',lastFailure:failure,events:[failure]};
- const html=render({phase:'error',diagnostics});
+ const html=render({phase:'error',diagnostics},{maintenanceDraft:{updateDiagnosticsExpanded:true}});
  assert.match(html,/amplifier-foundation/);
  assert.match(html,/component changed to a different source during update preparation/);
  assert.match(html,/kept the current components active/);
@@ -994,7 +956,7 @@ test('authored constraint names the source check without claiming local edits',(
  const failure={id:'constraint',attemptId:'candidate',phase:'ecosystem-source-preflight',status:'failed',
   reason:'runtime-source-constraint',package:'amplifier-foundation'};
  const diagnostics={attemptId:'candidate',lastFailure:failure,events:[failure]};
- const html=render({phase:'error',diagnostics});
+ const html=render({phase:'error',diagnostics},{maintenanceDraft:{updateDiagnosticsExpanded:true}});
  assert.match(html,/amplifier-foundation/);
  assert.match(html,/protected package source declaration conflicts with the checked update/);
  assert.match(html,/Unchanged automatic attempts are paused/);
@@ -1012,7 +974,7 @@ test('current component status opens details without treating historical failure
   title:'Component source needs review',detail:'Current source conflict.'}]};
  const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state:initial,act:()=>{}}));
  assert.match(html,/data-part="ecosystem-update-details" open=""/);
- assert.match(html,/Advanced details · review issue/);
+ assert.match(html,/Advanced details · update issue/);
  assert.match(html,/Component source needs review/);
  assert.match(html,/Review source details/);
  assert.match(html,/Latest release installed/);
@@ -1107,89 +1069,53 @@ test('action-required recovery does not bypass genuine live work, queued effects
  }
 });
 
-function reviewableComponentFailure(){
- const failure={id:'a'.repeat(32),attemptId:'b'.repeat(32),kind:'ecosystem',phase:'ecosystem-compatibility',status:'failed',at:1};
- const failureDisposition={id:'updates:failure:ecosystem:'+'c'.repeat(64),dispositionOccurrence:'d'.repeat(64),occurrences:1};
- return {phase:'checked',error:null,diagnostics:{attemptId:'e'.repeat(32),lastFailure:failure,events:[failure]},
-  currentStatus:{status:'action-required',title:'Application updated; earlier component issue needs review',detail:'The working components were kept.',
-   actionRequired:true,action:'diagnostics',selectedFailure:failure,failureDisposition}};
-}
-
-test('reviewing a component issue requires explicit confirmation of the host-selected occurrence',async()=>{
- const updates=reviewableComponentFailure(),before=structuredClone(updates),calls=[];
- let root;
+test('current health stays quiet with historical failures and saved review receipts',async()=>{
+ const original={id:'a'.repeat(32),attemptId:'b'.repeat(32),kind:'ecosystem',phase:'ecosystem-runtime-lock',status:'failed',at:1};
+ const diagnostics={attemptId:'c'.repeat(32),lastFailure:original,events:[original],
+  activeFailures:{old:{id:'old',latest:original,occurrences:39}},
+  failureDispositions:[{id:'reviewed',target:'updates:failure:ecosystem:old',at:2,occurrences:1,
+   status:'acknowledged-uncertainty',recoveryVerified:false,latestFailure:original}]};
+ const before=structuredClone(diagnostics),calls=[];let root;
  try{
-  const act=async(name,args)=>{calls.push({name,args});return {accepted:true,result:{status:'acknowledged-uncertainty',recoveryVerified:false}}};
-  await renderAct(async()=>{root=create(React.createElement(UpdateDiagnostics,{state:state(updates),act}))});
-  const trigger=root.root.findAllByType('button').find(button=>button.children.includes('Mark as reviewed'));
-  assert.ok(trigger);assert.deepEqual(calls,[]);
-  await renderAct(async()=>trigger.props.onClick());
-  assert.match(JSON.stringify(root.toJSON()),/The failed attempt stays in update details, and recovery remains unverified/);
+  const updates={phase:'checked',sequence:{stage:'complete'},diagnostics,
+   currentStatus:{status:'current',title:'You’re up to date',detail:'Amplifier is ready.',actionRequired:false}};
+  const initial=state(updates);
+  await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:initial,act:(...args)=>calls.push(args)}))});
+  const text=JSON.stringify(root.toJSON());
+  assert.match(text,/You’re up to date/);
+  assert.doesNotMatch(text,/Mark as reviewed|Close unresolved notice|Reviewed component notices|Closed notices|Previous failed attempts|Last recorded failure|Unresolved component/);
+  assert.doesNotMatch(text,new RegExp(original.attemptId));
+  assert.equal(root.root.findByProps({'data-part':'ecosystem-update-details'}).props.open,false);
   assert.deepEqual(calls,[]);
-  await renderAct(async()=>root.root.findByProps({'data-action':'updates.failureDisposition'}).props.onClick());
-  assert.deepEqual(calls,[{name:'updates.failureDisposition',args:{id:updates.currentStatus.failureDisposition.id,
-   expectedOccurrence:updates.currentStatus.failureDisposition.dispositionOccurrence,disposition:'acknowledged-uncertainty'}}]);
-  assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,0);
-  assert.deepEqual(updates,before);
+  const opened={...initial,view:{maintenanceDraft:{updateDiagnosticsExpanded:true}}};
+  await renderAct(async()=>root.update(React.createElement(UpdateSettings,{state:opened,act:(...args)=>calls.push(args)})));
+  assert.match(JSON.stringify(root.toJSON()),/Previous failed attempts/);
+  const receipt=JSON.parse(root.root.findByProps({id:'update-diagnostic-receipt'}).props.value);
+  assert.deepEqual(receipt.lastFailure,original);
+  assert.equal(receipt.previousAttempts[0].occurrences,39);
+  assert.equal(receipt.failureDispositions[0].recoveryVerified,false);
+  assert.deepEqual(diagnostics,before);assert.deepEqual(calls,[]);
  }finally{await renderAct(async()=>root?.unmount())}
- const withoutTarget={...updates,currentStatus:{...updates.currentStatus,failureDisposition:undefined}};
- assert.doesNotMatch(renderToStaticMarkup(React.createElement(UpdateDiagnostics,{state:state(withoutTarget),act:()=>{}})),/Mark as reviewed/);
 });
 
-test('a changed component occurrence or uncertain response never approves the newer notice',async()=>{
- const updates=reviewableComponentFailure(),calls=[];
- let root;
+test('current failure stays actionable while old failure details require deliberate inspection',async()=>{
+ const old={id:'old',attemptId:'a'.repeat(32),kind:'ecosystem',phase:'ecosystem-runtime-lock',status:'failed'};
+ const updates={phase:'error',error:'Current download failed.',diagnostics:{attemptId:'new',lastFailure:old,events:[old]},
+  currentStatus:{status:'action-required',title:'Update could not finish',detail:'Check your connection and try again.',
+   actionRequired:true,action:'check',failureAttemptId:old.attemptId,failurePhase:old.phase,failureKind:'ecosystem'}};
+ const calls=[];let root;
  try{
-  const act=async(name,args)=>{calls.push({name,args});return {accepted:true}};
-  await renderAct(async()=>{root=create(React.createElement(UpdateDiagnostics,{state:state(updates),act}))});
-  await renderAct(async()=>root.root.findAllByType('button').find(button=>button.children.includes('Mark as reviewed')).props.onClick());
-  const newer={...updates,currentStatus:{...updates.currentStatus,failureDisposition:{...updates.currentStatus.failureDisposition,
-   dispositionOccurrence:'f'.repeat(64),occurrences:2}}};
-  await renderAct(async()=>root.update(React.createElement(UpdateDiagnostics,{state:state(newer),act})));
-  assert.equal(root.root.findByProps({'data-action':'updates.failureDisposition'}).props.disabled,true);
-  await renderAct(async()=>root.root.findByProps({'data-action':'updates.failureDisposition'}).props.onClick());
-  assert.deepEqual(calls,[],'A stale component confirmation is fenced locally, even if its handler is invoked');
-  assert.ok(root.root.findAllByProps({role:'status'}).some(node=>node.children.join('').includes('newer occurrence')));
-  await renderAct(async()=>root.root.findAllByType('button').find(button=>button.children.includes('Cancel')).props.onClick());
-  await renderAct(async()=>root.root.findAllByType('button').find(button=>button.children.includes('Mark as reviewed')).props.onClick());
-  assert.equal(root.root.findByProps({'data-action':'updates.failureDisposition'}).props.disabled,false);
-  await renderAct(async()=>root.root.findByProps({'data-action':'updates.failureDisposition'}).props.onClick());
-  assert.equal(calls.length,1);
-  assert.equal(calls[0].args.expectedOccurrence,newer.currentStatus.failureDisposition.dispositionOccurrence);
-  assert.match(root.root.findByProps({role:'alert'}).children.join(''),/not confirmed/);
-  assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,1);
-  await renderAct(async()=>root.update(React.createElement(UpdateDiagnostics,{state:state(newer),act})));
-  assert.equal(calls.length,1,'Publication is observation, not another confirmation');
+  await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state(updates),act:(...args)=>calls.push(args)}))});
+  const text=JSON.stringify(root.toJSON());
+  assert.match(text,/Update could not finish|Check your connection and try again/);
+  assert.doesNotMatch(text,/Mark as reviewed|Last recorded failure|ecosystem runtime lock|Current download failed/);
+  assert.doesNotMatch(text,new RegExp(old.attemptId));
+  assert.equal(root.root.findByProps({'data-part':'ecosystem-update-details'}).props.open,true);
+  const check=root.root.findByProps({className:'a-update-current-action'}).findByType('button');
+  assert.equal(check.props.disabled,false);await renderAct(async()=>check.props.onClick());
+  assert.deepEqual(calls,[['updates.check']]);
  }finally{await renderAct(async()=>root?.unmount())}
 });
-
-test('the exact host-reviewed failure stays only in diagnostics across later current states',()=>{
- const updates=reviewableComponentFailure(),original=structuredClone(updates.diagnostics.lastFailure);
- updates.diagnostics.failureDispositions=[{id:'receipt',at:2,target:updates.currentStatus.failureDisposition.id,
-  occurrence:updates.currentStatus.failureDisposition.dispositionOccurrence,occurrences:1,
-  status:'acknowledged-uncertainty',recoveryVerified:false,firstFailure:original,latestFailure:original}];
- for(const status of ['current','available','working','action-required']){
-  const currentStatus={status,title:'Current update state',detail:'Current operation details',actionRequired:status==='action-required',
-   reviewedFailureId:original.id};
-  const observed={...updates,phase:status==='working'?'checking':'checked',currentStatus};
-  const view={maintenanceDraft:{updateDiagnosticsExpanded:true}};
-  const html=renderToStaticMarkup(React.createElement(UpdateDiagnostics,{state:{...state(observed),view},act:()=>{}}));
-  assert.doesNotMatch(html,/class="a-update-failure|Last update issue|Previous update issue resolved|This is a different update attempt|Mark as reviewed/);
-  assert.equal(renderToStaticMarkup(React.createElement(UpdateIssueSummary,{state:state(observed)})),'');
-  assert.deepEqual(JSON.parse(diagnosticReceipt(observed.diagnostics)).lastFailure,original);
-  assert.match(html,/Sanitized receipt/);
-  assert.match(html,/Reviewed component notices/);
-  assert.match(html,/Reviewed; recovery unverified/);
-  assert.doesNotMatch(render(observed),/Reviewed component notices|Reviewed; recovery unverified|Closed notices/);
-  assert.deepEqual(observed.diagnostics.lastFailure,original);
- }
- const newFailure={...original,id:'1'.repeat(32),at:2};
- const later={...updates,diagnostics:{...updates.diagnostics,lastFailure:newFailure},
-  currentStatus:{status:'action-required',reviewedFailureId:original.id}};
- assert.match(renderToStaticMarkup(React.createElement(UpdateDiagnostics,{state:state(later),act:()=>{}})),/Last update issue/);
- assert.match(renderToStaticMarkup(React.createElement(UpdateIssueSummary,{state:state(later)})),/Last update did not finish/);
-});
-
 
 test('one channel choice preserves saved preference and uses ordinary settings action',async()=>{
  const calls=[];let root;

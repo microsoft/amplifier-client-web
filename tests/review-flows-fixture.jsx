@@ -17,7 +17,7 @@ function App(){
  const [surface,setSurface]=useState('feedback'),[state,setState]=useState(initial),[mounted,setMounted]=useState(true),[mode,setMode]=useState('success');
  window.reviewFixture={state,surface,reset:()=>{setState(initial());setMounted(true);setMode('success')},show:value=>{setSurface(value);setMounted(true)},unmount:()=>setMounted(false),mode:setMode,
   seedActivity:()=>setState(s=>({...s,attention:{items:[
-   {id:'update-uncertain',fingerprint:'occurrence-1',title:'Synthetic update failed',detail:'Fixture failure; recovery unverified',actionRequired:true,dispositionOccurrence:'occurrence-1',occurrences:1},
+   {id:'update-uncertain',fingerprint:'occurrence-1',title:'Synthetic update failed',detail:'Fixture failure; recovery unverified',actionRequired:true,occurrences:1},
    {id:'feedback-review',fingerprint:'feedback-fp',title:'Review synthetic feedback',requestId:'unknown-report'},
    ...Array.from({length:12},(_,n)=>({id:'completion:'+n,fingerprint:'fp'+n,title:'Finished '+n,completedAt:n}))
   ]}})),

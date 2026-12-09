@@ -10,7 +10,6 @@ const {AssignmentControls}=await server.ssrLoadModule('/src/assignment-controls.
 const {AssignmentTaskList}=await server.ssrLoadModule('/src/assignment-task-list.jsx');
 const {TaskContinuity}=await server.ssrLoadModule('/src/task-continuity.jsx');
 const {ScheduleControls}=await server.ssrLoadModule('/src/schedules.jsx');
-const {FailureDisposition}=await server.ssrLoadModule('/src/attention.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>server.close());
 const text=node=>typeof node==='string'?node:(node?.children||[]).map(text).join('');
@@ -139,20 +138,5 @@ test('ordinary assignment draft discard passively reads latest limits without dr
   assert.equal(map.has('amplifier-assignment-draft:'+owner.id),false);
   assert.equal(button(root,'Discard draft and use latest'),undefined);
   assert.doesNotMatch(content(root),/Loading assignment/);
- }finally{await close(root)}
-});
-
-test('new failure occurrence disables stale confirmation and callback dispatch without losing Cancel',async()=>{
- const item={id:'updates:failure',title:'Update needs review',detail:'Recovery unverified',occurrences:1,dispositionOccurrence:'one'},calls=[];let root;
- try{
-  const dispatch=async(...args)=>calls.push(args);
-  root=await mount(FailureDisposition,{item,act:dispatch});
-  await act(async()=>button(root,'Close unresolved notice').props.onClick());
-  await act(async()=>root.update(React.createElement(FailureDisposition,{item:{...item,dispositionOccurrence:'two'},act:dispatch})));
-  const confirm=button(root,'Close with recovery unverified');
-  assert.equal(confirm.props.disabled,true);
-  await act(async()=>confirm.props.onClick());assert.deepEqual(calls,[]);
-  await act(async()=>button(root,'Cancel').props.onClick());
-  assert.equal(button(root,'Close with recovery unverified'),undefined);
  }finally{await close(root)}
 });

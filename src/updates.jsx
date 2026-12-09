@@ -1,5 +1,5 @@
 import {AppReloadNotice} from './app-reload.jsx';
-import {AttentionReview,ReadWhenVisible,useReadVisible,FailureDispositions} from './attention';
+import {AttentionReview,ReadWhenVisible,useReadVisible} from './attention';
 import {updateOverview,updateBatchLabel} from './update-overview';
 import {ActivityRegion} from './activity-region';
 import {useListFilter} from './list-filter.jsx';
@@ -77,20 +77,21 @@ export function UpdateSettings({state,act}){
  const unknown=items.filter(item=>item.usage==='unknown'),configuredIssues=issues.filter(item=>item.usage!=='unknown');
  const unknownIssues=issues.filter(item=>item.usage==='unknown');
  const unknownSummary=[['check_failed','check failed'],['local_changes','with local changes'],['update','with updates'],['unavailable','with component updates unavailable'],['pinned','pinned'],['current','current'],['not_checked','not checked']].map(([status,label])=>[unknown.filter(item=>item.status===status).length,label]).filter(([count])=>count).map(([count,label])=>`${count} ${label}`).join(', ');
- const {attention:unresolved,application:appStatus,notice}=overview;
+ const {application:appStatus}=overview;
  const AppIcon=appStatus.state==='current'?Check:appStatus.state==='update'?ArrowUpCircle:appStatus.state==='failed'?AlertCircle:Clock3;
  const statusRef=React.useRef(null);useReadVisible(unread.filter(item=>item.id==='updates:pending'||item.id==='source:application'),act,statusRef);
  const expanded=!!state.view?.maintenanceDraft?.updatesExpanded;
   const advancedRef=React.useRef(null),advancedId=React.useId();
   const diagnosticsExpanded=!!state.view?.maintenanceDraft?.updateDiagnosticsExpanded;
-  const [detailsOpen,setDetailsOpen]=React.useState(()=>overview.tone==='error'||appStatus.state==='failed'||expanded||diagnosticsExpanded);
+  const currentIssue=!!overview.current?.actionRequired||appStatus.state==='failed';
+  const [detailsOpen,setDetailsOpen]=React.useState(()=>currentIssue||expanded||diagnosticsExpanded);
   const [detailsNotice,setDetailsNotice]=React.useState('');
-  React.useEffect(()=>{if(overview.tone==='error'||appStatus.state==='failed')setDetailsOpen(true)},[overview.tone,appStatus.state]);
+  React.useEffect(()=>{if(currentIssue)setDetailsOpen(true)},[currentIssue]);
   React.useEffect(()=>{if(expanded||diagnosticsExpanded)setDetailsOpen(true)},[expanded,diagnosticsExpanded]);
   function revealDetails(action){
    const sources=action==='sources';
    setDetailsOpen(true);
-   setDetailsNotice(sources?'Source details opened below.':'Update diagnostics opened below.');
+   setDetailsNotice(sources?'Source details opened below.':'Update log opened below.');
    // Explicit navigation only: routine background status refresh never scrolls.
    const heading=advancedRef.current?.querySelector?.('summary');
    heading?.focus?.({preventScroll:true});
@@ -110,7 +111,6 @@ export function UpdateSettings({state,act}){
   <div ref={statusRef} className="a-app-update a-update-quiet" data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
    <div className="a-update-overall">{overview.tone==='error'?<AlertCircle/>:overview.tone==='ready'?<Check/>:overview.tone==='available'?<ArrowUpCircle/>:overview.processing?<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>:<Clock3/>}<div><h4>{overview.title}</h4><p id="update-action-status">{overview.detail}</p></div></div>
    <p className="a-update-version-line">Amplifier {application.current||'version not reported'}{application.latest&&application.latest.replace(/^v/,'')!==application.current?.replace(/^v/,'')?' · Latest '+application.latest:''}{updates.lastCheck?' · Checked '+new Date(updates.lastCheck*1000).toLocaleString():''}</p>
-   {['application','ecosystem'].includes(overview.current?.failureKind)&&<p className="a-caption a-wrap" data-part="current-update-failure-context">Unresolved {overview.current.failureKind==='ecosystem'?'component':'application'} update{(/^[a-f0-9]{32}$/.test(overview.current.failureAttemptId||''))&&<> · Attempt <code>{overview.current.failureAttemptId}</code></>}{(/^[a-z][a-z0-9-]{0,79}$/.test(overview.current.failurePhase||''))&&<> · Phase: {overview.current.failurePhase.replaceAll('-',' ')}</>}</p>}
    {overview.applicationResult&&<p className="a-caption" data-part="confirmed-application-result">{overview.applicationResult.phase==='restart-ack'?'Application updated successfully':'Current application verified'} · {overview.applicationResult.version} · Confirmed {new Date(overview.applicationResult.verifiedAt*1000).toLocaleString()}</p>}
    {application.status==='check_failed'&&['working','available'].includes(overview.tone)&&<p className="a-caption a-wrap" data-part="application-check-attention">Application check needs attention. {application.detail||'The published application release could not be checked.'} Component results are separate.</p>}
   </div>
@@ -120,12 +120,10 @@ export function UpdateSettings({state,act}){
   {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
   {(overview.current?.actionRequired||retryInstallation)&&<div className="a-update-current-action">
    {overview.current.component&&<p className="a-caption">Component: {overview.current.component}</p>}
-   {!retryInstallation&&<button className="a-soft" data-action={overview.current.action==='check'?'updates.check':'view.update'} disabled={overview.current.action==='check'?checkDisabled:undefined} aria-describedby={overview.current.action==='check'&&checkDisabled&&disabledReason?'update-action-status':undefined} aria-controls={overview.current.action==='check'?undefined:advancedId} aria-expanded={overview.current.action==='check'?undefined:detailsOpen} onClick={()=>overview.current.action==='check'?act('updates.check'):revealDetails(overview.current.action)}>{overview.current.action==='check'?(overview.current.component===(application.label||'Amplifier Unified')?'Check for updates':'Check current components'):overview.current.action==='sources'?'Review source details':'View update diagnostics'}</button>}
+   {!retryInstallation&&<button className="a-soft" data-action={overview.current.action==='check'?'updates.check':'view.update'} disabled={overview.current.action==='check'?checkDisabled:undefined} aria-describedby={overview.current.action==='check'&&checkDisabled&&disabledReason?'update-action-status':undefined} aria-controls={overview.current.action==='check'?undefined:advancedId} aria-expanded={overview.current.action==='check'?undefined:detailsOpen} onClick={()=>overview.current.action==='check'?act('updates.check'):revealDetails(overview.current.action)}>{overview.current.action==='check'?(overview.current.component===(application.label||'Amplifier Unified')?'Check for updates':'Check current components'):overview.current.action==='sources'?'Review source details':'View update log'}</button>}
    {detailsNotice&&<p className="a-caption" role="status">{detailsNotice}</p>}
    <p className="a-caption">{retryInstallation?'The current installation is kept. Choose Retry installation to retry the retained components. Checking for updates does not install them.':'The current installation is kept. Review the supported next step before retrying.'}</p>
   </div>}
-  <FailureDispositions state={state}/>
-  {!unresolved.length&&overview.tone!=='working'&&<ReadWhenVisible item={unread.find(item=>item.id==='updates:error')} act={act}><ResultNotice phase={notice.phase} message={notice.phase==='error'?notice.message:''}/></ReadWhenVisible>}
   <AppReloadNotice/>
   <SmartToolUpdateResults updates={updates} act={act} busy={busy||!!updates.pendingRestart||!!updates.pendingReplacement}/>
   <ComponentResults results={results}/>
@@ -148,7 +146,7 @@ export function UpdateSettings({state,act}){
   </div>
   <details className="a-update-disclosure" data-part="important-release-changes"><summary>Important changes</summary><div className="a-update-disclosure-body"><AttentionReview state={state} act={act} page="updates" items={releaseUnread}/><ReleaseNotices application={application} state={state} act={act}/>{!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))&&<p className="a-caption">No high-impact notices to review. Earlier guidance remains in Changelog.</p>}</div></details>
   <ReleaseHistory application={application} state={state} act={act}/>
-  <details ref={advancedRef} className="a-update-disclosure" data-part="ecosystem-update-details" open={detailsOpen} id={advancedId} onToggle={event=>setDetailsOpen(event.currentTarget.open)}><summary>{overview.tone==='error'?'Advanced details · review issue':'Advanced details'}</summary><div className="a-update-disclosure-body">
+  <details ref={advancedRef} className="a-update-disclosure" data-part="ecosystem-update-details" open={detailsOpen} id={advancedId} onToggle={event=>setDetailsOpen(event.currentTarget.open)}><summary>{currentIssue?'Advanced details · update issue':'Advanced details'}</summary><div className="a-update-disclosure-body">
    {!updates.safeUpdateStatus&&!updates.updateAction?.requestId&&<UpdateRestart updates={updates} act={act}/>}
    <AttentionReview state={state} act={act} page="updates" items={componentUnread} showItems/>
    {(overview.tone==='working'||overview.tone==='available')&&<div className="a-update-progress" aria-label="Update order">{[['application','App'],['included','Included components'],['other','Other components']].map(([id,label],i)=><span key={id} data-active={overview.stage===id}>{i>0&&'→ '}{label}</span>)}</div>}
@@ -161,7 +159,6 @@ export function UpdateSettings({state,act}){
    <label htmlFor="update-frequency">Check for updates</label><select id="update-frequency" data-action="settings.update" value={legacyInterval?'':intervalHours} aria-describedby={legacyInterval?'update-frequency-saved':undefined} onChange={e=>change({intervalHours:Number(e.target.value)})}>{legacyInterval&&<option value="" disabled>Choose a new interval</option>}<option value="1">Every 1 hour</option><option value="4">Every 4 hours</option><option value="8">Every 8 hours</option><option value="24">Daily</option></select>
    {legacyInterval&&<p id="update-frequency-saved" className="a-caption">Your saved schedule checks every {intervalHours} hours. It stays in effect until you choose a new interval.</p>}
   </div></details>
-   <ResultNotice phase={notice.phase} message={notice.phase==='error'?'':notice.message}/>
    <ComponentSummary updates={updates} items={items} busy={busy} results={results}/>
    <div className="a-app-update-heading"><h4>App release</h4><span className={'a-app-update-status '+appStatus.state}><AppIcon aria-hidden="true"/>{appStatus.label}</span></div>
    {appStatus.detail&&(appStatus.state==='failed'?<ResultNotice phase="error" message={appStatus.detail}/>:<p className="a-caption a-wrap">{appStatus.detail}</p>)}

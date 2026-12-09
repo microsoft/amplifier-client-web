@@ -7,8 +7,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {createServer} from 'vite';
 // No hot reload is needed; watcher throttle timers contaminate the global fake clock below.
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {AttentionBadge,AttentionReview,ActivityPanel,FailureDisposition,FailureDispositions,readItems,reviewItems,completionToRead,useReadCompletion}=await server.ssrLoadModule('/src/attention.jsx');
-const {request}=await server.ssrLoadModule('/src/api.js');
+const {AttentionBadge,AttentionReview,ActivityPanel,readItems,reviewItems,completionToRead,useReadCompletion}=await server.ssrLoadModule('/src/attention.jsx');
 const {FeedbackNotice}=await server.ssrLoadModule('/src/feedback.jsx');
 const {browserPreviewPolicy,BrowserPreview}=await server.ssrLoadModule('/src/canvas-library.jsx');
 const {WorkspaceRail:Rail}=await server.ssrLoadModule('/src/shell-panels.jsx');
@@ -158,79 +157,6 @@ test('bulk review is bounded and snapshots exact fingerprints without opening ch
  assert.ok(calls.every(c=>c.name==='attention.read'));
  assert.equal(calls[2].args.fingerprints['completion:1100'],'v1');
 });
-test('explicit disposition freezes the reviewed occurrence; read and new arrivals cannot approve it',async()=>{
- let root;const calls=[],item={id:'updates:failure-overflow',title:'Additional update failures need review',detail:'Recovery is unverified.',occurrences:2,dispositionOccurrence:'old'};
- const act=async(name,args)=>{calls.push({name,args});throw Error('Update failure changed; review the current occurrence.')};
- await renderAct(async()=>{root=create(React.createElement(FailureDisposition,{item,act}))});
- const button=text=>root.root.findAllByType('button').find(n=>n.children.includes(text));
- await renderAct(async()=>button('Close unresolved notice').props.onClick());
- await renderAct(async()=>root.update(React.createElement(FailureDisposition,{item:{...item,occurrences:3,dispositionOccurrence:'new'},act})));
- assert.equal(button('Close with recovery unverified').props.disabled,true);
- await renderAct(async()=>button('Close with recovery unverified').props.onClick());
- assert.deepEqual(calls,[],'A visibly stale confirmation never submits a decision');
- assert.ok(root.root.findAllByProps({role:'status'}).some(node=>node.children.join('').includes('newer occurrence')));
- await renderAct(async()=>button('Cancel').props.onClick());
- assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,0);
- await renderAct(async()=>root.unmount());
- assert.equal(render(FailureDisposition,{item:{id:'ordinary'},act}),'');
- const history=render(FailureDispositions,{state:{updates:{diagnostics:{failureDispositions:[{id:'receipt',at:1,target:item.id,occurrences:2}]}}}});
- assert.match(history,/Closed with recovery unverified/);assert.doesNotMatch(history,/Succeeded/);
-});
-test('reviewed component notices retain their domain and unverified outcome in history',()=>{
- const state={updates:{diagnostics:{failureDispositions:[{
-  id:'receipt',at:1,target:'updates:failure:ecosystem:'+'a'.repeat(64),occurrences:1,
-  status:'acknowledged-uncertainty',recoveryVerified:false,
- }]}}};
- assert.equal(render(FailureDispositions,{state}),'','A reviewed component failure must not become a new persistent notice');
- const history=render(FailureDispositions,{state,componentOnly:true});
- assert.match(history,/Component update/);
- assert.match(history,/Reviewed; recovery unverified/);
- assert.doesNotMatch(history,/Application update|Succeeded|role="alert"/);
-});
-test('unreadable disposition acknowledgements keep confirmation open without replay or verified recovery',async()=>{
- const original=globalThis.fetch;
- try{
-  for(const [status,body] of [[502,'<html>Proxy acknowledgement unavailable</html>'],[200,'{"accepted":']]){
-   const item={id:'updates:failure-overflow',title:'Additional update failures need review',
-    detail:'Recovery is unverified.',occurrences:2,dispositionOccurrence:'a'.repeat(64)};
-   const calls=[],errors=[];let root;
-   globalThis.fetch=async(path,options)=>{
-    assert.equal(path,'/api/actions');assert.equal(options.method,'POST');
-    calls.push(JSON.parse(options.body));
-    return new Response(body,{status});
-   };
-   const act=async(action,args)=>{
-    try{return await request('/api/actions',{method:'POST',body:{action,args}})}
-    catch(error){errors.push(error);throw error}
-   };
-   const button=text=>root.root.findAllByType('button').find(node=>node.children.includes(text));
-   try{
-    await renderAct(async()=>{root=create(React.createElement(FailureDisposition,{item,act}))});
-    await renderAct(async()=>button('Close unresolved notice').props.onClick());
-    await renderAct(async()=>button('Close with recovery unverified').props.onClick());
-    assert.deepEqual(calls,[{action:'updates.failureDisposition',args:{id:item.id,
-     expectedOccurrence:item.dispositionOccurrence,disposition:'acknowledged-uncertainty'}}]);
-    assert.equal(errors.length,1);assert.equal(errors[0].code,'invalid_response');assert.equal(errors[0].unconfirmed,true);
-    assert.match(root.root.findByProps({role:'alert'}).children[0],/unexpected response/);
-    assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,1);
-    const newer={...item,occurrences:3,dispositionOccurrence:'b'.repeat(64)};
-    await renderAct(async()=>root.update(React.createElement(FailureDisposition,{item:newer,act})));
-    assert.equal(calls.length,1,'A new occurrence must not replay the uncertain disposition');
-    await renderAct(async()=>button('Cancel').props.onClick());
-    assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,0);
-    await renderAct(async()=>button('Close unresolved notice').props.onClick());
-    globalThis.fetch=async(path,options)=>{
-     calls.push(JSON.parse(options.body));
-     return new Response(JSON.stringify({accepted:true,result:{status:'acknowledged-uncertainty',recoveryVerified:false}}));
-    };
-    await renderAct(async()=>button('Close with recovery unverified').props.onClick());
-    assert.equal(calls.length,2,'Only a fresh explicit confirmation sends another command');
-    assert.equal(calls[1].args.expectedOccurrence,newer.dispositionOccurrence);
-    assert.equal(root.root.findAllByProps({'aria-label':'Confirm uncertainty disposition'}).length,0);
-   }finally{if(root)await renderAct(async()=>root.unmount())}
-  }
- }finally{globalThis.fetch=original}
-});
 test('finished response review excludes questions and errors and failures can be retried',async()=>{
  const items=[{id:'completion:a',fingerprint:'a',label:'First',title:'Response ready'},{id:'question:q',fingerprint:'q',title:'Answer needed'},{id:'provider-auth:p',fingerprint:'p',title:'Sign in',reviewable:false}];
  const calls=[];let fail=true,root;
@@ -243,4 +169,13 @@ test('finished response review excludes questions and errors and failures can be
  const all=root.root.findAllByType('button').find(n=>n.children.includes('Mark all reviewed'));
  await renderAct(async()=>all.props.onClick());assert.deepEqual(calls.at(-1).args.ids,['completion:a','question:q']);
  await renderAct(async()=>root.unmount());
+});
+
+test('Activity does not turn retained update review receipts into more notices',()=>{
+ const state={attention:{items:[]},updates:{diagnostics:{failureDispositions:[{
+  id:'old-review',target:'updates:failure:old',occurrences:39,status:'acknowledged-uncertainty',recoveryVerified:false,
+ }]}}};
+ const html=render(ActivityPanel,{state,act:()=>{throw Error('Unexpected action')}});
+ assert.match(html,/All caught up/);
+ assert.doesNotMatch(html,/Closed notices|Mark as reviewed|Close unresolved notice|recovery unverified|39 occurrences/);
 });
