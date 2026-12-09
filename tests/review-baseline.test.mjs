@@ -19,29 +19,31 @@ function trackedStream(){
  };
 }
 function listener({admit=()=>true,confirm=()=>true}={}){
- const events=[];
- const receive=new Function('acceptState','confirmAuthenticationBaseline','stream',`
+ const events=[],authentication=[];
+ const receive=new Function('acceptState','confirmAuthenticationBaseline','stream','setAuthenticationRequired',`
   let alive=true,restarting=false,historyBaseline=true,authenticationBaselineNeeded=true,retryTimer;
   const latest={current:{}},clientId='private',streamAuthentication=4,timer=0;
   const authenticationBoundary=()=>({generation:streamAuthentication}),bindCatalog=()=>{};
   const streamRecovery={current:{}},setStreamClient=()=>{},reconnected=()=>{},setError=()=>{},clearTimeout=()=>{};
   const recoverReviewBaseline=()=>{};
   return ${expression};
- `)((next,options)=>{events.push('admit');return admit(next,options)},(client,generation)=>{events.push('confirm');return confirm(client,generation)},trackedStream());
- return {receive,events};
+ `)((next,options)=>{events.push('admit');return admit(next,options)},(client,generation)=>{events.push('confirm');return confirm(client,generation)},trackedStream(),value=>authentication.push(value));
+ return {receive,events,authentication};
 }
 const frame=()=>({sessions:[],revision:1,view:{},client:{id:'private',historyScope:'account',hostInstanceId:'host'}});
 test('review readiness confirms only after valid full state is admitted',()=>{
- const {receive,events}=listener();
+ const {receive,events,authentication}=listener();
  receive({data:{client:frame().client}});
  assert.deepEqual(events,[],'matching identity alone is not a valid full snapshot');
+ assert.deepEqual(authentication,[],'unconfirmed state cannot clear the sign-in notice');
  receive({data:frame()});
  assert.deepEqual(events,['admit','confirm']);
+ assert.deepEqual(authentication,[false],'accepted authenticated state clears the sign-in notice');
 });
 
 test('older full transport baseline stays available for its valid following delta without reopening authentication',()=>{
- let reconnects=0,confirmations=0;const presentations=[];
- const h=new Function('stream','acceptState','confirmAuthenticationBaseline','reconnect',`
+ let reconnects=0,confirmations=0;const presentations=[],authentication=[];
+ const h=new Function('stream','acceptState','confirmAuthenticationBaseline','reconnect','setAuthenticationRequired',`
   let alive=true,restarting=false,historyBaseline=true,authenticationBaselineNeeded=true,retryTimer;
   const latest={current:{revision:6}},clientId='private',streamAuthentication=4,timer=0;
   const authenticationBoundary=()=>({generation:streamAuthentication}),bindCatalog=()=>{},actionCatalog={clear:()=>{}};
@@ -49,15 +51,17 @@ test('older full transport baseline stays available for its valid following delt
   const source={close:()=>reconnect()},setBootAttempt=()=>reconnect();
   const recoverReviewBaseline=()=>{};
   return {receive:${expression},delta:${deltaCallback.slice(0,-2)},transport:stream.current};
- `)(trackedStream(),next=>{if(next.revision<6)return false;presentations.push(next.revision);return true},()=>{confirmations++;return true},()=>reconnects++);
+ `)(trackedStream(),next=>{if(next.revision<6)return false;presentations.push(next.revision);return true},()=>{confirmations++;return true},()=>reconnects++,value=>authentication.push(value));
  h.receive({data:{...frame(),revision:5}});
  assert.equal(confirmations,0,'ignored presentation cannot confirm auth readiness');
  assert.equal(h.transport()?.revision,5,'validated transport R is independent of presentation HTTP R+1');
  h.delta({data:{baseRevision:5,revision:6,changes:[{path:['revision'],value:6}]}});
  assert.equal(h.transport()?.revision,6);assert.equal(reconnects,0);
  assert.deepEqual(presentations,[6]);assert.equal(confirmations,0,'a delta is not a full authenticated baseline');
+ assert.deepEqual(authentication,[]);
  h.receive({data:{...frame(),revision:7}});
  assert.equal(confirmations,1);
+ assert.deepEqual(authentication,[false]);
 });
 test('failed state admission and an unconfirmed first identity do not consume review readiness',()=>{
  let reject=true,confirmed=false;
@@ -84,9 +88,9 @@ const transportEnd=main.indexOf('\n  }).catch(e=>{',transportStart);
 assert.ok(transportStart>=0&&transportEnd>transportStart,'Find the complete attached transport setup');
 const transportSetup=main.slice(transportStart,transportEnd);
 function recoveryTransport({request,admit,confirm=api.confirmAuthenticationBaseline}){
- const handlers={},latest={current:{...frame(),revision:6}},timers=[],cleared=[],deadline=new AbortController();
+ const handlers={},latest={current:{...frame(),revision:6}},timers=[],cleared=[],authentication=[],deadline=new AbortController();
  let epoch=api.authenticationBoundary().generation,restarts=0;
- const h=new Function('request','acceptState','confirmAuthenticationBaseline','authenticationBoundary','createStreamStateReader','latest','handlers','timers','cleared','deadline','restarted',`
+ const h=new Function('request','acceptState','confirmAuthenticationBaseline','authenticationBoundary','createStreamStateReader','latest','handlers','timers','cleared','deadline','restarted','setAuthenticationRequired',`
   let alive=true,source,retryTimer,restarting=false;const controller=new AbortController(),clientId='private',timer='startup';
   const streamRecovery={current:{delay:2000}},attachment={transports:[]};
   const actionCatalog={select:()=>{},clear:()=>{}},suggestionScope=frame=>frame.client?.historyScope;
@@ -102,8 +106,8 @@ function recoveryTransport({request,admit,confirm=api.confirmAuthenticationBasel
    end:()=>{alive=false;controller.abort()},newConnection:()=>source.onopen(),error:(readyState=1)=>{source.readyState=readyState;source.onerror()},
    startup:()=>{if(!cleared.includes(timer))controller.abort()},signal:controller.signal};
  `)(request,next=>{if(admit)return admit(next,latest);if(next.revision<latest.current.revision)return false;latest.current=next;return true},
- confirm,api.authenticationBoundary,trackedStream,latest,handlers,timers,cleared,deadline,()=>restarts++);
- return {...h,latest,timers,cleared,timeout:()=>deadline.abort(),restarts:()=>restarts,epoch};
+ confirm,api.authenticationBoundary,trackedStream,latest,handlers,timers,cleared,deadline,()=>restarts++,value=>authentication.push(value));
+ return {...h,latest,timers,cleared,authentication,timeout:()=>deadline.abort(),restarts:()=>restarts,epoch};
 }
 test('an auth-changed older baseline automatically recovers an accepted full snapshot while healthy deltas continue',async()=>{
  const oldFetch=globalThis.fetch,client={...frame().client,historyScope:'automatic-account'},reads=[];
@@ -129,6 +133,7 @@ test('an auth-changed older baseline automatically recovers an accepted full sna
   assert.doesNotThrow(()=>api.assertReviewMutationCurrent(api.captureReviewMutation('outputs.comment',client),client));
   assert.equal(h.transport().revision,7,'full read must not replace the transport delta chain');
   assert.equal(h.timers.length,0);
+  assert.deepEqual(h.authentication,[false],'full recovery clears only the current sign-in notice');
   h.startup();assert.equal(h.signal.aborted,false,'accepted full recovery clears the existing startup deadline');
   assert.ok(reads.every(row=>!row.options?.method||row.options.method==='GET'),'no action/mutation replay');
  }finally{globalThis.fetch=oldFetch}
@@ -161,7 +166,7 @@ for(const mismatch of ['account','host','client','stale','malformed','failure','
  if(mismatch==='host')next.client.hostInstanceId='foreign-host';
  if(mismatch==='client')next.client.id='foreign-browser';
  if(mismatch==='timeout')h.timeout();else release(mismatch==='malformed'?null:next);await h.recovery();
- assert.equal(confirmed,0);assert.equal(h.timers.length,1);
+ assert.equal(confirmed,0);assert.equal(h.timers.length,1);assert.deepEqual(h.authentication,[]);
  assert.equal(h.timers[0].delay,2000);assert.equal(h.restarts(),0);
  assert.equal(h.latest.current.revision,6);
  h.timers[0].fn();assert.equal(h.restarts(),1);
@@ -217,7 +222,7 @@ for(const invalidation of ['closed','connection','error','account','host','authe
    await assert.rejects(api.request('/api/state'));
   }
   release({...frame(),client:c,revision:7});await pending;
-  assert.equal(confirmed,0);assert.equal(h.timers.length,0);assert.equal(h.restarts(),0);
+  assert.equal(confirmed,0);assert.equal(h.timers.length,0);assert.equal(h.restarts(),0);assert.deepEqual(h.authentication,[]);
   assert.equal(h.latest.current.revision,6);
  }finally{globalThis.fetch=oldFetch}
 });
