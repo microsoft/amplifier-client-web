@@ -65,6 +65,15 @@ export async function openSettingsPage(page,destination,options={}){
 }
 
 export async function openPhoneNotificationSettings(page){
- if(!await page.locator('#notify-topic').isVisible())await page.getByText(/^(Set up|Manage) phone notifications$/).click();
- if(!await page.locator('#notify-token').isVisible())await page.getByText('Server & account',{exact:true}).click();
+ // Decide from each section's own state once it is on the page. A field that
+ // is not visible yet says nothing: right after a reload no field is, and a
+ // click on a section its page has opened would close it.
+ const phone=page.getByText(/^(Set up|Manage) phone notifications$/);
+ await phone.waitFor();
+ if(!await phone.evaluate(summary=>summary.parentElement.open))await phone.click();
+ await page.locator('#notify-topic').waitFor();
+ const server=page.getByText('Server & account',{exact:true});
+ await server.waitFor();
+ if(!await server.evaluate(summary=>summary.parentElement.open))await server.click();
+ await page.locator('#notify-token').waitFor();
 }
