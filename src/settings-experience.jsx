@@ -72,7 +72,12 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
   const patch={...destination,...(reset?{settingsRootVisit:crypto.randomUUID()}:{})};
   return act('view.update',{patch:mergeSettingsNavigation(state.view||{},patch)},{settingsNavigation:patch});
  };
- useLayoutEffect(()=>{if(!state.view?.settingsRootVisit)return;const owner=settingsScrollOwner(body.current);if(owner)owner.scrollTop=0;for(const item of root.current?.querySelectorAll('.a-settings-page-content:not([hidden]) details[open]')||[])item.open=false;},[state.view?.settingsRootVisit]);
+ // A root visit is the person's act. A marker the view already carried when
+ // Settings mounted (a reload, or Settings opened again) is not a new visit:
+ // it must not close a section its page has just opened, such as the details
+ // of a failed update.
+ const rootVisit=useRef(state.view?.settingsRootVisit);
+ useLayoutEffect(()=>{if(rootVisit.current===state.view?.settingsRootVisit)return;rootVisit.current=state.view?.settingsRootVisit;if(!state.view?.settingsRootVisit)return;const owner=settingsScrollOwner(body.current);if(owner)owner.scrollTop=0;for(const item of root.current?.querySelectorAll('.a-settings-page-content:not([hidden]) details[open]')||[])item.open=false;},[state.view?.settingsRootVisit]);
  useEffect(()=>{
   // A committed Review can already have focused a visible dirty editor in its
   // layout effect. Page orientation must not replace that deliberate target.
