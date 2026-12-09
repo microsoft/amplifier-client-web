@@ -436,7 +436,12 @@ assert.equal(fork.body.action,'message.edit');assert.equal(fork.body.args.mode,'
  const legacy={id:'legacy-omitted',commandId:'legacy-original',sessionId:'chat',
   scope:JSON.stringify([shell.state().client.historyScope||shell.state().client.hostInstanceId,'/fixture','chat']),
   text:'Legacy original without a new witness',attachmentIds:[],via:'chat',status:'unknown'};
- await page.evaluate(({key,entry})=>sessionStorage.setItem(key,JSON.stringify([entry])),
+ // The page writes its whole outbox whenever it handles an answer, also when
+ // the entry is already gone, and the answer to the send above may not be
+ // handled yet. A value stored now can be overwritten before the reload.
+ // Store the legacy entry as this document goes away: the page handles no
+ // answer after pagehide, so this is the last write the reloaded page reads.
+ await page.evaluate(({key,entry})=>addEventListener('pagehide',()=>sessionStorage.setItem(key,JSON.stringify([entry])),{once:true}),
   {key:'amplifier.messageOutbox.v1',entry:legacy});
  await page.reload();await composer().waitFor();
  const awayFromLegacy=async()=>{
