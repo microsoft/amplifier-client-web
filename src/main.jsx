@@ -173,8 +173,8 @@ function App(){
  const deliveryAuthentication=useRef(0);
  const setupRequest=useRef(null);
  const agentOperation=useRef({});
- useEffect(()=>onAuthenticationChange(scope=>{suggestionFence.current?.reset();clearSuggestionModels();actionCatalog.clear();deliveryAuthentication.current++;layoutStarts.current?.invalidate();setupRequest.current=null;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();setBootAttempt(value=>value+1)}),[]);
- const [state,setState]=useState(null),[hostCatalog,setHostCatalog]=useState(null),[error,setError]=useState(''),[connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[bootAttempt,setBootAttempt]=useState(0),[draft,setDraft]=useState(''),[workerDraft,setWorkerDraft]=useState(''),[agentAction,setAgentAction]=useState('view.update'),[agentArgs,setAgentArgs]=useState('{"patch":{"mode":"chat"}}'),[voice,setVoice]=useState({status:'idle'}),[uploading,setUploading]=useState(false);
+ useEffect(()=>onAuthenticationChange(scope=>{setAuthenticationRequired(scope===null);suggestionFence.current?.reset();clearSuggestionModels();actionCatalog.clear();deliveryAuthentication.current++;layoutStarts.current?.invalidate();setupRequest.current=null;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();setBootAttempt(value=>value+1)}),[]);
+ const [state,setState]=useState(null),[hostCatalog,setHostCatalog]=useState(null),[error,setError]=useState(''),[authenticationRequired,setAuthenticationRequired]=useState(false),[connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[bootAttempt,setBootAttempt]=useState(0),[draft,setDraft]=useState(''),[workerDraft,setWorkerDraft]=useState(''),[agentAction,setAgentAction]=useState('view.update'),[agentArgs,setAgentArgs]=useState('{"patch":{"mode":"chat"}}'),[voice,setVoice]=useState({status:'idle'}),[uploading,setUploading]=useState(false);
  const [appearancePreferenceStatus,setAppearancePreferenceStatus]=useState({status:'idle'});
  const [sidebarRestoreNotice,setSidebarRestoreNotice]=useState('');
  // One client-document owner survives modal/Canvas Settings mount changes.
@@ -217,6 +217,9 @@ function App(){
   if(transportFailure(error)&&latest.current)setConnectionFailure(previous=>retainUnconfirmed(previous,error));
   else setError(actionErrorMessage(error));
  },[]);
+ // A document navigation uses the host's normal sign-in redirect. Keep it explicit:
+ // a loaded page may still hold private drafts or an unconfirmed action.
+ const signIn=()=>window.location.reload();
  const reconnected=useCallback(()=>{setConnected(true);setConnectionFailure(afterReconnect)},[]);
  const handleEffects=useCallback(effects=>{
   for(const effect of effects||[]){
@@ -805,7 +808,7 @@ function App(){
         next.client?.id!==client.id||next.client.historyScope!==client.historyScope||next.client.hostInstanceId!==client.hostInstanceId||
         acceptState(next,{baseline:historyBaseline})===false||!current()||!confirmAuthenticationBaseline(next.client,streamAuthentication))
       throw Error('The full review baseline was not confirmed.');
-     authenticationBaselineNeeded=false;historyBaseline=false;clearTimeout(timer);clearTimeout(retryTimer);retryTimer=null;
+     setAuthenticationRequired(false);authenticationBaselineNeeded=false;historyBaseline=false;clearTimeout(timer);clearTimeout(retryTimer);retryTimer=null;
     })().catch(()=>{
      if(!current()||!authenticationBaselineNeeded||retryTimer)return;
      // Reuse the existing bounded transport recovery if this read was also
@@ -824,7 +827,7 @@ function App(){
      bindCatalog(next);
      if(acceptState(next,{baseline:historyBaseline})===false){recoverReviewBaseline(next.client);return}
      historyBaseline=false;
-     if(authenticationBaselineNeeded&&next.client?.id===clientId&&confirmAuthenticationBaseline(next.client,streamAuthentication)){authenticationBaselineNeeded=false;clearTimeout(retryTimer);retryTimer=null}
+     if(authenticationBaselineNeeded&&next.client?.id===clientId&&confirmAuthenticationBaseline(next.client,streamAuthentication)){setAuthenticationRequired(false);authenticationBaselineNeeded=false;clearTimeout(retryTimer);retryTimer=null}
      setStreamClient(next.client?.id===clientId?next.client:null);streamRecovery.current.delay=2000;reconnected();if(initial)setError('');clearTimeout(timer);
     }catch{}
    });
@@ -1513,7 +1516,7 @@ function App(){
   notice('failure',failureRow,!browsing&&<ConversationError state={state} session={session} act={act} onWriteMessage={()=>composerRef.current?.focus()}/>),
   notice('context',contextRow,<ContextDegradationNotice session={browsing?null:selectedSession} dismissalState={contextDismissalState}/>),
  ]);
- if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><main className="boot" aria-label="Connect to Amplifier"><AppReloadNotice/><img src={logo} alt=""/><h1>Amplifier</h1><p role={error||shell.error?'alert':'status'}>{error||shell.error||'Connecting to your workspace…'}</p>{(error||shell.error)&&<><button type="button" onClick={()=>{setBootAttempt(value=>value+1);shell.refresh()}}>Retry connection</button><p><a href="?shell=recovery">Open recovery mode</a></p></>}</main></AppReloadContext.Provider>;
+ if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><main className="boot" aria-label="Connect to Amplifier"><AppReloadNotice/><img src={logo} alt=""/><h1>Amplifier</h1><p role={authenticationRequired||error||shell.error?'alert':'status'}>{authenticationRequired?'Sign in to reconnect to Amplifier.':error||shell.error||'Connecting to your workspace…'}</p>{(authenticationRequired||error||shell.error)&&<><button type="button" onClick={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}>{authenticationRequired?'Sign in':'Retry connection'}</button>{!authenticationRequired&&<p><a href="?shell=recovery">Open recovery mode</a></p>}</>}</main></AppReloadContext.Provider>;
  if(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed')return <div className="boot" role="alert"><h1>Appearance unavailable</h1><p>{state.appearance?.error||'Appearance preferences could not be loaded. Your saved data was not replaced.'}</p><button type="button" onClick={()=>setBootAttempt(value=>value+1)}>Retry connection</button></div>;
  return <ComputersProvider state={state} session={session} act={dispatch} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={root} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...(presentation.accent?{'--a-accent':presentation.accent}:{})}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
   {activeCss&&<style>{activeCss}</style>}<ButtonTooltips rootRef={root}/>
@@ -1524,9 +1527,9 @@ function App(){
   <AppReloadNotice/><ComputerDialogs/>
   {!panel&&<ArchiveNotice value={archiveValue}/>}
   {chatLink?.status==='failed'&&<div className="a-alert" role="alert" data-chat-link-failure><span>Couldn’t open chat: {actionErrorMessage(chatLink.error)}</span><button type="button" onClick={()=>chatLinkReceiver.current.retry()}>Retry opening chat</button><button type="button" aria-label="Dismiss chat link" onClick={()=>chatLinkReceiver.current.dismiss()}><X/></button></div>}
-  <ConnectionNotice connected={connected} updates={state.updates} failure={connectionFailure} onRetry={()=>setBootAttempt(value=>value+1)} onDismiss={()=>setConnectionFailure(null)}/>
+  {!authenticationRequired&&<ConnectionNotice connected={connected} updates={state.updates} failure={connectionFailure} onRetry={()=>setBootAttempt(value=>value+1)} onDismiss={()=>setConnectionFailure(null)}/>}
   {sidebarRestoreNotice&&<div className="a-alert" role="status"><span>{sidebarRestoreNotice}</span><button type="button" aria-label="Dismiss sidebar layout notice" onClick={()=>setSidebarRestoreNotice('')}><X/></button></div>}
-  {error&&<div className="a-alert" role="alert"><span>{error}</span><button aria-label="Dismiss error" onClick={()=>{setError('');act('view.update',{patch:{notice:null}})}} data-action="view.update"><X/></button></div>}
+  {(authenticationRequired||error)&&<div className="a-alert" role="alert"><span>{authenticationRequired?'Sign in to reconnect to Amplifier.':error}</span>{authenticationRequired?<button type="button" onClick={signIn}>Sign in</button>:<button aria-label="Dismiss error" onClick={()=>{setError('');act('view.update',{patch:{notice:null}})}} data-action="view.update"><X/></button>}</div>}
   {!externalConversation&&!state.runtime?.available&&<div className="a-alert a-runtime"><span><strong>Connect Amplifier to get started.</strong> {state.runtime?.error||'The Amplifier runtime is not installed. Install this app with its runtime dependencies, then relaunch.'}</span><button className="a-link" onClick={()=>open('settings')} data-action="view.update">Setup details <ChevronRight/></button></div>}
   <LiveChatActivity voice={voice} callSession={state.sessions.find(row=>row.id===state.voice?.sessionId)} callActive={callActive} act={act}><SharingIndicator sessionId={session?.id} visual={computerVisual} client={computerClient} dispatch={dispatch} onError={reportError}/></LiveChatActivity>
   <WorkspaceLayout appearanceScheme={themeScheme} appearanceCss={activeCss} state={layoutState} act={act} presentation={presentation}><WorkspaceRail footer={<AppFooter state={state} act={act} connected={connected} open={open}/>} shell={shell} state={state} session={session} act={act} selectSession={id=>act('session.select',{id})} newSession={newChat}/><section ref={conversationElement} data-chat-width={layoutPreference.value.widthMode} className={`a-conversation ${messages.length||historyDisplayPending||session?.historyError||executionUnavailable?'has-messages':'is-empty'}`} data-part="conversation" aria-label="Shared conversation" {...chatDrop.handlers}>{chatDrop.active&&<div className="a-chat-file-overlay" data-part="chat-file-drop" role="status"><div><strong>Drop to attach to {session?.title||'this draft'}</strong><p>Files join this draft. Nothing is sent.</p></div></div>}<WorkSurface shell={shell} state={state} act={act} dispatch={dispatch} navigationRef={workspaceSettingsNavigation}/>
@@ -1613,7 +1616,7 @@ function App(){
   <FeedbackNotice state={state} act={act}/>
   {panel&&<div className={`a-overlay ${panel==='session-details'?'a-chat-info-overlay':''} ${(panel==='settings'||panel==='appearance')?'a-settings-overlay a-settings-redesign-overlay':''}`} data-part="overlay" onPointerDown={e=>{outsidePointer.current=e.target===e.currentTarget}} onClick={e=>{if(outsidePointer.current&&e.target===e.currentTarget)close()}}><section role="dialog" aria-modal="true" aria-labelledby="panel-title" className={`a-dialog ${panel==='appearance'||panel==='agent'||panel==='runtime'||panel==='coordination'||panel==='automation'||Object.hasOwn(chatPageTitles,panel)||panel==='settings'?'wide':''}`} data-part="dialog"><div className="a-dialog-head"><h2 id="panel-title">{{appearance:'Settings',agent:'What the agent sees',settings:'Settings',activity:'Ready for you',automation:'Automation',feedback:'Send feedback',worker:'Give it a worker lane','delete-session':'Delete chat?',runtime:'Advanced',...chatPageTitles,'subagent-history':'Subagent history',coordination:'Chat coordination review'}[panel]||panel}</h2>{(panel==='settings'||panel==='appearance')&&<div className="a-settings-header-assistance" data-settings-help/>}<button className="a-icon" data-action="view.update" aria-label="Close panel" onClick={close}><X/></button></div>
    <ArchiveNotice value={archiveValue}/>
-   {error&&<div className="a-alert" role="alert"><span>{error}</span><button type="button" aria-label="Dismiss error" onClick={()=>setError('')}><X/></button></div>}
+   {(authenticationRequired||error)&&<div className="a-alert" role="alert"><span>{authenticationRequired?'Sign in to reconnect to Amplifier.':error}</span>{authenticationRequired?<button type="button" onClick={signIn}>Sign in</button>:<button type="button" aria-label="Dismiss error" onClick={()=>setError('')}><X/></button>}</div>}
    {(Object.hasOwn(chatPageTitles,panel)||panel==='runtime')&&<ChatPages key={session?.id||'draft'} page={panel} state={state} session={session} act={act} dispatch={dispatch} open={open} working={working} onRecoveryAllowance={choice=>{
     const current=latest.current,owner=current?.sessions?.find(row=>row.id===session.id);
     if(!preparationScope||current?.selectedSessionId!==session.id||
