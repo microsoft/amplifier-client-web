@@ -191,6 +191,121 @@ test('retained sidebar survives pending baseline and release but clears for new 
  assert.equal(sidebarReadingSnapshot(pendingSnapshots(bootstrap,previous,{...changed,resources:[]}).chat).recentNavigation.items.length,1);
 });
 
+test('sidebar reading retention never crosses focus preference or revision changes',()=>{
+ const {wanted,previous,value}=readingFixture();
+ for(const settings of [{focusOnMyChats:true,focusOnMyChatsRevision:1},{focusOnMyChats:false,focusOnMyChatsRevision:2}]){
+  const next=structuredClone(value);next.demandId=2;
+  next.instances.chat.resources={context:next.instances.chat.resources.context};
+  next.instances.chat.resources.context.value.settings=settings;
+  const snapshot=resourceSnapshots(bootstrap,next,{...wanted,id:2},previous.snapshots).chat;
+  assert.deepEqual(snapshot.navigationResourceRetained,{});
+  assert.equal(sidebarReadingSnapshot(snapshot).recentNavigation,undefined);
+ }
+ const focused=structuredClone(value);
+ for(const resource of Object.values(focused.instances.chat.resources))resource.value.focusOnMyChats=true;
+ focused.instances.chat.resources.context.value.settings={focusOnMyChats:true,focusOnMyChatsRevision:1};
+ focused.instances.chat.resources.recentNavigation.value.recentNavigation.scope={focusOnMyChats:true};
+ focused.instances.chat.resources.pinnedNavigation.value.pinnedNavigation.scope={focusOnMyChats:true};
+ focused.instances.chat.resources.sidebarSearch.value.sidebarNavigation.search.scope={focusOnMyChats:true};
+ const snapshots=resourceSnapshots(bootstrap,focused,wanted);
+ const waiting=pendingSnapshots(bootstrap,{shellResources:focused,snapshots},{...wanted,id:2});
+ assert.deepEqual(waiting.chat.settings,{focusOnMyChats:true,focusOnMyChatsRevision:1});
+ assert.ok(waiting.chat.navigationResourceRetained.recentNavigation,'Same focused query may retain reading geometry');
+ const next=structuredClone(focused);next.demandId=2;
+ next.instances.chat.resources={context:next.instances.chat.resources.context};
+ next.instances.chat.resources.context.value.settings.focusOnMyChatsRevision=3;
+ assert.deepEqual(resourceSnapshots(bootstrap,next,{...wanted,id:2},waiting).chat.navigationResourceRetained,{});
+});
+
+test('resource membership requires the page focus witness, not the newer context setting',()=>{
+ const names=['chatNavigation','pinnedNavigation','recentNavigation','workStatusAttention','workStatusUnread','workStatusWorking',
+  'workStatusWaiting','workStatusPaused','workStatusIdle','sidebarSearch','sidebarWorkspace','sidebarRecent','sidebarPinned'];
+ for(const focused of [false,true]){
+  const env=envelope(),entry=env.instances.chat,wanted={...demand,resources:names};
+  entry.resources={context:{revision:1,value:{focusOnMyChats:focused,settings:{focusOnMyChats:focused,focusOnMyChatsRevision:4}}}};
+  const assign=(name,page)=>{entry.resources[name]={revision:1,value:{focusOnMyChats:focused,...(name.startsWith('sidebar')
+   ?{sidebarNavigation:{[name.slice(7).toLowerCase()]:page}}:{[name]:page})}}};
+  for(const name of names)assign(name,{items:[],scope:focused?{}:{focusOnMyChats:true}});
+  const stale=resourceSnapshots(bootstrap,env,wanted).chat;
+  assert.deepEqual(stale.navigationResources,[]);
+  for(const name of names)assert.equal(stale.navigationResourcePending[name].status,'pending',name);
+  assert.equal(stale.sidebarNavigation,undefined);assert.equal(stale.recentShortcuts,undefined);
+  for(const name of names)assign(name,{items:[],scope:focused?{focusOnMyChats:true}:{}});
+  const current=resourceSnapshots(bootstrap,env,wanted).chat;
+  assert.deepEqual(current.navigationResources,names);
+  assert.deepEqual(current.navigationResourcePending,{});
+ }
+});
+
+test('every bundled resource wrapper fences stale arrays, aggregates and workHome under fresh context',()=>{
+ const kinds=['workspaceShortcuts','workspaceExplorer','workspaceOverview','homeNavigation','workHome','workHomeContext'];
+ const field=name=>name==='workspaceShortcuts'?[{workspaceId:'one',chatCount:12}]
+  :name==='workHome'?{scope:'one',requestedScope:'one',focusOnMyChats:true,groups:{idle:{items:[],scope:{focusOnMyChats:true}}}}
+  :name==='workHomeContext'?{scope:'one',requestedScope:'one',workspace:{id:'one'}}:{total:12};
+ for(const focused of [false,true]){
+  const env=envelope(),entry=env.instances.chat,wanted={...demand,resources:kinds};
+  entry.resources={context:{revision:2,value:{focusOnMyChats:focused,settings:{focusOnMyChats:focused,focusOnMyChatsRevision:4}}}};
+  for(const name of kinds){
+   const data=field(name);
+   if(name==='workHome'&&!focused){data.focusOnMyChats=false;data.groups.idle.scope={}}
+   entry.resources[name]={revision:1,value:{focusOnMyChats:!focused,[name]:data}};
+  }
+  const before=structuredClone(env),stale=resourceSnapshots(bootstrap,env,wanted).chat;
+  assert.deepEqual(stale.navigationResources,[]);
+  for(const name of kinds){
+   assert.equal(stale[name],undefined,name);
+   assert.equal(stale.navigationResourcePending[name].status,'pending',name);
+  }
+  assert.deepEqual(env,before,'Validation never edits source payloads');
+  for(const record of Object.values(entry.resources))record.value.focusOnMyChats=focused;
+  const current=resourceSnapshots(bootstrap,env,wanted).chat;
+  assert.deepEqual(current.navigationResources,kinds);
+  assert.deepEqual(current.navigationResourceFocus,Object.fromEntries(kinds.map(name=>[name,focused])));
+  assert.equal(current.focusOnMyChats,undefined,'Wrapper witnesses are not flattened into global context');
+  for(const name of kinds)assert.equal(current[name],entry.resources[name].value[name]);
+  // Scope/type differs from ordinary pages, so both workHome witnesses matter.
+  entry.resources.workHome.value.workHome.focusOnMyChats=!focused;
+  const mixed=resourceSnapshots(bootstrap,env,wanted).chat;
+  assert.equal(mixed.workHome,undefined);
+  assert.equal(mixed.navigationResourcePending.workHome.status,'pending');
+  entry.resources.workHome.value.workHome.focusOnMyChats=focused;
+  entry.resources.context.value.focusOnMyChats=!focused;
+  assert.deepEqual(resourceSnapshots(bootstrap,env,wanted).chat.navigationResources,[],'Conflicting context wrapper cannot grant data coverage');
+ }
+});
+
+test('missing wrapper is Off-only legacy compatibility, not inferred from current settings',()=>{
+ for(const focused of [false,true]){
+  const env=envelope(),entry=env.instances.chat,wanted={...demand,resources:['workspaceShortcuts']};
+  entry.resources.context.value={focusOnMyChats:focused,settings:{focusOnMyChats:focused}};
+  entry.resources.workspaceShortcuts={revision:1,value:{workspaceShortcuts:[]}};
+  const result=resourceSnapshots(bootstrap,env,wanted).chat;
+  assert.deepEqual(result.navigationResources,focused?[]:['workspaceShortcuts']);
+  for(const malformed of [null,0,1,'true','false']){
+   entry.resources.workspaceShortcuts.value.focusOnMyChats=malformed;
+   assert.deepEqual(resourceSnapshots(bootstrap,env,wanted).chat.navigationResources,[]);
+  }
+ }
+});
+
+test('retained workspace arrays preserve their own wrapper witness across demand and interest changes',()=>{
+ const {wanted,value}=readingFixture(),entry=value.instances.chat;
+ entry.resources.context.value.settings={focusOnMyChats:true,focusOnMyChatsRevision:1};
+ for(const resource of Object.values(entry.resources))resource.value.focusOnMyChats=true;
+ for(const name of ['pinnedNavigation','recentNavigation'])entry.resources[name].value[name].scope={focusOnMyChats:true};
+ entry.resources.sidebarSearch.value.sidebarNavigation.search.scope={focusOnMyChats:true};
+ const snapshots=resourceSnapshots(bootstrap,value,wanted);
+ const pending=pendingSnapshots(bootstrap,{shellResources:value,snapshots},{...wanted,id:2}).chat;
+ assert.equal(pending.navigationResourceRetained.workspaceShortcuts.focusOnMyChats,true);
+ assert.equal(sidebarReadingSnapshot(pending).workspaceShortcuts.length,1);
+ assert.equal(sidebarReadingSnapshot(pending).focusOnMyChats,undefined);
+ const retained={...pending,navigationResourceRetained:{workspaceShortcuts:{...pending.navigationResourceRetained.workspaceShortcuts,focusOnMyChats:false}}};
+ assert.equal(sidebarReadingSnapshot(retained).workspaceShortcuts,undefined,'Current settings cannot relabel an older retained array');
+ const next=structuredClone(value);next.demandId=3;next.instances.chat.resources={context:next.instances.chat.resources.context};
+ const assembled=resourceSnapshots(bootstrap,next,{...wanted,id:3,resources:[]},{chat:retained}).chat;
+ assert.equal(assembled.navigationResourceRetained.workspaceShortcuts,undefined);
+});
+
 test('accepted empty interest retains bounded reading rows until reopen without granting coverage',()=>{
  const {wanted,previous,value}=readingFixture(),closed={...wanted,id:2,resources:[]},empty=structuredClone(value);empty.demandId=2;
  empty.instances.chat.resources={context:empty.instances.chat.resources.context};

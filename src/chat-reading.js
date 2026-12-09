@@ -6,15 +6,15 @@ const detailIdentity=reference=>Object.fromEntries(
  ['sessionId','part','id','field','digest','sha256','length','bytes','kind','type','mediaType','version','revision']
   .filter(key=>['string','number','boolean'].includes(typeof reference?.[key]))
   .map(key=>[key,reference[key]]));
-export function transcriptVisible(state,{navigationNarrow=false,compactCanvas=false,canvasOverlay=false,peerPreview=false,stepInspector=false}={}){
+export function transcriptVisible(state,{navigationNarrow=false,compactCanvas=false,canvasOverlay=false,peerPreview=false,stepInspector=false,threadPreview=false}={}){
  const view=state?.view||{};
  const inChat=(view.workSurface||'chat')==='chat';
  // Match AgentCanvas ownership: saved flags survive closing/suppression and
  // cannot cover chat unless that Canvas is actually visible.
- const canvasVisible=inChat&&!peerPreview&&!stepInspector&&!!state?.selectedSessionId&&!!state?.canvas?.open;
+ const canvasVisible=inChat&&!peerPreview&&!stepInspector&&!threadPreview&&!!state?.selectedSessionId&&!!state?.canvas?.open;
  return inChat&&!view.panel&&!(canvasVisible&&(view.settingsCanvas||view.canvasFocused))&&
   !(navigationNarrow&&(view.navExpanded||view.toolbarMenuOpen))&&
-  !((canvasVisible||peerPreview||stepInspector)&&(compactCanvas||canvasOverlay));
+  !((canvasVisible||peerPreview||stepInspector||threadPreview)&&(compactCanvas||canvasOverlay));
 }
 
 // Browser-local, independent of shared appearance CAS and server attention state.

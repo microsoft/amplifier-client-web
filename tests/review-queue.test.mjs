@@ -33,7 +33,7 @@ function setup(initial=client(),{awaitState=async()=>{}}={}){
  const dispatch=new Function(...Object.keys(env),`let dispatch; dispatch=${body}\n }; return dispatch;`)(...Object.values(env));
  return {dispatch,latest,blocked,commands,sidebarPreferences};
 }
-const mutations=[['session.shareCreate',{id:'snapshot-private',contentHash:'a'.repeat(64),visibility:'anyone_with_link'}],['session.shareRevoke',{id:'snapshot-private'}],...['outputs.attach','outputs.write','outputs.review','outputs.comment','outputs.unlink','outputs.relink'].map(action=>[action,{sessionId:'chat-a',id:'output-private',body:'PRIVATE REVIEW NOTE'}])];
+const mutations=[['session.threadDisplay',{id:'child',mode:'primary',expectedRevision:4}],['session.shareCreate',{id:'snapshot-private',contentHash:'a'.repeat(64),visibility:'anyone_with_link'}],['session.shareRevoke',{id:'snapshot-private'}],...['outputs.attach','outputs.write','outputs.review','outputs.comment','outputs.unlink','outputs.relink'].map(action=>[action,{sessionId:'chat-a',id:'output-private',body:'PRIVATE REVIEW NOTE'}])];
 for(const [action,args] of mutations)for(const change of ['host','account','auth-expiry'])test(`queued ${action} refuses ${change} replacement before any POST`,async()=>{
  const oldFetch=globalThis.fetch,posts=[];const h=setup();
  try{

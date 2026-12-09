@@ -82,6 +82,7 @@ import {chatArtifacts} from './canvas-library';
 import {peerRuns} from './peer-groups.js';
 import {ActivityGroup,useActivityFocus} from './grouped-work';
 import {usePeerPreview,PeerPreviewCanvas} from './peer-preview';
+import {useThreadHierarchy,ThreadHierarchyContext,ThreadHierarchyPanel,ThreadLineage} from './thread-hierarchy';
 import {useStepInspector,StepInspector,StepInspectionContext} from './step-inspector';
 import {WorkspaceRail,AgentCanvas,SessionHistoryControls} from './shell-panels';
 import './app-toolbar.css';
@@ -752,8 +753,10 @@ function App(){
  },[state?.client?.hostInstanceId,dispatch]);
  const peerPreview=usePeerPreview(state,dispatch),[peerOpen,setPeerOpen]=useState({});
  const stepInspector=useStepInspector(state);
- const previewPeer=useCallback(args=>{stepInspector.clear();return peerPreview.open(args)},[stepInspector.clear,peerPreview.open]);
- const inspectStep=useCallback((step,trigger)=>{peerPreview.close(peerPreview.active);stepInspector.open(step,trigger)},[peerPreview.close,peerPreview.active,stepInspector.open]);
+ const threadHierarchy=useThreadHierarchy(state);
+ const threadPresentation=useMemo(()=>state?.settings?.focusOnMyChats===true?{open:(parent,trigger,status)=>{peerPreview.close(peerPreview.active);stepInspector.clear();threadHierarchy.open(parent,trigger,status)}}:null,[state?.settings?.focusOnMyChats,threadHierarchy.open,peerPreview.close,peerPreview.active,stepInspector.clear]);
+ const previewPeer=useCallback(args=>{threadHierarchy.clear();stepInspector.clear();return peerPreview.open(args)},[threadHierarchy.clear,stepInspector.clear,peerPreview.open]);
+ const inspectStep=useCallback((step,trigger)=>{threadHierarchy.clear();peerPreview.close(peerPreview.active);stepInspector.open(step,trigger)},[threadHierarchy.clear,peerPreview.close,peerPreview.active,stepInspector.open]);
  const peerPresentation=useMemo(()=>({open:peerOpen,setOpen:setPeerOpen,preview:previewPeer}),[peerOpen,previewPeer]);
  useEffect(()=>{
   if(!chatLinkReceiver.current)chatLinkReceiver.current=createChatLinkReceiver({location,history,
@@ -964,7 +967,7 @@ function App(){
  const readingWindowLoader=useRef(null),readingReference=useRef(null),revealLoadedMessage=useRef(null),readingContext=useRef(null);
  revealLoadedMessage.current=ensureMessageVisible;
  const readingPreference=useReadingPreference();
- readingContext.current={session,preference:readingPreference.value,state,navigationNarrow,compactCanvas:narrow,peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active};
+ readingContext.current={session,preference:readingPreference.value,state,navigationNarrow,compactCanvas:narrow,peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active,threadPreview:!!threadHierarchy.active};
  readingReference.current=(id,messageId)=>session?.id===id?messages.find(row=>row.id===messageId)?.sourceReference:null;
  readingWindowLoader.current=async(id,messageId,isCurrent,reference)=>{
   if(session?.id!==id)return false;
@@ -986,7 +989,7 @@ function App(){
    ...readingContext.current,canvasOverlay:messagesPane.current?.closest('.a-layout')?.dataset.canvasOverlay==='true',
   }),
  });chatScroll.current=scroll;return()=>{scroll.dispose();chatScroll.current=null}},[!!state,shell.ready]);
- useLayoutEffect(()=>{chatScroll.current?.update()},[session?.messages,session?.streaming,session?.streamingId,state?.view?.workSurface,state?.view?.panel,state?.view?.settingsCanvas,state?.view?.canvasFocused,state?.view?.navExpanded,state?.view?.toolbarMenuOpen,state?.canvas?.open,navigationNarrow,narrow,peerPreview.active,stepInspector.active]);
+ useLayoutEffect(()=>{chatScroll.current?.update()},[session?.messages,session?.streaming,session?.streamingId,state?.view?.workSurface,state?.view?.panel,state?.view?.settingsCanvas,state?.view?.canvasFocused,state?.view?.navExpanded,state?.view?.toolbarMenuOpen,state?.canvas?.open,navigationNarrow,narrow,peerPreview.active,stepInspector.active,threadHierarchy.active]);
  useLayoutEffect(()=>{chatScroll.current?.select(session?.id??null,!historyPending&&!state?.navigationPending)},[session?.id,historyPending,state?.navigationPending,shell.ready]);
  useLayoutEffect(()=>{
   const owned=voice.status==='connected'&&state?.voice?.status==='connected'&&voice.id&&voice.id===state?.voice?.id;
@@ -1480,8 +1483,8 @@ function App(){
   sidebarView:view,updateSidebar:patch=>act('view.update',{patch}),peek:navigationPeek,
   home:(extra={})=>act('view.update',{patch:homePatch(presentation,extra,view)}),
   setPresentation:patch=>updatePresentation(patch).catch(reportError)};
- const previewVisible=!!peerPreview.active&&!browsing,inspectorVisible=!!stepInspector.active&&!browsing;
- const layoutState=browsing?{...settingsState,canvas:{...state?.canvas,open:false}}:previewVisible||inspectorVisible?{...settingsState,peerPreview:previewVisible,stepInspector:inspectorVisible,canvas:{...state?.canvas,open:true}}:settingsState;
+ const previewVisible=!!peerPreview.active&&!browsing,inspectorVisible=!!stepInspector.active&&!browsing,threadVisible=!!threadHierarchy.active;
+ const layoutState=threadVisible?{...settingsState,threadPreview:true,canvas:{...state?.canvas,open:true}}:browsing?{...settingsState,canvas:{...state?.canvas,open:false}}:previewVisible||inspectorVisible?{...settingsState,peerPreview:previewVisible,stepInspector:inspectorVisible,canvas:{...state?.canvas,open:true}}:settingsState;
  const captureRetryFocus=trigger=>{
   const current=captureFocusInteraction(),id=session?.id,doc=trigger?.ownerDocument;
   const keyboard=doc?.activeElement===trigger&&trigger.matches(':focus-visible');
@@ -1518,7 +1521,7 @@ function App(){
  ]);
  if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><main className="boot" aria-label="Connect to Amplifier"><AppReloadNotice/><img src={logo} alt=""/><h1>Amplifier</h1><p role={authenticationRequired||error||shell.error?'alert':'status'}>{authenticationRequired?'Sign in to reconnect to Amplifier.':error||shell.error||'Connecting to your workspace…'}</p>{(authenticationRequired||error||shell.error)&&<><button type="button" onClick={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}>{authenticationRequired?'Sign in':'Retry connection'}</button>{!authenticationRequired&&<p><a href="?shell=recovery">Open recovery mode</a></p>}</>}</main></AppReloadContext.Provider>;
  if(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed')return <div className="boot" role="alert"><h1>Appearance unavailable</h1><p>{state.appearance?.error||'Appearance preferences could not be loaded. Your saved data was not replaced.'}</p><button type="button" onClick={()=>setBootAttempt(value=>value+1)}>Retry connection</button></div>;
- return <ComputersProvider state={state} session={session} act={dispatch} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={root} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...(presentation.accent?{'--a-accent':presentation.accent}:{})}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
+ return <ComputersProvider state={state} session={session} act={dispatch} onShare={()=>computerClient.current.choose().catch(reportError)}><ThreadHierarchyContext.Provider value={threadPresentation}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={root} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...(presentation.accent?{'--a-accent':presentation.accent}:{})}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
   {activeCss&&<style>{activeCss}</style>}<ButtonTooltips rootRef={root}/>
   <style>{responsiveNavigation}</style><style>{workShellCss}</style><style>{windowControlsOverlayCss}</style><style>{chatPresentationCss}</style><style>{mainRefreshCss}</style><style>{canvasExperienceCss}</style><style>{compactComposerCss}</style>
   <div className="a-window-chrome-blend" aria-hidden="true"/>
@@ -1542,7 +1545,7 @@ function App(){
       <div className="a-session-history">{detail.controls}</div>
       <WorkProjectionStatus session={session} messages={messages}/>
       <SessionHistoryControls session={session?.messageWindow?.offset>0?{...session,sharedHistoryOffset:0}:session} messages={messages} act={act} hideEarlier/>
-      {session?.parentId&&<div className="a-chat-origin"><GitBranch/><span>{!isTopLevelChat(session)?'Subagent conversation':session.editOrigin?'Continued from an edited message':'Forked conversation'}</span><button type="button" className="a-link" data-action="session.select" disabled={!state.sessions.some(s=>s.id===session.parentId)} onClick={()=>act('session.select',{id:session.parentId})}>{!isTopLevelChat(session)?'Open parent chat':'Open original chat'}</button></div>}
+      {state.settings?.focusOnMyChats===true&&session?.thread?session.thread.parentId&&<div className="a-chat-origin"><ThreadLineage chat={session}/><button type="button" className="a-link" onClick={()=>act('session.select',{id:session.thread.parentId})}>Open parent chat</button></div>:session?.parentId&&<div className="a-chat-origin"><GitBranch/><span>{!isTopLevelChat(session)?'Subagent conversation':session.editOrigin?'Continued from an edited message':'Forked conversation'}</span><button type="button" className="a-link" data-action="session.select" disabled={!state.sessions.some(s=>s.id===session.parentId)} onClick={()=>act('session.select',{id:session.parentId})}>{!isTopLevelChat(session)?'Open parent chat':'Open original chat'}</button></div>}
       {!session&&conversationRows.length===0&&<NewChatSetup draft={draft} onChoose={value=>{if(lastDraft.current.trim())return;editDraft(value);composerRef.current?.focus()}}/>}
       {conversationRows.length===0&&!session?.historyError&&!executionUnavailable&&session&&<div className="a-empty"><img src={logo} alt=""/><h2>What shall we work on?</h2><p>{session.externalAgent?'Send a message to '+(session.externalAgent.label||session.externalAgent.id)+'.':'Bring an idea, a question, or a file.'}</p></div>}
       <NewChatHandoffs key={`handoffs:${session?.id}`} state={state} dispatch={dispatch}/>
@@ -1603,7 +1606,7 @@ function App(){
     <ComposerReturnHelp id={composerReturnHelpId}/>
     </ComposerOwnership>
    </form>
-  </section><McpAppThemeProvider scheme={requestedScheme}><AgentCanvas suppressed={browsing||previewVisible||inspectorVisible} state={settingsState} act={act} dispatch={dispatch} settingsSurface={settingsSurface} captureFileFocus={()=>{
+  </section><McpAppThemeProvider scheme={requestedScheme}><AgentCanvas suppressed={browsing||previewVisible||inspectorVisible||threadVisible} state={settingsState} act={act} dispatch={dispatch} settingsSurface={settingsSurface} captureFileFocus={()=>{
    const revision=canvasFileNavigation.current,interaction=focusInteraction.current,auth=authenticationBoundary().generation;
    return ()=>revision===canvasFileNavigation.current&&interaction===focusInteraction.current&&auth===authenticationBoundary().generation;
   }} permissionHistoryCurrent={key=>{
@@ -1611,7 +1614,8 @@ function App(){
    return intent?.key===key&&intent.revision===canvasInputRevision.current&&intent.sessionId===current?.selectedSessionId&&current?.canvas?.open&&current?.view?.canvasDraft?.library&&!current?.view?.settingsCanvas;
   }}/></McpAppThemeProvider>
   {inspectorVisible&&<StepInspector step={stepInspector.active} state={layoutState} session={session} act={act} dispatch={dispatch} onClose={stepInspector.close}/>}
-  {previewVisible&&<PeerPreviewCanvas key={peerPreview.active.source.sourceId} active={peerPreview.active} onClose={peerPreview.close} state={layoutState} dispatch={dispatch}/>}</WorkspaceLayout>
+  {previewVisible&&<PeerPreviewCanvas key={peerPreview.active.source.sourceId} active={peerPreview.active} onClose={peerPreview.close} state={layoutState} dispatch={dispatch}/>}
+  {threadVisible&&<ThreadHierarchyPanel key={JSON.stringify([threadHierarchy.active.parent.id,threadHierarchy.active.status])} active={threadHierarchy.active} onClose={threadHierarchy.close} state={layoutState} dispatch={dispatch}/>}</WorkspaceLayout>
   {creatingWorkspace&&<WorkspaceCreation state={state} act={act} onClose={()=>setCreatingWorkspace(false)}/>}
   <FeedbackNotice state={state} act={act}/>
   {panel&&<div className={`a-overlay ${panel==='session-details'?'a-chat-info-overlay':''} ${(panel==='settings'||panel==='appearance')?'a-settings-overlay a-settings-redesign-overlay':''}`} data-part="overlay" onPointerDown={e=>{outsidePointer.current=e.target===e.currentTarget}} onClick={e=>{if(outsidePointer.current&&e.target===e.currentTarget)close()}}><section role="dialog" aria-modal="true" aria-labelledby="panel-title" className={`a-dialog ${panel==='appearance'||panel==='agent'||panel==='runtime'||panel==='coordination'||panel==='automation'||Object.hasOwn(chatPageTitles,panel)||panel==='settings'?'wide':''}`} data-part="dialog"><div className="a-dialog-head"><h2 id="panel-title">{{appearance:'Settings',agent:'What the agent sees',settings:'Settings',activity:'Ready for you',automation:'Automation',feedback:'Send feedback',worker:'Give it a worker lane','delete-session':'Delete chat?',runtime:'Advanced',...chatPageTitles,'subagent-history':'Subagent history',coordination:'Chat coordination review'}[panel]||panel}</h2>{(panel==='settings'||panel==='appearance')&&<div className="a-settings-header-assistance" data-settings-help/>}<button className="a-icon" data-action="view.update" aria-label="Close panel" onClick={close}><X/></button></div>
@@ -1642,6 +1646,6 @@ function App(){
    <button type="button" className="a-soft" data-action="state.export" onClick={()=>act('state.export')}><Download/>Export app state</button><p className="a-caption">Also available to integrations as window.amplifier.getState(), getActions(), and dispatch().</p></>}
    {panel==='delete-session'&&<ChatDelete key={session?.id} id={session?.id} act={dispatch} cancel={close}/>}{(panel==='settings'||panel==='appearance')&&settingsSurface }
   </section></div>}
- </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider>;
+ </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ThreadHierarchyContext.Provider></ComputersProvider>;
 }
 createRoot(document.getElementById('root')).render(<App/>);

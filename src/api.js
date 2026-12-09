@@ -24,7 +24,7 @@ const baselineListeners=new Set();
 export function onAuthenticationChange(listener){authenticationListeners.add(listener);return()=>authenticationListeners.delete(listener)}
 export function authenticationBoundary(){return {generation:authenticationGeneration,baseline:authenticationBaseline}}
 const questionActions=new Set(['question.answer','question.cancel','question.dismiss','question.attachment.add','question.attachment.remove','question.attachment.list','question.attachment.status']);
-const reviewMutations=new Set(['session.shareCreate','session.shareRevoke','outputs.attach','outputs.write','outputs.review','outputs.comment','outputs.unlink','outputs.relink',...questionActions]);
+const reviewMutations=new Set(['session.threadDisplay','session.shareCreate','session.shareRevoke','outputs.attach','outputs.write','outputs.review','outputs.comment','outputs.unlink','outputs.relink',...questionActions]);
 export function captureReviewMutation(action,client){
  if(!reviewMutations.has(action))return null;
  return {generation:authenticationGeneration,scope:client?.historyScope,host:client?.hostInstanceId,...(questionActions.has(action)?{

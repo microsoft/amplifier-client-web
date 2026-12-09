@@ -7,6 +7,7 @@ import {createServer} from 'vite';
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ChatRow,ChatDetails}=await vite.ssrLoadModule('/src/shell/navigation-components.jsx');
 const {WorkspaceRow}=await vite.ssrLoadModule('/src/workspace-explorer.jsx');
+const {ThreadHierarchyContext}=await vite.ssrLoadModule('/src/thread-hierarchy.jsx');
 test.after(()=>vite.close());
 const chat={id:'chat',title:'Review',workspaceId:'workspace',workspace:'/work/client',workspaceName:'Customer work',workspaceLabel:'client'};
 const render=(row=chat,props={},showPaths=false)=>renderToStaticMarkup(React.createElement(ChatRow,{
@@ -24,6 +25,31 @@ test('the full-path preference replaces the name without changing workspace memb
  const markup=render(chat,{},true);
  assert.match(markup,/data-show-paths="true" data-has-workspace="true"/);
  assert.match(markup,/<small class="a-nav-chat-workspace" title="\/work\/client">\/work\/client<\/small>/);
+});
+
+test('focused search lineage and rollup controls are siblings of chat selection, never nested buttons',()=>{
+ const row={...chat,thread:{role:'subordinate',parentId:'parent-id',rootId:'root-id',counts:{total:3,working:1,attention:2}}};
+ const markup=focused=>renderToStaticMarkup(React.createElement(ThreadHierarchyContext.Provider,{value:{open(){}}},React.createElement(ChatRow,{
+  chat:row,lineage:true,now:1,model:{state:{settings:{focusOnMyChats:focused}},choose(){}},
+ })));
+ const focused=markup(true);
+ assert.match(focused,/Under parent-id/);assert.match(focused,/Root: root-id/);
+ assert.match(focused,/Sub-threads \(3\)/);assert.match(focused,/2 need you/);assert.match(focused,/1 working/);
+ let buttons=0;
+ for(const tag of focused.match(/<\/?button\b[^>]*>/g)||[]){
+  if(tag.startsWith('</'))buttons--;else{assert.equal(buttons,0,'No button can contain the passive hierarchy opener');buttons++}
+ }
+ assert.equal(buttons,0);
+ assert.doesNotMatch(markup(false),/a-thread-summary|Under parent-id|Root: root-id/);
+});
+
+test('primary roots with no descendants do not acquire an empty thread row',()=>{
+ for(const rootId of [null,chat.id]){
+  const markup=render({...chat,thread:{role:'primary',rootId,counts:{total:0,working:0,attention:0}}},{
+   lineage:true,model:{state:{settings:{focusOnMyChats:true}},choose(){}},
+  });
+  assert.doesNotMatch(markup,/data-has-thread|a-nav-chat-thread/);
+ }
 });
 
 test('retained row and details status are neutral and accessible until exact-ID coverage arrives',()=>{

@@ -33,7 +33,7 @@ const aliases={
  'ai-connections':['AI service','provider','API key','model','account'],
  'smart-tools':['tools','MCP'],computers:['desktop','Reach','computer use','browser use'],
  'linked-instances':['link computer','remote','Tempo'],
- 'chat-input':['Enter','Return','send','keyboard','suggestions'],
+ 'chat-input':['Enter','Return','send','keyboard','suggestions','focus','threads','my chats'],
  'instance-branding':['name','icon','identity'],appearance:['theme','color','font','readability'],
  notifications:['sound','alerts'],updates:['version','channel','automatic updates'],
  repair:['fix','reinstall','recovery','backup'],reset:['reset preferences','start fresh','connections','access','defaults','global appearance','suggested messages','notification presentation'],

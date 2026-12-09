@@ -33,6 +33,7 @@ import {DestinationHistory} from './destination-history.jsx';
 import {sessionIdentity} from './navigation-presentation';
 import {writeClipboardText} from './clipboard-copy';
 import {instanceIcon,instanceLabel} from './instance-branding.js';
+import {ThreadSummary} from './thread-hierarchy';
 
 export function WorkDialog({label,onClose,children,initialFocus}){
  const ref=useRef(null);useModalFocus(ref,true,onClose);
@@ -124,7 +125,7 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
   <ShellSlot name="conversation.header">{surface!=='home'&&<div className="a-work-heading"><strong title={title} aria-current="page" {...(surface==='chat'&&session?{role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session.id,tabIndex:0}:surface==='chat'?{role:'heading','aria-level':1,'data-part':'new-draft-heading',tabIndex:-1}:{})}>{title}</strong></div>}</ShellSlot>
   <div className="a-work-header-actions">
    <UpdateAction updates={state.updates||{}} act={act} compact/>
-   {!browsing&&session&&<><SessionActionMenu key={JSON.stringify([session.id,sessionIdentity(session)])} session={session}>
+   {!browsing&&session&&<><ThreadSummary chat={session}/><SessionActionMenu key={JSON.stringify([session.id,sessionIdentity(session)])} session={session}>
     <button onClick={()=>open('chat-rename')}><Pencil/>Rename</button>
     <button data-action="session.pin" onClick={()=>act('session.pin',{id:session.id,pinned:!(state.pinnedSessionIds||[]).includes(session.id)})}><Pin/>{(state.pinnedSessionIds||[]).includes(session.id)?'Unpin':'Pin'}</button>
     {!session.externalAgent&&<button onClick={()=>open('chat-share')}><Share2/>Share or save</button>}

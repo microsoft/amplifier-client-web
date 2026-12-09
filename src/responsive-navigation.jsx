@@ -80,7 +80,7 @@ export function useNavigationPeek(view={},narrow=false,scope=''){
 }
 // Modal sheets and drawers retain their place in the app's DOM. Inert siblings
 // prevent both keyboard and assistive-technology navigation into the background.
-export function useModalFocus(ref,enabled,onClose,includeSelector=null){
+export function useModalFocus(ref,enabled,onClose,includeSelector=null,restoreFocus=true){
  const close=useRef(onClose),returnFocus=useRef(null);close.current=onClose;
  // Release the old modal during the commit, before newly revealed siblings get
  // their declarative inert state. A passive cleanup can re-inert an open Canvas.
@@ -122,10 +122,10 @@ export function useModalFocus(ref,enabled,onClose,includeSelector=null){
  // focus in passive cleanup instead, without delaying the inert-state release.
  // Capture this modal's opener, not a subsequent render's returnFocus value.
  useEffect(()=>{
-  if(!enabled)return;
+  if(!enabled||!restoreFocus)return;
   const previous=returnFocus.current;
   return()=>{if(previous?.isConnected&&!previous.closest('[inert]'))previous.focus?.({preventScroll:true})};
- },[enabled,ref,includeSelector]);
+ },[enabled,ref,includeSelector,restoreFocus]);
 }
 export function MobileChatTitle({state,session}){
  const workspace=state.workspaces?.find(row=>row.id===state.selectedWorkspaceId);
