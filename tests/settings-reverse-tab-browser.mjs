@@ -354,8 +354,15 @@ async function journey(row){
   await composer.evaluate(el=>el.focus());
   row.afterCoveredFocusAttempt=await active();
   await appearance();
+  // Escape closes Settings on screen at once. Its request keeps its place in
+  // the page's command order, so the host can receive it after the opener has
+  // focus again. Count the dismissals once the host has answered this one.
+  const dismissed=page.waitForResponse(response=>response.url().endsWith('/api/actions')&&response.request().postDataJSON()?.action==='view.update'&&response.request().postDataJSON().args?.patch?.panel===null);
+  // A step that fails before the await below reports itself, not this wait.
+  dismissed.catch(()=>{});
   await key('Escape','Escape from System color');
   await returned(opener);
+  await dismissed;
   assert.equal(row.patches.filter(p=>p.panel===null).length,2,'Exactly one dismissal per keyboard command');
   assert.deepEqual(row.patches.filter(p=>Object.keys(p).some(k=>['draft','draftDocument','maintenanceDraft','selectedSessionId'].includes(k))),[]);
   row.workflowComplete=true;
