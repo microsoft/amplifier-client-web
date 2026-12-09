@@ -17,10 +17,11 @@ export function MaintenanceSettings({state,act,projectOnly=false}){
  const permissionsLoaded=state.permissions?.scope===(projectOnly?(draft.scope==='local'?'local':'project'):'global')&&(!projectOnly||state.permissions?.workspace===session?.workspace);
  const permissionReadError=state.actionStatus?.['permissions.get']?.phase==='error'?state.actionStatus['permissions.get'].error:'';
  const pending=action=>{const operation=state.actionStatus?.[action];return ['queued','working'].includes(operation?.phase)&&(!operation.target?.sessionId||operation.target.sessionId===session?.id)};
- // The import trigger follows its own action. The page-wide phase also turns to
- // working for reads of other pages, and the host serializes mutations itself,
- // so that phase is not an admission fence for an import.
- const importing=pending('history.importFile');
+ // The import trigger and the backup button each follow their own action. The
+ // page-wide phase also turns to working for reads, among them the repair read
+ // that Backup and repair sends by itself when it opens, and the host serializes
+ // mutations itself, so that phase is not an admission fence for either.
+ const importing=pending('history.importFile'),backingUp=pending('maintenance.backup');
  const set=patch=>act('view.update',{patch:{[projectOnly?'projectPermissionsDraft':'maintenanceDraft']:{...draft,...patch}}});
  const scope=projectOnly?(draft.scope==='local'?'local':'project'):'global';
  useEffect(()=>{if(page==='permissions')act('permissions.get',{...(session?{sessionId:session.id}:{}),scope})},[page,scope,session?.workspace]);
@@ -57,7 +58,7 @@ export function MaintenanceSettings({state,act,projectOnly=false}){
  </SettingsGroup>
  <SettingsGroup id="notifications" title="Notifications" state={state} act={act}><NotificationSettings state={state} act={act}/></SettingsGroup>
  <SettingsGroup id="automation" title="Terminal and automation" state={state} act={act}><p>Run a task without opening the web app. It uses the same Amplifier host, saved configuration, and tool permissions.</p><pre className="a-state-view">{'amplifier-unified run "Summarize the changes in this workspace"\namplifier-unified run "Review this project" --output-format json\namplifier-unified continue --resume SESSION_ID "Continue the work"'}</pre><p className="a-caption">Use --bundle to choose a bundle and --provider / --model to select a model. JSON output is suitable for scripts; json-trace also includes execution events. Headless runs cannot answer an interactive approval prompt.</p></SettingsGroup>
- <SettingsGroup id="repair" title="Backup and repair" state={state} act={act}><InstallationRepair state={state} act={act}/><h4>Private backup</h4><p>Save a copy of your configuration, saved AI accounts, and conversations before making other changes.</p><button className="a-soft" aria-busy={pending('maintenance.backup')||undefined} data-action="maintenance.backup" disabled={busy} onClick={()=>act('maintenance.backup')}>Create full backup</button><p className="a-caption">Backups contain credentials and are not encrypted. Keep them private.</p>{state.maintenance?.backup&&<p className="a-caption a-wrap">Saved backup: {state.maintenance.backup}</p>}{state.actionStatus?.['maintenance.backup']?.phase==='error'&&<p role="alert">The backup did not finish. Your existing data was kept.</p>}<p className="a-caption">Reset is separate under Privacy and data. Use Repair to fix the app without clearing its settings or conversations.</p></SettingsGroup>
+ <SettingsGroup id="repair" title="Backup and repair" state={state} act={act}><InstallationRepair state={state} act={act}/><h4>Private backup</h4><p>Save a copy of your configuration, saved AI accounts, and conversations before making other changes.</p><button className="a-soft" aria-busy={backingUp||undefined} data-action="maintenance.backup" disabled={backingUp} onClick={()=>act('maintenance.backup')}>Create full backup</button><p className="a-caption">Backups contain credentials and are not encrypted. Keep them private.</p>{state.maintenance?.backup&&<p className="a-caption a-wrap">Saved backup: {state.maintenance.backup}</p>}{state.actionStatus?.['maintenance.backup']?.phase==='error'&&<p role="alert">The backup did not finish. Your existing data was kept.</p>}<p className="a-caption">Reset is separate under Privacy and data. Use Repair to fix the app without clearing its settings or conversations.</p></SettingsGroup>
  <SettingsGroup id="reset" title="Reset" state={state} act={act}><ResetSettings state={state} act={act}/></SettingsGroup>
  </div>;
 }

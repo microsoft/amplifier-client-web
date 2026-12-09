@@ -242,9 +242,19 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   }
   await mark('U05-B13d','a refused import shows the producer error as before; an unconfirmed one is not replayed');
   await mount('repair');
-  await publish(operation('routing.list','working'));
-  await expect(page.getByRole('button',{name:'Create full backup',exact:true})).toBeDisabled();
-  await mark('U05-B13e','the other maintenance controls keep the page-wide phase');
+  const backup=page.getByRole('button',{name:'Create full backup',exact:true});
+  // Backup and repair sends the repair read by itself when it opens.
+  for(const read of ['routing.list','maintenance.repairInfo']){
+   await publish(operation(read,'working'));
+   await expect(backup).toBeEnabled();await expect(backup).not.toHaveAttribute('aria-busy','true');
+  }
+  for(const phase of ['queued','working']){
+   await publish(operation('maintenance.backup',phase));
+   await expect(backup).toBeDisabled();await expect(backup).toHaveAttribute('aria-busy','true');
+  }
+  await publish(operation('maintenance.backup','ready'));
+  await expect(backup).toBeEnabled();await expect(backup).not.toHaveAttribute('aria-busy','true');
+  await mark('U05-B13e','the backup button follows its own action as well; a read on the page does not hold it');
 
   await mount('reset');
   await expect(page.getByRole('button',{name:'Review reset',exact:true})).toBeEnabled();
