@@ -51,47 +51,6 @@ export function CompletionBadgePreference({state,act}){
  }
  return <div className="a-completion-preference"><label className="a-inline-checkbox"><input type="checkbox" checked={desired??state.notificationSettings?.completionBadge??false} disabled={desired!==null} data-action="notifications.save" onChange={e=>change(e.target.checked)}/>Count finished responses in the app badge</label>{desired!==null&&<span role="status">Saving…</span>}{error&&<p role="alert">{error}</p>}</div>;
 }
-export function FailureDisposition({item,act}){
- const [review,setReview]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
- const sending=React.useRef(false),trigger=React.useRef(null),confirm=React.useRef(null),cancelButton=React.useRef(null),region=React.useRef(null),returnFocus=React.useRef(false),focusedReview=React.useRef(null);
- const current=React.useRef({item,review});current.current={item,review};
- const ownsFocus=()=>typeof document==='undefined'||document.activeElement===document.body||region.current?.contains(document.activeElement);
- React.useEffect(()=>{
-  if(busy)return;
-  if(review){
-   const opened=focusedReview.current!==review;focusedReview.current=review;
-   if(opened||ownsFocus())(review.occurrence===item.dispositionOccurrence?confirm:cancelButton).current?.focus();
-  }else{focusedReview.current=null;if(returnFocus.current){returnFocus.current=false;trigger.current?.focus()}}
- },[review,item.dispositionOccurrence,busy]);
- if(!item.dispositionOccurrence)return null;
- const component=item.id.startsWith('updates:failure:ecosystem:');
- function cancel(){if(sending.current)return;setReview(null);setError('');trigger.current?.focus()}
- async function close(){
-  if(sending.current||!review||current.current.review!==review||review.id!==current.current.item.id||review.occurrence!==current.current.item.dispositionOccurrence)return;sending.current=true;setBusy(true);setError('');
-  try{
-   const response=await act('updates.failureDisposition',{id:review.id,expectedOccurrence:review.occurrence,disposition:'acknowledged-uncertainty'});
-   if(response?.result?.status!=='acknowledged-uncertainty'||response.result.recoveryVerified!==false)throw Error('Closure was not confirmed. Inspect the current notice before trying again.');
-   returnFocus.current=review.id===current.current.item.id&&ownsFocus();
-   setReview(null);
-  }catch(e){setError(e.message||'Closure was not confirmed. Inspect the current notice before trying again.')}
-  finally{sending.current=false;setBusy(false)}
- }
- return <><button ref={trigger} type="button" className="a-soft" aria-expanded={!!review} disabled={busy} onClick={()=>{setError('');setReview({id:item.id,occurrence:item.dispositionOccurrence,title:item.title,detail:item.detail,occurrences:item.occurrences,component})}}>{component?'Mark as reviewed':'Close unresolved notice'}</button>
- {review&&<section ref={region} className="a-failure-disposition" aria-label="Confirm uncertainty disposition" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();cancel()}}}>
-  <strong>{review.component?'Mark this component issue as reviewed?':'Close with recovery unverified?'}</strong><p>{review.title} · {review.occurrences} {review.occurrences===1?'occurrence':'occurrences'}</p><p className="a-caption">{review.detail}</p>
-  <p>{review.component?'This removes the warning for this occurrence. The failed attempt stays in update details, and recovery remains unverified. It does not retry an update or dismiss current errors, safety checks, or new failures.':'This closes only this reviewed occurrence in Needs action. It does not verify recovery, retry an update, or remove diagnostic history. Current errors, safety gates, and new failures still need attention.'}</p>
-  {review.occurrence!==item.dispositionOccurrence&&<p role="status">A newer occurrence arrived. Cancel and review the current notice.</p>}
-  {error&&<p role="alert">{error}</p>}
-  <div className="a-inbox-group-head"><button ref={confirm} type="button" className="a-soft" disabled={busy||review.occurrence!==item.dispositionOccurrence} data-action="updates.failureDisposition" onClick={close}>{review.component?(busy?'Saving…':'Mark as reviewed'):(busy?'Closing…':'Close with recovery unverified')}</button><button ref={cancelButton} type="button" className="a-link" disabled={busy} onClick={cancel}>Cancel</button></div>
- </section>}</>;
-}
-export function FailureDispositions({state,componentOnly=false}){
- const receipts=(state.updates?.diagnostics?.failureDispositions||[]).filter(row=>row.target?.startsWith('updates:failure:ecosystem:')===componentOnly);
- if(!receipts.length)return null;
- return <details className="a-failure-dispositions"><summary>{componentOnly?'Reviewed component notices':'Closed notices · recovery unverified'} ({receipts.length})</summary>
- <p className="a-caption">Explicitly acknowledged uncertainty, not verified recovery. Recent dispositions are retained here; original receipts remain in the bounded diagnostic history.</p>
- <ul>{[...receipts].reverse().map(row=><li key={row.id}>{row.target==='updates:failure-overflow'?'Additional update failures':row.target?.startsWith('updates:failure:ecosystem:')?'Component update':'Application update'} · {row.occurrences} {row.occurrences===1?'occurrence':'occurrences'} · {row.target?.startsWith('updates:failure:ecosystem:')?'Reviewed; recovery unverified':'Closed with recovery unverified'} · {new Date(row.at*1000).toLocaleString()}</li>)}</ul></details>;
-}
 export function ActivityPanel({state,act}){
  const [showReviewed,setShowReviewed]=React.useState(false),[limit,setLimit]=React.useState(10),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
  const reviewing=React.useRef(false);
@@ -110,17 +69,16 @@ export function ActivityPanel({state,act}){
    else await act('view.update',{patch:{panel:'settings',settingsSection:item.section,settingsExpanded:[item.page]}});
   }catch(e){setError(e.message)}
  }
- function row(item){return <div className="a-attention-item" key={item.id}><button className="a-attention-open" type="button" data-action={item.sessionId?'session.select':'view.update'} onClick={()=>open(item)}><strong>{item.label||item.title}</strong>{!item.id.startsWith('completion:')&&<span>{item.label?item.title:item.detail}</span>}{item.actionRequired&&<span>{item.read?'Reviewed · still unresolved':'Unresolved'}{item.occurrences>1?` · ${item.occurrences} occurrences`:''}</span>}</button>{!item.read&&!item.informational&&item.reviewable!==false&&<button className="a-soft a-attention-dismiss" type="button" disabled={busy} aria-label={`Mark reviewed: ${item.label||item.title}`} onClick={()=>review([item])}>Mark reviewed</button>}<FailureDisposition item={item} act={act}/></div>}
+ function row(item){return <div className="a-attention-item" key={item.id}><button className="a-attention-open" type="button" data-action={item.sessionId?'session.select':'view.update'} onClick={()=>open(item)}><strong>{item.label||item.title}</strong>{!item.id.startsWith('completion:')&&<span>{item.label?item.title:item.detail}</span>}{item.actionRequired&&<span>{item.read?'Reviewed · still unresolved':'Unresolved'}{item.occurrences>1?` · ${item.occurrences} occurrences`:''}</span>}</button>{!item.read&&!item.informational&&item.reviewable!==false&&<button className="a-soft a-attention-dismiss" type="button" disabled={busy} aria-label={`Mark reviewed: ${item.label||item.title}`} onClick={()=>review([item])}>Mark reviewed</button>}</div>}
  return <section className="a-activity-inbox" aria-label="Activity to review">
  <div className="a-inbox-toolbar"><p>Review updates here without opening every chat.</p><button className="a-soft" type="button" disabled={busy||!reviewable.length} onClick={()=>review(reviewable)}>{busy?'Marking reviewed…':'Mark all reviewed'}</button></div>
- <p className="a-caption">Marking reviewed records what you have seen. Update failures stay here until matching recovery or an explicit uncertainty disposition. Questions and approvals still wait for your answer.</p>
+ <p className="a-caption">Marking reviewed records what you have seen. Questions, approvals and current problems still need attention.</p>
  {error&&<p role="alert">{error}</p>}
  {unresolved.length>0&&<section aria-label="Needs action"><h4>Needs action <span className="a-caption">{unresolved.length}</span></h4>{unresolved.map(row)}</section>}
  {needsReview.length>0&&<section aria-label="To review"><h4>To review <span className="a-caption">{needsReview.length}</span></h4>{needsReview.map(row)}</section>}
  {finished.length>0&&<section aria-label="Finished responses"><div className="a-inbox-group-head"><h4>Finished responses <span className="a-caption">{finished.length}</span></h4><button className="a-link" disabled={busy} onClick={()=>review(finished)}>Mark responses reviewed</button></div>{finished.slice(0,limit).map(row)}{finished.length>limit&&<button className="a-link" onClick={()=>setLimit(limit+10)}>Show more responses ({finished.length-limit} remaining)</button>}</section>}
  {!unread.length&&!unresolved.length&&<p className="a-inbox-empty">All caught up.</p>}
  <CompletionBadgePreference {...{state,act}}/>
- <FailureDispositions state={state}/>
  {reviewed.length>0&&<><button className="a-link" type="button" onClick={()=>setShowReviewed(!showReviewed)}>{showReviewed?'Hide reviewed items':'Show reviewed items'}</button>{showReviewed&&<section aria-label="Reviewed items">{reviewed.slice(0,limit).map(row)}{reviewed.length>limit&&<button className="a-link" onClick={()=>setLimit(limit+10)}>Show more reviewed items</button>}</section>}</>}
  {information.length>0&&<details><summary>News and receipts</summary><p className="a-caption">For reference; these do not count in the app or Settings badges.</p>{information.slice(0,limit).map(row)}{information.length>limit&&<button className="a-link" onClick={()=>setLimit(limit+10)}>Show more news and receipts</button>}</details>}
  </section>;

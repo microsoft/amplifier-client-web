@@ -22,8 +22,8 @@ const sharedTask={id:'shared-task',title:'Review report',description:'Keep the e
  blockedReason:caseId.includes('blocked')?'Waiting for source':'',dependsOn:[],blockedBy:[],
  claim:caseId.includes('claimed')?{id:'claim',sessionId:owner,status:'current'}:null};
 const limits={maxOpenTasks:null,maxConcurrentCalls:null,maxMembers:null,maxTotalTokens:null,reserveTokens:0,maxCostUsd:null,reserveCostUsd:0,unknownPolicy:'pause',includeEstimatedCost:false};
-const failure={id:'updates:failure',title:'An update needs review',detail:'The previous result is uncertain.',
- actionRequired:true,reviewable:true,occurrences:1,dispositionOccurrence:'one',fingerprint:'one',read:false};
+const failure={id:'updates:current',title:'An update needs attention',detail:'The current update could not finish.',
+ actionRequired:true,reviewable:false,section:'maintenance',page:'updates',fingerprint:'current',read:false};
 const nativeApproval={id:'native-request',title:'Read a fixture report',prompt:'Allow access to the synthetic report?',status:'pending'};
 const externalApproval={...nativeApproval,id:'external-request',source:'external',agentLabel:'Fixture external agent',requestHash:'exact-request',
  options:[{optionId:'one',name:'Allow once',kind:'allow_once'},{optionId:'always',name:'Allow matching',kind:'allow_always'},
@@ -32,7 +32,7 @@ const capability={...nativeApproval,id:'capability:request',source:'native',stat
 window.workFixtureCalls=[];
 function App(){
  const [revision,setRevision]=useState(2),[savedTask,setSavedTask]=useState(caseId==='task-empty'?null:task);
- const [notice,setNotice]=useState(failure),[planOpen,setPlanOpen]=useState(false);
+ const [planOpen,setPlanOpen]=useState(false);
  const [assignmentStatus,setAssignmentStatus]=useState(caseId.includes('stopped')?'stopped':'active');
  const [readFinished,setReadFinished]=useState(false);
  const scheduleReads=useRef(0);
@@ -40,7 +40,7 @@ function App(){
  const [scheduleMount,setScheduleMount]=useState(0);
  const state={client:{hostInstanceId:'work-fixture-host'},runtimeControl:{},
   notificationSettings:{completionBadge:false},view:{planExpanded:{[owner]:planOpen}},
-  attention:{items:caseId==='activity-empty'?[]:[notice,{id:'completion:done',title:'Response ready',label:'Draft finished',read:false,fingerprint:'done',sessionId:owner},
+  attention:{items:caseId==='activity-empty'?[]:[failure,{id:'completion:done',title:'Response ready',label:'Draft finished',read:false,fingerprint:'done',sessionId:owner},
    {id:'news:one',title:'Saved receipt',detail:'For reference',informational:true,read:false}]}};
  const session={id:owner,title:'Work fixture chat',workspace:workspace.path,bundle:'fixture',selection:{model:'fixture-only'},
   executionRevision:1,interruptionRevision:0,status:caseId.includes('plan-failed')?'error':'idle',task:savedTask,
@@ -101,7 +101,6 @@ function App(){
    if(caseId.startsWith('approval-')&&caseId.endsWith('-unknown'))throw Error('Decision could not be confirmed. Nothing was resent.');
    return {accepted:true,decisionApplied:true};
   }
-  if(action==='updates.failureDisposition')return {accepted:true,result:{status:'acknowledged-uncertainty',recoveryVerified:false}};
   if(action==='attention.read')return {accepted:true};
   if(action==='view.update'){if(args.patch?.planExpanded)setPlanOpen(args.patch.planExpanded[owner]);return {accepted:true}}
   if(action==='workspace.work.list')return {accepted:true,result:{workspaceId:workspace.id,version:1,snapshotVersion:'b'.repeat(64),observationVersion:'c'.repeat(64),
@@ -122,7 +121,6 @@ function App(){
  return <div id="amp-one" data-interface-detail={new URLSearchParams(location.search).get('detail')||'minimal'} data-density="comfortable" style={{display:'block',minHeight:'100vh',padding:'16px',boxSizing:'border-box'}}>
   <p>Isolated component fixture · {caseId} · no real work or schedule activation</p>
   <main aria-label="Audited component" style={{maxWidth:'850px',margin:'auto'}}>{body}</main>
-  {caseId==='activity-stale'&&<button type="button" onClick={()=>setNotice({...notice,dispositionOccurrence:'two',occurrences:2})}>Fixture: newer failure arrives</button>}
   {caseId==='schedule-create-unknown'&&<button type="button" onClick={()=>setScheduleMount(value=>value+1)}>Fixture: reopen schedule panel</button>}
  </div>;
 }

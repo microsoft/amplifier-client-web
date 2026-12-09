@@ -155,11 +155,11 @@ try{
    assert.equal((await calls()).filter(c=>c.action==='schedule.create').length,1,'Read recovery never repeats a create');
   }],
   ['activity-empty','feedback.activity.empty',[],async()=>{await expect(audited()).toContainText('All caught up')}],
-  ['activity-stale','feedback.activity.stale-confirmation',[],async()=>{
-   await click('Close unresolved notice');await expect(audited().getByRole('button',{name:'Close with recovery unverified',exact:true})).toBeFocused();
-   await page.getByRole('button',{name:'Fixture: newer failure arrives'}).click();
-   await expect(audited().getByRole('button',{name:'Close with recovery unverified',exact:true})).toBeDisabled();
-   await click('Cancel');assert.equal((await calls()).filter(c=>c.action==='updates.failureDisposition').length,0);
+  ['activity-current','feedback.activity.current-issue',[],async()=>{
+   await expect(audited().getByRole('region',{name:'Needs action'})).toContainText('The current update could not finish.');
+   await expect(audited().getByRole('button',{name:/Close unresolved notice|Mark as reviewed/})).toHaveCount(0);
+   await audited().locator('.a-attention-open').filter({hasText:'An update needs attention'}).click();
+   assert.deepEqual((await calls()).map(c=>[c.action,c.args]),[['view.update',{patch:{panel:'settings',settingsSection:'maintenance',settingsExpanded:['updates']}}]]);
   }],
   ['approval-native','chat.approvals.native-note-deny',['Note to Amplifier (optional)'],async()=>{
    await audited().getByLabel('Note to Amplifier (optional)').fill('Use the fixture only');await click('Deny');

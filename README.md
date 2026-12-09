@@ -127,6 +127,12 @@ focus, keyboard repeat, narrow layout, and draft preservation with synthetic hos
 projections. Actual admission, continuation and installed updates belong to the
 paired Unified qualification.
 
+Update status describes the current installation and operation. Earlier attempts
+remain available through **View update log** and the diagnostic export; they do
+not require a review or dismissal. A current problem keeps its explanation and
+supported next action. Opening the log does not retry an update or change its
+outcome.
+
 ## Suggested messages
 
 On a host that supports app-level suggestions, Settings → Chat & input has one
