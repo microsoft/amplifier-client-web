@@ -101,28 +101,30 @@ export function SandboxSetup({act}){
  const working=['accepted','running'].includes(data?.operation?.state),blocked=busy||working;
  async function refresh(){if(pending.current)return;const current=++epoch.current;try{const value=await load();if(live.current&&current===epoch.current){setData(value);setError('')}}catch(e){if(live.current&&current===epoch.current)setError(e.message)}}
  useEffect(()=>{if(!working)return;const timer=setInterval(refresh,1500);return()=>clearInterval(timer)},[working]);
- async function run(name,extra={}){
+ async function run(name,extra={},retained=null){
   if(pending.current||working||!data)return;
   pending.current=true;const current=++epoch.current;setBusy(true);setError('');
   try{
-   const response=await action.current('testing.sandbox.'+name,{requestId:crypto.randomUUID(),expectedRevision:data.revision,...extra});
+   const response=await action.current('testing.sandbox.'+name,retained||{requestId:crypto.randomUUID(),expectedRevision:data.revision,...extra});
    if(!response?.accepted||!response.result)throw Error(response?.error||'The setup request was not confirmed.');
    if(live.current&&current===epoch.current)setData(response.result);
   }catch(e){
    // A lost reply is observed through the existing setup receipt, never replayed.
    try{const value=await load();if(live.current&&current===epoch.current)setData(value)}catch{}
-   if(live.current&&current===epoch.current)setError('Couldn’t confirm the check. Refresh status.');
+   if(live.current&&current===epoch.current)setError('Couldn’t confirm setup. Refresh status to check its result.');
   }finally{pending.current=false;if(live.current&&current===epoch.current)setBusy(false)}
  }
  const inspection=data?.inspection,unavailable=data&&(!data.supported||!data.package?.compatible);
  const desktop=data?.selected?.kind==='windows-desktop'||inspection?.choices.some(choice=>choice.settings?.kind==='windows-desktop');
- const outcome=error||(!data?'Loading Sandbox settings…':unavailable?data.reason:working?'Checking availability…':data.operation?.state==='outcome_unknown'?'Couldn’t confirm the check. Refresh status.':data.operation?.state==='failed'?data.operation.detail:inspection&&!inspection.choices.length?'No prepared starting image was found. Prepare one in Sandbox, then check again.':data.operation?.state==='completed'?'Availability checked.':'');
+ const continuing=!!data?.operation?.canContinue,available=inspection?.choices.some(choice=>choice.available),prepare=!desktop&&!available;
+ const outcome=error||(!data?'Loading Sandbox settings…':unavailable?data.reason:working?data.operation.detail:continuing?'Continue setup to check or finish the original preparation.':data.operation?.state==='outcome_unknown'?'Couldn’t confirm the check. Refresh status.':data.operation?.state==='failed'?data.operation.detail:inspection?.prepared?'Ubuntu is prepared. Choose it for future work.':inspection&&!inspection.choices.length?'Set up Sandbox to prepare Ubuntu for this computer.':data.operation?.state==='completed'?'Availability checked.':'');
  return <section className="a-testing-section" aria-label="Sandbox setup"><h4>Sandbox</h4>
   <p>Run work in an isolated computer.</p>
   {data?.selected&&<p>Selected: {data.selected.kind==='windows-desktop'?`${data.selected.name} · ${data.selected.location}`:`${data.selected.baselineId} · revision ${data.selected.baselineRevision} · ${data.selected.name} · ${data.selected.location}`}</p>}
   {desktop&&<p>Windows desktops are disposable. Network access is off. Closing a desktop discards its contents; it cannot be stopped and kept for later.</p>}
+  {!desktop&&!available&&<p>On Mac and Linux, setup may download Ubuntu. Your current environment stays selected until you choose another.</p>}
   {outcome&&<p role={error||unavailable||['failed','outcome_unknown'].includes(data?.operation?.state)?'alert':'status'}>{outcome}</p>}
-  {data?.supported&&data.package?.compatible&&<button type="button" className="a-soft" disabled={blocked} onClick={()=>run('check',folder?{stateRoot:folder}:{})}>{data.operation?'Check availability':'Set up Sandbox'}</button>}
+  {data?.supported&&data.package?.compatible&&<button type="button" className="a-soft" disabled={blocked||(continuing&&!data.operation.request)} onClick={()=>continuing?run('setup',{},data.operation.request):run(prepare?'setup':'check',folder?{stateRoot:folder}:{})}>{continuing?'Continue setup':prepare?'Set up Sandbox':'Check availability'}</button>}
   {inspection&&<ul>{inspection.choices.map(choice=>{const native=choice.settings?.kind==='windows-desktop';return <li key={choice.id}><strong>{native?choice.label:choice.baselineId}</strong><p>{native?`${choice.settings.memoryMb/1024} GiB memory · No network access`:`${choice.label} · revision ${choice.baselineRevision}`}</p>
     {choice.reasons.map((reason,index)=><p key={index}>{reason}</p>)}
     <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>{native?`Use ${choice.label}`:`Use ${choice.baselineId} · revision ${choice.baselineRevision}`}</button>
@@ -133,9 +135,10 @@ export function SandboxSetup({act}){
    <p>Folder: {inspection?.stateRoot||data.selected?.stateRoot||'Sandbox’s normal location'}</p>
    {data.selected&&<p>{data.selected.network==='none'?'Network access is off.':'Internet-only networking is selected.'}</p>}
    {inspection&&<><ul>{inspection.engines.map(engine=><li key={engine.name}>{engine.name}: {engine.installed&&engine.host_compatible?'Installed for this computer':'Not available on this computer'}</li>)}</ul><ul>{inspection.choices.map(choice=><li key={choice.id}>{choice.label}{choice.settings?.kind==='windows-desktop'?'':` · revision ${choice.baselineRevision}`}</li>)}</ul><p>Guest, desktop and application readiness have not been tested.</p></>}
-   <p>Checks may update Sandbox’s local setup records. They do not install engines, download images or start guests.</p>
+   <p>Availability checks may update Sandbox’s local records but never download images. Setup uses the fixed Ubuntu image and verified preparation files; it does not install engines, change system permissions or start a guest.</p>
    {data.supported&&data.package?.compatible&&<><p>Use an existing private folder, or leave this empty for the selected folder or normal location. No files are moved.</p>
     <label className="a-field">Existing Sandbox folder<input value={folder} disabled={blocked} onChange={event=>setFolder(event.target.value)} placeholder="Use the normal Sandbox location"/></label>
+    <button type="button" className="a-soft" disabled={blocked||continuing} onClick={()=>run('check',folder?{stateRoot:folder}:{})}>Check availability only</button>
    </>}
   </details>}
   <button type="button" className="a-soft" disabled={busy} onClick={refresh}>Refresh Sandbox status</button>
