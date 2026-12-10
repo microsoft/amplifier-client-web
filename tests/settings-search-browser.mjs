@@ -7,12 +7,13 @@ import {createServer,transformWithEsbuild} from 'vite';
 import {chromium,expect} from '@playwright/test';
 const evidence=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/settings-search';
 const fixture=`
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {SettingsExperience} from '/src/settings-experience.jsx';
 import {settingsBaseNavigation} from '/src/settings-mobile.js';
 import {settingsOpenPatch,settingsPatch} from '/src/settings-navigation.js';
 import {createWorkspaceLinkReceiver} from '/src/chat-deep-link.js';
+import {bindNativeWindowLayout} from '/src/native-window.js';
 import {accepted,capacity,execution,runners} from '/tests/u06-capacity-fixtures.mjs';
 import '/src/base.css';
 import '/src/reference.css';
@@ -21,13 +22,15 @@ import '/src/settings-mobile.css';
 window.calls=[];
 const launchQueue={setConsumer(callback){window.deliverWorkspaceLink=targetURL=>callback({targetURL})}};
 function Fixture(){
+ const presentation=useRef(null),navigation=useRef(null),[visible,setVisible]=useState(true);
+ useLayoutEffect(()=>bindNativeWindowLayout(presentation.current),[]);
  const initial=new URLSearchParams(location.search).get('page')||'privacy';
  const [state,setState]=useState({client:{hostInstanceId:'settings-search-fixture'},setup:{providers:[]},
   view:settingsBaseNavigation(initial),settings:{},sessions:[],workspaces:[],attention:{items:[]}});
  window.fixtureState=state;
  const act=async(name,args={})=>{
   window.calls.push({name,args});
-  if(name==='view.update'){setState(value=>({...value,view:{...value.view,...args.patch}}));return {accepted:true}};
+  if(name==='view.update'){setState(value=>({...value,view:{...value.view,...args.patch}}));if(Object.hasOwn(args.patch,'panel'))setVisible(args.patch.panel==='settings');return {accepted:true}};
   if(name==='modelCapacity.read')return {accepted:true,result:{revision:3,maxWaitingCalls:256,waitTimeoutSeconds:60}};
   if(['providers.list','providers.decisionModels','routing.list','modules.diagnostics'].includes(name))return {accepted:true};
   if(name==='testing.capacity.read')return accepted({...capacity(null),runner:{backend:null,description:'No test runner selected.'}});
@@ -50,9 +53,10 @@ function Fixture(){
    return act('view.update',{patch});
   });
  },[]);
- return <div className="a-overlay a-settings-overlay a-settings-redesign-overlay"><section className="a-dialog wide">
-  <SettingsExperience state={state} act={act} dispatch={act}/>
- </section></div>;
+ return <div ref={presentation}><header className="a-work-header" hidden/>{visible&&<div className="a-overlay a-settings-overlay a-settings-redesign-overlay"><section className="a-dialog wide">
+   <button type="button" onClick={()=>navigation.current.close()}>Close Settings fixture</button>
+   <SettingsExperience state={state} act={act} dispatch={act} navigationRef={navigation}/>
+  </section></div>}</div>;
 }
 createRoot(document.getElementById('fixture')).render(<Fixture/>);
 `;
@@ -188,6 +192,40 @@ try{
   await search('install app','Install app');await expect(root()).toContainText('connect to Amplifier');
   assert.ok((await page.evaluate(()=>window.calls)).every(row=>readOnlyActions.includes(row.name)));
   cases.push(width+': valid native embedding hides browser installation in search, Advanced and retained content; wrong-origin presentation does not hide it; editor draft survives');
+  phase=width+' native Settings presentation';
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=model-capacity',location.href).href));
+  await expect(field).toHaveValue('17');
+  await page.evaluate(()=>{
+   window.settingsLayouts=[];
+   window.nativeSettingsState={version:2,revision:3,origin:location.origin,visible:false,rect:null,scale:1,computerName:'This computer'};
+   window.amplifierWindow={version:2,getState:()=>window.nativeSettingsState,postMessage:message=>window.settingsLayouts.push(message)};
+   window.dispatchEvent(new Event('amplifier-window-changed'));
+  });
+  const shownSettings=()=>page.evaluate(()=>window.settingsLayouts.at(-1)?.settings);
+  await expect.poll(shownSettings).toEqual({group:'ai'});
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=privacy',location.href).href));
+  await expect.poll(shownSettings).toEqual({group:'privacy'});
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=model-capacity',location.href).href));
+  await expect.poll(shownSettings).toEqual({group:'ai'});await expect(field).toHaveValue('17');
+  if(width===390){await index();await expect.poll(shownSettings).toEqual({group:null});await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=model-capacity',location.href).href));await expect.poll(shownSettings).toEqual({group:'ai'})}
+  await page.getByRole('button',{name:'Close Settings fixture',exact:true}).click();
+  await expect(page.getByRole('alertdialog',{name:'Unsaved settings changes'})).toBeVisible();
+  await page.getByRole('button',{name:'Keep settings open',exact:true}).click();
+  await expect.poll(shownSettings).toEqual({group:'ai'});await expect(field).toHaveValue('17');
+  await field.fill('256');
+  await page.getByRole('button',{name:'Close Settings fixture',exact:true}).click();
+  await expect(root()).toHaveCount(0);await expect.poll(shownSettings).toBe(null);
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=privacy',location.href).href));
+  await expect.poll(shownSettings).toEqual({group:'privacy'});
+  const layouts=await page.evaluate(()=>window.settingsLayouts);
+  assert.ok(layouts.length>=4);
+  for(const layout of layouts){
+   assert.deepEqual(Object.keys(layout).sort(),['background','dragRegions','revision','settings','type','version','viewport']);
+   assert.equal(layout.version,2);assert.equal(layout.type,'layout');
+   if(layout.settings!==null)assert.deepEqual(Object.keys(layout.settings),['group']);
+  }
+  assert.ok((await page.evaluate(()=>window.calls)).every(row=>readOnlyActions.includes(row.name)));
+  cases.push(width+': v2 presentation follows actual mounted group/index/guarded close/reopen; unfinished editor retained across groups and declined close; exact presentation-only keys');
   calls.push({width,actions:await page.evaluate(()=>window.calls)});
   await page.close();page=null;
  }

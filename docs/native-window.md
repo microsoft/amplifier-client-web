@@ -68,6 +68,59 @@ the anchor is its current finite positive viewport-bounded rectangle. Native
 opens its own menu for this window. The page never receives other registrations,
 addresses, account information, credentials or local-service authority.
 
+## Version 2: Settings presentation
+
+A paired native adapter may supply `amplifierWindow.version: 2` and a state with
+`version: 2`. Every other state field and its validation above stays the same.
+The adapter version and state version must match. Versions other than 1 and 2
+are unavailable; the client does not guess a schema from fields. Before sending,
+it rechecks version, origin and revision against the current binding.
+
+Version 2 adds one required field to the existing layout message:
+
+```js
+{
+  version: 2, type: "layout", revision: 1,
+  viewport: {width: 1200, height: 800},
+  dragRegions: [{x: 300, y: 0, width: 200, height: 48}],
+  background: "#E8EEFF",
+  settings: {group: "privacy"}
+}
+```
+
+The exact allowed `settings` forms are:
+
+- `null`: no single visible, interactive Settings experience is mounted.
+- `{group: null}`: the mounted compact Settings index is visible.
+- `{group: "general" | "ai" | "computers" | "appearance" | "updates" | "privacy"}`:
+  the mounted Settings experience shows that ordinary group.
+
+The object has only `group`; no page identifier, editor value, action, credential,
+host address or transcript content is included. Hidden/inert Settings, an unknown
+group or multiple visible Settings roots produce `null`. Native readers validate
+the closed version-2 layout key set (the version-1 set plus `settings`), the closed
+one-key Settings object, and the exact six-group allowlist. Invalid input resets
+the native presentation fallback; it never selects a different setting.
+
+This reports the actual mounted, guarded Settings view, including retained dirty
+editors. It does not read the host's requested view or infer a group from a chat.
+The existing layout scheduler observes only Settings mount/unmount, its group
+attribute and its visibility ancestors. It does not observe transcript mutations
+or editor text, and unrelated layout updates reuse the mounted nodes.
+
+Native apps use this state to place their appropriate local controls alongside
+the same Settings group, with clear local-computer/connected-host scope labels.
+It grants no authority to change a preference or operate a service. Local controls
+keep their native action owners and explicit user gestures. Offline native
+Settings and Start, Reconnect or Repair remain available without a web layout.
+
+The `computers` message uses version 2 with the same exact `type`, `revision` and
+`anchor` fields described above; it does not gain a Settings field. Version 1
+continues to receive exactly its original layout and computers messages and
+needs no version-2 support to use this client. Independently released native
+receivers must enable version 2 only after their parser and same-window controls
+are paired and qualified. The web source alone does not enable the native feature.
+
 ## Native receiver boundary
 
 Validate version, exact current bound document/frame/origin, current revision,

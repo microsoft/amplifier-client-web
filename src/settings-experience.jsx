@@ -36,6 +36,7 @@ import {settingsTrail,settingsBaseNavigation,mergeSettingsNavigation} from './se
 import {SettingsDraftProvider,useSettingsDrafts} from './settings-drafts';
 import {InstanceBrandingSettings} from './instance-branding.jsx';
 import {useNativeWindowState} from './native-window.jsx';
+import {nativeSettingsEvent} from './native-window.js';
 
 const icons={general:SlidersHorizontal,computers:Monitor,ai:Network,privacy:Archive,appearance:Palette,updates:Download};
 export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError}){
@@ -61,6 +62,12 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  const {page,section}=settingsLocation(state.view,sections),heading=useRef(null),body=useRef(null),root=useRef(null),[footer,setFooter]=useState(null),[headerTarget,setHeaderTarget]=useState(null);
  useLayoutEffect(()=>{setHeaderTarget(root.current?.closest('.a-dialog')?.querySelector('[data-settings-help]')||null)},[]);
  const compact=useSettingsCompact(root),trail=settingsTrail(state.view,state,sections),route=trail.at(-1),index=compact&&route.key==='index',detail=compact&&trail.length>(settingsParent(page,sections)?3:2);
+ useLayoutEffect(()=>{
+  const node=root.current,win=node?.ownerDocument?.defaultView;
+  if(!win)return;
+  const announce=()=>node.dispatchEvent(new win.Event(nativeSettingsEvent,{bubbles:true}));
+  announce();return announce;
+ },[]);
  useSettingsViewport(root,compact);
  const drafts=useSettingsDrafts({ownerRef:root,scope:JSON.stringify([state.client?.hostInstanceId,session?.id,!!state.view?.settingsCanvas])});
  const navigation=useSettingsHistory({compact,trail,view:state.view||{},act,close,body,heading,navigationRef,confirmClose:drafts.confirmClose,hasUnsaved:drafts.hasUnsaved});
@@ -131,7 +138,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  else content=<MaintenanceSettings {...props}/>;
  return content;
  }
- return <SettingsDraftProvider value={drafts.context}><div ref={root} onScroll={navigation.rememberScroll} className="a-settings-experience a-settings-everyday" data-part="settings-experience" data-settings-page={page} data-compact={compact} data-settings-index={index} data-settings-detail={detail} data-settings-route={route.key}>
+ return <SettingsDraftProvider value={drafts.context}><div ref={root} onScroll={navigation.rememberScroll} className="a-settings-experience a-settings-everyday" data-part="settings-experience" data-settings-page={page} data-settings-group={index?'':section.id} data-compact={compact} data-settings-index={index} data-settings-detail={detail} data-settings-route={route.key}>
   <header className="a-settings-mobile-head">
    {index?<span/>:<button type="button" className="a-link" data-action="view.update" aria-label={'Back to '+(trail.at(-2)?.title||'Settings')} onClick={navigation.back}><ArrowLeft/><span>{trail.length>2?'Back':'Settings'}</span></button>}
    <h3 ref={compact?heading:undefined} tabIndex={-1}>{route.title}</h3>
