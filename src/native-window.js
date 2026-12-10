@@ -1,6 +1,8 @@
 // Versioned presentation only. Native receivers authenticate the actual frame
 // and document; page data never grants service, file or computer-control access.
 export const nativeWindowEvent='amplifier-window-changed';
+// Internal DOM invalidation only; no native message or setting value.
+export const nativeSettingsEvent='amplifier-settings-presentation-changed';
 export const nativeWindowInteractive='button,a,input,select,textarea,summary,iframe,label,[contenteditable]:not([contenteditable=false]),[draggable]:not([draggable=false]),[tabindex]:not([tabindex="-1"]),[data-action],[data-shell-command],[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=textbox],[role=combobox],[role=listbox],[role=option],[role=slider],[role=spinbutton],[role=treeitem],[role=separator],[role=menu],[role=menubar],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],.a-work-menu-items,.a-destination-menu';
 
 export function viewportRect(rect,width,height){
@@ -14,23 +16,33 @@ export function nativeWindowState(win){
   try{
     if(!win||win.top!==win||![win.innerWidth,win.innerHeight].every(n=>Number.isFinite(n)&&n>0))return null;
     const adapter=win.amplifierWindow;
-    if(adapter?.version!==1||typeof adapter.getState!=='function'||typeof adapter.postMessage!=='function')return null;
+    if(![1,2].includes(adapter?.version)||typeof adapter.getState!=='function'||typeof adapter.postMessage!=='function')return null;
     const state=adapter.getState();
-    if(state?.version!==1||!Number.isSafeInteger(state.revision)||state.revision<0||
+    if(state?.version!==adapter.version||!Number.isSafeInteger(state.revision)||state.revision<0||
       state.origin!==win.location.origin||typeof state.visible!=='boolean'||
       !Number.isFinite(state.scale)||state.scale<=0||typeof state.computerName!=='string'||
       !state.computerName.trim()||state.computerName.length>160||/[\x00-\x1f\x7f]/.test(state.computerName))return null;
     if(state.visible&&(!viewportRect(state.rect,win.innerWidth,win.innerHeight)||state.rect.y>160||state.rect.height>160))return null;
     if(!state.visible&&state.rect!==null)return null;
-    return {version:1,revision:state.revision,origin:state.origin,visible:state.visible,
+    return {version:state.version,revision:state.revision,origin:state.origin,visible:state.visible,
       rect:state.visible?copyRect(state.rect):null,scale:state.scale,computerName:state.computerName};
   }catch{return null}
 }
 
 function send(win,state,message){
   const current=nativeWindowState(win);
-  if(!current||current.revision!==state.revision||current.origin!==state.origin)return false;
-  try{win.amplifierWindow.postMessage({version:1,...message,revision:state.revision});return true}catch{return false}
+  if(!current||current.version!==state.version||current.revision!==state.revision||current.origin!==state.origin)return false;
+  try{win.amplifierWindow.postMessage({version:state.version,...message,revision:state.revision});return true}catch{return false}
+}
+
+const settingsGroups=new Set(['general','ai','computers','appearance','updates','privacy']);
+function nativeSettingsPresentation(root,nodes){
+  const win=root.ownerDocument.defaultView;
+  const visible=nodes.filter(node=>node.isConnected&&!node.closest('[hidden],[inert],[aria-hidden="true"]')&&
+    node.getClientRects().length&&win.getComputedStyle(node).visibility==='visible');
+  if(visible.length!==1)return null;
+  const group=visible[0].getAttribute('data-settings-group');
+  return group===''?{group:null}:settingsGroups.has(group)?{group}:null;
 }
 
 export function openNativeComputers(win,button,event){
@@ -79,7 +91,7 @@ export function opaqueWindowColor(value){
 export function bindNativeWindowLayout(root){
   const win=root?.ownerDocument?.defaultView;
   if(!win)return()=>{};
-  let frame=null,disposed=false,last=null,observedHeader=null;
+  let frame=null,disposed=false,last=null,observedHeader=null,settingsNodes=[],settingsDirty=true;
   const schedule=()=>{
     if(disposed||frame!==null)return;
     if(!observedHeader&&!nativeWindowState(win))return;
@@ -88,10 +100,31 @@ export function bindNativeWindowLayout(root){
   const resize=win.ResizeObserver?new win.ResizeObserver(schedule):null;
   const headerChanges=win.MutationObserver?new win.MutationObserver(schedule):null;
   const rootChanges=win.MutationObserver?new win.MutationObserver(schedule):null;
+  const settingsChanges=win.MutationObserver?new win.MutationObserver(schedule):null;
+  const settingsMounted=()=>{settingsDirty=true;if(nativeWindowState(win)?.version===2)schedule()};
+  function clearSettings(){settingsChanges?.disconnect();settingsNodes=[];settingsDirty=true}
+  function settings(){
+    if(settingsDirty){
+      settingsDirty=false;settingsChanges?.disconnect();
+      settingsNodes=Array.from(root.querySelectorAll?.('.a-settings-experience')||[]);
+      // Watch only the mounted Settings node and its visibility ancestors. No
+      // subtree/child-list/text observer sees the transcript or retained fields.
+      const ancestors=new Set();
+      for(const node of settingsNodes){
+        let current=node;
+        for(;current&&!ancestors.has(current);current=current.parentElement){
+          ancestors.add(current);if(current===root)break;
+        }
+      }
+      for(const node of ancestors)settingsChanges?.observe(node,{attributes:true,
+        attributeFilter:['data-settings-group','class','style','hidden','inert','aria-hidden']});
+    }
+    return nativeSettingsPresentation(root,settingsNodes);
+  }
   function update(){
     frame=null;if(disposed)return;
     const state=nativeWindowState(win);
-    if(!state){last=null;resize?.disconnect();headerChanges?.disconnect();rootChanges?.disconnect();observedHeader?.removeEventListener?.('scroll',schedule,true);observedHeader=null;return}
+    if(!state){last=null;resize?.disconnect();headerChanges?.disconnect();rootChanges?.disconnect();clearSettings();observedHeader?.removeEventListener?.('scroll',schedule,true);observedHeader=null;return}
     const header=root.querySelector?.('.a-work-header');
     if(!header){last=null;return}
     if(header!==observedHeader){
@@ -115,17 +148,21 @@ export function bindNativeWindowLayout(root){
     const background=opaqueWindowColor(win.getComputedStyle(header).backgroundColor)||
       opaqueWindowColor(root.ownerDocument.querySelector?.('meta[name="theme-color"]')?.content);
     const message={type:'layout',viewport:{width:win.innerWidth,height:win.innerHeight},
-      dragRegions:state.visible&&safe?windowDragRegions(state.rect,blocked):[],background};
-    const signature=JSON.stringify([state.revision,message]);
+      dragRegions:state.visible&&safe?windowDragRegions(state.rect,blocked):[],background,
+      ...(state.version===2?{settings:settings()}:{})};
+    if(state.version===1)clearSettings();
+    const signature=JSON.stringify([state.version,state.revision,message]);
     if(signature!==last&&send(win,state,message))last=signature;
   }
   // Observe header/presentation changes, not the frequently changing transcript.
   win.addEventListener(nativeWindowEvent,schedule);win.addEventListener('resize',schedule);
+  root.addEventListener?.(nativeSettingsEvent,settingsMounted);
   update();
   return()=>{
     disposed=true;if(frame!==null)win.cancelAnimationFrame(frame);
-    resize?.disconnect();headerChanges?.disconnect();rootChanges?.disconnect();
+    resize?.disconnect();headerChanges?.disconnect();rootChanges?.disconnect();clearSettings();
     observedHeader?.removeEventListener?.('scroll',schedule,true);
     win.removeEventListener(nativeWindowEvent,schedule);win.removeEventListener('resize',schedule);
+    root.removeEventListener?.(nativeSettingsEvent,settingsMounted);
   };
 }

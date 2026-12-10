@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeWindowEvent,nativeWindowState,openNativeComputers,windowDragRegions,opaqueWindowColor,bindNativeWindowLayout} from '../src/native-window.js';
+import {nativeWindowEvent,nativeSettingsEvent,nativeWindowState,openNativeComputers,windowDragRegions,opaqueWindowColor,bindNativeWindowLayout} from '../src/native-window.js';
 import {bindWindowControlsOverlay} from '../src/window-controls-overlay.js';
 
 function fixture(){
@@ -15,9 +15,9 @@ function fixture(){
   const button={ownerDocument:doc,isConnected:true,closest:()=>null,getClientRects:()=>[1],
     getBoundingClientRect:()=>({x:90,y:4,width:120,height:40})};
   const header={closest:()=>null,querySelectorAll:()=>[button]};
-  const root={ownerDocument:doc,querySelector:selector=>selector==='.a-work-header'?header:null,
+  const root=Object.assign(new EventTarget(),{ownerDocument:doc,querySelector:selector=>selector==='.a-work-header'?header:null,
     style:{setProperty:(key,value)=>styles.set(key,value),removeProperty:key=>styles.delete(key)},
-    setAttribute:(key,value)=>attrs.set(key,value),removeAttribute:key=>attrs.delete(key)};
+    setAttribute:(key,value)=>attrs.set(key,value),removeAttribute:key=>attrs.delete(key)});
   return {win,root,button,header,attrs,styles,messages,frames,get state(){return state},
     replace:value=>{state=value;win.dispatchEvent(new Event(nativeWindowEvent))},
     flush:()=>{const work=[...frames.values()];frames.clear();for(const run of work)run()}};
@@ -100,4 +100,68 @@ test('layout is deduplicated and never includes registry or DOM text',()=>{
   f.header.closest=()=>({inert:true});f.win.dispatchEvent(new Event('resize'));f.flush();
   assert.deepEqual(f.messages.at(-1).dragRegions,[]);
   const count=f.messages.length;dispose();f.replace({...f.state,revision:2});f.flush();assert.equal(f.messages.length,count);
+});
+
+function settingsFixture(version=2){
+  const f=fixture(),observations=[];let nodes=[],scans=0;
+  f.win.amplifierWindow.version=version;f.replace({...f.state,version});
+  f.root.querySelectorAll=selector=>{assert.equal(selector,'.a-settings-experience');scans++;return nodes};
+  f.win.MutationObserver=class{constructor(callback){this.callback=callback}observe(node,options){observations.push({node,options,callback:this.callback})}disconnect(){}};
+  const node={isConnected:true,parentElement:f.root,group:'ai',hidden:false,
+    closest:()=>node.hidden?{}:null,getClientRects:()=>[1],getAttribute:name=>name==='data-settings-group'?node.group:null,
+    textContent:'Private unfinished value',value:'Private unfinished value'};
+  return {...f,node,observations,get scans(){return scans},setNodes(value){nodes=value;f.root.dispatchEvent(new Event(nativeSettingsEvent));f.flush()}};
+}
+
+test('version 2 layout reports only the active bounded Settings group and closed/index states',()=>{
+  const f=settingsFixture();f.setNodes([f.node]);const dispose=bindNativeWindowLayout(f.root);
+  assert.deepEqual(Object.keys(f.messages.at(-1)).sort(),['background','dragRegions','revision','settings','type','version','viewport']);
+  assert.equal(f.messages.at(-1).version,2);
+  for(const group of ['general','ai','computers','appearance','updates','privacy']){
+    f.node.group=group;f.win.dispatchEvent(new Event('resize'));f.flush();
+    assert.deepEqual(f.messages.at(-1).settings,{group});
+    assert.equal(JSON.stringify(f.messages.at(-1)).includes('Private unfinished value'),false);
+  }
+  f.node.group='';f.win.dispatchEvent(new Event('resize'));f.flush();assert.deepEqual(f.messages.at(-1).settings,{group:null});
+  f.node.group='shell:extension';f.win.dispatchEvent(new Event('resize'));f.flush();assert.equal(f.messages.at(-1).settings,null);
+  f.node.group='privacy';f.node.hidden=true;f.win.dispatchEvent(new Event('resize'));f.flush();assert.equal(f.messages.at(-1).settings,null);
+  f.node.hidden=false;f.setNodes([f.node,{...f.node}]);assert.equal(f.messages.at(-1).settings,null,'ambiguous visible Settings cannot select a native group');
+  f.setNodes([f.node,...Array.from({length:5},()=>({...f.node,closest:()=>({hidden:true})}))]);
+  assert.deepEqual(f.messages.at(-1).settings,{group:'privacy'},'retained hidden views do not suppress the one visible Settings view');
+  f.setNodes([]);assert.equal(f.messages.at(-1).settings,null);dispose();
+});
+
+test('Settings observation is confined to mounted nodes and visibility ancestors without transcript scans',()=>{
+  const f=settingsFixture(),ancestors=[];
+  for(let parent=f.root,i=0;i<36;i++){const node={parentElement:parent};ancestors.push(node);parent=node}
+  f.node.parentElement=ancestors.at(-1);f.setNodes([f.node]);const dispose=bindNativeWindowLayout(f.root);
+  const initial=f.scans,settingsObserver=f.observations.filter(row=>row.node===f.node);
+  assert.equal(settingsObserver.length,1);
+  assert.deepEqual(settingsObserver[0].options,{attributes:true,attributeFilter:['data-settings-group','class','style','hidden','inert','aria-hidden']});
+  assert.ok(ancestors.every(node=>f.observations.some(row=>row.node===node)),'all actual visibility ancestors stay observed without an arbitrary depth cutoff');
+  f.node.group='privacy';settingsObserver[0].callback([{type:'attributes'}]);f.flush();
+  assert.deepEqual(f.messages.at(-1).settings,{group:'privacy'});assert.equal(f.scans,initial,'group/visibility uses the retained mounted node');
+  f.win.dispatchEvent(new Event('resize'));f.flush();assert.equal(f.scans,initial,'unrelated layout scheduling does not rescan the document');
+  assert.ok(f.observations.filter(row=>row.node===f.node||row.node===f.root).every(row=>!row.options.subtree&&!row.options.childList&&!row.options.characterData));
+  const count=f.messages.length;dispose();f.setNodes([]);assert.equal(f.messages.length,count);
+});
+
+test('version 1 messages and observation remain unchanged when Settings mounts',()=>{
+  const f=settingsFixture(1);f.setNodes([f.node]);const dispose=bindNativeWindowLayout(f.root);
+  f.node.group='updates';f.setNodes([f.node]);f.win.dispatchEvent(new Event('resize'));f.flush();
+  assert.equal(f.scans,0);assert.equal(f.messages.length,1);
+  assert.deepEqual(Object.keys(f.messages[0]).sort(),['background','dragRegions','revision','type','version','viewport']);
+  assert.equal(f.messages[0].version,1);assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),true);
+  assert.deepEqual(f.messages.at(-1),{version:1,type:'computers',revision:1,anchor:{x:90,y:4,width:120,height:40}});dispose();
+});
+
+test('adapter version changes cannot receive a message captured under another schema',()=>{
+  const f=fixture(),state=f.state;let calls=0;
+  f.win.amplifierWindow.getState=()=>{const version=++calls===1?1:2;f.win.amplifierWindow.version=version;return {...state,version}};
+  assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),false);assert.deepEqual(f.messages,[]);
+  f.win.amplifierWindow.getState=()=>({...state,version:2});f.win.amplifierWindow.version=2;
+  assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),true);
+  assert.deepEqual(f.messages.at(-1),{version:2,type:'computers',revision:1,anchor:{x:90,y:4,width:120,height:40}});
+  f.win.amplifierWindow.version=3;assert.equal(nativeWindowState(f.win),null);
+  f.win.amplifierWindow.version=1;assert.equal(nativeWindowState(f.win),null,'adapter and state versions must match');
 });
