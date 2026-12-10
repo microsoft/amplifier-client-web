@@ -20,16 +20,16 @@ const choice={id:'ubuntu-r2',baselineId:'ubuntu',label:'Ubuntu 24.04',baselineRe
 const checked={...base,operation:{id:'inspection-one',state:'completed',detail:'Choose a prepared image.'},inspection:{stateRoot:'/private/sandbox',guestReady:false,reason:'Choose an image.',engines:[{name:'qemu',installed:false,host_compatible:true}],choices:[choice]}};
 async function mount(Component,props,run){let root;try{await act(async()=>{root=create(React.createElement(Component,props))});await run(root)}finally{await act(async()=>root?.unmount())}}
 
-test('Settings reads only metadata then explicitly checks the public default and pins selection',async()=>{
+test('Settings reads only metadata then explicitly sets up the public default and pins selection',async()=>{
  const calls=[];let current=base,resolve;
- const dispatch=async(name,args)=>{calls.push({name,args});if(name==='testing.sandbox.read')return accepted(current);if(name==='testing.sandbox.check')return new Promise(done=>{resolve=()=>{current=checked;done(accepted(checked))}});return accepted({...checked,operation:{id:'select-one',state:'accepted',detail:'Checking exact selection…'}})};
+ const dispatch=async(name,args)=>{calls.push({name,args});if(name==='testing.sandbox.read')return accepted(current);if(name==='testing.sandbox.setup')return new Promise(done=>{resolve=()=>{current=checked;done(accepted(checked))}});return accepted({...checked,operation:{id:'select-one',state:'accepted',detail:'Checking exact selection…'}})};
  await mount(SandboxSetup,{act:dispatch},async root=>{
   assert.deepEqual(calls,[{name:'testing.sandbox.read',args:{}}]);
   assert.ok(button(root,'Set up Sandbox'));assert.match(text(root.toJSON()),/Run work in an isolated computer/);
   assert.match(text(root.root.findByType('details')),/software is included/);
   assert.doesNotMatch(ordinaryText(root),/software is included|Folder:|setup records/);
   await act(async()=>{button(root,'Set up Sandbox').props.onClick();button(root,'Set up Sandbox').props.onClick()});
-  assert.equal(calls.length,2);assert.equal(calls[1].name,'testing.sandbox.check');assert.equal(calls[1].args.expectedRevision,'config-one');assert.ok(calls[1].args.requestId);assert.equal('stateRoot' in calls[1].args,false);
+  assert.equal(calls.length,2);assert.equal(calls[1].name,'testing.sandbox.setup');assert.equal(calls[1].args.expectedRevision,'config-one');assert.ok(calls[1].args.requestId);assert.equal('stateRoot' in calls[1].args,false);
   assert.equal(button(root,'Set up Sandbox').props.disabled,true);
   await act(async()=>resolve());assert.match(text(root.root.findByType('details')),/qemu: Not available/);assert.match(text(root.root.findByType('details')),/readiness have not been tested/);
   assert.doesNotMatch(ordinaryText(root),/qemu|readiness have not been tested/);
@@ -46,9 +46,9 @@ test('missing prerequisite prevents choosing, and lost acknowledgment only reads
  await mount(SandboxSetup,{act:dispatch},async root=>{
   assert.equal(button(root,'Use ubuntu · revision 2').props.disabled,true);
   assert.match(text(root.toJSON()),/compatible engine is missing/);
-  await act(async()=>button(root,'Check availability').props.onClick());
+  await act(async()=>button(root,'Check availability only').props.onClick());
   assert.deepEqual(calls,['testing.sandbox.read','testing.sandbox.check','testing.sandbox.read']);
-  assert.match(text(root.toJSON()),/Couldn’t confirm the check\. Refresh status\./);
+  assert.match(text(root.toJSON()),/Couldn’t confirm setup\. Refresh status to check its result\./);
  });
 });
 
@@ -67,9 +67,43 @@ test('a late passive read cannot replace a newer setup request or rewrite the ad
   await act(async()=>button(root,'Set up Sandbox').props.onClick());
   assert.equal(calls.at(-1).args.stateRoot,folder);
   await act(async()=>late());
-  assert.match(text(root.toJSON()),/Checking availability/);
+  assert.match(text(root.toJSON()),/The new availability check is running/);
   assert.equal(button(root,'Use ubuntu · revision 2'),undefined);
-  assert.equal(button(root,'Check availability').props.disabled,true);
+  assert.equal(button(root,'Set up Sandbox').props.disabled,true);
+ });
+});
+
+test('interrupted setup continues the original request after reload without adopting edited folder or new revision',async()=>{
+ const request={requestId:'original-setup',expectedRevision:'original-config',stateRoot:'/original/private'};
+ let current={...base,revision:'new-config',operation:{id:'original-id',state:'outcome_unknown',canContinue:true,request,detail:'Interrupted'}};
+ const calls=[];let finish;
+ const dispatch=async(name,args)=>{
+  calls.push({name,args});
+  if(name==='testing.sandbox.read')return accepted(current);
+  return new Promise(resolve=>{finish=()=>{current={...checked,operation:{id:'original-id',state:'completed'},inspection:{...checked.inspection,prepared:{preset:'ubuntu-command',stage:'imported-unobserved'}}};resolve(accepted(current))}});
+ };
+ await mount(SandboxSetup,{act:dispatch},async root=>{
+  assert.match(ordinaryText(root),/download and import will not be repeated/);
+  assert.equal(button(root,'Check availability only').props.disabled,true);
+  await act(async()=>root.root.findByType('input').props.onChange({target:{value:'/different/private'}}));
+  await act(async()=>{button(root,'Continue setup').props.onClick();button(root,'Continue setup').props.onClick()});
+  assert.deepEqual(calls,[{name:'testing.sandbox.read',args:{}},{name:'testing.sandbox.setup',args:request}]);
+  assert.equal(button(root,'Continue setup').props.disabled,true);
+  await act(async()=>finish());
+  assert.match(ordinaryText(root),/Ubuntu is prepared\. Choose it for future work/);
+  assert.doesNotMatch(ordinaryText(root),/Interrupted|needs its original result|ready to run/);
+  assert.ok(button(root,'Use ubuntu · revision 2'));
+  assert.equal(calls.filter(call=>call.name==='testing.sandbox.select').length,0);
+ });
+});
+
+test('availability-only remains an explicit download-free action when no image exists',async()=>{
+ const calls=[];
+ await mount(SandboxSetup,{act:async(name,args)=>{calls.push({name,args});return accepted(base)}},async root=>{
+  assert.match(ordinaryText(root),/setup may download Ubuntu/);
+  await act(async()=>button(root,'Check availability only').props.onClick());
+  assert.deepEqual(calls.map(call=>call.name),['testing.sandbox.read','testing.sandbox.check']);
+  assert.equal(button(root,'Set up Sandbox').props.disabled,false);
  });
 });
 
