@@ -123,10 +123,10 @@ try{
   });
  }
  await install(a,aURL.origin,'A');await install(b,bURL.origin,'B');await install(old,aURL.origin,'old');
- // Linked instances is a page of the Computers destination: open the destination
- // in the sidebar, then the page's tab.
+ // Linked instances is a page of the Computers & connections destination: open
+ // the destination in the sidebar, then the page's tab.
  const openLinkedInstances=async page=>{
-  await page.locator('.a-settings-sidebar').getByRole('button',{name:'Computers',exact:true}).click();
+  await page.locator('.a-settings-sidebar').getByRole('button',{name:'Computers & connections',exact:true}).click();
   await page.locator('.a-settings-subnav').getByRole('button',{name:'Linked instances',exact:true}).click();
   await expect(page.locator('.a-settings-experience')).toHaveAttribute('data-settings-page','linked-instances');
  };
