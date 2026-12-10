@@ -68,11 +68,12 @@ export function TestingSettings({act,navigate}){
   }catch(e){setError(e.message)}finally{pending.current=false;setBusy(false)}
  }
  return <section className="a-testing-settings" aria-label="Testing and resources">
+  <SandboxSetup act={act}/>
   <p>Choose how much isolated testing Amplifier can run across your workspaces. Higher limits allow more work at once when the machine has enough resources.</p>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {!data?<button className="a-soft" disabled={busy} onClick={refresh}>Reload testing settings</button>:<>
    <p>{data.scope}</p>
-   <h4>{data.runner.backend?`${data.runner.backend==='incus'?'Incus':'Docker'} test runner`:'Test runner not ready'}</h4>
+   <h4>{data.runner.backend?`${{incus:'Incus',sandbox:'Sandbox',docker:'Docker'}[data.runner.backend]||data.runner.backend} test runner`:'Test runner not ready'}</h4>
    <p>{data.runner.description}</p>
    <dl>{fields.map(([key,title,unit])=><React.Fragment key={key}><dt>{title}</dt><dd>{data.effective[key]===0?'No limit':data.effective[key]/unit} <small>· {sourceNames[data.sources[key]]||'Global default'}</small></dd></React.Fragment>)}</dl>
    <details><summary>Advanced limits</summary>
@@ -89,6 +90,55 @@ export function TestingSettings({act,navigate}){
   <MachineResources act={act} navigate={navigate}/>
   <TestRunnerSettings act={act} navigate={navigate}/>
   <ExecutionLimits act={act} navigate={navigate}/>
+ </section>;
+}
+
+export function SandboxSetup({act}){
+ const [data,setData]=useState(null),[folder,setFolder]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const live=useRef(false),pending=useRef(false),epoch=useRef(0),action=useRef(act);action.current=act;
+ async function load(){const response=await action.current('testing.sandbox.read',{});if(!response?.accepted||!response.result)throw Error(response?.error||'Sandbox settings could not be read.');return response.result}
+ useEffect(()=>{live.current=true;refresh();return()=>{live.current=false;epoch.current++}},[]);
+ const working=['accepted','running'].includes(data?.operation?.state),blocked=busy||working;
+ async function refresh(){if(pending.current)return;const current=++epoch.current;try{const value=await load();if(live.current&&current===epoch.current){setData(value);setError('')}}catch(e){if(live.current&&current===epoch.current)setError(e.message)}}
+ useEffect(()=>{if(!working)return;const timer=setInterval(refresh,1500);return()=>clearInterval(timer)},[working]);
+ async function run(name,extra={}){
+  if(pending.current||working||!data)return;
+  pending.current=true;const current=++epoch.current;setBusy(true);setError('');
+  try{
+   const response=await action.current('testing.sandbox.'+name,{requestId:crypto.randomUUID(),expectedRevision:data.revision,...extra});
+   if(!response?.accepted||!response.result)throw Error(response?.error||'The setup request was not confirmed.');
+   if(live.current&&current===epoch.current)setData(response.result);
+  }catch(e){
+   // A lost reply is observed through the existing setup receipt, never replayed.
+   try{const value=await load();if(live.current&&current===epoch.current)setData(value)}catch{}
+   if(live.current&&current===epoch.current)setError(e.message+' Refresh to read the original result. No request was repeated.');
+  }finally{pending.current=false;if(live.current&&current===epoch.current)setBusy(false)}
+ }
+ const inspection=data?.inspection;
+ return <section className="a-testing-section" aria-label="Sandbox setup"><h4>Sandbox</h4>
+  <p>Run work in a separate computer using a prepared starting image. Your files and account credentials are not copied into it.</p>
+  {error&&<p role="alert">{error}</p>}
+  {data?<><p>{data.package?.compatible?`Sandbox software is included${data.package.version?' · '+data.package.version:''}.`:'The included Sandbox software needs repair.'}</p><p>{data.reason}</p></>:<p>Reading Sandbox settings…</p>}
+  {data?.selected&&<p>Selected: {data.selected.name} · {data.selected.location}. This configures future work; no running guest is implied. {data.selected.network==='none'?'Network access is off.':'Internet-only networking is selected.'}</p>}
+  {data?.operation&&<p role="status">{working?'Checking availability… ':''}{data.operation.detail}</p>}
+  {data?.supported&&data.package?.compatible&&<>
+   <details><summary>Advanced: use an existing Sandbox folder</summary><p>Leave this empty to use the selected folder or Sandbox’s normal location. Choose only an existing private folder on this computer; no files are moved.</p>
+    <label className="a-field">Existing Sandbox folder<input value={folder} disabled={blocked} onChange={event=>setFolder(event.target.value)} placeholder="Use the normal Sandbox location"/></label>
+   </details>
+   <button type="button" className="a-soft" disabled={blocked} onClick={()=>run('check',folder?{stateRoot:folder}:{})}>{data.operation?'Check availability':'Set up Sandbox'}</button>
+   <p>This checks the local engine and saved starting images and may update Sandbox’s own setup records. It does not install software, download an image or start a guest.</p>
+  </>}
+  {inspection&&<>
+   <p>Last checked availability. Guest, desktop and application readiness have not been tested.</p>
+   <ul>{inspection.engines.map(engine=><li key={engine.name}>{engine.name}: {engine.installed&&engine.host_compatible?'Installed for this computer':'Not available on this computer'}</li>)}</ul>
+   <p>{inspection.reason}</p>
+   <ul>{inspection.choices.map(choice=><li key={choice.id}><strong>{choice.label}</strong> · revision {choice.baselineRevision}
+    {choice.reasons.map((reason,index)=><p key={index}>{reason}</p>)}
+    <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>Use {choice.label}</button>
+   </li>)}</ul>
+   {!!inspection.choices.length&&<p>Choosing an image replaces the selection for future work on this app. Existing Sandbox, Docker and Incus environments keep their original settings.</p>}
+  </>}
+  <button type="button" className="a-soft" disabled={busy} onClick={refresh}>Refresh Sandbox status</button>
  </section>;
 }
 

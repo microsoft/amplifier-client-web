@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React,{act} from 'react';
+import {create} from 'react-test-renderer';
+import {createServer} from 'vite';
+const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
+const {SandboxSetup}=await server.ssrLoadModule('/src/testing-settings.jsx');
+const {TaskEnvironments}=await server.ssrLoadModule('/src/workspace-test-environments.jsx');
+globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+const originalStorage=globalThis.sessionStorage,storage=new Map();
+globalThis.sessionStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)};
+test.beforeEach(()=>storage.clear());
+test.after(()=>{globalThis.sessionStorage=originalStorage;return server.close()});
+const accepted=result=>({accepted:true,result});
+const text=node=>typeof node==='string'?node:(node?.children||[]).map(text).join('');
+const button=(root,label)=>root.root.findAllByType('button').find(node=>text(node)===label);
+const base={supported:true,package:{compatible:true,version:'0.21.1'},revision:'config-one',selected:null,operation:null,inspection:null,reason:'Check engines and prepared images.'};
+const choice={id:'ubuntu-r2',label:'Ubuntu 24.04',baselineRevision:2,available:true,reasons:[]};
+const checked={...base,operation:{id:'inspection-one',state:'completed',detail:'Choose a prepared image.'},inspection:{stateRoot:'/private/sandbox',guestReady:false,reason:'Choose an image.',engines:[{name:'qemu',installed:false,host_compatible:true}],choices:[choice]}};
+async function mount(Component,props,run){let root;try{await act(async()=>{root=create(React.createElement(Component,props))});await run(root)}finally{await act(async()=>root?.unmount())}}
+
+test('Settings reads only metadata then explicitly checks the public default and pins selection',async()=>{
+ const calls=[];let current=base,resolve;
+ const dispatch=async(name,args)=>{calls.push({name,args});if(name==='testing.sandbox.read')return accepted(current);if(name==='testing.sandbox.check')return new Promise(done=>{resolve=()=>{current=checked;done(accepted(checked))}});return accepted({...checked,operation:{id:'select-one',state:'accepted',detail:'Checking exact selection…'}})};
+ await mount(SandboxSetup,{act:dispatch},async root=>{
+  assert.deepEqual(calls,[{name:'testing.sandbox.read',args:{}}]);
+  assert.ok(button(root,'Set up Sandbox'));assert.match(text(root.toJSON()),/software is included/);
+  await act(async()=>{button(root,'Set up Sandbox').props.onClick();button(root,'Set up Sandbox').props.onClick()});
+  assert.equal(calls.length,2);assert.equal(calls[1].name,'testing.sandbox.check');assert.equal(calls[1].args.expectedRevision,'config-one');assert.ok(calls[1].args.requestId);assert.equal('stateRoot' in calls[1].args,false);
+  assert.equal(button(root,'Set up Sandbox').props.disabled,true);
+  await act(async()=>resolve());assert.match(text(root.toJSON()),/qemu: Not available/);assert.match(text(root.toJSON()),/readiness have not been tested/);
+  await act(async()=>button(root,'Use Ubuntu 24.04').props.onClick());
+  assert.equal(calls[2].name,'testing.sandbox.select');assert.equal(calls[2].args.inspectionId,'inspection-one');assert.equal(calls[2].args.candidateId,'ubuntu-r2');assert.equal(calls[2].args.expectedRevision,'config-one');
+ });
+});
+
+test('missing prerequisite prevents choosing, and lost acknowledgment only reads saved status',async()=>{
+ const calls=[];const unavailable={...checked,inspection:{...checked.inspection,choices:[{...choice,available:false,reasons:['A compatible engine is missing.']}]}};
+ const dispatch=async(name,args)=>{calls.push(name);if(name==='testing.sandbox.read')return accepted(unavailable);throw Error('Lost result')};
+ await mount(SandboxSetup,{act:dispatch},async root=>{
+  assert.equal(button(root,'Use Ubuntu 24.04').props.disabled,true);
+  assert.match(text(root.toJSON()),/compatible engine is missing/);
+  await act(async()=>button(root,'Check availability').props.onClick());
+  assert.deepEqual(calls,['testing.sandbox.read','testing.sandbox.check','testing.sandbox.read']);
+  assert.match(text(root.toJSON()),/No request was repeated/);
+ });
+});
+
+test('a late passive read cannot replace a newer setup request or rewrite the advanced folder',async()=>{
+ let reads=0,late;const calls=[];
+ const running={...base,operation:{id:'new-check',state:'running',detail:'The new availability check is running.'}};
+ const dispatch=async(name,args)=>{
+  calls.push({name,args});
+  if(name==='testing.sandbox.read')return ++reads===1?accepted(base):new Promise(resolve=>{late=()=>resolve(accepted(checked))});
+  return accepted(running);
+ };
+ await mount(SandboxSetup,{act:dispatch},async root=>{
+  await act(async()=>{button(root,'Refresh Sandbox status').props.onClick()});
+  const folder='/private/existing folder ';
+  await act(async()=>root.root.findByType('input').props.onChange({target:{value:folder}}));
+  await act(async()=>button(root,'Set up Sandbox').props.onClick());
+  assert.equal(calls.at(-1).args.stateRoot,folder);
+  await act(async()=>late());
+  assert.match(text(root.toJSON()),/The new availability check is running/);
+  assert.equal(button(root,'Use Ubuntu 24.04'),undefined);
+  assert.equal(button(root,'Check availability').props.disabled,true);
+ });
+});
+
+const sandboxPage=row=>({items:row?[row]:[],capability:{status:'configured',profiles:[{id:'sandbox',label:'Ubuntu'}]},setup:{backend:'sandbox',status:'configured',guestReady:false}});
+const row={id:'sandbox-one',revision:3,provider:'sandbox',name:'Ubuntu',location:'This computer',status:'running'};
+test('configured Sandbox starts without a queue or source-copy promise',async()=>{
+ const calls=[];await mount(TaskEnvironments,{workspaceId:'w',sessionId:'a',active:true,act:async(name,args)=>{calls.push({name,args});return accepted(name==='workspace.environments.read'?sandboxPage():{request:{state:'completed'}})}},async root=>{
+  assert.equal(button(root,'Start test environment').props.disabled,false);
+  assert.equal(button(root,'Queue check'),undefined);assert.doesNotMatch(text(root.toJSON()),/Starting uses a snapshot|Setup downloads/);
+  await act(async()=>root.root.findByProps({'aria-label':'Start test environment'}).props.onSubmit({preventDefault(){}}));
+  assert.equal(calls[1].name,'workspace.environments.start');assert.equal(calls[1].args.profileId,'sandbox');
+ });
+});
+
+test('Sandbox task sends exact argv and permits its existing stop/remove owner without Docker recovery fields',async()=>{
+ let current=row;const calls=[];
+ await mount(TaskEnvironments,{workspaceId:'w',sessionId:'a',active:true,act:async(name,args)=>{calls.push({name,args});return accepted(name==='workspace.environments.read'?sandboxPage(current):{request:{state:'completed'}})}},async root=>{
+  assert.match(text(root.toJSON()),/Ubuntu.*This computer/);assert.equal(button(root,'Shut down Sandbox').props.disabled,false);
+  assert.equal(button(root,'Save artifact evidence'),undefined);assert.equal(button(root,'Inspect original removal'),undefined);
+  const program=root.root.findAllByType('input').find(node=>node.props.placeholder==='/usr/bin/python3');
+  const args=root.root.findAllByType('textarea')[0];
+  await act(async()=>program.props.onChange({target:{value:'/usr/bin/printf'}}));
+  await act(async()=>args.props.onChange({target:{value:'%s\nvalue with spaces'}}));
+  await act(async()=>root.root.findByProps({'aria-label':'Run Sandbox program'}).props.onSubmit({preventDefault(){}}));
+  assert.deepEqual(calls[1].args.argv,['/usr/bin/printf','%s','value with spaces']);assert.equal('command' in calls[1].args,false);
+  current={...row,status:'stopped',revision:4};await act(async()=>button(root,'Refresh test environments').props.onClick());
+  await act(async()=>button(root,'Remove environment…').props.onClick());
+  assert.match(text(root.toJSON()),/deletes the stopped Sandbox disk.*Guest files are not exported/);
+  assert.doesNotMatch(text(root.toJSON()),/removed only after those files are saved/);
+  await act(async()=>button(root,'Delete Sandbox disk').props.onClick());
+  const remove=calls.find(call=>call.name==='workspace.environments.remove');assert.equal(remove.args.expectedRevision,4);
+ });
+});
+
+test('an unknown Sandbox program keeps the normal shutdown and observation controls',async()=>{
+ const unknown={...row,status:'unknown',lastOperation:{action:'workspace.environments.execute',state:'outcome_unknown',updatedAt:1,result:{}}};
+ const calls=[];
+ await mount(TaskEnvironments,{workspaceId:'w',sessionId:'a',active:true,act:async(name,args)=>{
+  calls.push({name,args});return accepted(name==='workspace.environments.read'?sandboxPage(unknown):{request:{state:'completed'}});
+ }},async root=>{
+  const program=root.root.findAllByType('input').find(node=>node.props.placeholder==='/usr/bin/python3');
+  await act(async()=>program.props.onChange({target:{value:'/usr/bin/true'}}));
+  assert.equal(button(root,'Run program').props.disabled,true);
+  assert.equal(button(root,'Shut down Sandbox').props.disabled,false);
+  assert.equal(button(root,'Check and recover').props.disabled,false);
+  await act(async()=>button(root,'Shut down Sandbox').props.onClick());
+  assert.equal(calls[1].name,'workspace.environments.stop');
+  assert.equal(calls[1].args.expectedRevision,3);
+ });
+});

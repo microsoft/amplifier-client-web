@@ -106,7 +106,7 @@ export function TaskEnvironments({workspaceId,sessionId,act,active,readOnly}){
   catch(e){if(visible()){await refresh();if(visible())setError(e.message||'Cancellation was not confirmed. Check the current status before trying again.')}}
   finally{inFlight.current=false;if(mounted.current)setBusy(false)}
  };
- const rows=page?.items||[],capability=page?.capability,setup=page?.setup,setupOwned=!setup?.operation?.sessionId||(setup.operation.sessionId===sessionId&&setup.operation.workspaceId===workspaceId),profiles=capability?.profiles||[],profile=profiles.find(row=>row.id===draft.profileId)||profiles[0],controlsBlocked=busy||!!draft.pending||!active||readOnly,blocked=controlsBlocked||capability?.status!=='ready';
+ const rows=page?.items||[],capability=page?.capability,setup=page?.setup,setupOwned=!setup?.operation?.sessionId||(setup.operation.sessionId===sessionId&&setup.operation.workspaceId===workspaceId),profiles=capability?.profiles||[],profile=profiles.find(row=>row.id===draft.profileId)||profiles[0],sandbox=profiles.some(row=>row.id==='sandbox'),available=capability?.status==='ready'||sandbox&&capability?.status==='configured',controlsBlocked=busy||!!draft.pending||!active||readOnly,blocked=controlsBlocked||!available;
  const last=request||rows.map(row=>row.lastOperation).filter(Boolean).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))[0];
  const output=last?.result?.result;
  const readCheck=async(id,offset=0)=>{
@@ -144,12 +144,12 @@ export function TaskEnvironments({workspaceId,sessionId,act,active,readOnly}){
  };
  return <section aria-label="Test environments" data-part="test-environments">
   <h4>Test environments</h4>
-  <p>Run checks in a separate environment for this chat. Starting uses a snapshot of its working folder. Stop keeps environment data. Removal first saves the working folder and artifacts, then deletes the containers and their volumes.</p>
+  <p>{sandbox?'Run work from the selected Sandbox starting image. No working-folder copy or dependency installation is performed. Stop shuts down the guest; removing it deletes its disk without exporting guest files.':'Run checks in a separate environment for this chat. Starting uses a snapshot of its working folder. Stop keeps environment data. Removal first saves the working folder and artifacts, then deletes the containers and their volumes.'}</p>
   {error&&<p role="alert">{error}</p>}
   {busy&&<p role="status">Waiting for the environment request…</p>}
   {draft.pending&&<p role="status">This tab has a saved request to check. <button type="button" className="a-link" disabled={busy||!active||readOnly} onClick={()=>mutate()}>Check the same environment request</button></p>}
   {capability&&capability.status!=='ready'&&<p>{capability.reason||'Test environments are not available on this host yet.'}</p>}
-  {setup&&<section aria-label="Test runner setup">
+  {setup&&setup.backend!=='sandbox'&&<section aria-label="Test runner setup">
    {setup.operation&&<p role="status">Runner setup: {setup.operation.state?.replaceAll('_',' ')}. {setup.operation.detail}</p>}
    {setup.status!=='ready'&&<>
     <p>{setup.reason}</p>
@@ -196,8 +196,8 @@ export function TaskEnvironments({workspaceId,sessionId,act,active,readOnly}){
    <button type="submit" className="a-soft" disabled={blocked||!draft.command.trim()||!profile?.defaultTimeoutSeconds}>Queue check</button>
   </form>}
   {page&&rows.length===0&&<p>No test environment for this chat.</p>}
-  <ul>{rows.map(row=>{const cleanupBlocked=controlsBlocked||row.recovery?.available!==true,failedCleanup=['workspace.environments.remove','workspace.environments.finishCleanup'].includes(row.lastOperation?.action)&&row.lastOperation?.state==='failed'&&row.lastOperation?.result?.effectAdmitted===false&&['preserving','verifying'].includes(row.lastOperation?.result?.phase)&&['preservation_failed','archive_verification_failed'].includes(row.lastOperation?.result?.code)?row.lastOperation:null,accounting=row.retention?.accounting,savedBytes=accounting?.verified?storageSize(accounting.totalBytes):null;return <li key={row.id} data-test-environment={row.id} style={{overflowWrap:'anywhere'}}>
-   <div className="a-environment-status"><strong>{row.label||'Test environment'}</strong><p>Environment {row.id} · {row.testMachine?.name||'Local test runner'}</p><p role="status">{row.observation?.status==='unverified'?'Last known environment':'Environment'}: {row.status?.replaceAll('_',' ')||'unknown'}</p>
+  <ul>{rows.map(row=>{const sandboxRow=row.provider==='sandbox',cleanupBlocked=controlsBlocked||!sandboxRow&&row.recovery?.available!==true,failedCleanup=['workspace.environments.remove','workspace.environments.finishCleanup'].includes(row.lastOperation?.action)&&row.lastOperation?.state==='failed'&&row.lastOperation?.result?.effectAdmitted===false&&['preserving','verifying'].includes(row.lastOperation?.result?.phase)&&['preservation_failed','archive_verification_failed'].includes(row.lastOperation?.result?.code)?row.lastOperation:null,accounting=row.retention?.accounting,savedBytes=accounting?.verified?storageSize(accounting.totalBytes):null;return <li key={row.id} data-test-environment={row.id} style={{overflowWrap:'anywhere'}}>
+   <div className="a-environment-status"><strong>{row.name||row.label||'Test environment'}</strong><p>Environment {row.id} · {row.location||row.testMachine?.name||'Local test runner'}</p><p role="status">{row.observation?.status==='unverified'?'Last known environment':'Environment'}: {row.status?.replaceAll('_',' ')||'unknown'}</p>
    {row.reason&&<p>{row.reason}</p>}
    {row.preparation&&<p role="status">Dependency preparation: {row.preparation.status?.replaceAll('_',' ')}. {row.preparation.phase} {row.preparation.reason}</p>}
    {row.observation?.status==='unverified'&&<p>Current state could not be verified. This is a saved observation.</p>}
@@ -211,10 +211,10 @@ export function TaskEnvironments({workspaceId,sessionId,act,active,readOnly}){
    {row.artifactExport?.verified&&<p>Artifact evidence saved: {storageSize(row.artifactExport.archiveBytes)}. This copy does not include the working folder or authorize removal.</p>}
    {savedBytes!==null&&<p>Latest saved copy: {savedBytes}. {accounting.policy==='full'?'Includes a complete environment export.':'Includes the source snapshot, working folder and artifacts.'} These files stay saved until deliberately removed.</p>}
    {accounting?.archiveOnly&&<p>The saved archives preserve link metadata without following links. Restore them only in an isolated environment.</p>}
-   {row.status==='removed'&&savedBytes===null&&<p>Previously saved files and results are kept. Their storage size has not been verified.</p>}
+   {row.status==='removed'&&savedBytes===null&&<p>{sandboxRow?'Operation receipts are kept. Guest files were not exported.':'Previously saved files and results are kept. Their storage size has not been verified.'}</p>}
    </div>
    <details><summary>Environment details</summary><pre className="a-state-view">{JSON.stringify(row,null,2)}</pre></details>
-   <button type="button" className="a-soft" disabled={!inspectable(row)||busy||inspection?.busy&&inspection.id===row.id} onClick={()=>inspectRemoval(row)}>Inspect original removal</button>
+   {!sandboxRow&&<button type="button" className="a-soft" disabled={!inspectable(row)||busy||inspection?.busy&&inspection.id===row.id} onClick={()=>inspectRemoval(row)}>Inspect original removal</button>}
    {active&&inspection?.key===key&&inspection.id===row.id&&inspection.revision===row.revision&&inspection.token===visit.current&&<section aria-label="Original removal inspection">
     {inspection.busy&&<p role="status">Reading retained removal records…</p>}
     {inspection.error&&<p role="alert">{inspection.error}</p>}
@@ -233,21 +233,26 @@ export function TaskEnvironments({workspaceId,sessionId,act,active,readOnly}){
    </section>}
    {!readOnly&&row.status!=='removed'&&<>
     <button type="button" className="a-soft" disabled={cleanupBlocked} onClick={()=>mutate('workspace.environments.reconcile',{id:row.id,expectedRevision:row.revision})}>Check and recover</button>
-    <p>Checks the current environment without rerunning commands. Releases ownership only when its absence is confirmed.</p>
+    <p>{sandboxRow?'Inspects the same Sandbox without rerunning a guest command. An earlier unknown command stays unknown.':'Checks the current environment without rerunning commands. Releases ownership only when its absence is confirmed.'}</p>
     {row.recovery?.available===false&&<p>{row.recovery.reason||'The original environment connection is unavailable. Its files and ownership are kept.'}</p>}
-    <form aria-label="Run environment check" onSubmit={event=>{event.preventDefault();mutate('workspace.environments.execute',{id:row.id,expectedRevision:row.revision,command:draft.command,timeoutSeconds:60})}}>
+    {sandboxRow?<form aria-label="Run Sandbox program" onSubmit={event=>{event.preventDefault();if(!draft.sandboxProgram?.trim())return;const argv=[draft.sandboxProgram,...(draft.sandboxArguments?draft.sandboxArguments.split('\n'):[])];if(argv.length>128||argv.some(value=>value.length>8192||value.includes('\0'))){setError('Use a program and at most 127 arguments, each up to 8192 characters.');return}mutate('workspace.environments.execute',{id:row.id,expectedRevision:row.revision,argv,timeoutSeconds:60})}}>
+     <label htmlFor={form+'-program-'+row.id}>Program in the guest</label><input id={form+'-program-'+row.id} maxLength={8192} placeholder="/usr/bin/python3" value={draft.sandboxProgram||''} disabled={controlsBlocked} onChange={event=>retain({...draft,sandboxProgram:event.target.value})}/>
+     <label htmlFor={form+'-arguments-'+row.id}>Arguments, one per line</label><textarea id={form+'-arguments-'+row.id} maxLength={16000} value={draft.sandboxArguments||''} disabled={controlsBlocked} onChange={event=>retain({...draft,sandboxArguments:event.target.value})}/>
+     <p>Each line is one argument. Arguments are passed directly, without an implicit shell. No host files are copied. A timeout does not cancel a guest program.</p>
+     <button type="submit" className="a-soft" disabled={controlsBlocked||!draft.sandboxProgram?.trim()||row.status!=='running'||row.lastOperation?.action==='workspace.environments.execute'&&row.lastOperation?.state==='outcome_unknown'}>Run program</button>
+    </form>:<form aria-label="Run environment check" onSubmit={event=>{event.preventDefault();mutate('workspace.environments.execute',{id:row.id,expectedRevision:row.revision,command:draft.command,timeoutSeconds:60})}}>
      <label htmlFor={form+'-command-'+row.id}>Check command</label><textarea id={form+'-command-'+row.id} maxLength={16000} placeholder="python -m unittest discover" value={draft.command} disabled={blocked} onChange={event=>retain({...draft,command:event.target.value})}/>
      <button type="submit" className="a-soft" disabled={blocked||!draft.command.trim()||!['running','ready'].includes(row.status)}>Run check</button>
-    </form>
-    <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={cleanupBlocked||['stopped','not-started'].includes(row.status)} onClick={()=>mutate('workspace.environments.stop',{id:row.id,expectedRevision:row.revision})}>Stop and keep data</button>
-    <button type="button" className="a-soft" disabled={cleanupBlocked||row.status!=='stopped'||row.lastArtifactExport?.state==='outcome_unknown'} onClick={()=>mutate('workspace.environments.exportArtifacts',{id:row.id,expectedRevision:row.revision})}>Save artifact evidence</button>
+    </form>}
+    <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={cleanupBlocked||['stopped','not-started'].includes(row.status)} onClick={()=>mutate('workspace.environments.stop',{id:row.id,expectedRevision:row.revision})}>{sandboxRow?'Shut down Sandbox':'Stop and keep data'}</button>
+    {!sandboxRow&&<button type="button" className="a-soft" disabled={cleanupBlocked||row.status!=='stopped'||row.lastArtifactExport?.state==='outcome_unknown'} onClick={()=>mutate('workspace.environments.exportArtifacts',{id:row.id,expectedRevision:row.revision})}>Save artifact evidence</button>}
     </div>
     {row.lastArtifactExport?.state==='outcome_unknown'&&<p>The artifact export is uncertain. Its original request and the stopped environment are retained; it will not be repeated automatically.</p>}
     {failedCleanup&&<div><p>Finish the incomplete cleanup by saving the complete working folder and artifacts, then verifying removal. The test and original request will not run again.</p><button type="button" className="a-soft" disabled={cleanupBlocked||!['stopped','not-started'].includes(row.status)} onClick={()=>mutate('workspace.environments.finishCleanup',{id:row.id,expectedRevision:row.revision,previousRequestId:failedCleanup.requestId})}>Preserve files and finish cleanup</button></div>}
     {removing!==row.id?<button type="button" className="a-soft" disabled={cleanupBlocked||!['stopped','not-started'].includes(row.status)} onClick={()=>{setRemoving(row.id);setFullCopy(row.retention?.mode==='full')}}>Remove environment…</button>:<div role="group" aria-label="Confirm environment removal">
-     <p>{fullCopy?'A complete environment export and saved check results will be retained.':'The working folder, artifacts and saved check results will be retained.'} The environment will be removed only after those files are saved. {!fullCopy?'Files elsewhere in the container are not retained.':''}</p>
+     <p>{sandboxRow?'This deletes the stopped Sandbox disk. Guest files are not exported; save anything you need before removing it. Only operation receipts remain.':<>{fullCopy?'A complete environment export and saved check results will be retained.':'The working folder, artifacts and saved check results will be retained.'} The environment will be removed only after those files are saved. {!fullCopy?'Files elsewhere in the container are not retained.':''}</>}</p>
      {row.retention?.fullAvailable&&<details><summary>Save more files</summary><label><input type="checkbox" checked={fullCopy} disabled={cleanupBlocked} onChange={event=>setFullCopy(event.target.checked)}/> Keep a complete copy of the environment</label><p>This uses more storage. Choose it if the smaller export could not preserve your files, or if you need files outside the working folder and artifacts.</p></details>}
-     <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={cleanupBlocked} onClick={()=>mutate('workspace.environments.remove',{id:row.id,expectedRevision:row.revision,...(row.retention?.fullAvailable?{retentionMode:fullCopy?'full':'files'}:{})})}>Save files and remove environment</button>
+     <div className="a-dialog-actions"><button type="button" className="a-soft" disabled={cleanupBlocked} onClick={()=>mutate('workspace.environments.remove',{id:row.id,expectedRevision:row.revision,...(row.retention?.fullAvailable?{retentionMode:fullCopy?'full':'files'}:{})})}>{sandboxRow?'Delete Sandbox disk':'Save files and remove environment'}</button>
      <button type="button" className="a-soft" disabled={busy} onClick={()=>setRemoving(null)}>Keep environment</button>
      </div>
     </div>}
@@ -260,12 +265,12 @@ export function TaskEnvironments({workspaceId,sessionId,act,active,readOnly}){
    {output?.exit_code!=null&&<p>Exit code: {output.exit_code}</p>}
    {output?.stdout&&<pre className="a-state-view">{output.stdout}</pre>}
    {output?.stderr&&<pre className="a-state-view">{output.stderr}</pre>}
-   {(output?.truncated||output?.stdout_truncated||output?.stderr_truncated)&&<p>The displayed output reached its size limit.</p>}
+   {(output?.truncated||output?.stdout_truncated||output?.stderr_truncated||output?.stdoutTruncated||output?.stderrTruncated)&&<p>The displayed output reached its size limit.</p>}
    {last.state==='outcome_unknown'&&<p>The original command result is uncertain. Checking its request does not run it again. A later recovery check reports the environment’s current state separately.</p>}
    <details><summary>Request details</summary><pre className="a-state-view">{JSON.stringify(last,null,2)}</pre></details>
   </div>}
   <button type="button" className="a-soft" disabled={busy||!active} onClick={()=>refresh()}>Refresh test environments</button>
-  {!readOnly&&capability?.status==='ready'&&!waiting&&(capability.maxEnvironmentsPerChat===0||(capability.ownedEnvironments??rows.filter(row=>row.status!=='removed').length)<(capability.maxEnvironmentsPerChat??1))&&<form aria-label="Start test environment" onSubmit={event=>{event.preventDefault();mutate('workspace.environments.start',{profileId:profile?.id||draft.profileId})}}>
+  {!readOnly&&available&&!waiting&&(capability.maxEnvironmentsPerChat===0||(capability.ownedEnvironments??rows.filter(row=>row.status!=='removed').length)<(capability.maxEnvironmentsPerChat??1))&&<form aria-label="Start test environment" onSubmit={event=>{event.preventDefault();mutate('workspace.environments.start',{profileId:profile?.id||draft.profileId})}}>
    <label htmlFor={form+'-profile'}>Environment</label><select id={form+'-profile'} disabled={blocked} value={profile?.id||draft.profileId} onChange={event=>retain({...draft,profileId:event.target.value})}>{profiles.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}</select>
    <button type="submit" className="a-soft" disabled={blocked}>Start test environment</button>
   </form>}

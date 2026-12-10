@@ -46,6 +46,7 @@ async function mounted(Component,props,run){
  finally{await act(async()=>root?.unmount())}
 }
 const baseHandlers=()=>({
+ 'testing.sandbox.read':()=>accepted({supported:false,package:{compatible:true},reason:'Inert Sandbox integration unavailable'}),
  'testing.capacity.read':()=>accepted(capacity()),
  'testing.machine.read':()=>accepted({supported:false,reason:'Inert machine unavailable'}),
  'testing.runners.read':()=>accepted(runners()),
