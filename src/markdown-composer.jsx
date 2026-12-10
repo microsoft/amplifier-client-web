@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {Link,Bold,Italic,Code,Strikethrough} from 'lucide-react';
 import 'prosemirror-view/style/prosemirror.css';
 import {EditorView} from 'prosemirror-view';
+import {Selection} from 'prosemirror-state';
 import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,composerClipboard,composerFormat,composerMarkAvailable,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark} from './markdown-composer.js';
 import {composerReturnEvents,composingReturn} from './composer-return.js';
 import {ComposerReturnHelp,useComposerReturn} from './composer-return-preference.jsx';
@@ -156,6 +157,22 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    suggestionValidating:()=>!!acceptance.current,
    capture:()=>({doc:view.state.doc,mode:insertionMode.current,pos:usedCaret&&insertionMode.current==='caret'?view.state.selection.to:view.state.doc.content.size}),
    insert:(quote,target)=>{if(!alive||!editable())throw Error('The composer changed. Add the quote again.');insertQuote(view,quote,target);usedCaret=true;},
+   // The page focuses this editor once after the person chose its chat. A
+   // loaded draft whose caret nobody has used continues at its end: the
+   // selection of a new state is its start, and typing would go in front of
+   // the draft. This is decided before the focus, while `usedCaret` still says
+   // whether this view has ever had a caret; the focus itself sets it. A view
+   // that has had focus, any range, and a caret that is not that untouched
+   // start are left alone. `view.focus()` focuses without scrolling and puts
+   // the state's selection in the page at once, so a key that follows is not
+   // undone by the editor's later selection check.
+   focusChosen:()=>{
+    // An editor that has the focus keeps its selection as it is on the page.
+    if(!alive||view.hasFocus())return;
+    const {selection,doc}=view.state;
+    if(!usedCaret&&!view.composing&&selection.empty&&doc.textContent&&selection.eq(Selection.atStart(doc)))view.dispatch(view.state.tr.setSelection(Selection.atEnd(doc)));
+    view.focus();
+   },
    document:()=>composerSendDocument(view.state.doc,!!publishedDocument.current),
    append:text=>{if(!alive||!editable()||view.composing)throw Error('Finish the current edit before dictating.');if(text)view.dispatch(view.state.tr.insertText(text,view.state.doc.content.size-1));},
   };

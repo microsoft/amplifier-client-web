@@ -1406,9 +1406,15 @@ function App(){
   // document calls `cancelFocus`; another navigation calls `beginFocus`; a
   // changed host clears it in `remember`. A refused claim is not retried.
   if(historyPending)return;
+  // The chosen chat's draft reaches its editor one render after the page's
+  // state: the draft state follows it in an effect, and the editor of a new
+  // chat first mounts with the draft before. Make the claim when the editor
+  // holds the chosen draft, so the composer can place the caret for it.
+  if(draft!==(state?.view?.draft||''))return;
   const target=conversationNavigation.current.claimFocus(current,{interaction:focusInteraction.current,editable,
    heading:safe&&visible(heading),authentication:authenticationBoundary().generation});
-  if(target)(target==='heading'?heading:editor).focus({preventScroll:true});
+  if(target==='heading')heading.focus({preventScroll:true});
+  else if(target){const composer=quoteApi.current;if(composer?.focusChosen)composer.focusChosen();else editor.focus({preventScroll:true})}
  });
  // A positive receipt can arrive before React commits the destination chat.
  useLayoutEffect(()=>{
