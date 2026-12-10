@@ -35,6 +35,15 @@ test('connection details and Advanced retain ordinary controls, not image-only s
  for(const html of [detail,advanced])assert.doesNotMatch(html,/Manage image generation|Image preferences|Image generation settings|Use for images|Image model|image-generation|providers\.(?:configureImages|imageModels)/);
 });
 
+test('Advanced respects the available install page without losing other runtime destinations',()=>{
+ for(const native of [false,true]){
+  const sections=settingsSections.map(section=>({...section,pages:section.pages.filter(([id])=>!native||id!=='install-app')}));
+  const html=renderToStaticMarkup(React.createElement(AdvancedSettings,{state:{},sections,navigate:()=>{}}));
+  assert.equal(html.includes('data-settings-destination="install-app"'),!native);
+  for(const page of ['model-capacity','ready-conversations','automation','repair'])assert.ok(html.includes(`data-settings-destination="${page}"`));
+ }
+});
+
 test('a legacy image draft neither requests image discovery nor registers an unsaved image editor',async()=>{
  const calls=[],entries=new Map(),registry={register:(id,entry)=>entries.set(id,entry),remove:id=>entries.delete(id),hasUnsaved:()=>[...entries.values()].some(entry=>entry.dirty),confirmClose:async()=>assert.fail('No draft navigation decision expected')};
  const state={view:{aiConnectionEditor:{step:'images',imageEdited:true,imageModel:'unsaved-image'},imageSettingsEditor:{imageEdited:true}},

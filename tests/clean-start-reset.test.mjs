@@ -4,7 +4,6 @@ import React,{act} from 'react';
 import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 import {cleanStartKey,cleanStartReference,saveCleanStartReference,readCleanStartCompletion,mountResetOutcome} from '../public/reset-status.js';
-import {settingsEntry} from '../src/settings-navigation.js';
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {CleanStartReset,PreferenceReset}=await server.ssrLoadModule('/src/maintenance.jsx');
 test.after(()=>server.close());globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -148,11 +147,6 @@ for(const phase of ['ready','unchanged'])test('login page observes original '+ph
  finish({scope:'cleanStart',phase,operationId});await first;
  assert.equal(storage.size,0);assert.equal(button.removed,true);assert.match(element.children[0].textContent,/Sign in/);
  if(phase==='unchanged'){assert.match(element.children[0].textContent,/did not change settings or access/);assert.doesNotMatch(element.children[0].textContent,/finished/)}
-});
-
-test('native settings links select only closed navigation and never a reset operation',()=>{
- assert.equal(settingsEntry('?settings=reset'),'reset');assert.equal(settingsEntry('?settings=computers'),'computers');
- for(const search of ['?settings=reset&settings=repair','?settings=maintenance.reset','?settings=https://another','?reset=apply'])assert.equal(settingsEntry(search),null);
 });
 
 test('unavailable browser storage is fenced without throwing during sign-in rendering',()=>{

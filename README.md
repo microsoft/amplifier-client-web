@@ -101,17 +101,22 @@ integration owner selects, qualifies and releases this client.
 
 ## Finding settings
 
-Settings groups the existing editors under General, AI & tools, Computers,
+The persistent header **Settings** button, App options and **⌘,** / **Ctrl+,**
+open the same Settings surface. Settings groups the existing editors under
+General, AI & tools, Computers & connections,
 Appearance & notifications, Updates & repair, and Privacy & data. Search finds
 those destinations by familiar terms without searching saved values or sending
 anything to a provider. Existing page IDs, deep links, scopes and unsaved editor
-state remain authoritative. `tests/settings-search-browser.mjs` checks desktop
+state remain authoritative. Native links use `?settings` for the root or
+`?settings=<page>` for an existing editor; they select no host and perform no
+setting change. Accepted entry navigation removes the query. Native windows
+omit browser-install instructions. `tests/settings-search-browser.mjs` checks desktop
 and narrow navigation, focus, search and a real dirty editor using a synthetic
 read-only host; it does not qualify an installed host or configuration changes.
 
 ## Applying a prepared update
 
-The header's update icon and Settings use the same host-selected update target.
+**Settings → Updates & repair → Updates** presents the host-selected update target.
 With no affected work, one click requests installation. Otherwise the dialog
 offers **Update when idle**, **Cancel**, and **Suspend and update** only when the
 host has qualified continuation for the affected work. Waiting blocks new work

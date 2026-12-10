@@ -35,6 +35,7 @@ import {SettingsLayoutContext,settingsScrollOwner,useSettingsCompact,useSettings
 import {settingsTrail,settingsBaseNavigation,mergeSettingsNavigation} from './settings-mobile';
 import {SettingsDraftProvider,useSettingsDrafts} from './settings-drafts';
 import {InstanceBrandingSettings} from './instance-branding.jsx';
+import {useNativeWindowState} from './native-window.jsx';
 
 const icons={general:SlidersHorizontal,computers:Monitor,ai:Network,privacy:Archive,appearance:Palette,updates:Download};
 export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError}){
@@ -53,7 +54,8 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
   const isCurrent=()=>!!owner&&confirmed.current===owner&&(!meta.suggestionIsCurrent||meta.suggestionIsCurrent());
   return isCurrent()?run(name,args,{...meta,suggestionIsCurrent:isCurrent}):Promise.resolve({accepted:false});
  },[owner,run]);
- const availableSections=keepSuggestionEditors?settingsSections:settingsSections.map(section=>({...section,pages:section.pages.filter(([id])=>id!=='suggestion-advanced')}));
+ const nativeWindow=useNativeWindowState();
+ const availableSections=settingsSections.map(section=>({...section,pages:section.pages.filter(([id])=>(keepSuggestionEditors||id!=='suggestion-advanced')&&(!nativeWindow||id!=='install-app'))}));
  const sections=availableSections.map(section=>section.id==='ai'?{...section,pages:[...section.pages,...extensions.map(item=>['shell:'+item.id,shell.data.packages[item.package]?.manifest?.label||item.id])]}:section);
  const [query,setQuery]=useState(''),search=useRef(null),searchId=useId(),results=searchSettings(query,sections);
  const {page,section}=settingsLocation(state.view,sections),heading=useRef(null),body=useRef(null),root=useRef(null),[footer,setFooter]=useState(null),[headerTarget,setHeaderTarget]=useState(null);
@@ -124,7 +126,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  else if(['smart-tools','tool-connections'].includes(page))content=<SmartToolsSettings {...props} simple={page==='smart-tools'} navigateSettings={navigate}/>;
  else if(page==='updates')content=<UpdateSettings {...props}/>;
  else if(page==='ready-conversations')content=state.runtime?.retention?<WorkerRetentionSettings {...props}/>:<p>This host does not expose conversation readiness settings.</p>;
- else if(page==='install-app')content=<InstallAppSettings/>;
+ else if(page==='install-app')content=nativeWindow?null:<InstallAppSettings/>;
  else if(page==='computers'||page==='desktop')content=<ComputersSettings {...props}/>;
  else content=<MaintenanceSettings {...props}/>;
  return content;

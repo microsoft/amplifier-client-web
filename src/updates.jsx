@@ -116,7 +116,7 @@ export function UpdateSettings({state,act}){
   </div>
   <UpdateReleaseSummary updates={updates} application={application} overview={overview}/>
    {overview.waiting&&!overview.runnerOnlyPending&&<UpdateBlockers updates={updates} act={act}/>}
-  <UpdateAction updates={updates} act={act}/>
+  <UpdateAction/>
   {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
   {(overview.current?.actionRequired||retryInstallation)&&<div className="a-update-current-action">
    {overview.current.component&&<p className="a-caption">Component: {overview.current.component}</p>}

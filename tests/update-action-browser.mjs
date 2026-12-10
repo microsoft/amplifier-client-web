@@ -19,10 +19,11 @@ const state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true}
  updates:{phase:'checked',updateAction:busy}};
 const shell=createShellHttpFixture(()=>state),calls=[],cases=[],errors=[];
 const evidence=process.env.AMPLIFIER_TEST_ARTIFACTS;
-let browser,vite,page,passed=false,failure=null,phase='initial';
+let browser,vite,page,passed=false,failure=null,phase='initial',loseUpdateReply=false;
 const updateCalls=()=>calls.filter(row=>row.action.startsWith('updates.'));
-const composer=()=>page.getByRole('textbox',{name:'Message Amplifier'});
-const entry=()=>page.locator('[data-part="update-entry"] button').first();
+const composer=()=>page.getByRole('textbox',{name:'Message Amplifier',includeHidden:true});
+const action=()=>page.locator('[data-part="update-action"]');
+const entry=()=>action().getByRole('button',{name:'Update Amplifier',exact:true});
 async function project(action){
  state.updates.updateAction=structuredClone(action);state.revision++;
  await page.evaluate(value=>window.emitState(value),shell.state());
@@ -50,6 +51,7 @@ try{
    if(body.action==='view.update')state.view={...state.view,...body.args.patch};
    if(body.action.startsWith('updates.')){
     assert.ok(['updates.waitForIdle','updates.cancelWait','updates.safeResume'].includes(body.action));
+    if(loseUpdateReply)return await route.abort('failed');
     if(body.action==='updates.cancelWait'){
      assert.deepEqual(body.args,state.updates.updateAction.cancelTarget);state.updates.updateAction={...busy};
     }else{
@@ -63,9 +65,11 @@ try{
   }catch(error){errors.push(String(error.stack||error));await route.abort('failed')}
  });
  await page.goto(vite.resolvedUrls.local[0]);await composer().fill('Keep this unfinished draft.');
- await expect(entry()).toHaveAccessibleName('Update ready');assert.equal(updateCalls().length,0);
+ await expect(page.locator('.a-work-header').getByRole('button',{name:'Settings',exact:true})).toBeVisible();
+ await expect(page.locator('[data-part="update-entry"]')).toHaveCount(0);assert.equal(updateCalls().length,0);
+ await openSettingsPage(page,'updates');await expect(entry()).toBeVisible();assert.equal(updateCalls().length,0);
  phase='busy chooser and focus';
- await entry().click();const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();
+ await entry().click();const dialog=page.locator('dialog.a-update-choice');await expect(dialog).toBeVisible();
  await expect(dialog.getByRole('button',{name:'Update when idle',exact:true})).toBeFocused();
  await expect(dialog.getByRole('button',{name:'Suspend and update',exact:true})).toHaveCount(0);
  await capture('busy-update-desktop');await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
@@ -88,16 +92,16 @@ try{
  phase='wait and exact cancel';
  await entry().click();await page.keyboard.down('Enter');await page.keyboard.down('Enter');await page.keyboard.up('Enter');
  await expect.poll(()=>updateCalls().length).toBe(1);await expect(dialog).toHaveCount(0);
- assert.equal(updateCalls()[0].action,'updates.waitForIdle');await expect(entry()).toHaveAccessibleName('Waiting for current work');
- await entry().click();await expect(dialog.getByRole('button',{name:'Cancel update',exact:true})).toBeVisible();
- await capture('waiting-update');await dialog.getByRole('button',{name:'Cancel update',exact:true}).click();
+ assert.equal(updateCalls()[0].action,'updates.waitForIdle');await expect(action().getByRole('status')).toHaveText('Waiting for current work');
+ await expect(action().getByRole('button',{name:'Cancel update',exact:true})).toBeVisible();
+ await capture('waiting-update');await action().getByRole('button',{name:'Cancel update',exact:true}).click();
  await expect.poll(()=>updateCalls().length).toBe(2);await expect(dialog).toHaveCount(0);
  assert.deepEqual(updateCalls()[1].args,{...target,requestId:updateCalls()[0].id});await draftKept();
  cases.push('Repeated Return requests one wait; exact cancellation preserves draft');
 
  phase='idle one-click';await project(ready);await entry().click();
  await expect.poll(()=>updateCalls().length).toBe(3);await expect(dialog).toHaveCount(0);
- await expect(entry()).toHaveAccessibleName('Finishing update…');await draftKept();cases.push('Idle update is one click without a confirmation');
+ await expect(action().getByRole('status')).toHaveText('Finishing update…');await draftKept();cases.push('Idle update is one click without a confirmation');
 
  phase='qualified suspend choice';await project({...busy,canSuspend:true});await entry().click();
  await dialog.getByRole('button',{name:'Suspend and update',exact:true}).click();
@@ -105,6 +109,9 @@ try{
  await expect(dialog).toHaveCount(0);await draftKept();cases.push('Only the qualified suspension projection offers Suspend and update');
  phase='settled';await project({...ready,target:null,phase:'unavailable',canApply:false});await expect(entry()).toHaveCount(0);
  await draftKept();
+ await page.getByRole('button',{name:'Close panel',exact:true}).click();
+ await expect(page.locator('.a-settings-experience')).toHaveCount(0);await expect(composer()).toBeVisible();await draftKept();
+ await expect(page.locator('.a-work-header').getByRole('button',{name:'Settings',exact:true})).toBeFocused();
  phase='current installation with retained update history';
  const historical={id:'a'.repeat(32),attemptId:'b'.repeat(32),kind:'ecosystem',phase:'ecosystem-runtime-lock',status:'failed',at:1};
  state.updates={...state.updates,phase:'checked',sequence:{stage:'complete'},
@@ -147,6 +154,14 @@ try{
  await expect(updates.getByRole('button',{name:/Mark as reviewed|Close unresolved notice/})).toHaveCount(0);
  assert.equal(updateCalls().length,4);assert.deepEqual(state.updates.diagnostics.lastFailure,historical);
  cases.push('A current issue keeps its action and clears on confirmed current state without review or replay');
+ phase='unknown request across Settings closure';await project(ready);loseUpdateReply=true;
+ await entry().click();await expect(action().getByRole('alert')).toContainText('outcome is unknown');
+ assert.equal(updateCalls().length,5);
+ await page.getByRole('button',{name:'Close panel',exact:true}).click();
+ await expect(page.locator('.a-settings-experience')).toHaveCount(0);await draftKept();
+ await openSettingsPage(page,'updates');await expect(action().getByRole('status')).toHaveText('Update status needs checking');
+ await expect(entry()).toHaveCount(0);assert.equal(updateCalls().length,5);await draftKept();
+ cases.push('Closing and reopening Settings retains an unknown current request without resubmission');
  assert.deepEqual(errors,[]);passed=true;
 }catch(error){failure=String(error.stack||error);process.exitCode=1;console.error(failure);await capture('failure').catch(()=>{})}
 finally{

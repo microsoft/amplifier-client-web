@@ -13,6 +13,7 @@ export function PrivacySettings({navigate,state,suggestionsSupported}){
 }
 export function AdvancedSettings({sections,navigate,state,suggestionsSupported}){
  const contributed=sections.flatMap(section=>section.pages).filter(([id])=>id.startsWith('shell:'));
+ const available=new Set(sections.flatMap(section=>section.pages.map(([id])=>id)));
  const groups=[
   ...(suggestionsSupported?[{title:'AI configuration',description:'Suggested messages: host setup and advanced instruction.',page:'suggestion-advanced'}]:[]),
   {title:'Model rules',description:'Routing profiles, roles, and model preference.',page:'routing'},
@@ -21,6 +22,6 @@ export function AdvancedSettings({sections,navigate,state,suggestionsSupported})
   {title:'Tool connections',description:'MCP connections, installation sources, and authentication.',page:'tool-connections'},
   {title:'Performance & runtime',description:'Ready conversations and terminal access.',pages:['model-capacity','ready-conversations','testing','automation','install-app']},
   {title:'Troubleshooting & recovery',description:'Diagnostics, backups, repair, and reset options.',pages:['diagnostics','repair','reset']},
- ];
+ ].map(group=>group.pages?{...group,pages:group.pages.filter(page=>available.has(page))}:group);
  return <><p className="a-everyday-intro">The full configuration, when you need it.</p><div className="a-everyday-list">{groups.map(group=>group.page?<SettingsLink key={group.title} title={group.title} description={group.description} page={group.page} count={state.attention?.pages?.[group.page]} onClick={()=>navigate(group.page)}/>:<details className="a-advanced-group" key={group.title}><summary><span><strong>{group.title}</strong><small>{group.description}</small></span><AttentionBadge count={group.pages.reduce((sum,page)=>sum+(state.attention?.pages?.[page]||0),0)}/><ChevronRight/></summary><div>{group.pages.map(page=><SettingsLink key={page} page={page} count={state.attention?.pages?.[page]} title={settingsTitle(page,sections)} onClick={()=>navigate(page)}/>)}</div></details>)}</div>{contributed.length>0&&<><h4>Extension settings</h4><div className="a-everyday-list">{contributed.map(([page,title])=><SettingsLink key={page} page={page} count={state.attention?.pages?.[page]} title={title} Icon={Layers} onClick={()=>navigate(page)}/>)}</div></>}</>;
 }

@@ -19,7 +19,8 @@ import {ChatPages,chatPageTitles} from './chat-pages';
 import {MarkdownComposer} from './markdown-composer.jsx';
 import {useTranscriptSuggestion} from './use-transcript-suggestion.jsx';
 import {SuggestionStatus} from './suggestion-status.jsx';
-import {settingsPatch,settingsEntry} from './settings-navigation.js';
+import {settingsPatch,settingsEntry,settingsOpenPatch} from './settings-navigation.js';
+import {UpdateActionContext,useUpdateAction} from './update-restart.jsx';
 import {createActionCatalogReader} from './action-catalog.js';
 import {suggestionScope,suggestionOutboxPending,supportsTranscriptSuggestions,suggestionSettingsState} from './transcript-suggestion.js';
 import {clearSuggestionModels} from './suggestion-model-settings.jsx';
@@ -734,12 +735,14 @@ function App(){
  useEffect(()=>{if(streamClient)layoutStarts.current.resume(serverState.current,clientResume())},[streamClient,state?.client?.historyScope,state?.client?.hostInstanceId]);
  useEffect(()=>root.current?actionFeedback.current.attach(root.current):undefined,[!!state,shell.ready]);
  const act=useCallback((name,args={},meta={})=>dispatch(name,args,meta).catch(e=>{if(meta.propagateError)throw e;return reportError(e)}),[dispatch,reportError]);
+ const updateAction=useUpdateAction({updates:state?.updates||{},act});
  const settingsEntryIntent=useRef(settingsEntry(location.search)),settingsEntryStarted=useRef(false);
  useEffect(()=>{
   if(!state?.client?.historyScope||!state?.client?.hostInstanceId||!settingsEntryIntent.current||settingsEntryStarted.current)return;
   settingsEntryStarted.current=true;
   const destination=settingsEntryIntent.current;
-  void dispatch('view.update',{patch:settingsPatch(destination)}).then(result=>{
+  const patch=destination==='settings'?settingsOpenPatch(window.matchMedia('(max-width:959px)').matches):settingsPatch(destination);
+  void dispatch('view.update',{patch}).then(result=>{
    if(result?.accepted!==true||settingsEntry(location.search)!==destination)return;
    const url=new URL(location.href);url.searchParams.delete('settings');history.replaceState(history.state,'',url);
   }).catch(reportError).finally(()=>{settingsEntryIntent.current=null});
@@ -1017,7 +1020,8 @@ function App(){
  useEffect(()=>{visualClient.current?.sync(voice,connected,state?.voice?.visual)},[voice,connected,state?.voice?.visual]);
  useEffect(()=>{voiceClient.current?.sync(state?.voice,connected)},[state?.voice,connected,voice.id]);
  const modeChange=m=>act('view.update',{patch:{mode:m}});
- const open=p=>{if(p==='new-session'){newChat();return;}panelFocus.current.capture(root.current);setError('');act('view.update',{patch:{panel:p,toolbarMenuOpen:false,...(p==='settings'&&window.matchMedia('(max-width:959px)').matches?{settingsSection:'index',settingsExpanded:[]}: {})}})};
+ const openSettings=useCallback(()=>{panelFocus.current.capture(root.current);setError('');return act('view.update',{patch:settingsOpenPatch(window.matchMedia('(max-width:959px)').matches)})},[act]);
+ const open=p=>{if(p==='new-session'){newChat();return;}if(p==='settings'){openSettings();return;}panelFocus.current.capture(root.current);setError('');act('view.update',{patch:{panel:p,toolbarMenuOpen:false}})};
  useEffect(()=>{
   const shortcut=event=>{
    if(event.key!==','||event.altKey||event.shiftKey||event.isComposing)return;
@@ -1025,13 +1029,11 @@ function App(){
    if(!(mac?event.metaKey&&!event.ctrlKey:event.ctrlKey&&!event.metaKey))return;
    event.preventDefault();
    if(!latest.current)return;
-   panelFocus.current.capture(root.current);
-   act('view.update',{patch:{panel:'settings',toolbarMenuOpen:false,
-    ...(window.matchMedia('(max-width:959px)').matches?{settingsSection:'index',settingsExpanded:[]}: {})}});
+   openSettings();
   };
   window.addEventListener('keydown',shortcut);
   return()=>window.removeEventListener('keydown',shortcut);
- },[act]);
+ },[openSettings]);
  const dismissPanel=()=>act('view.update',{patch:{panel:null}});
  const close=()=>settingsNavigation.current?settingsNavigation.current.close():dismissPanel();
  const settingsModal=panel==='settings'||panel==='appearance';
@@ -1518,7 +1520,7 @@ function App(){
  ]);
  if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><main className="boot" aria-label="Connect to Amplifier"><AppReloadNotice/><img src={logo} alt=""/><h1>Amplifier</h1><p role={authenticationRequired||error||shell.error?'alert':'status'}>{authenticationRequired?'Sign in to reconnect to Amplifier.':error||shell.error||'Connecting to your workspace…'}</p>{(authenticationRequired||error||shell.error)&&<><button type="button" onClick={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}>{authenticationRequired?'Sign in':'Retry connection'}</button>{!authenticationRequired&&<p><a href="?shell=recovery">Open recovery mode</a></p>}</>}</main></AppReloadContext.Provider>;
  if(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed')return <div className="boot" role="alert"><h1>Appearance unavailable</h1><p>{state.appearance?.error||'Appearance preferences could not be loaded. Your saved data was not replaced.'}</p><button type="button" onClick={()=>setBootAttempt(value=>value+1)}>Retry connection</button></div>;
- return <ComputersProvider state={state} session={session} act={dispatch} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={root} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...(presentation.accent?{'--a-accent':presentation.accent}:{})}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
+ return <UpdateActionContext.Provider value={updateAction}><ComputersProvider state={state} session={session} act={dispatch} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={root} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...(presentation.accent?{'--a-accent':presentation.accent}:{})}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
   {activeCss&&<style>{activeCss}</style>}<ButtonTooltips rootRef={root}/>
   <style>{responsiveNavigation}</style><style>{workShellCss}</style><style>{windowControlsOverlayCss}</style><style>{chatPresentationCss}</style><style>{mainRefreshCss}</style><style>{canvasExperienceCss}</style><style>{compactComposerCss}</style>
   <div className="a-window-chrome-blend" aria-hidden="true"/>
@@ -1642,6 +1644,6 @@ function App(){
    <button type="button" className="a-soft" data-action="state.export" onClick={()=>act('state.export')}><Download/>Export app state</button><p className="a-caption">Also available to integrations as window.amplifier.getState(), getActions(), and dispatch().</p></>}
    {panel==='delete-session'&&<ChatDelete key={session?.id} id={session?.id} act={dispatch} cancel={close}/>}{(panel==='settings'||panel==='appearance')&&settingsSurface }
   </section></div>}
- </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider>;
+ </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider></UpdateActionContext.Provider>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
