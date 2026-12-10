@@ -266,7 +266,10 @@ try{
  // Routine Updates shows only the current host-owned work list. Historical
  // stopped chats are not inferred from diagnostics or restored as user chores.
  const target={hostInstanceId:'fixture-shell-host',revision:'a'.repeat(40),generation:'b'.repeat(32),attemptId:'fixture-update'};
- state.updates={phase:'app-staged',forceRestartTarget:target,pendingApp:{...target,latest:'v99.0.0'},
+ // The host owns the current status. For a prepared update that waits for
+ // work it sends this activation and this status; the page shows them as sent.
+ state.updates={phase:'app-staged',activation:'waiting',forceRestartTarget:target,pendingApp:{...target,latest:'v99.0.0'},
+  currentStatus:{status:'waiting',title:'Update ready; waiting for work',detail:'Amplifier will finish updating when current work is finished.',actionRequired:false,action:null,component:null},
   application:{id:'application',kind:'app',label:'Amplifier Unified',current:'98.0.0',latest:'v99.0.1',status:'update'},
   blockers:[{kind:'conversation',label:'Fixture running conversation',sessionId:'chat',title:'chat'},
    {kind:'worker',label:'Fixture background worker',sessionId:'chat',title:'chat'},
@@ -286,7 +289,7 @@ try{
   await page.locator('.a-update-force-restart').screenshot({path:artifact+'/restart-action-mobile.png'});
   await expect(page.getByRole('alertdialog',{name:'Confirm update restart'})).toHaveCount(0);
   assert.equal(calls.filter(c=>c.action==='updates.forceRestart').length,0);
- await expect(page.locator('[data-part="application-update"]')).toContainText('Waiting for work to finish');
+ await expect(page.locator('[data-part="application-update"]')).toContainText('Update ready; waiting for work');
  await expect(summary).toHaveText('View work delaying the update');
  await summary.focus();await summary.press('Enter');
  await expect(blockers.locator('li')).toHaveText([
