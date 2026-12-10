@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom';
 import {AlertCircle,CircleHelp,PauseCircle,Clock3,Check,Copy,FolderOpen,LoaderCircle,MessageCircle,MoreHorizontal} from 'lucide-react';
 import {relativeActivity,attentionTone} from './navigation-presentation';
 import './navigation-details.css';
-import {NavigationOpen,useNarrowScreen,useModalFocus} from './responsive-navigation';
+import {NavigationOpen,NavigationSelection,useNarrowScreen,useModalFocus} from './responsive-navigation';
 
 export function useActivityClock(){
  const [now,setNow]=useState(()=>Date.now()/1000);
@@ -45,9 +45,16 @@ export function navigationDetailsContext(state){
 // Portals stay inside the rail's outer slot, outside its scroll/clip container.
 // Peeking is local presentation only: it never selects a chat or changes recency.
 export function NavigationRow({className='',label,children,details,expanded=false,contextKey,...props}){
- const narrow=useNarrowScreen(),navigationOpen=useContext(NavigationOpen);
+ const narrow=useNarrowScreen(),navigationOpen=useContext(NavigationOpen),selection=useContext(NavigationSelection)??contextKey;
  const row=useRef(null),panel=useRef(null),scrim=useRef(null),trigger=useRef(null),opening=useRef(null),closing=useRef(null),focusRequested=useRef(false),returnIntent=useRef(null),id=useId();
- const [open,setOpen]=useState(false),[locked,setLocked]=useState(false),[position,setPosition]=useState({left:0,top:0});
+ const [opened,setOpen]=useState(false),[openedFor,setOpenedFor]=useState(selection),[locked,setLocked]=useState(false),[position,setPosition]=useState({left:0,top:0});
+ // A peek belongs to the selection it was opened in. Under another selection
+ // it is closed in the same render, so the commit that shows a newly chosen
+ // chat never holds the old flyout. The composer's focus claim after a
+ // selection is made once and treats a visible dialog as unsafe. `contextKey`
+ // comes with the row's list data, a snapshot later, and the layout effect
+ // below acts a render after that: both were too late for the claim.
+ const open=opened&&openedFor===selection;
  const clear=()=>{clearTimeout(opening.current);clearTimeout(closing.current)};
  const close=(focus=false)=>{clear();focusRequested.current=false;returnIntent.current=focus?{node:trigger.current,contextKey}:null;setOpen(false);setLocked(false)};
  useModalFocus(panel,navigationOpen&&narrow&&open,()=>close(true));
@@ -62,11 +69,11 @@ export function NavigationRow({className='',label,children,details,expanded=fals
   if(row.current?.closest('[data-reordering="true"]'))return;
   if(!lock&&document.querySelector('.a-navigation-flyout[data-locked="true"]'))return;
   document.dispatchEvent(new CustomEvent('amplifier-navigation-details',{detail:id}));
-  focusRequested.current=lock;setLocked(lock);setOpen(true);
+  focusRequested.current=lock;setLocked(lock);setOpenedFor(selection);setOpen(true);
  };
  useEffect(()=>()=>clear(),[]);
  useEffect(()=>{if(!navigationOpen)close()},[navigationOpen]);
- useLayoutEffect(()=>{close()},[contextKey]);
+ useLayoutEffect(()=>{close()},[contextKey,selection]);
  useEffect(()=>{if(expanded)show(true)},[expanded]);
  useEffect(()=>{
   if(!open)return;

@@ -3,7 +3,8 @@ import {OutputSettings} from './outputs';
 import {PublishingSettings} from './publishing';
 import {ChatOverview} from './work-overview';
 import {PermissionHistory,approvalGroups} from './approval-card';
-import {NavigationOpen,useModalFocus,navigationExpanded} from './responsive-navigation';
+import {NavigationOpen,NavigationSelection,useModalFocus,navigationExpanded} from './responsive-navigation';
+import {navigationDetailsContext} from './navigation-details';
 import {CanvasControlsHost,CanvasPrimaryActionsHost,CanvasDocumentRefresh,CanvasVersionLoadProvider,CanvasDetailsAction,canvasVersionLabel} from './canvas-controls';
 import {CanvasOverviewSection,useCanvasReading,useCanvasOverviewState} from './canvas-overview-state';
 import {CanvasWorkspace} from './canvas-workspace';
@@ -40,7 +41,7 @@ export function WorkspaceRail({state,session,act,selectSession,newSession,shell,
  useModalFocus(nav,narrow&&expanded,close,'#navigation-toggle');
  const workspaces=visibleWorkspaces(state),workspace=workspaces.find(w=>w.id===state.selectedWorkspaceId);
  const add=()=>{(newSession||(()=>act('session.draft',{})))();if(!pinned)patch(act,{navExpanded:false})};
- return <NavigationOpen.Provider value={expanded}><ChatShortcutScope navigation={nav} enabled={expanded&&!view.panel&&!view.toolbarMenuOpen&&!draft.mode&&!view.canvasFocused} scope={[state.selectedSessionId,view.workSurface,view.workWorkspaceId,view.navChatScope].join(':')}>{narrow&&expanded&&<div className="a-navigation-scrim" onClick={close}/>}
+ return <NavigationOpen.Provider value={expanded}><NavigationSelection.Provider value={navigationDetailsContext(state)}><ChatShortcutScope navigation={nav} enabled={expanded&&!view.panel&&!view.toolbarMenuOpen&&!draft.mode&&!view.canvasFocused} scope={[state.selectedSessionId,view.workSurface,view.workWorkspaceId,view.navChatScope].join(':')}>{narrow&&expanded&&<div className="a-navigation-scrim" onClick={close}/>}
  <aside ref={nav} id="workspace-navigation" role={narrow?'dialog':undefined} aria-modal={narrow&&expanded||undefined} aria-owns={narrow&&expanded?'navigation-toggle':undefined} hidden={!expanded} inert={!expanded} className={`a-nav-slot ${pinned?'is-pinned':''} ${expanded?'is-expanded':''}`} data-peeking={peek?.active||undefined} data-docked={layout.docked} data-part="navigation" aria-label="Workspaces and chats" {...peek?.panel} onClick={e=>{if(narrow&&e.target.closest('[data-navigation-select],[data-action="session.select"]'))close()}}>
   <div className="a-nav-rail">
    <div className="a-nav-head a-sidebar-modes"><div className="a-sidebar-organizations" role="group" aria-label="Sidebar view">{supportsStatus?['browse','status'].map(mode=><button type="button" key={mode} aria-pressed={(view.navMode||'browse')===mode} onClick={()=>patch(act,{navMode:mode})}>{mode==='browse'?'Browse':'Status'}</button>):<strong>Browse</strong>}</div><button className="a-sidebar-new a-icon" type="button" onClick={add} data-action="session.draft" aria-label="New chat" title="New chat"><MessageSquarePlus/></button></div>
@@ -51,7 +52,7 @@ export function WorkspaceRail({state,session,act,selectSession,newSession,shell,
    </div>{footer}
   </div>
   {layout.docked&&<PaneResizer layout={layout} pane="nav"/>}
- </aside></ChatShortcutScope></NavigationOpen.Provider>;
+ </aside></ChatShortcutScope></NavigationSelection.Provider></NavigationOpen.Provider>;
 }
 
 export function SessionHistoryControls({session,messages=session?.messages,act,onLoadEarlier,hideEarlier=false}){

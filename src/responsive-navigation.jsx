@@ -1,6 +1,10 @@
 import React,{createContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 
 export const NavigationOpen=createContext(true);
+// The page's own selection context (chat, workspace, surface). Navigation rows
+// get their list data, and with it their context, in a later snapshot than the
+// page's state. A row that must follow the selection at once reads this.
+export const NavigationSelection=createContext(null);
 // Navigation can sit beside a 360px chat and a 216–240px sidebar above this
 // width. Keep separate from compact header/Canvas rules at 760/900px.
 export const NAVIGATION_NARROW_QUERY='(max-width: 640px)';
