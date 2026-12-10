@@ -12,7 +12,7 @@ const unrelated='ValueError: Unsupported runtime control: goal.get';
 function fixture(page='updates'){
  return {view:settingsPatch(page),setup:{providers:[]},settings:{updates:{autoCheck:true,autoInstall:false,intervalHours:8}},
   management:{phase:'error',operation:'runtime.control',error:unrelated},
-  updates:{phase:'app-staged',application:{current:'1.0.0',latest:'v1.0.1',status:'update'},pendingApp:{latest:'v1.0.1'},
+  updates:{phase:'app-staged',currentStatus:{status:'waiting',title:'Waiting for work to finish',detail:'The prepared update will continue when work finishes.'},application:{current:'1.0.0',latest:'v1.0.1',status:'update'},pendingApp:{latest:'v1.0.1'},
    blockers:['one','two','three'].map(sessionId=>({kind:'conversation',sessionId,label:'Conversation work is running or finishing'}))}};
 }
 function render(state){
@@ -33,6 +33,7 @@ test('Updates keeps its queued work and preferences without unrelated runtime er
 });
 test('Updates still shows its own failure while an unrelated management failure is retained',()=>{
  const state=fixture();state.updates.phase='error';state.updates.error='The managed restart request was rejected.';
+ state.updates.currentStatus={status:'action-required',actionRequired:true,title:'Updates need attention',detail:state.updates.error};
  const html=render(state);
  assert.match(html,/Updates need attention/);
  assert.match(html,/role="alert"[\s\S]*The managed restart request was rejected\./);

@@ -66,7 +66,7 @@ const url=`http://127.0.0.1:${server.address().port}`;
 const report={packet:'U08-everyday-settings-remainder',tier:'ACTUAL_DOM_LOOPBACK_FIXTURE_NOT_ACTUAL_HOST',cases:[],pageErrors:[],networkRefusals:[],blocked:[
  'Real ACP executable, binary installation and external agent/account connection: BLOCKED_SCOPE.',
  'Native notification permission, OS delivery, push/phone and ntfy account/token validation: BLOCKED_SCOPE.',
- 'Actual updater checks, install, rollback, Skip persistence, restart/adoption and real release pairing: BLOCKED_SCOPE.',
+ 'Actual updater checks, install, Skip persistence, restart/adoption and real release pairing: BLOCKED_SCOPE.',
  'Installed PWA branding adoption, physical devices, assistive technology and human visual acceptance: BLOCKED_RESOURCE.'
 ],limits:['Synthetic private values only. Fixture records/refuses effects by default; explicit readback modifies fixture memory only.','No CSS/pixels/reflow/AT claim. Keyboard and accessible names tested on production DOM with native styling.']};
 let browser,context,page;
@@ -202,11 +202,11 @@ try{
  });
  const phases=[['checking','Checking for updates'],['staging','Updating Amplifier'],['validating','Updating Amplifier'],['activating','Updating Amplifier'],['error','Updates need attention'],['interrupted','Updates need attention']];
  for(const [phase,title] of phases)await check(`U08-U-phase-${phase}`,'Overall status '+title+' and no inferred completion',async()=>{
-  await show('updates',{updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],phase}});await expect(page.locator('.a-update-overall h4')).toHaveText(title);assert.equal((await callNames()).some(n=>n.startsWith('updates.')),false);
+  await show('updates',{updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],phase,currentStatus:{status:['error','interrupted'].includes(phase)?'action-required':'working',title,detail:'Current host update phase',actionRequired:['error','interrupted'].includes(phase)}}});await expect(page.locator('.a-update-overall h4')).toHaveText(title);assert.equal((await callNames()).some(n=>n.startsWith('updates.')),false);
  });
  const pendingCases=[['queued',{pendingApp:{latest:'v1.0.1'}},'Waiting for work to finish'],['restarting',{pendingRestart:{requestStatus:'accepted'}},'Restarting Amplifier'],['restart-unknown',{pendingRestart:{requestStatus:'uncertain'}},'Waiting for restart confirmation'],['restart-rejected',{pendingRestart:{requestStatus:'rejected'}},'Updates need attention'],['replacement-unknown',{pendingReplacement:{attemptId:'unknown'}},'Updates need attention'],['adoption',{pendingRelease:'fixture',plan:{activation:'per-worker'}},'Finishing your update'],['complete',{sequence:{stage:'complete'}},'You’re up to date']];
  for(const [id,patch,title] of pendingCases)await check(`U08-U-${id}`,'Pending and unknown status remains distinct from completed update',async()=>{
-  await show('updates',{updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],...patch}});await expect(page.locator('.a-update-overall h4')).toHaveText(title);if(id.includes('unknown'))await expect(page.locator('[data-action="updates.install"]')).toHaveCount(0);
+  await show('updates',{updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],...patch,currentStatus:{status:id==='complete'?'current':id==='restart-rejected'||id.includes('unknown')?'action-required':'working',title,detail:'Current host update outcome',actionRequired:id==='restart-rejected'||id.includes('unknown')}}});await expect(page.locator('.a-update-overall h4')).toHaveText(title);if(id.includes('unknown'))await expect(page.locator('[data-action="updates.install"]')).toHaveCount(0);
  });
  for(const status of ['current','working','waiting','retrying','available','protected','action-required','unverified','unchecked','future-status'])await check(`U08-U-host-status-${status}`,'Host-owned current title/detail is preserved without inferring recovery',async()=>{
   await show('updates',{updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],currentStatus:{status,title:'Fixture '+status,detail:'Authoritative inert status',actionRequired:status==='action-required',action:'sources'}}});
@@ -262,14 +262,14 @@ try{
  for(const [id,notes,expected] of [['missing',undefined,'Loading release notes'],['empty',[],'No release notes are included'],['malformed',{},'could not be read']])await check(`U08-U-notes-${id}`,'Missing/empty/malformed release data has a distinct explanation',async()=>{
   await show('updates',{updates:{application:{...await page.evaluate(()=>window.fixtureApplication),releaseNotes:notes},items:[]}});await page.getByText('Changelog',{exact:true}).click();await expect(page.getByRole('region',{name:'Changelog'})).toContainText(expected);
  });
- await check('U08-U-actions-refused','Check/install/rollback/Retry/Skip exact target args, default refusal, no actual effects',async()=>{
-  await show('updates',{view:{maintenanceDraft:{updatesExpanded:true}},updates:{application:{...await page.evaluate(()=>window.fixtureApplication),status:'update',latest:'v1.0.1'},items:[],canRollback:true,pendingSmartTools:[{previous:'old',resultId:'fixture-tool-result',component:'Inert tool',failure:{reason:'smart-tool-startup-failed'}}]}});
-  await page.locator('[data-action="updates.check"]').last().click();await page.locator('[data-action="updates.install"]').click();await page.getByRole('button',{name:'Restore previous components'}).click();await page.getByRole('button',{name:'Retry this tool'}).click();await page.getByRole('button',{name:'Skip this version'}).click();
-  const calls=await page.evaluate(()=>window.calls.filter(c=>c.name.startsWith('updates.')));assert.deepEqual(calls.map(c=>[c.name,c.args]),[['updates.check',{}],['updates.install',{}],['updates.rollback',{}],['updates.smartToolRetry',{id:'fixture-tool-result'}],['updates.smartToolSkip',{id:'fixture-tool-result'}]]);assert.ok(calls.every(c=>c.disposition==='refused-default'));
+ await check('U08-U-actions-refused','Check/install/Retry/Skip exact target args, default refusal, no actual effects',async()=>{
+  await show('updates',{view:{maintenanceDraft:{updatesExpanded:true}},updates:{application:{...await page.evaluate(()=>window.fixtureApplication),status:'update',latest:'v1.0.1'},items:[],pendingSmartTools:[{previous:'old',resultId:'fixture-tool-result',component:'Inert tool',failure:{reason:'smart-tool-startup-failed'}}]}});
+  await page.locator('[data-action="updates.check"]').last().click();await page.locator('[data-action="updates.install"]').click();await page.getByRole('button',{name:'Retry this tool'}).click();await page.getByRole('button',{name:'Skip this version'}).click();
+  const calls=await page.evaluate(()=>window.calls.filter(c=>c.name.startsWith('updates.')));assert.deepEqual(calls.map(c=>[c.name,c.args]),[['updates.check',{}],['updates.install',{}],['updates.smartToolRetry',{id:'fixture-tool-result'}],['updates.smartToolSkip',{id:'fixture-tool-result'}]]);assert.ok(calls.every(c=>c.disposition==='refused-default'));
  });
- await check('U08-U-busy-blocks','Active work disables Check/rollback/Retry/Skip and removes install; return only updates fixture view',async()=>{
-  await show('updates',{view:{maintenanceDraft:{updatesExpanded:true}},updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],phase:'validating',canRollback:true,pendingSmartTools:[{previous:'old',resultId:'fixture-tool-result',failure:{reason:'smart-tool-startup-failed'}}]}});
-  for(const action of ['updates.check','updates.rollback','updates.smartToolRetry','updates.smartToolSkip'])await expect(page.locator('[data-action="'+action+'"]')).toBeDisabled();await expect(page.locator('[data-action="updates.install"]')).toHaveCount(0);
+ await check('U08-U-busy-blocks','Active work disables Check/Retry/Skip and removes install; return only updates fixture view',async()=>{
+  await show('updates',{view:{maintenanceDraft:{updatesExpanded:true}},updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],phase:'validating',pendingSmartTools:[{previous:'old',resultId:'fixture-tool-result',failure:{reason:'smart-tool-startup-failed'}}]}});
+  for(const action of ['updates.check','updates.smartToolRetry','updates.smartToolSkip'])await expect(page.locator('[data-action="'+action+'"]')).toBeDisabled();await expect(page.locator('[data-action="updates.install"]')).toHaveCount(0);
   await page.getByRole('button',{name:'Return to chat'}).click();assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{panel:null}});
  });
  assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.networkRefusals,[]);

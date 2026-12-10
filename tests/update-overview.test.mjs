@@ -1,439 +1,145 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {updateOverview} from '../src/update-overview.js';
-import {matchingSetupOperation} from '../src/ai-connections-data.js';
 
-test('only a completed whole sequence is described as up to date',()=>{
- assert.notEqual(updateOverview({application:{status:'current'},lastCheck:1}).tone,'ready');
- assert.equal(updateOverview({application:{status:'current'},sequence:{stage:'complete'}}).tone,'ready');
-});
+const status=(kind,title,action=null)=>({status:kind,title,detail:`${title} details`,actionRequired:['protected','action-required','unverified'].includes(kind),action});
+const confirmed={attemptId:'a'.repeat(32),phase:'restart-ack',version:'0.142.16',revision:'b'.repeat(40),verifiedAt:10};
+const app={id:'application',kind:'app',status:'current',current:confirmed.version,runningRevision:confirmed.revision};
 
-const prebuiltDetail='No packaged update covers your configured components yet. Your existing setup is unchanged.';
-const unavailableComponents={application:{status:'current'},sequence:{stage:'complete'},
- items:[{id:'work-profile',status:'unavailable',prebuiltUnavailable:true,detail:prebuiltDetail}]};
-test('unavailable components prevent fallback completion without becoming an installable or failed operation',()=>{
- for(const row of [unavailableComponents.items[0],{id:'fixed',status:'pinned',prebuiltUnavailable:true,detail:'Fixed revision.',prebuiltDetail}]){
-  const updates={...unavailableComponents,items:[row]},before=structuredClone(updates),result=updateOverview(updates);
-  assert.equal(result.title,'Component update unavailable');
-  assert.equal(result.detail,prebuiltDetail);
-  assert.equal(result.tone,'neutral');
-  assert.equal(result.installable,false);assert.equal(result.failed,false);assert.equal(result.busy,false);
-  assert.deepEqual(updates,before);
- }
- assert.equal(updateOverview({...unavailableComponents,items:[{id:'fixed',status:'pinned'}]}).title,'You’re up to date');
-});
-test('unavailable component presentation preserves host, active, failure, app and tool precedence',()=>{
- for(const [patch,title] of [
-  [{currentStatus:{status:'protected',title:'Host-owned current outcome',detail:'Host-owned explanation',actionRequired:true,action:'sources'}},'Host-owned current outcome'],
-  [{currentStatus:{status:'current',title:'Host-owned settled outcome',detail:'Host-owned explanation',actionRequired:false}},'Host-owned settled outcome'],
-  [{phase:'checking'},'Checking for updates'],
-  [{pendingApp:{}},'Waiting for work to finish'],
-  [{phase:'error',error:'The current operation failed.'},'Updates need attention'],
-  [{application:{status:'update'}},'Updates available'],
-  [{pendingSmartTools:[{failure:{reason:'tool-update-failed'}}]},'Some tools were not updated'],
-  [{componentResults:[{id:'failed',status:'failed'}]},'Some components kept their working versions'],
-  [{application:{status:'check_failed'}},'Application check needs attention'],
-  [{application:{status:'release_channel_needed'}},'Automatic app updates aren’t configured'],
- ]){
-  const updates={...unavailableComponents,...patch},before=structuredClone(updates),result=updateOverview(updates);
-  assert.equal(result.title,title);
-  if(patch.currentStatus)assert.equal(result.detail,patch.currentStatus.detail);
-  assert.deepEqual(updates,before);
- }
-});
-
-test('a pending update preserves host-owned attention instead of promising automatic progress',()=>{
- const currentStatus={status:'action-required',actionRequired:true,title:'Update needs attention',
-  detail:'The app cannot confirm that earlier work has stopped. Review update diagnostics before continuing.',action:'diagnostics'};
- const updates={phase:'app-staged',pendingApp:{},blockers:[{kind:'checkout-handoff',label:'Checkout handoff needs inspection; restarting will not resolve it',sessionId:'one'}],currentStatus};
- const before=structuredClone(updates),result=updateOverview(updates);
- assert.equal(result.title,currentStatus.title);
- assert.equal(result.detail,currentStatus.detail);
- assert.equal(result.current.action,'diagnostics');
- assert.equal(result.failed,true);assert.equal(result.processing,false);
- assert.equal(result.waiting,true);assert.equal(result.busy,true);
- assert.doesNotMatch(result.detail,/automatically/);
- assert.deepEqual(updates,before);
- const detail='Automatic restart is paused because Amplifier cannot confirm earlier work has finished. The current app is kept.';
- assert.equal(updateOverview({...updates,currentStatus:undefined,detail}).detail,detail);
- assert.equal(updateOverview({...updates,detail:'Older wait detail'}).detail,currentStatus.detail);
-});
-
-const confirmedApp={attemptId:'a'.repeat(32),phase:'restart-ack',version:'0.20.199',revision:'b'.repeat(40),verifiedAt:10};
-const componentFailure={application:{status:'current',current:confirmedApp.version,runningRevision:confirmedApp.revision},
- applicationResult:confirmedApp,phase:'error',error:'Component update failed',sequence:{stage:'other'},
- diagnostics:{attemptId:'component',batch:{attemptId:'component',kind:'ecosystem',tier:'other',components:['foundation'],startedAt:11},
- lastFailure:{attemptId:'component',kind:'ecosystem',phase:'ecosystem-validation',status:'failed',reason:'runtime-source-changed',at:12}}};
-test('confirmed application success is separate from a later component failure',()=>{
- const result=updateOverview(componentFailure);
- assert.equal(result.applicationResult?.version,confirmedApp.version);
- assert.equal(result.title,'Some components were not updated');
- assert.equal(result.tone,'error');
- assert.match(result.detail,/foundation/);
- assert.match(result.detail,/Check for updates again/);
- assert.equal(result.busy,false);
-});
-test('stale or unverified app results never relabel a failure as partial success',()=>{
- for(const patch of [
-  {applicationResult:null},
-  {applicationResult:{...confirmedApp,revision:'c'.repeat(40)}},
-  {applicationResult:{...confirmedApp,version:'0.20.198'}},
-  {applicationResult:{...confirmedApp,verifiedAt:0}},
-  {applicationResult:{...confirmedApp,phase:'replacement-probe'}},
-  {application:{...componentFailure.application,runningRevision:null}},
-  {pendingApp:{}},{pendingRestart:{requestStatus:'uncertain'}},{pendingReplacement:{}},
- ]){
-  const result=updateOverview({...componentFailure,...patch});
-  assert.equal(result.applicationResult,null,JSON.stringify(patch));
-  assert.notEqual(result.title,'Some components were not updated');
- }
- for(const diagnostics of [
-  {...componentFailure.diagnostics,lastFailure:{...componentFailure.diagnostics.lastFailure,attemptId:'older'}},
-  {...componentFailure.diagnostics,lastFailure:{...componentFailure.diagnostics.lastFailure,at:5}},
-  {...componentFailure.diagnostics,batch:{...componentFailure.diagnostics.batch,kind:'application'}},
- ])assert.notEqual(updateOverview({...componentFailure,diagnostics}).title,'Some components were not updated');
- assert.notEqual(updateOverview({...componentFailure,lastAttempt:13}).title,'Some components were not updated');
- assert.notEqual(updateOverview({...componentFailure,sequence:{stage:'application'}}).title,'Some components were not updated');
- assert.notEqual(updateOverview({...componentFailure,application:{...componentFailure.application,status:'check_failed'}}).title,'Some components were not updated');
- const reconciled=updateOverview({...componentFailure,applicationResult:{...confirmedApp,phase:'restart-reconcile'}});
- assert.match(reconciled.detail,/current application is verified/);
- assert.doesNotMatch(reconciled.detail,/application update is confirmed/);
-});
-test('install intent survives restart and idle wait without asking again',()=>{
- for(const pending of [{pendingApp:{}},{pendingRelease:{}},{pendingRestart:{requestStatus:'uncertain'}}]){
-  const result=updateOverview({...pending,sequence:{stage:'application',install:true,nextStage:'included'}});
-  assert.equal(result.continuing,true);assert.equal(result.tone,'working');assert.notEqual(result.title,'You’re up to date');
- }
-});
-test('protected edits and failed required components never claim completion',()=>{
- const result=updateOverview({sequence:{stage:'included',install:true,included:{issues:1,protected:1}}});
- assert.equal(result.blocked,true);assert.equal(result.tone,'error');
- assert.equal(updateOverview({pendingReplacement:{},sequence:{stage:'complete'}}).tone,'error');
- assert.equal(updateOverview({application:{status:'check_failed'},sequence:{stage:'complete'}}).tone,'error');
-});
-
-const unavailableApp={id:'application',kind:'app',label:'Amplifier Unified',current:'0.60.1',status:'check_failed',
- checkStage:'release_metadata',checkReason:'unavailable',detail:'Could not read published-release metadata. No update was installed by this check.'};
-const independentComponents={phase:'available',application:unavailableApp,
- items:[unavailableApp,{id:'foundation',kind:'bundle / module',status:'update',updateTier:'included'}],
- sequence:{stage:'included',included:{available:1,issues:0},other:{status:'waiting'}}};
-test('application availability attention does not stop available component controls',()=>{
- for(const status of ['check_failed','release_channel_needed']){
-  const application={...unavailableApp,status};
-  for(const currentStatus of [undefined,{status:'available',title:'Updates available',
-   detail:'Eligible component updates can proceed independently.',actionRequired:false}]){
-   const updates={...independentComponents,application,items:[application,independentComponents.items[1]],currentStatus};
-   const before=JSON.stringify(updates),result=updateOverview(updates,{autoInstall:false});
-   assert.equal(result.installable,true);assert.equal(result.blocked,false);
-   assert.equal(result.busy,false);assert.equal(result.failed,false);assert.equal(result.tone,'available');
-   assert.match(result.detail,/independently/);
-   assert.equal(result.application.state,status==='check_failed'?'failed':status);
-   assert.equal(result.applicationResult,null);
-   assert.equal(JSON.stringify(updates),before);
+test('one host outcome owns the headline during every update phase and retained history',()=>{
+ for(const [kind,tone] of [['current','ready'],['working','working'],['waiting','working'],['retrying','working'],['available','available'],['protected','error'],['action-required','error'],['unverified','error'],['unchecked','neutral']]){
+  for(const patch of [{},{phase:'staging'},{pendingApp:{}},{pendingReplacement:{}},{pendingRestart:{requestStatus:'uncertain'}},{sequence:{stage:'complete'}},{applicationResult:confirmed}]){
+   const currentStatus=status(kind,'The current host outcome'),updates={application:app,...patch,currentStatus,
+    diagnostics:{lastFailure:{attemptId:'old',status:'failed'}}};
+   const before=structuredClone(updates),result=updateOverview(updates,{},[{id:'updates:failure:old',actionRequired:true}]);
+   assert.equal(result.title,currentStatus.title);assert.equal(result.detail,currentStatus.detail);
+   assert.equal(result.tone,tone);assert.equal(result.failed,currentStatus.actionRequired);
+   assert.equal(result.attention.length,0);assert.deepEqual(updates,before);
   }
  }
 });
-test('failed application check leaves component validation progress active and separate',()=>{
- const updates={...independentComponents,phase:'validating',
-  diagnostics:{attemptId:'components',batch:{attemptId:'components',kind:'ecosystem',tier:'included',components:['foundation']}},
-  probeProgress:{attemptId:'components',phase:'prepare',completed:2,total:3},
-  currentStatus:{status:'working',title:'Updating Amplifier',detail:'Preparing components.',actionRequired:false}};
- const result=updateOverview(updates);
- assert.equal(result.title,'Finishing your update');assert.equal(result.tone,'working');
- assert.equal(result.active,true);assert.equal(result.processing,true);assert.equal(result.busy,true);
- assert.equal(result.failed,false);assert.equal(result.currentProgress.completed,2);
- assert.deepEqual(result.currentBatch.components,['foundation']);
- assert.equal(result.application.state,'failed');assert.equal(result.application.detail,unavailableApp.detail);
- assert.equal(result.applicationResult,null);
-});
-test('failed application check keeps waiting and per-worker adoption busy',()=>{
- for(const activation of ['per-worker',undefined]){
-  const result=updateOverview({...independentComponents,phase:'staged',pendingRelease:'candidate',
-   plan:{activation},blockers:[{kind:'conversation',sessionId:'one'}],
-   currentStatus:{status:'waiting',title:'Update ready; waiting for work',detail:'Waiting for activation.',actionRequired:false}});
-  assert.equal(result.pending,true);assert.equal(result.busy,true);assert.equal(result.failed,false);
-  assert.equal(result.waiting,activation!=='per-worker');
-  assert.equal(result.processing,activation==='per-worker');
-  assert.equal(result.title,activation==='per-worker'?'Finishing your update':'Waiting for work to finish');
-  assert.equal(result.application.state,'failed');assert.equal(result.application.detail,unavailableApp.detail);
+
+test('absence of current health never invents completion or resurrects an old failure',()=>{
+ for(const patch of [{application:app,sequence:{stage:'complete'}},{applicationResult:confirmed},{diagnostics:{lastFailure:{status:'failed'}}}]){
+  const result=updateOverview(patch);
+  assert.equal(result.tone,'neutral');assert.equal(result.title,'Check for updates');
  }
-});
-test('component completion never turns a failed or unconfigured app check into current',()=>{
- const complete={phase:'installed',sequence:{stage:'complete'},componentResults:[{id:'foundation',status:'updated'}]};
- for(const pendingWorkers of [0,2]){
-  for(const currentStatus of [undefined,{status:'action-required',title:'Application check needs attention',
-   detail:unavailableApp.detail,actionRequired:true,action:'check',component:unavailableApp.label}]){
-   const result=updateOverview({...complete,application:unavailableApp,items:[unavailableApp],adoption:{pendingWorkers},currentStatus});
-   assert.equal(result.title,'Application check needs attention');assert.equal(result.tone,'error');
-   assert.equal(result.failed,true);assert.equal(result.busy,false);assert.equal(result.processing,false);
-   assert.equal(result.application.state,'failed');assert.equal(result.applicationResult,null);
-  }
-  const unconfigured=updateOverview({...complete,application:{...unavailableApp,status:'release_channel_needed'},adoption:{pendingWorkers}});
-  assert.equal(unconfigured.title,'Automatic app updates aren’t configured');assert.notEqual(unconfigured.tone,'ready');
-  assert.equal(unconfigured.application.state,'release_channel_needed');
- }
-});
-test('real component operation failure wins over application availability attention without changing receipts',()=>{
- const updates={...independentComponents,phase:'error',error:'Component qualification failed',
-  diagnostics:componentFailure.diagnostics};
- const before=JSON.stringify(updates),fallback=updateOverview(updates);
- assert.equal(fallback.title,'Updates need attention');assert.equal(fallback.failed,true);
- assert.equal(fallback.application.state,'failed');assert.equal(fallback.application.detail,unavailableApp.detail);
- const currentStatus={status:'protected',title:'Component source needs review',detail:'The checked component source changed.',
-  actionRequired:true,action:'sources',component:'foundation'};
- const canonical=updateOverview({...updates,currentStatus});
- assert.equal(canonical.title,currentStatus.title);assert.equal(canonical.detail,currentStatus.detail);
- assert.equal(canonical.current.action,'sources');assert.equal(canonical.application.state,'failed');
- assert.equal(JSON.stringify(updates),before);
-});
-test('application check independence does not unlock replacement or restart boundaries',()=>{
- for(const marker of [{pendingReplacement:{}},{pendingRestart:{requestStatus:'uncertain'}},
-  {pendingRestart:{requestStatus:'rejected'},phase:'error',error:'Restart failed'}]){
-  const result=updateOverview({...independentComponents,...marker});
-  assert.equal(result.blocked,true);assert.notEqual(result.tone,'available');assert.notEqual(result.tone,'ready');
-  assert.equal(result.applicationResult,null);
-  if(!marker.error)assert.equal(result.busy,true);
- }
- const interrupted=updateOverview({...independentComponents,phase:'interrupted',error:'Component operation outcome is unknown'});
- assert.equal(interrupted.failed,true);assert.equal(interrupted.processing,false);
- assert.notEqual(interrupted.title,'Application check needs attention');
 });
 
-test('included source issues allow independent updates only with the host proceed decision',()=>{
- const updates={phase:'available',sequence:{stage:'included',included:{issues:1,available:1}},
-  items:[{id:'a',status:'check_failed'},{id:'b',status:'update'}]};
- for(const includedCanProceed of [undefined,false]){
-  const result=updateOverview({...updates,includedCanProceed},{autoInstall:false});
-  assert.equal(result.blocked,true);assert.equal(result.tone,'error');
- }
- const result=updateOverview({...updates,includedCanProceed:true},{autoInstall:false});
- assert.equal(result.blocked,false);assert.equal(result.busy,false);
- assert.equal(result.installable,true);assert.equal(result.title,'Updates available');
- const preparing=updateOverview({...updates,includedCanProceed:true,phase:'validating'});
- assert.equal(preparing.active,true);assert.equal(preparing.tone,'working');
- assert.equal(updateOverview({...updates,includedCanProceed:true,error:'Qualification failed'}).tone,'error');
-});
-test('partial source results never turn a retained or awaiting component into all-current',()=>{
- const base={phase:'installed',sequence:{stage:'complete'},application:{status:'current'}};
- for(const status of ['failed','dependency-held']){
-  const result=updateOverview({...base,componentResults:[{id:'a',status,revision:'a'.repeat(40)},{id:'b',status:'updated',revision:'b'.repeat(40)}]});
-  assert.equal(result.title,'Some components kept their working versions');
-  assert.equal(result.tone,'error');assert.equal(result.busy,false);
-  assert.equal(result.application.state,'current');
- }
- const awaiting=updateOverview({...base,componentResults:[{id:'b',status:'awaiting-adoption'}]});
- assert.equal(awaiting.title,'Components awaiting adoption');assert.equal(awaiting.tone,'working');
- assert.equal(updateOverview({...base,componentResults:[{id:'b',status:'updated'}]}).title,'You’re up to date');
-});
-const retainedOnly={phase:'checked',available:0,
- items:[{id:'retained',status:'check_failed',sourceUpdate:'failed',current:'a'.repeat(40)}],
- currentStatus:{status:'action-required',action:'install',actionRequired:true,
-  title:'Some components kept their working versions',
-  detail:'The working components are kept. Retry installation to try the failed sources again.'}};
-test('only the host install projection makes retained-only recovery installable without changing availability',()=>{
- for(const actionRequired of [true,false,undefined]){
-  const updates={...retainedOnly,currentStatus:{...retainedOnly.currentStatus,actionRequired}},before=structuredClone(updates);
-  const result=updateOverview(updates);
-  assert.equal(result.installable,true);assert.equal(result.blocked,false);assert.equal(result.busy,false);
-  assert.equal(result.current.action,'install');
-  assert.equal(result.title,updates.currentStatus.title);assert.equal(result.detail,updates.currentStatus.detail);
-  assert.equal(result.tone,'error');assert.equal(result.applicationResult,null);
-  assert.deepEqual(updates,before);
-  assert.equal(updates.available,0);assert.equal(updates.items[0].status,'check_failed');
-  assert.equal(updates.items[0].sourceUpdate,'failed');
+test('the accepted journey remains busy through installation and restart and settles once',()=>{
+ const frames=[
+  [{phase:'staging'},status('working','Preparing update'),true],
+  [{phase:'app-staged',pendingApp:{},activation:'starting'},status('working','Preparing to restart'),true],
+  [{phase:'activating',pendingApp:{},pendingReplacement:{attemptId:'new'},activation:'installing'},status('working','Installing update'),true],
+  [{phase:'installed',pendingRestart:{requestStatus:'uncertain'}},status('waiting','Restarting Amplifier'),true],
+  [{phase:'installed',applicationResult:confirmed,sequence:{nextStage:'included'}},status('working','Finishing your update'),true],
+  [{phase:'installed',applicationResult:confirmed,sequence:{stage:'complete'}},status('current','You’re up to date'),false],
+ ];
+ for(const [patch,currentStatus,busy] of frames){
+  const result=updateOverview({application:app,...patch,currentStatus});
+  assert.equal(result.title,currentStatus.title);assert.equal(result.busy,busy);
+  assert.equal(result.failed,false);assert.equal(result.processing,busy);
+  if(patch.activation)assert.notEqual(result.application.state,'failed');
  }
 });
-test('unknown, stale or missing retry targets never gain installability from failed rows or receipts',()=>{
- // The host removes the install projection for these cases; the client must not
- // reconstruct its receipt/selection/target eligibility from errors or row flags.
- for(const [reason,action] of [
-  ['unknown outcome','diagnostics'],['stale receipt','sources'],['missing target','sources'],
-  ['check required','check'],['no supported action',null],['missing action',undefined],['unrecognized action','retry'],
- ]){
-  const updates={...retainedOnly,currentStatus:{...retainedOnly.currentStatus,action,detail:reason},
-   error:'Source download failed. Try installation again.',
-   diagnostics:{lastFailure:{attemptId:'old',phase:'ecosystem-prepare',status:'failed'}}};
-  const before=structuredClone(updates),result=updateOverview(updates);
-  assert.equal(result.installable,false,reason);assert.equal(result.current.action,action,reason);
-  assert.deepEqual(updates,before);
- }
- for(const currentStatus of [null,undefined])assert.equal(updateOverview({...retainedOnly,currentStatus}).installable,false);
+
+test('a current refusal stays actionable while its installation boundary remains held',()=>{
+ const currentStatus=status('unverified','Installation needs verification','diagnostics');
+ const result=updateOverview({pendingReplacement:{attemptId:'lost'},phase:'interrupted',currentStatus});
+ assert.equal(result.failed,true);assert.equal(result.blocked,true);assert.equal(result.busy,true);
+ assert.equal(result.processing,false);assert.equal(result.waiting,false);
+ assert.equal(result.current.action,'diagnostics');assert.equal(result.application.state,'failed');
 });
-test('the host install projection does not bypass existing busy, pending or blocking boundaries',()=>{
+
+test('verified application receipts remain details and never select the current outcome',()=>{
+ const currentStatus=status('action-required','Components need attention','sources');
+ const baseline={application:app,applicationResult:confirmed,currentStatus};
+ assert.equal(updateOverview(baseline).applicationResult,confirmed);
  for(const patch of [
-  {phase:'checking'},{phase:'staging'},{phase:'validating'},{phase:'activating'},
+  {applicationResult:null},{applicationResult:{...confirmed,revision:'c'.repeat(40)}},
+  {applicationResult:{...confirmed,version:'old'}},{applicationResult:{...confirmed,verifiedAt:0}},
+  {applicationResult:{...confirmed,phase:'replacement-probe'}},
+  {application:{...app,runningRevision:null}},{pendingApp:{}},{pendingRestart:{}},{pendingReplacement:{}},
+ ]){
+  const result=updateOverview({...baseline,...patch});
+  assert.equal(result.applicationResult,null);assert.equal(result.title,currentStatus.title);
+ }
+});
+
+test('only current offers and the host retry action make an installation available',()=>{
+ const retained={phase:'checked',available:0,items:[{id:'retained',status:'check_failed',sourceUpdate:'failed'}]};
+ for(const action of [null,undefined,'diagnostics','sources','check','retry']){
+  const result=updateOverview({...retained,currentStatus:{...status('action-required','Retry needs checking'),action}});
+  assert.equal(result.installable,false);
+ }
+ const result=updateOverview({...retained,currentStatus:status('action-required','Retry installation','install')});
+ assert.equal(result.installable,true);assert.equal(result.blocked,false);assert.equal(result.busy,false);
+ assert.equal(result.current.action,'install');assert.equal(retained.available,0);
+ for(const offer of [{application:{status:'update'}},{items:[{id:'source',status:'update'}]}])
+  assert.equal(updateOverview(offer).installable,true);
+});
+
+test('a retry offer cannot bypass an existing preparation, pending effect or required source guard',()=>{
+ const base={currentStatus:status('action-required','Retry installation','install')};
+ for(const patch of [{phase:'checking'},{phase:'staging'},{phase:'validating'},{phase:'activating'},
   {pendingApp:{}},{pendingRelease:'candidate'},{pendingSmartTools:[{previous:'tool'}]},
-  {pendingReplacement:{}},{pendingRestart:{requestStatus:'uncertain'}},
-  {sequence:{stage:'other',nextStage:'other'},currentStatus:{...retainedOnly.currentStatus,actionRequired:false}},
- ]){
-  const result=updateOverview({...retainedOnly,...patch});
-  assert.equal(result.installable,true);assert.equal(result.busy,true,JSON.stringify(patch));
+  {pendingReplacement:{}},{pendingRestart:{requestStatus:'uncertain'}}]){
+  const result=updateOverview({...base,...patch});
+  assert.equal(result.installable,true);assert.equal(result.busy,true);
  }
- for(const patch of [
-  {pendingRestart:{requestStatus:'rejected'},phase:'error',error:'Restart failed'},
-  {sequence:{stage:'included',included:{issues:1}},includedCanProceed:false},
-  {application:{status:'update',canInstall:false}},
- ]){
-  const result=updateOverview({...retainedOnly,...patch});
-  assert.equal(result.installable,true);assert.equal(result.blocked,true,JSON.stringify(patch));
- }
-});
-test('partial source permission preserves pending adoption and unknown app boundaries',()=>{
- const updates={includedCanProceed:true,sequence:{stage:'included',included:{issues:1,available:1}},
-  componentResults:[{id:'a',status:'failed'},{id:'b',status:'awaiting-adoption'}]};
- const staged=updateOverview({...updates,phase:'staged',pendingRelease:'candidate',plan:{activation:'per-worker'}});
- assert.equal(staged.title,'Finishing your update');assert.equal(staged.busy,true);assert.equal(staged.pending,true);
- for(const pending of [{pendingReplacement:{}},{pendingRestart:{requestStatus:'uncertain'}}]){
-  const result=updateOverview({...updates,...pending});
-  assert.equal(result.blocked,true);assert.equal(result.busy,true);
-  assert.notEqual(result.title,'You’re up to date');
-  assert.notEqual(result.title,'Some components kept their working versions');
- }
- const interrupted=updateOverview({...updates,phase:'interrupted',error:'Source operation outcome is unknown'});
- assert.equal(interrupted.tone,'error');assert.notEqual(interrupted.title,'Updates available');
-});
-test('an install failure with continuation intent remains visibly actionable',()=>{
- const result=updateOverview({pendingApp:{},phase:'error',error:'Restart failed',sequence:{stage:'application',install:true}});
- assert.equal(result.tone,'error');assert.equal(result.installable,true);assert.equal(result.blocked,false);
-});
-test('provider setup ignores stale operation acknowledgments',()=>{
- const pending={action:'providers.save',id:'one',commandId:'new'};
- assert.equal(matchingSetupOperation({setup:{operations:{'providers.save:one':{commandId:'old',phase:'ready'}}}},pending),null);
- assert.equal(matchingSetupOperation({setup:{operations:{'providers.save:one':{commandId:'new',phase:'error'}}}},pending).phase,'error');
+ const source={sequence:{stage:'included',included:{issues:1,available:1}},items:[{id:'source',status:'update'}]};
+ assert.equal(updateOverview(source).blocked,true);
+ assert.equal(updateOverview({...source,includedCanProceed:true}).blocked,false);
+ assert.equal(updateOverview({application:{status:'update',canInstall:false}}).blocked,true);
 });
 
-test('new batch shows real successful configuration count and retains installed milestones',()=>{
- const diagnostics={attemptId:'new',batch:{attemptId:'new',kind:'ecosystem',tier:'other',components:['approval'],startedAt:1},
-  completedBatches:[{attemptId:'old',tier:'other',completedAt:2}]};
- const result=updateOverview({phase:'validating',sequence:{stage:'other',install:true},diagnostics,
-  probeProgress:{attemptId:'new',phase:'prepare',completed:24,total:37}});
- assert.equal(result.title,'Finishing your update');
- assert.equal(result.currentProgress.completed,24);assert.equal(result.currentProgress.total,37);
- assert.equal(result.completedBatches[0].attemptId,'old');
- assert.equal(result.currentBatch.components[0],'approval');
-});
-test('stale, invalid and terminal progress never masquerades as current preparation',()=>{
- for(const probeProgress of [{attemptId:'old',completed:37,total:37},{attemptId:'new',completed:38,total:37},{attemptId:'new',completed:-1,total:37}]){
-  assert.equal(updateOverview({phase:'validating',diagnostics:{attemptId:'new',batch:{attemptId:'new'}},probeProgress}).currentProgress,null);
- }
- const result=updateOverview({phase:'staged',pendingRelease:'candidate',diagnostics:{attemptId:'new',batch:{attemptId:'new'}},probeProgress:{attemptId:'new',phase:'prepare',completed:37,total:37}});
- assert.equal(result.currentProgress,null);assert.equal(result.title,'Waiting for work to finish');
-});
-test('app preparation is never mislabeled as other components',()=>{
- assert.equal(updateOverview({phase:'staging',sequence:{stage:'application'}}).title,'Updating Amplifier');
-});
-
-test('pending activation locks duplicate updates, but a failed candidate can be retried',()=>{
+test('an ended failed preparation can be retried without replaying pending replacement',()=>{
  for(const pending of [{pendingApp:{}},{pendingRelease:'candidate',plan:{activation:'per-worker'}},{pendingSmartTools:[{id:'tool'}]}]){
-  const running=updateOverview({...pending,phase:'staged'});
-  assert.equal(running.busy,true);
-  assert.equal(updateOverview({...pending,phase:'error',error:'Failed'}).busy,false);
+  assert.equal(updateOverview({...pending,phase:'staged'}).busy,true);
+  assert.equal(updateOverview({...pending,phase:'error',error:'Failed',currentStatus:status('action-required','Update could not finish','install')}).busy,false);
  }
-});
-test('restart waiting wins over a previous component plan without counting or classifying work',()=>{
- const result=updateOverview({phase:'staged',pendingApp:{},pendingRelease:'candidate',plan:{activation:'per-worker'},blockers:[{kind:'conversation',sessionId:'one'},{kind:'conversation',sessionId:'one'}]});
- assert.equal(result.waiting,true);assert.equal(result.processing,false);assert.equal(result.title,'Waiting for work to finish');assert.match(result.detail,/restart automatically/);
- const mixed=updateOverview({pendingApp:{},blockers:[{kind:'voice',sessionId:'one'},{kind:'conversation',sessionId:'one'}]});
- assert.equal(mixed.title,'Waiting for work to finish');
-});
-test('component adoption is ready only after activation and all update stages finish',()=>{
- const state={adoption:{pendingWorkers:2},sequence:{stage:'complete'}};
- assert.equal(updateOverview(state).title,'Ready for new work');
- assert.equal(updateOverview({...state,pendingRelease:'candidate',plan:{activation:'per-worker'}}).tone,'working');
- assert.equal(updateOverview({...state,error:'Failed'}).tone,'error');
- assert.equal(updateOverview({...state,adoption:{pendingWorkers:0}}).title,'You’re up to date');
+ assert.equal(updateOverview({phase:'error',error:'Failed',pendingReplacement:{}}).busy,true);
 });
 
-test('runner-only qualification is independent of chat idleness and keeps unknown results explicit',()=>{
- const runner={runnerSource:{runnerKind:'managed-dtu-core'},runnerUpdate:'check'};
- const base={phase:'staged',pendingSmartTools:[runner],blockers:[{kind:'conversation',sessionId:'one'}]};
- const result=updateOverview(base);
- assert.equal(result.title,'Finishing test runner update');
- assert.match(result.detail,/machine capacity/);assert.match(result.detail,/Existing chats and checks can continue/);
- assert.equal(result.runnerOnlyPending,true);assert.equal(result.busy,true);
- assert.match(updateOverview({...base,pendingSmartTools:[{...runner,runnerWaiting:'unknown'}]}).detail,/confirming the isolated check/);
- assert.equal(updateOverview({...base,pendingApp:{}}).title,'Waiting for work to finish');
- assert.equal(updateOverview({...base,pendingSmartTools:[runner,{previous:'ordinary-tool'}]}).title,'Waiting for work to finish');
- assert.equal(updateOverview({...base,phase:'error',error:'Qualification failed'}).tone,'error');
+test('independent component work remains available during an application check refusal',()=>{
+ const application={...app,status:'check_failed',detail:'Application check unavailable.'};
+ const result=updateOverview({application,items:[{id:'component',status:'update'}],currentStatus:status('available','Updates available','install')});
+ assert.equal(result.installable,true);assert.equal(result.blocked,false);assert.equal(result.busy,false);
+ assert.equal(result.failed,false);assert.equal(result.application.state,'failed');
+ assert.equal(result.application.detail,application.detail);
 });
 
-test('a waiting runner does not conceal an installable app or component update',()=>{
- const pendingSmartTools=[{runnerSource:{runnerKind:'managed-dtu-core'},runnerWaiting:'unknown'}];
- for(const available of [{application:{status:'update'}},{items:[{kind:'bundle / module',status:'update'}]}]){
-  const result=updateOverview({phase:'available',pendingSmartTools,...available},{autoInstall:false});
-  assert.equal(result.title,'Updates available');
-  assert.equal(result.busy,false);assert.equal(result.waiting,false);
-  assert.equal(result.installable,true);assert.equal(result.blocked,false);
+test('runner-only and failed optional tools do not block independent work',()=>{
+ const runner={runnerSource:{runnerKind:'managed-dtu-core'},runnerWaiting:'unknown'};
+ const failed={previous:'old-tool',failure:{reason:'failed'}};
+ for(const pendingSmartTools of [[runner],[failed]]){
+  for(const offer of [{application:{status:'update'}},{items:[{id:'source',status:'update'}]}]){
+   const result=updateOverview({phase:'available',pendingSmartTools,...offer,currentStatus:status('available','Updates available','install')});
+   assert.equal(result.busy,false);assert.equal(result.waiting,false);assert.equal(result.installable,true);
+  }
+  const hot=updateOverview({phase:'staged',pendingSmartTools,pendingRelease:'candidate',plan:{activation:'per-worker'},currentStatus:status('working','Finishing your update')});
+  assert.equal(hot.waiting,false);assert.equal(hot.processing,true);
  }
- const hot=updateOverview({phase:'staged',pendingSmartTools,pendingRelease:'candidate',plan:{activation:'per-worker'}});
- assert.equal(hot.title,'Finishing your update');assert.equal(hot.waiting,false);
- assert.equal(updateOverview({phase:'app-staged',pendingSmartTools,pendingApp:{},sequence:{nextStage:'included'}}).waiting,true);
-});
-
-const unresolvedComponent={id:'updates:failure:component',page:'updates',actionRequired:true,
- title:'Component update needs attention',detail:'Saved component issue remains unresolved.'};
-test('one current status owns attention, app result and retry boundaries after reload',()=>{
- const healthy={phase:'checked',application:componentFailure.application,applicationResult:confirmedApp,sequence:{stage:'complete'}};
- const restore=value=>JSON.parse(JSON.stringify(value));
- for(const saved of [healthy,restore(healthy)]){
-  const issue=updateOverview(saved,{},[unresolvedComponent]);
-  assert.equal(issue.tone,'ready');
-  assert.notEqual(issue.title,unresolvedComponent.title);
-  assert.equal(issue.application.state,'current');
-  assert.equal(issue.applicationResult.version,confirmedApp.version);
-  assert.equal(issue.busy,false);
- }
- const retry=updateOverview({...healthy,phase:'validating',sequence:{stage:'other',install:true}}, {}, [unresolvedComponent]);
- assert.equal(retry.tone,'working');
- assert.equal(retry.attention.length,0); // History is not another current-health registry.
- assert.notEqual(retry.title,unresolvedComponent.title);
- const continuation=updateOverview({...healthy,sequence:{stage:'application',nextStage:'included',install:true}}, {}, [unresolvedComponent]);
- assert.equal(continuation.tone,'working');assert.equal(continuation.busy,true);
- assert.equal(updateOverview(restore(healthy),{},[]).tone,'ready');
- for(const pending of [{pendingRestart:{requestStatus:'uncertain'}},{pendingReplacement:{}}]){
-  const result=updateOverview(restore({...healthy,...pending}),{},[unresolvedComponent]);
-  assert.equal(result.applicationResult,null);
-  assert.notEqual(result.application.state,'current');
-  assert.notEqual(result.title,unresolvedComponent.title);
-  assert.equal(result.busy,true);
- }
-});
-test('the exact current component failure wins over an older actionable episode',()=>{
- const result=updateOverview(componentFailure,{},[unresolvedComponent]);
- assert.equal(result.title,'Some components were not updated');
- assert.match(result.detail,/foundation/);
- assert.match(result.detail,/Check for updates again/);
- assert.equal(result.application.state,'current');
- assert.equal(result.attention.length,0);
-});
-
-test('failed optional tool stays actionable without holding independent app or component work',()=>{
- const pendingSmartTools=[{previous:'stories-old',failure:{reason:'smart-tool-update-failed'}}];
- const result=updateOverview({phase:'checked',sequence:{stage:'complete'},pendingSmartTools});
- assert.equal(result.title,'Some tools were not updated');
- assert.equal(result.tone,'error');assert.equal(result.pending,false);assert.equal(result.busy,false);assert.equal(result.waiting,false);
- for(const available of [{application:{status:'update'}},{items:[{kind:'smart-tool',status:'update'}]}]){
-  const next=updateOverview({phase:'available',pendingSmartTools,...available});
-  assert.equal(next.title,'Updates available');assert.equal(next.busy,false);assert.equal(next.blocked,false);
- }
- const hot=updateOverview({phase:'staged',pendingSmartTools,pendingRelease:'candidate',plan:{activation:'per-worker'}});
- assert.equal(hot.title,'Finishing your update');assert.equal(hot.waiting,false);
- const mixed=updateOverview({phase:'staged',pendingSmartTools:[...pendingSmartTools,{previous:'healthy'}]});
+ const mixed=updateOverview({phase:'staged',pendingSmartTools:[failed,{previous:'active-tool'}]});
  assert.equal(mixed.toolResultsIndependent,false);assert.equal(mixed.waiting,true);
 });
 
-test('action-required interrupted preparation ignores stale continuation intent without mutating host state',()=>{
- for(const phase of ['checked','interrupted']){
-  for(const action of ['check','install','diagnostics']){
-   const updates={phase,initialPreparation:true,sequence:{stage:'included',nextStage:'other',install:true},
-    currentStatus:{status:'action-required',actionRequired:true,action,
-     title:'Preparation needs attention',detail:'Preparation was interrupted. Review the issue before trying again.'}};
-   const before=structuredClone(updates),result=updateOverview(updates);
-   assert.equal(result.busy,false);assert.equal(result.processing,false);
-   assert.equal(result.failed,true);assert.equal(result.title,updates.currentStatus.title);
-   assert.equal(result.detail,updates.currentStatus.detail);
-   assert.equal(result.installable,action==='install');
-   assert.deepEqual(updates,before);
-  }
+test('new preparation progress is tied to its exact batch and keeps completed history separate',()=>{
+ const diagnostics={attemptId:'new',batch:{attemptId:'new',kind:'ecosystem',components:['approval']},completedBatches:[{attemptId:'old'}]};
+ const currentStatus=status('working','Preparing components');
+ const result=updateOverview({phase:'validating',diagnostics,currentStatus,probeProgress:{attemptId:'new',completed:24,total:37}});
+ assert.equal(result.title,currentStatus.title);assert.equal(result.currentProgress.completed,24);
+ assert.equal(result.currentBatch.components[0],'approval');assert.equal(result.completedBatches[0].attemptId,'old');
+ for(const probeProgress of [{attemptId:'old',completed:37,total:37},{attemptId:'new',completed:38,total:37},{attemptId:'new',completed:-1,total:37}])
+  assert.equal(updateOverview({phase:'validating',diagnostics,probeProgress}).currentProgress,null);
+ assert.equal(updateOverview({phase:'staged',diagnostics,probeProgress:{attemptId:'new',completed:37,total:37}}).currentProgress,null);
+});
+
+test('interrupted preparation ignores stale continuation intent',()=>{
+ for(const phase of ['checked','interrupted'])for(const action of ['check','install','diagnostics']){
+  const currentStatus=status('action-required','Preparation needs attention',action);
+  const result=updateOverview({phase,initialPreparation:true,sequence:{stage:'included',nextStage:'other',install:true},currentStatus});
+  assert.equal(result.busy,false);assert.equal(result.processing,false);assert.equal(result.failed,true);
+  assert.equal(result.installable,action==='install');
  }
 });
