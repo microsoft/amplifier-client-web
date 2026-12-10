@@ -5,7 +5,7 @@ import {ActivityRegion} from './activity-region';
 import {useListFilter} from './list-filter.jsx';
 import {ResultNotice} from './settings-ui';
 import React from 'react';
-import {RefreshCw,Download,Undo2,Check,ArrowUpCircle,AlertCircle,Pin,Clock3,LoaderCircle} from 'lucide-react';
+import {RefreshCw,Download,Check,ArrowUpCircle,AlertCircle,Pin,Clock3,LoaderCircle} from 'lucide-react';
 import './updates.css';
 import {UpdateDiagnostics} from './update-diagnostics.jsx';
 import {UpdateSupport} from './update-support.jsx';
@@ -69,8 +69,8 @@ export function UpdateSettings({state,act}){
  const retryInstallation=overview.current?.status==='action-required'&&overview.current.action==='install';
  const intervalHours=options.intervalHours??4,legacyInterval=![1,4,8,24].includes(intervalHours);
  const application=updates.application||(updates.items||[]).find(item=>item.kind==='app')||{};
- const channel=options.channel||'recommended',settlementPending=application.canInstall===false&&application.waitingForSettlement;
- const channelDetail=application.channel===channel&&(application.releaseBehind||settlementPending)?application.detail:null;
+ const channel=options.channel||'recommended';
+ const channelDetail=application.channel===channel&&(application.releaseBehind)?application.detail:null;
  const items=(updates.items||[]).filter(item=>item.kind!=='app'&&item.id!=='application');
  const results=componentResults(updates);
  const available=items.filter(item=>item.status==='update').sort(alphabetical),issues=items.filter(item=>componentUnavailable(item)||['check_failed','local_changes'].includes(item.status));
@@ -102,7 +102,7 @@ export function UpdateSettings({state,act}){
      .catch(()=>setDetailsNotice('Details are open, but the view preference could not be saved.'));
    }catch{setDetailsNotice('Details are open, but the view preference could not be saved.')}
   }
- const controlsBusy=busy||overview.busy,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(settlementPending?application.detail:'App updates for this development preview are managed by its owner.'):'';
+ const controlsBusy=busy||overview.busy,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(application.detail||'App updates are unavailable for this installation.'):'';
  const canRefreshQueued=!!updates.pendingApp&&!updates.pendingApp.featureSelection&&!updates.pendingRelease&&overview.toolResultsIndependent&&!updates.pendingRestart&&!replacement&&!busy;
  const canRefreshRunner=overview.runnerOnlyPending&&!replacement&&!busy;
  const checkDisabled=!!updates.applicationCheckPending||(!canRefreshQueued&&!canRefreshRunner&&(controlsBusy||!!pending));
@@ -111,13 +111,11 @@ export function UpdateSettings({state,act}){
   <div ref={statusRef} className="a-app-update a-update-quiet" data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
    <div className="a-update-overall">{overview.tone==='error'?<AlertCircle/>:overview.tone==='ready'?<Check/>:overview.tone==='available'?<ArrowUpCircle/>:overview.processing?<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>:<Clock3/>}<div><h4>{overview.title}</h4><p id="update-action-status">{overview.detail}</p></div></div>
    <p className="a-update-version-line">Amplifier {application.current||'version not reported'}{application.latest&&application.latest.replace(/^v/,'')!==application.current?.replace(/^v/,'')?' · Latest '+application.latest:''}{updates.lastCheck?' · Checked '+new Date(updates.lastCheck*1000).toLocaleString():''}</p>
-   {overview.applicationResult&&<p className="a-caption" data-part="confirmed-application-result">{overview.applicationResult.phase==='restart-ack'?'Application updated successfully':'Current application verified'} · {overview.applicationResult.version} · Confirmed {new Date(overview.applicationResult.verifiedAt*1000).toLocaleString()}</p>}
    {application.status==='check_failed'&&['working','available'].includes(overview.tone)&&<p className="a-caption a-wrap" data-part="application-check-attention">Application check needs attention. {application.detail||'The published application release could not be checked.'} Component results are separate.</p>}
   </div>
   <UpdateReleaseSummary updates={updates} application={application} overview={overview}/>
    {overview.waiting&&!overview.runnerOnlyPending&&<UpdateBlockers updates={updates} act={act}/>}
   <UpdateAction/>
-  {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
   {(overview.current?.actionRequired||retryInstallation)&&<div className="a-update-current-action">
    {overview.current.component&&<p className="a-caption">Component: {overview.current.component}</p>}
    {!retryInstallation&&<button className="a-soft" data-action={overview.current.action==='check'?'updates.check':'view.update'} disabled={overview.current.action==='check'?checkDisabled:undefined} aria-describedby={overview.current.action==='check'&&checkDisabled&&disabledReason?'update-action-status':undefined} aria-controls={overview.current.action==='check'?undefined:advancedId} aria-expanded={overview.current.action==='check'?undefined:detailsOpen} onClick={()=>overview.current.action==='check'?act('updates.check'):revealDetails(overview.current.action)}>{overview.current.action==='check'?(overview.current.component===(application.label||'Amplifier Unified')?'Check for updates':'Check current components'):overview.current.action==='sources'?'Review source details':'View update log'}</button>}
@@ -127,7 +125,7 @@ export function UpdateSettings({state,act}){
   <AppReloadNotice/>
   <SmartToolUpdateResults updates={updates} act={act} busy={busy||!!updates.pendingRestart||!!updates.pendingReplacement}/>
   <ComponentResults results={results}/>
-  {application.canInstall===false&&!settlementPending&&<p className="a-ai-hint" role="status">This is a development preview. App updates are deployed by its owner; this preview cannot replace the installed app.</p>}
+  {application.canInstall===false&&<p className="a-ai-hint" role="status">{application.detail||'App updates are unavailable for this installation.'}</p>}
   <div className="a-update-controls" data-part="update-controls">
   <div className="a-dialog-actions"><button className={overview.installable?'a-soft':'a-primary'} disabled={checkDisabled} aria-describedby={checkDisabled&&disabledReason?"update-action-status":undefined} data-action="updates.check" onClick={()=>act('updates.check')}><RefreshCw className={overview.processing||updates.applicationCheckPending?"a-progress-spinner":undefined}/><span>{updates.applicationCheckPending?'Checking…':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking…':'Finishing update…'):pending?'Waiting for update…':'Check for updates'}</span></button>{!updates.updateAction?.target&&overview.installable&&!controlsBusy&&<button className="a-primary" disabled={overview.blocked} aria-describedby={disabledReason?"update-action-status":undefined} data-action="updates.install" onClick={()=>act('updates.install')}><Download/><span>{retryInstallation?'Retry installation':overview.tone==='error'?'Try update again':'Update Amplifier'}</span></button>}{controlsBusy&&<button className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:null}})}>Return to chat</button>}</div>
   {updates.applicationCheckWarning&&<p className="a-caption" role="status">{updates.applicationCheckWarning}</p>}
@@ -147,6 +145,8 @@ export function UpdateSettings({state,act}){
   <details className="a-update-disclosure" data-part="important-release-changes"><summary>Important changes</summary><div className="a-update-disclosure-body"><AttentionReview state={state} act={act} page="updates" items={releaseUnread}/><ReleaseNotices application={application} state={state} act={act}/>{!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))&&<p className="a-caption">No high-impact notices to review. Earlier guidance remains in Changelog.</p>}</div></details>
   <ReleaseHistory application={application} state={state} act={act}/>
   <details ref={advancedRef} className="a-update-disclosure" data-part="ecosystem-update-details" open={detailsOpen} id={advancedId} onToggle={event=>setDetailsOpen(event.currentTarget.open)}><summary>{currentIssue?'Advanced details · update issue':'Advanced details'}</summary><div className="a-update-disclosure-body">
+   {overview.applicationResult&&<p className="a-caption" data-part="confirmed-application-result">{overview.applicationResult.phase==='restart-ack'?'Application updated successfully':'Current application verified'} · {overview.applicationResult.version} · Confirmed {new Date(overview.applicationResult.verifiedAt*1000).toLocaleString()}</p>}
+  {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
    {!updates.safeUpdateStatus&&!updates.updateAction?.requestId&&<UpdateRestart updates={updates} act={act}/>}
    <AttentionReview state={state} act={act} page="updates" items={componentUnread} showItems/>
    {(overview.tone==='working'||overview.tone==='available')&&<div className="a-update-progress" aria-label="Update order">{[['application','App'],['included','Included components'],['other','Other components']].map(([id,label],i)=><span key={id} data-active={overview.stage===id}>{i>0&&'→ '}{label}</span>)}</div>}
@@ -165,7 +165,6 @@ export function UpdateSettings({state,act}){
    <UpdateDiagnostics state={state} act={act}/>
   {updates.checkTiming&&<p className="a-caption">Last check: {(updates.checkTiming.elapsedMs/1000).toFixed(1)}s · {updates.checkTiming.requests||0} lookups · {updates.checkTiming.cached||0} cached results</p>}
   <UpdateSupport state={state} act={act}/>
-   {updates.canRollback&&<button className="a-soft" disabled={busy||!!pending} data-action="updates.rollback" onClick={()=>act('updates.rollback')}><Undo2/><span>Restore previous components</span></button>}
    <div data-part="available-updates"><h4>Ecosystem updates {available.length>0&&<span className="a-update-count">{available.length} available</span>}</h4>{available.length?<SourceList items={available} state={state} act={act} id="available-updates"/>:<p className="a-caption">{overview.stage!=='complete'?'Remaining components are checked after the preceding update stage.':'No eligible component updates remain.'}</p>}</div>
    {!!configuredIssues.length&&<div><h4>Needs attention</h4><SourceList items={configuredIssues} state={state} act={act} id="update-issues"/></div>}
    {!!unknown.length&&<div><h4>Other cached sources</h4><p className="a-caption">Pinned sources use a fixed revision specified by a bundle, component, or your configuration. Automatic updates keep those versions.</p><p className="a-caption">{unknown.length} sources: {unknownSummary}. Usage is unknown; these files may still be needed and are kept.</p>{!!unknownIssues.length&&<SourceList items={unknownIssues} state={state} act={act} id="unknown-source-issues"/>}</div>}

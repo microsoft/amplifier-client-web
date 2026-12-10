@@ -145,9 +145,9 @@ test('available updates are visible without opening the full source inventory',(
  assert.match(all,/Already current source/);assert.match(all,/Pinned library/);
 });
 test('no pending updates still distinguishes failed checks from current sources',()=>{
- const state={view:{},settings:{},updates:{lastCheck:1,items:[{id:'failed',label:'Offline source',status:'check_failed'}]}};
+ const state={view:{},settings:{},updates:{lastCheck:1,currentStatus:{status:'action-required',actionRequired:true,title:'Some update checks need attention',detail:'Review the source that could not be checked.'},items:[{id:'failed',label:'Offline source',status:'check_failed'}]}};
  const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state,act}));
- assert.match(html,/No installable updates remain, but some checks or local changes need review/);assert.match(html,/Needs attention/);assert.match(html,/Offline source/);assert.match(html,/a-check-result error/);
+ assert.match(html,/Some update checks need attention/);assert.match(html,/Needs attention/);assert.match(html,/Offline source/);assert.match(html,/a-check-result error/);
 });
 
 test('provider model results and metadata choices are visible even after other management actions finish',()=>{

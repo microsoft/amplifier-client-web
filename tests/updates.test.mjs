@@ -12,14 +12,16 @@ test.after(()=>server.close());
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
 const application={id:'application',kind:'app',label:'Amplifier Unified',current:'0.6.3',latest:'v0.6.3',status:'current',channel:'github-releases'};
+const hostStatus=(status,title,detail=title,action=null)=>({status,title,detail,action,actionRequired:['action-required','protected','unverified'].includes(status)});
 const component={id:'bundle',label:'Community bundle',status:'update',current:'aaaaaaa',latest:'bbbbbbb'};
 function state(updates={}){return {view:{},settings:{updates:{}},updates:{application,items:[],...updates}};}
 function render(updates={},view={}){return renderToStaticMarkup(React.createElement(UpdateSettings,{state:{...state(updates),view},act:()=>{}}));}
 
-test('confirmed app success stays visible beside component failure without opening details',()=>{
+test('confirmed app receipt stays in details while the current component failure is primary',()=>{
  const result={attemptId:'a'.repeat(32),phase:'restart-ack',version:application.current,revision:'b'.repeat(40),verifiedAt:10};
  const updates={application:{...application,runningRevision:result.revision},applicationResult:result,
   phase:'error',error:'Component sources changed.',sequence:{stage:'other'},
+  currentStatus:hostStatus('action-required','Some components were not updated','Affected batch: foundation. Check for updates again before retrying.'),
   diagnostics:{attemptId:'component',batch:{attemptId:'component',kind:'ecosystem',components:['foundation']},
    lastFailure:{attemptId:'component',kind:'ecosystem',phase:'ecosystem-validation',status:'failed',reason:'runtime-source-changed',at:12}}};
  const html=render(updates);
@@ -27,14 +29,14 @@ test('confirmed app success stays visible beside component failure without openi
  assert.match(html,/Some components were not updated/);
  assert.match(html,/Affected batch: foundation/);
  assert.match(html,/Check for updates again before retrying/);
- assert.ok(html.indexOf('Application updated successfully')<html.indexOf('ecosystem-update-details'));
- assert.doesNotMatch(render({...updates,pendingRestart:{requestStatus:'uncertain'}}),/Application updated successfully|Some components were not updated/);
+ assert.ok(html.indexOf('Application updated successfully')>html.indexOf('ecosystem-update-details'));
+ assert.doesNotMatch(render({...updates,pendingRestart:{requestStatus:'uncertain'}}),/Application updated successfully/);
  assert.doesNotMatch(render({...updates,applicationResult:{...result,phase:'restart-reconcile'}}),/Application updated successfully/);
  assert.match(render({...updates,applicationResult:{...result,phase:'restart-reconcile'}}),/Current application verified/);
 });
 
 test('current batch names progress and completed batches remain visible without claiming the new batch installed',()=>{
- const html=render({phase:'validating',sequence:{stage:'other',install:true},
+ const html=render({phase:'validating',sequence:{stage:'other',install:true},currentStatus:hostStatus('working','Finishing your update'),
   diagnostics:{attemptId:'new',batch:{attemptId:'new',kind:'ecosystem',tier:'other',components:['amplifier-hooks-approval'],componentCount:1,startedAt:1},
    completedBatches:[{attemptId:'old',kind:'ecosystem',tier:'included',components:['foundation'],completedAt:2}]},
   probeProgress:{attemptId:'new',phase:'prepare',completed:24,total:37}});
@@ -218,7 +220,7 @@ test('app version is visible before checking, and failed checks retain a clear r
 
 const failedApplicationCheck={...application,status:'check_failed',latest:null,checkStage:'release_metadata',checkReason:'unavailable',
  detail:'Could not read published-release metadata. No update was installed by this check.'};
-const independentComponentUpdate={phase:'available',application:failedApplicationCheck,items:[failedApplicationCheck,component],
+const independentComponentUpdate={currentStatus:hostStatus('available','Updates available'),phase:'available',application:failedApplicationCheck,items:[failedApplicationCheck,component],
  sequence:{stage:'included',included:{available:1,issues:0},other:{status:'waiting'}}};
 test('app-check summary warning survives collapsed details during available and progressing component work',async()=>{
  for(const patch of [
@@ -259,7 +261,7 @@ test('component validation stays visibly in progress beside the failed app check
   diagnostics:{attemptId:'components',batch:{attemptId:'components',kind:'ecosystem',tier:'included',components:['foundation'],startedAt:1}},
   probeProgress:{attemptId:'components',phase:'prepare',completed:2,total:3},
   currentStatus:{status:'working',title:'Updating Amplifier',detail:'Preparing components.',actionRequired:false}});
- assert.match(html,/Finishing your update/);assert.match(html,/2 of 3 completed/);
+ assert.match(html,/Updating Amplifier/);assert.match(html,/2 of 3 completed/);
  assert.match(html,/Current batch: foundation/);
  assert.match(html,/data-part="ecosystem-update-details" open=""/);
  assert.match(html,/a-app-update-status failed/);assert.match(html,/Could not read published-release metadata/);
@@ -293,6 +295,7 @@ test('failed app check permits eligible installation but pending and unknown eff
 test('component adoption wait and completion retain an explicit failed application row',()=>{
  for(const activation of ['per-worker',undefined]){
   const html=render({...independentComponentUpdate,phase:'staged',pendingRelease:'candidate',plan:{activation},
+   currentStatus:hostStatus(activation==='per-worker'?'working':'waiting',activation==='per-worker'?'Finishing your update':'Waiting for work to finish'),
    componentResults:[{id:component.id,status:'awaiting-adoption'}]});
   assert.match(html,activation==='per-worker'?/Finishing your update/:/Waiting for work to finish/);
   assert.match(html,/Community bundle<\/strong> · Awaiting adoption/);
@@ -309,7 +312,7 @@ test('component adoption wait and completion retain an explicit failed applicati
  assert.match(html,/Application check needs attention/);assert.match(html,/a-app-update-status failed/);
  assert.match(html,/Could not read published-release metadata/);
  assert.doesNotMatch(html,/You’re up to date|Latest release installed|Application updated successfully|Current application verified|Check current components/);
- const unconfigured=render({...complete,application:{...failedApplicationCheck,status:'release_channel_needed'},items:[],currentStatus:undefined});
+ const unconfigured=render({...complete,application:{...failedApplicationCheck,status:'release_channel_needed'},items:[],currentStatus:hostStatus('action-required','Automatic app updates aren’t configured')});
  assert.match(unconfigured,/Automatic app updates aren’t configured/);assert.match(unconfigured,/Release channel not configured/);
  assert.doesNotMatch(unconfigured,/You’re up to date|Latest release installed/);
 });
@@ -375,12 +378,12 @@ test('ordinary available application updates keep their label and install only o
 
 test('staged app, restart, interrupted install and successful restart report their real states',()=>{
  const pendingApp={...application,status:'update',latest:'v0.6.4'};
- const staged=render({pendingApp,phase:'app-staged',detail:'Waiting for active work to finish.'});
+ const staged=render({pendingApp,phase:'app-staged',detail:'Waiting for active work to finish.',currentStatus:hostStatus('waiting','Waiting for work to finish')});
  assert.match(staged,/Ready to restart/);
  assert.match(staged,/smart tools/);
  assert.match(staged,/Waiting for work to finish/);
  assert.doesNotMatch(staged,/a-check-result success/);
- const restarting=render({phase:'activating',pendingRestart:{version:'0.6.4'},detail:'Application installed. Restarting the local host…'});
+ const restarting=render({phase:'activating',pendingRestart:{version:'0.6.4'},detail:'Application installed. Restarting the local host…',currentStatus:hostStatus('waiting','Restarting Amplifier','Waiting for a healthy restarted app')});
  assert.match(restarting,/Restarting Amplifier/);
  assert.match(restarting,/Application installed. Restarting the local host/);
  assert.match(restarting,/a-progress-spinner/);
@@ -407,7 +410,7 @@ test('prepared app failure is visibly an error and allows the existing install a
 });
 
 test('queued release refresh is read-only and only available before an app handoff',async()=>{
- const queued={pendingApp:{...application,status:'update',latest:'v0.6.4'},phase:'app-staged'};
+ const queued={pendingApp:{...application,status:'update',latest:'v0.6.4'},phase:'app-staged',currentStatus:hostStatus('waiting','Waiting for work to finish')};
  for(const patch of [{},{applicationCheckPending:true},{pendingApp:{...queued.pendingApp,featureSelection:{requestId:'chosen'}}},{pendingRestart:{version:'0.6.4'}},{pendingReplacement:{attemptId:'unknown'}},{phase:'staging'},{pendingRelease:'components'},{pendingSmartTools:[{id:'tool'}]}]){
   const calls=[];let root;
   try{
@@ -424,7 +427,7 @@ test('queued release refresh is read-only and only available before an app hando
 });
 
 test('a rejected restart keeps its work gate but displays actionable failure instead of restarting',()=>{
- const html=render({phase:'activating',pendingRestart:{version:'0.6.4',requestStatus:'rejected'},
+ const html=render({phase:'activating',pendingRestart:{version:'0.6.4',requestStatus:'rejected'},currentStatus:hostStatus('action-required','Restart needs attention','The app needs help finishing its restart.'),
   error:'The app installed, but the managed restart request was rejected. Run amplifier-unified service restart.',
   detail:'Waiting for a healthy restarted host. New work remains paused.'});
  assert.match(html,/Needs attention/);
@@ -436,7 +439,7 @@ test('a rejected restart keeps its work gate but displays actionable failure ins
 });
 
 test('unconfirmed restart request waits for readiness without promising completion',()=>{
- const html=render({phase:'activating',pendingRestart:{version:'0.6.4',requestStatus:'uncertain'},
+ const html=render({phase:'activating',pendingRestart:{version:'0.6.4',requestStatus:'uncertain'},currentStatus:hostStatus('waiting','Waiting for restart confirmation'),
   detail:'Restart request confirmation was interrupted. Waiting for a healthy restarted host.'});
  assert.match(html,/Awaiting restarted host/);
  assert.match(html,/Waiting for restart confirmation/);
@@ -444,16 +447,16 @@ test('unconfirmed restart request waits for readiness without promising completi
  assert.doesNotMatch(html,/this page will reconnect|installed and restarted successfully|Latest release installed/);
 });
 
-test('visible update controls use the shared action registry and only promise ecosystem rollback',async()=>{
+test('visible update controls only request forward updates despite an old rollback flag',async()=>{
  const calls=[];let root;
  await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state({items:[component],canRollback:true}),act:(name,args)=>calls.push({name,args})}))});
- for(const action of ['updates.check','updates.install','updates.rollback']){
+ for(const action of ['updates.check','updates.install']){
   const button=root.root.findAll(node=>node.type==='button'&&node.props['data-action']===action)[0];
   assert.equal(button.props.disabled,false);
   await renderAct(async()=>button.props.onClick());
  }
- assert.deepEqual(calls.map(call=>call.name),['updates.check','updates.install','updates.rollback']);
- assert.match(JSON.stringify(root.toJSON()),/Restore previous components/);
+ assert.deepEqual(calls.map(call=>call.name),['updates.check','updates.install']);
+ assert.doesNotMatch(JSON.stringify(root.toJSON()),/Restore previous components|updates.rollback/);
  await renderAct(async()=>root.unmount());
 });
 
@@ -525,13 +528,13 @@ test('diagnostics preserve original failed and successful events without classif
 
 test('uncertain replacement never appears current or offers another installation',()=>{
  for(const phase of ['error','interrupted','activating']){
-  const html=render({phase,pendingReplacement:{},canRollback:true});
+  const html=render({phase,pendingReplacement:{},canRollback:true,currentStatus:hostStatus('unverified','The installation needs verification')});
   assert.match(html,/Needs attention/);
   assert.match(html,/installation outcome is unknown/);
   assert.match(html,/Work remains paused/);
   assert.match(html,/installation needs verification/);
   assert.doesNotMatch(html,/Latest release installed/);
-  for(const action of ['updates.check','updates.install','updates.rollback']){
+  for(const action of ['updates.check','updates.install']){
    const button=html.match(new RegExp('<button[^>]*data-action="'+action+'"[^>]*>'))?.[0]||'';
    assert.ok(!button||/disabled=""/.test(button));
   }
@@ -596,7 +599,7 @@ test('runtime preflight identifies the module and recovery action and completes 
 
 
 test('main update box summarizes ordered component phases without the source inventory',()=>{
- const html=render({lastCheck:100,sequence:{stage:'included',included:{status:'available',available:3,missing:1},other:{status:'waiting',available:0}}});
+ const html=render({lastCheck:100,currentStatus:hostStatus('available','Updates available','3 component updates are ready. Component updates prepare automatically.'),sequence:{stage:'included',included:{status:'available',available:3,missing:1},other:{status:'waiting',available:0}}});
  const banner=html.slice(html.indexOf('data-part="application-update"'),html.indexOf('data-part="update-controls"'));
  assert.doesNotMatch(banner,/Included components/);
  assert.match(banner,/3 component updates are ready/);
@@ -786,7 +789,7 @@ test('retained-only Retry respects existing active, queued and replacement guard
  }finally{await renderAct(async()=>root?.unmount())}
 });
 test('partial results name failed, dependency-held and promoted sources with the inventory closed',()=>{
- const html=render({phase:'installed',lastCheck:100,items:partialItems,componentResults:partialResults,
+ const html=render({phase:'installed',lastCheck:100,items:partialItems,componentResults:partialResults,currentStatus:hostStatus('action-required','Some components kept their working versions'),
   sequence:{stage:'complete',included:{status:'failed',issues:2},other:{status:'waiting'}}});
  const results=html.slice(html.indexOf('data-part="component-update-results"'),html.indexOf('data-part="update-controls"'));
  assert.match(results,/Source A<\/strong> · Failed — working version retained/);
@@ -812,7 +815,7 @@ test('component result names resolve grouped members without exposing private re
  assert.doesNotMatch(html,/credential@|private\.example/);
 });
 test('staged partial results say awaiting adoption and keep duplicate installation hidden',()=>{
- const html=render({phase:'staged',includedCanProceed:true,pendingRelease:'candidate',plan:{activation:'per-worker'},
+ const html=render({phase:'staged',includedCanProceed:true,pendingRelease:'candidate',plan:{activation:'per-worker'},currentStatus:hostStatus('working','Finishing your update'),
   items:partialItems.map(row=>row.id==='b'?{...row,status:'update',sourceUpdate:undefined}:row),
   componentResults:partialResults.map(row=>row.id==='b'?{...row,status:'awaiting-adoption'}:row),
   sequence:{stage:'included',included:{status:'available',issues:2,available:1},other:{status:'waiting'}}});
@@ -855,7 +858,7 @@ test('host proceed decision enables independent install but never bypasses unkno
 
 
 test('disabled update controls explain active component work without expanding details',()=>{
- const html=render({phase:'checking',detail:'Checking included components…',sequence:{stage:'included',nextStage:'included',install:true}});
+ const html=render({phase:'checking',detail:'Checking included components…',currentStatus:hostStatus('working','Checking included components'),sequence:{stage:'included',nextStage:'included',install:true}});
  const top=html.slice(0,html.indexOf('data-part="ecosystem-update-details"'));
  assert.match(top,/Checking included components/);
  assert.match(top,/id="update-action-status"/);
@@ -895,7 +898,7 @@ test('prepared components keep duplicate install hidden and reveal retry on fail
 });
 
 test('an error arriving during validation is never hidden by a progress summary',()=>{
- const html=render({phase:'validating',error:'Validation stopped',diagnostics:{attemptId:'new',batch:{attemptId:'new'}},probeProgress:{attemptId:'new',completed:1,total:2}});
+ const html=render({phase:'validating',error:'Validation stopped',currentStatus:hostStatus('action-required','Updates need attention'),diagnostics:{attemptId:'new',batch:{attemptId:'new'}},probeProgress:{attemptId:'new',completed:1,total:2}});
  const banner=html.slice(0,html.indexOf('data-part="update-controls"'));
  assert.match(banner,/Updates need attention/);assert.doesNotMatch(banner,/Finishing your update/);
 });
@@ -1147,16 +1150,13 @@ test('current channel lag uses server detail and never pretends to downgrade',()
  assert.match(changed,/<option value="preview" selected="">Preview<\/option>/);
 });
 
-test('ordinary launcher settlement is shown as pending setup instead of a development preview',()=>{
- const detail='Amplifier is finishing the previous update. The next update will wait.';
- const checked={...application,channel:'recommended',status:'update',canInstall:false,waitingForSettlement:true,detail};
- const html=render({application:checked,currentStatus:{status:'available',title:'Updates available',
-  detail:'A new app version is ready.',actionRequired:false,action:'install'}});
- assert.match(html,/data-part="update-channel-status"[^>]*>Amplifier is finishing the previous update/);
- assert.doesNotMatch(html,/This is a development preview|Retry installation|retry the retained components/);
+test('an unavailable launcher keeps its actual installation guidance',()=>{
+ const detail='This installation needs a launcher update. Run the installer again; your chats will be kept.';
+ const html=render({application:{...application,status:'update',canInstall:false,detail},
+  currentStatus:hostStatus('available','Updates available')});
+ assert.match(html,/This installation needs a launcher update/);
+ assert.doesNotMatch(html,/development preview/);
  assert.match(html,/<button class="a-primary" disabled=""[^>]*data-action="updates.install"/);
- assert.match(html,/data-action="updates.install"[^>]*>[\s\S]*?<span>Update Amplifier<\/span><\/button>/);
- assert.doesNotMatch(render({application:{...checked,canInstall:true}}),/data-part="update-channel-status"/);
 });
 
 test('repair stays an external installer guide and never sends an update action',async()=>{

@@ -132,11 +132,16 @@ focus, keyboard repeat, narrow layout, and draft preservation with synthetic hos
 projections. Actual admission, continuation and installed updates belong to the
 paired Unified qualification.
 
-Update status describes the current installation and operation. Earlier attempts
+Update status describes the current installation and operation. The paired host’s
+`updates.currentStatus` owns that outcome; the client does not infer a competing
+headline from intermediate markers. A confirmed app receipt stays in **Advanced
+details** while any remaining update stages continue. Earlier attempts
 remain available through **View update log** and the diagnostic export; they do
 not require a review or dismissal. A current problem keeps its explanation and
 supported next action. Opening the log does not retry an update or change its
-outcome.
+outcome. Updates move forward to the selected release. The previous-components
+and previous-tool-version restore controls are no longer offered; installation
+repair remains separate. Files still needed by active or resumable work stay kept.
 
 ## Suggested messages
 
