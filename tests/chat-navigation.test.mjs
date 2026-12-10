@@ -92,13 +92,45 @@ test('chat pages require their own focus witness even under a newer matching set
 
 test('Recent focus witness distinguishes both transitions without changing legacy scope matching',()=>{
  const scope={section:'shortcuts',mode:'all',workspaceId:null,filter:'',limit:20,showAgentCreated:false,selectedSessionId:null};
- const legacy={items:[],scope},focused={items:[],scope:{...scope,focusOnMyChats:true}};
+ const legacy={items:[],scope},focused={items:[],scope:{...scope,focusOnMyChats:true,threadMode:'primary'}};
  assert.equal(recentPageMatches(legacy,scope),true);
  assert.equal(recentPageMatches(focused,focused.scope),true);
  assert.equal(recentPageMatches(legacy,focused.scope),false);
  assert.equal(recentPageMatches(focused,scope),false);
  for(const bad of [false,null,'true',1])
   assert.equal(recentPageMatches({items:[],scope:{...scope,focusOnMyChats:bad}},focused.scope),false);
+});
+
+test('focused production Search omits legacy agent-created scope and matches its expanded thread mode',()=>{
+ const state={settings:{focusOnMyChats:true,focusOnMyChatsRevision:1},selectedSessionId:'parent',selectedWorkspaceId:'workspace',
+  workspaces:[{id:'workspace',path:'/fixture',available:true}],library:{bounded:true},
+  view:{navChatScope:'all',navAge:'all',navFilter:'Worker child',navArchive:'active',navLocationFilter:'all',navStatusFilter:'all',navSort:'activity'}};
+ const search={total:1,index:0,pages:1,start:0,end:1,scope:{mode:'all',workspaceId:null,filter:'Worker child',
+  selectedSessionId:'parent',focusOnMyChats:true,threadMode:'all',age:'all',group:'recent',section:'search'},
+  items:[{id:'worker',title:'Worker child',thread:{role:'subordinate',parentId:'parent'}}]};
+ state.sidebarNavigation={search};
+ for(const navShowAgentCreated of [undefined,false,true]){
+  state.view.navShowAgentCreated=navShowAgentCreated;
+  assert.equal(chatPage(state,null,{section:'search'}),search);
+ }
+ state.sidebarNavigation.search={...search,scope:{...search.scope,threadMode:'primary'}};
+ assert.equal(chatPage(state,null,{section:'search'}).pending,true,'A primary-only result cannot answer expanded Search');
+ state.sidebarNavigation.search={...search,scope:{...search.scope,focusOnMyChats:undefined}};
+ assert.equal(chatPage(state,null,{section:'search'}).pending,true,'Focused witness remains mandatory');
+});
+
+test('focused production Recent has no legacy agent-created field and only accepts primary thread membership',()=>{
+ const scope={mode:'all',workspaceId:null,filter:'',selectedSessionId:'parent',focusOnMyChats:true,threadMode:'primary',
+  age:'all',section:'shortcuts',limit:20,viewRevision:0,clientId:'client',instanceId:'chats',generation:0};
+ const page={total:1,remaining:0,limit:20,start:0,end:1,scope,items:[{id:'parent'}]};
+ const expected={...scope,showAgentCreated:false};
+ assert.equal(recentPageMatches(page,expected),true);
+ assert.equal(recentPageMatches(page,{...expected,showAgentCreated:true}),true);
+ for(const threadMode of ['all',undefined])
+  assert.equal(recentPageMatches({...page,scope:{...scope,threadMode}},expected),false);
+ assert.equal(recentPageMatches({...page,scope:{...scope,focusOnMyChats:undefined}},expected),false);
+ const off={...page,scope:{...scope,focusOnMyChats:undefined,threadMode:undefined}};
+ assert.equal(recentPageMatches(off,{...expected,focusOnMyChats:undefined,threadMode:undefined}),false,'Off still requires the legacy boolean');
 });
 
 test('pinning retains Recent membership and normal sort with stable ties',()=>{

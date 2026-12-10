@@ -22,7 +22,9 @@ export function matchesResources(envelope,bootstrap,demand){
 const navigation=new Set(['builtin.chats','builtin.workspaces']);
 
 const statusKinds={workStatusAttention:'attention',workStatusUnread:'unread',workStatusWorking:'working',workStatusWaiting:'waiting',workStatusPaused:'paused',workStatusIdle:'idle'};
-const focusPageNames=new Set(['chatNavigation','pinnedNavigation','recentNavigation',...Object.keys(statusKinds)]);
+// Mixed pins are an aggregate (chat and workspace rows), not a scoped chat page.
+// Their resource wrapper, like workspace aggregates, owns the focus witness.
+const focusPageNames=new Set(['chatNavigation','recentNavigation',...Object.keys(statusKinds)]);
 const focusSidebarSections={sidebarSearch:'search',sidebarWorkspace:'workspace',sidebarRecent:'recent',sidebarPinned:'pinned'};
 export function navigationResourceFocusMatches(name,value,settings){
  if(name==='workHome'&&value?.workHome!==undefined)return workPageFocusMatches(value.workHome,settings);
@@ -53,7 +55,7 @@ function readingResources(bootstrap,instance,prior,snapshot,wanted){
     ||(prior.view?.navStatusPages?.[kind]||0)!==(snapshot.view?.navStatusPages?.[kind]||0))continue;
   }else if(!prior.recentScope||!snapshot.recentScope
    ||queryScope.some(key=>prior.recentScope[key]!==snapshot.recentScope[key]))continue;
-  if(name==='recentNavigation'&&!!prior.view?.navShowAgentCreated!==!!snapshot.view?.navShowAgentCreated)continue;
+  if(name==='recentNavigation'&&snapshot.settings?.focusOnMyChats!==true&&!!prior.view?.navShowAgentCreated!==!!snapshot.view?.navShowAgentCreated)continue;
   if(name==='pinnedNavigation'&&(prior.view?.navPinnedPage||0)!==(snapshot.view?.navPinnedPage||0))continue;
   const old=prior.navigationResourceRetained?.[name];
   if(!prior.navigationResources?.includes(name)&&!old)continue;

@@ -218,7 +218,7 @@ test('sidebar reading retention never crosses focus preference or revision chang
 });
 
 test('resource membership requires the page focus witness, not the newer context setting',()=>{
- const names=['chatNavigation','pinnedNavigation','recentNavigation','workStatusAttention','workStatusUnread','workStatusWorking',
+ const names=['chatNavigation','recentNavigation','workStatusAttention','workStatusUnread','workStatusWorking',
   'workStatusWaiting','workStatusPaused','workStatusIdle','sidebarSearch','sidebarWorkspace','sidebarRecent','sidebarPinned'];
  for(const focused of [false,true]){
   const env=envelope(),entry=env.instances.chat,wanted={...demand,resources:names};
@@ -234,6 +234,27 @@ test('resource membership requires the page focus witness, not the newer context
   const current=resourceSnapshots(bootstrap,env,wanted).chat;
   assert.deepEqual(current.navigationResources,names);
   assert.deepEqual(current.navigationResourcePending,{});
+ }
+});
+
+test('production mixed pins have no page scope; current wrapper grants coverage and retention but stale wrappers never do',()=>{
+ for(const focusOnMyChats of [true,false]){
+  const env=envelope(),entry=env.instances.chat,wanted={...demand,resources:['pinnedNavigation']};
+  entry.resources.context.value={focusOnMyChats,settings:{focusOnMyChats,focusOnMyChatsRevision:1},view:{},
+   recentScope:{mode:'all',workspaceId:null,filter:'',age:'all',clientId:'client',instanceId:'chat',generation:1}};
+  const pins={items:[{id:'session:parent',kind:'session',row:{id:'parent',title:'Parent'}},
+   {id:'workspace:one',kind:'workspace',row:{workspaceId:'one'}}],total:2,index:0,pages:1,start:0,end:2};
+  entry.resources.pinnedNavigation={revision:1,value:{focusOnMyChats,pinnedNavigation:pins}};
+  const snapshots=resourceSnapshots(bootstrap,env,wanted),current=snapshots.chat;
+  assert.deepEqual(current.navigationResources,['pinnedNavigation']);assert.equal(current.pinnedNavigation,pins);
+  assert.equal(current.navigationResourcePending.pinnedNavigation,undefined);
+  const pending=pendingSnapshots(bootstrap,{shellResources:env,snapshots},{...wanted,id:2}).chat;
+  assert.equal(sidebarReadingSnapshot(pending).pinnedNavigation.items.length,2);
+  entry.resources.pinnedNavigation.value.focusOnMyChats=!focusOnMyChats;
+  const stale=resourceSnapshots(bootstrap,env,wanted).chat;
+  assert.deepEqual(stale.navigationResources,[]);
+  assert.equal(stale.pinnedNavigation,undefined);
+  assert.equal(stale.navigationResourcePending.pinnedNavigation.status,'pending');
  }
 });
 

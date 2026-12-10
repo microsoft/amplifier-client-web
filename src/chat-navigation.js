@@ -22,8 +22,10 @@ export function recentLimit(value){
 export function recentPageMatches(page,{limit,showAgentCreated,selectedSessionId,focusOnMyChats,...scope}){
  return Array.isArray(page?.items)&&page.scope?.section==='shortcuts'
   &&focusScopeMatches(page.scope,{focusOnMyChats})
-  &&recentLimit(page.scope.limit)===page.scope.limit&&typeof page.scope.showAgentCreated==='boolean'
-  &&page.scope.limit===limit&&page.scope.showAgentCreated===showAgentCreated
+  &&recentLimit(page.scope.limit)===page.scope.limit
+  &&page.scope.limit===limit
+  &&(focusOnMyChats===true?page.scope.threadMode==='primary'
+   :typeof page.scope.showAgentCreated==='boolean'&&page.scope.showAgentCreated===showAgentCreated)
   &&page.scope.selectedSessionId===(selectedSessionId??null)
   &&Object.entries(scope).every(([key,value])=>page.scope[key]===value);
 }
@@ -77,7 +79,7 @@ function orderedChats(state,workspace,mode='workspace',pinFirst=true,section=nul
  const pinOrder=new Map((state.pinnedSessionIds||[]).map((id,index)=>[id,index]));
  return (state.sessions||[]).map((chat,position)=>({chat,position,workspace:byId.get(chat.workspaceId)||byPath.get(chat.workspace)}))
   .filter(row=>(state.settings?.focusOnMyChats===true
-   ?section==='search'&&mode==='all'?row.chat.sessionKind!=='internal':isFocusedChat(row.chat)
+   ?section==='search'||view.navThreadMode==='all'?row.chat.sessionKind!=='internal':isFocusedChat(row.chat)
    :isTopLevelChat(row.chat))&&(row.workspace||row.chat.location?.kind==='managed')&&(mode==='all'||row.chat.location?.kind!=='managed'&&row.workspace?.id===workspace?.id))
   .filter(({chat})=>mode!=='all'||view.navLocationFilter!=='managed'||chat.location?.kind==='managed')
   .filter(({chat})=>(archive==='all'||(archive==='archived')===Object.hasOwn(archived,chat.id)))
@@ -88,12 +90,15 @@ export function chatPage(state,workspace,{section=null}={}){
  const view=state.view||{},mode=view.navChatScope==='all'?'all':'workspace',filter=view.navFilter||'',selectedSessionId=state.selectedSessionId??null;
  workspace=visibleWorkspaces(state).find(row=>row.id===(workspace?.id??state.selectedWorkspaceId));
  const scope={mode,workspaceId:mode==='all'?null:workspace?.id??null,filter,selectedSessionId};
- if(state.settings?.focusOnMyChats===true)scope.focusOnMyChats=true;
+ if(state.settings?.focusOnMyChats===true){
+  scope.focusOnMyChats=true;
+  scope.threadMode=section==='search'||view.navThreadMode==='all'?'all':'primary';
+ }
  if(section)scope.section=section;
  const grouped=['search','workspace'].includes(section),group=view.navGroup||'recent',age=view.navAge||'all',now=Math.floor(Date.now()/60000)*60;
  scope.age=age;
  if(grouped)scope.group=group;
- if(section==='recent'||section==='search')scope.showAgentCreated=view.navShowAgentCreated===true;
+ if(state.settings?.focusOnMyChats!==true&&(section==='recent'||section==='search'))scope.showAgentCreated=view.navShowAgentCreated===true;
  if(view.navSort&&view.navSort!=='activity')scope.sort=view.navSort;
  if(mode==='all'&&view.navLocationFilter==='managed')scope.locationFilter='managed';
  const statusFilter=view.navStatusFilter||'all';

@@ -424,13 +424,13 @@ export function useRecentShortcuts(host,state,act){
     generation:current.generation??current.recentScope.generation
    }:{}),
    age:current.view?.navAge||'all',selectedSessionId:current.selectedSessionId??null};
-  delete scope.focusOnMyChats;
-  if(current.settings?.focusOnMyChats===true)scope.focusOnMyChats=true;
+  delete scope.focusOnMyChats;delete scope.threadMode;delete scope.showAgentCreated;
+  if(current.settings?.focusOnMyChats===true){scope.focusOnMyChats=true;scope.threadMode='primary'}
   return scope;
  };
  const desired=(value,current=latest.current.state)=>({...scopeFor(current),...value});
  const sameQuery=(scope,current)=>focusScopeMatches(scope,current.settings)&&Object.entries(scope).every(([key,value])=>key==='selectedSessionId'||scopeFor(current)[key]===value);
- const queryKey=value=>JSON.stringify(['mode','workspaceId','filter','age','section','clientId','instanceId','generation','focusOnMyChats']
+ const queryKey=value=>JSON.stringify(['mode','workspaceId','filter','age','section','clientId','instanceId','generation','focusOnMyChats','threadMode']
   .map(key=>value?.scope?.[key]??(key==='age'?'all':null)));
  // Catalog revisions are monotonic only within one query. Returning to a
  // cached range may legitimately have an older revision than the range left.
@@ -442,7 +442,8 @@ export function useRecentShortcuts(host,state,act){
   acceptedSource.current=candidate;
   candidate={...candidate,items:[...new Map(candidate.items.map(row=>[row.id,row])).values()]};
   acceptedOwner.current=owner;accepted.current=candidate;uncertain.current=false;setPage(candidate);
-  setSettings({limit:candidate.scope.limit,showAgentCreated:candidate.scope.showAgentCreated});
+  setSettings({limit:candidate.scope.limit,showAgentCreated:latest.current.state.settings?.focusOnMyChats===true
+   ?latest.current.state.view?.navShowAgentCreated===true:candidate.scope.showAgentCreated});
  };
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;readWait.current?.abort()}},[]);
  useLayoutEffect(()=>{
@@ -468,12 +469,13 @@ export function useRecentShortcuts(host,state,act){
   // This ref is set synchronously, before React renders or dispatch can await.
   // Scroll, fallback, toggle and Retry must all share the same flight.
   if(waiting.current||uncertain.current)return;
-  const wanted={limit:accepted.current.limit,showAgentCreated:accepted.current.scope?.showAgentCreated,...value},ticket=++sequence.current;
+  const focused=latest.current.state.settings?.focusOnMyChats===true;
+  const wanted={limit:accepted.current.limit,showAgentCreated:focused?latest.current.state.view?.navShowAgentCreated===true:accepted.current.scope?.showAgentCreated,...value},ticket=++sequence.current;
   const requestOwner=ownerFor(latest.current.state);
  const scope=scopeFor(latest.current.state),minRevision=(accepted.current.scope?.viewRevision??0)+1;
   intent.current={wanted,scope,minRevision};waiting.current=true;setSettings(wanted);setBusy(true);setError('');
   try{
-   const receipt=await patch(act,{navRecentLimit:wanted.limit,navShowAgentCreated:wanted.showAgentCreated});
+   const receipt=await patch(act,{navRecentLimit:wanted.limit,...(!focused?{navShowAgentCreated:wanted.showAgentCreated}:{})});
    if(receipt?.accepted===false)throw Error(receipt.error||'Recent settings were not saved.');
    if(!mounted.current||ticket!==sequence.current)return;
    const controller=new AbortController();readWait.current=controller;
@@ -534,7 +536,8 @@ export function useRecentShortcuts(host,state,act){
   finally{if(mounted.current&&ticket===sequence.current){waiting.current=false;setBusy(false)}}
  };
  const queryPending=state.navigationResourcePending?.recentNavigation;
- const matching=acceptedOwner.current===owner&&focusScopeMatches(page.scope,state.settings)&&page.scope?.showAgentCreated===(state.view?.navShowAgentCreated===true)
+ const matching=acceptedOwner.current===owner&&focusScopeMatches(page.scope,state.settings)
+  &&(state.settings?.focusOnMyChats===true?page.scope?.threadMode==='primary':page.scope?.showAgentCreated===(state.view?.navShowAgentCreated===true))
   &&Object.entries(scopeFor(state)).every(([key,value])=>key==='selectedSessionId'||page.scope?.[key]===value);
  // The accepted page can outlive shell reading retention (e.g. interest release
  // or an expansion wait). Only its exact current source grants row fallback;
