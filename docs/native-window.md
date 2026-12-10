@@ -88,3 +88,28 @@ header's existing safe stacked layout rather than clipping controls.
 No message may execute code, choose arbitrary navigation, read files or cookies,
 control the service, or grant Amplifier Reach access. The shared connection owner
 still resolves computer identity and preserves each window's private drafts.
+
+## Settings in the current workspace
+
+Native Settings commands use the existing URL-only LaunchQueue delivery, separate
+from the presentation interface above. Deliver `/?settings` for Settings or
+`/?settings=<page>` for an existing built-in page, such as `updates`, to the
+currently bound workspace document. Do not reload that document, open another
+Settings web view, or change its computer. The native URL adapter must admit
+these exact Settings destinations alongside its existing chat links; this client
+change alone does not update a native adapter that still admits only chat links.
+
+The shared client has one launch consumer and one latest intent for chat and
+Settings. It waits for the connected host and history scope, then uses the same
+`view.update`, Settings page definitions, retained editors and navigation guards
+as the header button. A newer link or ordinary navigation supersedes an older
+pending link. Acceptance removes the consumed query while preserving unrelated
+URL and browser-history state. Failure keeps an explicit retry; reconnecting does
+not replay it. Cross-origin, credential-bearing, mixed chat/Settings and unknown
+Settings destinations cannot choose a computer or run a command.
+
+Local native preferences and offline Start, Reconnect or Repair remain owned by
+the native window. Completing the common Settings presentation requires those
+controls in the same window and appropriate groups; a second native preferences
+window or a native-menu-only entrance does not fulfill that promise. No local
+setting values, credentials or service commands cross the URL-entry path.

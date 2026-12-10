@@ -7,16 +7,19 @@ import {createServer,transformWithEsbuild} from 'vite';
 import {chromium,expect} from '@playwright/test';
 const evidence=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/settings-search';
 const fixture=`
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {SettingsExperience} from '/src/settings-experience.jsx';
 import {settingsBaseNavigation} from '/src/settings-mobile.js';
+import {settingsOpenPatch,settingsPatch} from '/src/settings-navigation.js';
+import {createWorkspaceLinkReceiver} from '/src/chat-deep-link.js';
 import {accepted,capacity,execution,runners} from '/tests/u06-capacity-fixtures.mjs';
 import '/src/base.css';
 import '/src/reference.css';
 import '/src/settings-experience.css';
 import '/src/settings-mobile.css';
 window.calls=[];
+const launchQueue={setConsumer(callback){window.deliverWorkspaceLink=targetURL=>callback({targetURL})}};
 function Fixture(){
  const initial=new URLSearchParams(location.search).get('page')||'privacy';
  const [state,setState]=useState({client:{hostInstanceId:'settings-search-fixture'},setup:{providers:[]},
@@ -39,6 +42,14 @@ function Fixture(){
    ]}});
   throw Error('Navigation fixture refuses effects: '+name);
  };
+ useEffect(()=>{
+  const receiver=createWorkspaceLinkReceiver({location,history,launchQueue});
+  return receiver.bind((target,isCurrent)=>{
+   if(target.kind!=='settings'||!isCurrent())throw Error('This fixture only opens current Settings links.');
+   const patch=target.page==='settings'?settingsOpenPatch(matchMedia('(max-width:959px)').matches):settingsPatch(target.page);
+   return act('view.update',{patch});
+  });
+ },[]);
  return <div className="a-overlay a-settings-overlay a-settings-redesign-overlay"><section className="a-dialog wide">
   <SettingsExperience state={state} act={act} dispatch={act}/>
  </section></div>;
@@ -89,6 +100,14 @@ try{
   phase=width+' deep-link';await page.goto(base+'settings-search?page=model-capacity');
   const field=page.locator('#model-capacity-max-waiting');
   await expect(field).toHaveValue('256');await field.fill('17');
+  const documentIdentity=await page.evaluate(()=>window.settingsDocumentIdentity=crypto.randomUUID());
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=privacy',location.href).href));
+  await expect(root()).toHaveAttribute('data-settings-page','privacy');
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=model-capacity',location.href).href));
+  await expect(field).toHaveValue('17');
+  assert.equal(await page.evaluate(()=>window.settingsDocumentIdentity),documentIdentity,'warm Settings entry keeps the same mounted document');
+  assert.equal(await page.evaluate(()=>new URL(location.href).searchParams.has('settings')),false);
+  cases.push(width+': warm native Settings links keep the document and unfinished private editor');
   await search('privacy','Privacy & files');
   await expect(root()).toHaveAttribute('data-settings-page','privacy');
   await expect(field).toBeHidden();

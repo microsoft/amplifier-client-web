@@ -7,7 +7,7 @@ import {ArchiveContext,ArchiveNotice} from './archive-feedback.jsx';
 import {createStateStream} from './state-stream.js';
 import {recordActionTiming} from './api.js';
 import {useConnectionSetup} from './setup-journey';
-import {createChatLinkReceiver} from './chat-deep-link';
+import {createWorkspaceLinkReceiver,workspaceLinkTarget} from './chat-deep-link';
 import {DictationButton} from './dictation-controls';
 import {ChatPlan} from './chat-plan';
 import {DependencyWaiting} from './dependency-waiting';
@@ -19,7 +19,7 @@ import {ChatPages,chatPageTitles} from './chat-pages';
 import {MarkdownComposer} from './markdown-composer.jsx';
 import {useTranscriptSuggestion} from './use-transcript-suggestion.jsx';
 import {SuggestionStatus} from './suggestion-status.jsx';
-import {settingsPatch,settingsEntry,settingsOpenPatch} from './settings-navigation.js';
+import {settingsPatch,settingsOpenPatch} from './settings-navigation.js';
 import {UpdateActionContext,useUpdateAction} from './update-restart.jsx';
 import {createActionCatalogReader} from './action-catalog.js';
 import {suggestionScope,suggestionOutboxPending,supportsTranscriptSuggestions,suggestionSettingsState} from './transcript-suggestion.js';
@@ -213,7 +213,7 @@ function App(){
   return()=>{for(const name of ['pointerdown','keydown','input','focusin','compositionstart'])document.removeEventListener(name,supersede,true);window.removeEventListener('blur',leave);document.removeEventListener('visibilitychange',hide)};
  },[]);
  const [connectionFailure,setConnectionFailure]=useState(null);
- const chatLinkReceiver=useRef(null),[chatLink,setChatLink]=useState(null);
+ const workspaceLinkReceiver=useRef(null),workspaceLinkAction=useRef(null),[workspaceLink,setWorkspaceLink]=useState(null);
  const reportError=useCallback(error=>{
   if(transportFailure(error)&&latest.current)setConnectionFailure(previous=>retainUnconfirmed(previous,error));
   else setError(actionErrorMessage(error));
@@ -354,14 +354,14 @@ function App(){
   if(meta.archiveIsCurrent&&!meta.archiveIsCurrent())return Promise.resolve({accepted:false});
   if(!meta.archiveIsCurrent&&!(chatReference&&meta.chatReferenceIntent!==undefined)&&(isNavigationAction(action,args)||action==='session.create'||action==='view.update'&&['panel','workWorkspaceTab'].some(key=>Object.hasOwn(args.patch||{},key))))archiveRevision.current++;
   if(chatReference)meta={...meta,chatReferenceIntent:meta.chatReferenceIntent??archiveRevision.current};
-  if(meta.chatLink&&!meta.chatLinkIsCurrent())return Promise.resolve({accepted:false});
+  if(meta.workspaceLink&&!meta.workspaceLinkIsCurrent())return Promise.resolve({accepted:false});
   const presentationOnly=['canvas.select','canvas.show'].includes(action)&&args.presentation&&args.presentation!=='canvas'&&args.id!==latest.current?.canvas?.id;
   const leavingSettings=!!meta.historyVisit||!!meta.recentPlace||!presentationOnly&&(['peer.preview','session.select','session.draft','workspace.select','session.create'].includes(action)||action==='canvas.visibility'&&args.open===false||['canvas.select','canvas.tabClose','canvas.show','canvas.openFile','canvas.openAttachment','canvas.openGif'].includes(action));
   if(leavingSettings&&!meta.settingsConfirmed&&settingsNavigation.current?.hasUnsaved())return settingsNavigation.current.confirmClose().then(accepted=>accepted?dispatch(action,args,{...meta,settingsConfirmed:true}):{accepted:false,superseded:!!chatReference&&meta.chatReferenceIntent!==archiveRevision.current,error:'Settings changes were kept.'});
   const workspaceGuard=workspaceSettingsNavigation.current;
   if(!meta.workspaceSettingsConfirmed&&workspaceGuard?.hasUnsaved()&&(meta.historyVisit||meta.recentPlace||workspaceGuard.leaving(action,args)))
    return workspaceGuard.confirmClose().then(accepted=>accepted?dispatch(action,args,{...meta,workspaceSettingsConfirmed:true}):{accepted:false,error:'Workspace settings changes were kept.'});
-  if(!meta.chatLink&&(['session.select','session.draft','workspace.select','session.create'].includes(action)||action==='shell.command'&&['session.select','session.draft','workspace.select','session.create'].includes(args.action)))chatLinkReceiver.current?.dismiss();
+  if(!meta.workspaceLink&&(isNavigationAction(action,args)||action==='session.create'||action==='view.update'&&['panel','settingsCanvas','settingsSection','settingsExpanded'].some(key=>Object.hasOwn(args.patch||{},key))))workspaceLinkReceiver.current?.dismiss();
   if(action==='call.resumeAudio')voiceClient.current?.callAudio.resumePlayback(); // Preserve a click's user activation.
   if(action==='call.start')args={attemptId:crypto.randomUUID(),...args};
   const localVoiceControl=action==='call.mute'||action==='call.end';
@@ -425,10 +425,10 @@ function App(){
   // Handoffs and references, like external links, keep source controls mounted until
   // acceptance. The same navigation queue and Settings/Canvas guards still own
   // the transition; rejection must not destroy the control that shows it.
-  const navigationToken=openingDraft?conversationNavigation.current.beginDraft():selectedId&&!meta.chatLink&&!chatReference&&!handoffNavigation&&!canvasDirtyBarrier.current?conversationNavigation.current.begin(pendingView.current.apply(latest.current),selectedId,meta.navigationSession):null;
+  const navigationToken=openingDraft?conversationNavigation.current.beginDraft():selectedId&&!meta.workspaceLink&&!chatReference&&!handoffNavigation&&!canvasDirtyBarrier.current?conversationNavigation.current.begin(pendingView.current.apply(latest.current),selectedId,meta.navigationSession):null;
   const referenceInteraction=chatReference?focusInteraction.current:null;
   const draftFocus=openingDraft&&meta.draftFocus?.interaction===focusInteraction.current?meta.draftFocus:null;
-  const focusToken=selectedId&&!meta.chatLink&&!chatReference&&!handoffNavigation
+  const focusToken=selectedId&&!meta.workspaceLink&&!chatReference&&!handoffNavigation
    ?conversationNavigation.current.beginFocus(latest.current,selectedId,{interaction:focusInteraction.current,desktop:automaticReturnMode(window)==='desktop-send'&&!focusInteraction.current.touch})
    :draftFocus?conversationNavigation.current.beginFocus(latest.current,null,draftFocus):null;
   if(navigationToken&&serverState.current){latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));setState(pendingView.current.apply(latest.current))}
@@ -464,7 +464,7 @@ function App(){
    // Recheck the caller's exact scope after waits, before any command POST.
    if(meta.suggestionIsCurrent&&!meta.suggestionIsCurrent())return {accepted:false};
    if(capabilityMutation)capabilityStopFence.current.assertMutation(args,meta.capabilityRead);
-   if(meta.chatLink&&!meta.chatLinkIsCurrent())return {accepted:false};
+   if(meta.workspaceLink&&!meta.workspaceLinkIsCurrent())return {accepted:false};
    if(handoffNavigation&&!meta.handoffIsCurrent())return {accepted:false,error:'The handoff is no longer in this source chat.'};
    if(meta.archiveIsCurrent&&!meta.archiveIsCurrent())return {accepted:false};
    if(chatReference&&(meta.chatReferenceIntent!==archiveRevision.current||
@@ -736,17 +736,6 @@ function App(){
  useEffect(()=>root.current?actionFeedback.current.attach(root.current):undefined,[!!state,shell.ready]);
  const act=useCallback((name,args={},meta={})=>dispatch(name,args,meta).catch(e=>{if(meta.propagateError)throw e;return reportError(e)}),[dispatch,reportError]);
  const updateAction=useUpdateAction({updates:state?.updates||{},act});
- const settingsEntryIntent=useRef(settingsEntry(location.search)),settingsEntryStarted=useRef(false);
- useEffect(()=>{
-  if(!state?.client?.historyScope||!state?.client?.hostInstanceId||!settingsEntryIntent.current||settingsEntryStarted.current)return;
-  settingsEntryStarted.current=true;
-  const destination=settingsEntryIntent.current;
-  const patch=destination==='settings'?settingsOpenPatch(window.matchMedia('(max-width:959px)').matches):settingsPatch(destination);
-  void dispatch('view.update',{patch}).then(result=>{
-   if(result?.accepted!==true||settingsEntry(location.search)!==destination)return;
-   const url=new URL(location.href);url.searchParams.delete('settings');history.replaceState(history.state,'',url);
-  }).catch(reportError).finally(()=>{settingsEntryIntent.current=null});
- },[state?.client?.historyScope,state?.client?.hostInstanceId,dispatch,reportError]);
  // Warm only the small catalog after attachment, without blocking chat startup
  // or reading full appearance CSS. Settings observes this same page-local owner.
  useEffect(()=>{
@@ -759,11 +748,15 @@ function App(){
  const inspectStep=useCallback((step,trigger)=>{peerPreview.close(peerPreview.active);stepInspector.open(step,trigger)},[peerPreview.close,peerPreview.active,stepInspector.open]);
  const peerPresentation=useMemo(()=>({open:peerOpen,setOpen:setPeerOpen,preview:previewPeer}),[peerOpen,previewPeer]);
  useEffect(()=>{
-  if(!chatLinkReceiver.current)chatLinkReceiver.current=createChatLinkReceiver({location,history,
-   launchQueue:window.launchQueue,onChange:setChatLink});
-  if(!state)return;
-  return chatLinkReceiver.current.bind((id,isCurrent)=>dispatch('session.select',{id},{chatLink:true,chatLinkIsCurrent:isCurrent}));
- },[!!state,dispatch,reportError]);
+  if(!workspaceLinkReceiver.current)workspaceLinkReceiver.current=createWorkspaceLinkReceiver({location,history,
+   launchQueue:window.launchQueue,onChange:setWorkspaceLink});
+  const host=state?.client?.hostInstanceId,scope=state?.client?.historyScope;
+  if(!host||!scope)return;
+  return workspaceLinkReceiver.current.bind((target,isCurrent)=>{
+   const current=()=>isCurrent()&&latest.current?.client?.hostInstanceId===host&&latest.current?.client?.historyScope===scope;
+   return workspaceLinkAction.current(target,{workspaceLink:true,workspaceLinkIsCurrent:current,propagateError:true});
+  });
+ },[state?.client?.hostInstanceId,state?.client?.historyScope]);
  const viewReporter=useRef(null);
  if(!viewReporter.current)viewReporter.current=createViewReporter(body=>request('/api/view',{method:'POST',body}));
  const publishView=useCallback(()=>{if(latest.current&&!document.hidden)viewReporter.current({...visibleView(root.current,clientId,{interfaceOnly:true}),sessionId:latest.current.selectedSessionId??null,voice:voiceClient.current?.state,notificationPermission:'Notification'in window?Notification.permission:'unsupported'});},[]);
@@ -929,7 +922,7 @@ function App(){
  const execution=useMemo(()=>splitWork(messages,executionData(session)),[messages,session?.id,session?.execution,session?.workers,session?.workerSummary?.bounded,session?.runtimeEvents,session?.status]);
  // Draft/setup/settings surfaces own provider discovery. Reading an existing
  // conversation must not refresh a workspace's complete provider inventory.
- useConnectionSetup(state,session,act,!!settingsEntryIntent.current);
+ useConnectionSetup(state,session,act,workspaceLinkTarget(location.search)?.kind==='settings');
  const availableAttachments=(session?.draftAttachments||state?.draftAttachments||[]).filter(file=>!outbox.entries.some(row=>outboxMatches(row,outboxSource)&&row.sessionId===session?.id&&row.attachmentIds.includes(file.id)));
  useEffect(()=>{for(const entry of outbox.entries){const owner=state?.sessions?.find(row=>row.id===entry.sessionId);if(!outboxMatches(entry,deliveryScope(state,owner)))continue;const saved=owner?.messages?.find(row=>row.inputId===entry.commandId);if(['accepted','queued_for_update','held'].includes(saved?.delivery?.status)||owner?.queuedMessages?.items?.some(item=>item.id===entry.commandId))outbox.update(entry.id,null)}},[state]);
  const turnEnds=useMemo(()=>completedTurnEnds(session),[session?.messages,session?.sharedHistoryUserTurnOffset,session?.execution?.turns,session?.status]);
@@ -1342,6 +1335,12 @@ function App(){
   }
   return act(name,args,meta);
  };
+ workspaceLinkAction.current=(target,meta)=>{
+  if(target.kind==='chat')return dispatch('session.select',{id:target.id},meta);
+  panelFocus.current.capture(root.current);setError('');
+  const patch=target.page==='settings'?settingsOpenPatch(window.matchMedia('(max-width:959px)').matches):settingsPatch(target.page);
+  return settingsAct('view.update',{patch},{...meta,settingsNavigation:patch});
+ };
  const suggestionOwner=suggestionScope(state);
  const suggestionsSupported=useMemo(()=>suggestionOwner&&suggestionOwner===hostCatalog?.scope?supportsTranscriptSuggestions(hostCatalog.rows):null,[hostCatalog,suggestionOwner]);
  const settingsSurface=<SettingsExperience suggestionsSupported={suggestionsSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><ReadingSettings/><LayoutSettings/></>}/>;
@@ -1540,7 +1539,7 @@ function App(){
   <WorkHeader state={state} session={session} act={act} open={open} narrow={narrow} presentation={presentation} instanceAccent={instanceAccent.rendered} panelOpen={!!panel} fileDropHandlers={browsing?undefined:chatDrop.handlers}/>
   <AppReloadNotice/><ComputerDialogs/>
   {!panel&&<ArchiveNotice value={archiveValue}/>}
-  {chatLink?.status==='failed'&&<div className="a-alert" role="alert" data-chat-link-failure><span>Couldn’t open chat: {actionErrorMessage(chatLink.error)}</span><button type="button" onClick={()=>chatLinkReceiver.current.retry()}>Retry opening chat</button><button type="button" aria-label="Dismiss chat link" onClick={()=>chatLinkReceiver.current.dismiss()}><X/></button></div>}
+  {workspaceLink?.status==='failed'&&<div className="a-alert" role="alert" data-workspace-link-failure data-chat-link-failure={workspaceLink.kind==='chat'||undefined}><span>Couldn’t open {workspaceLink.kind==='settings'?'Settings':'chat'}: {actionErrorMessage(workspaceLink.error)}</span><button type="button" onClick={()=>workspaceLinkReceiver.current.retry()}>Retry opening {workspaceLink.kind==='settings'?'Settings':'chat'}</button><button type="button" aria-label={'Dismiss '+(workspaceLink.kind==='settings'?'Settings':'chat')+' link'} onClick={()=>workspaceLinkReceiver.current.dismiss()}><X/></button></div>}
   {!authenticationRequired&&<ConnectionNotice connected={connected} updates={state.updates} failure={connectionFailure} onRetry={()=>setBootAttempt(value=>value+1)} onDismiss={()=>setConnectionFailure(null)}/>}
   {sidebarRestoreNotice&&<div className="a-alert" role="status"><span>{sidebarRestoreNotice}</span><button type="button" aria-label="Dismiss sidebar layout notice" onClick={()=>setSidebarRestoreNotice('')}><X/></button></div>}
   {(authenticationRequired||error)&&<div className="a-alert" role="alert"><span>{authenticationRequired?'Sign in to reconnect to Amplifier.':error}</span>{authenticationRequired?<button type="button" onClick={signIn}>Sign in</button>:<button aria-label="Dismiss error" onClick={()=>{setError('');act('view.update',{patch:{notice:null}})}} data-action="view.update"><X/></button>}</div>}
