@@ -1062,6 +1062,9 @@ function App(){
   if(!dialog.contains(document.activeElement)||!document.activeElement?.getClientRects().length)controls()[0]?.focus();
   const handler=e=>{
    if(e.defaultPrevented||!dialog.isConnected||modalInput.current.panel!==panel||modalInput.current.scope!==modalScope)return;
+   // Native modality owns keyboard input even when Tab visits browser chrome
+   // and activeElement is temporarily outside the top-layer dialog.
+   if(document.querySelector('dialog:modal'))return;
    const modal=document.activeElement?.closest('dialog[open],[aria-modal="true"]');
    if(modal&&modal!==dialog)return;
    if(e.key==='Escape'){if(settingsNavigation.current)settingsNavigation.current.close();else modalInput.current.act('view.update',{patch:{panel:null}})}
