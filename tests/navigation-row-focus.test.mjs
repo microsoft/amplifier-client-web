@@ -25,7 +25,7 @@ const plain=value=>JSON.parse(JSON.stringify(value));
 function fixture(){
  let cursor=0,dirty=false,tree,hosts=new Map(),pending=[],detailsClose;
  const slots=[],listeners=new Map(),trace=[],focusCalls=[],timers=new Map();
- const settings={contextKey:'context-a',navigationOpen:true};
+ const settings={contextKey:'context-a',navigationOpen:true,selection:null};
  const modal={onClose:null,cleanupFocus:'body'};
  const document={activeElement:null,focusCalls};
  class Host{
@@ -74,11 +74,11 @@ function fixture(){
    entry.deps=deps;effects.push({kind,entry,callback});
   }
  };
- const NavigationOpen=Symbol('NavigationOpen'),portal=Symbol('Portal');
+ const NavigationOpen=Symbol('NavigationOpen'),NavigationSelection=Symbol('NavigationSelection'),portal=Symbol('Portal');
  const React={
   Fragment:Symbol('Fragment'),
   createElement(type,attributes,...children){return {type,props:{...attributes,children}}},
-  useContext(context){assert.equal(context,NavigationOpen);return settings.navigationOpen},
+  useContext(context){if(context===NavigationSelection)return settings.selection;assert.equal(context,NavigationOpen);return settings.navigationOpen},
   useRef(value){return hook('ref',()=>({value:{current:value}})).value},
   useId(){return hook('id',()=>({value:'row-fixture'})).value},
   useState(initial){
@@ -105,7 +105,7 @@ function fixture(){
   },[enabled,ref]);
  }
  const {NavigationRow}=runInNewContext(compiled+'\n;({NavigationRow})',{
-  React,...React,document,NavigationOpen,useNarrowScreen:()=>true,useModalFocus,
+  React,...React,document,NavigationOpen,NavigationSelection,useNarrowScreen:()=>true,useModalFocus,
   createPortal:(children,target)=>({type:portal,props:{children,target}}),MoreHorizontal:()=>null,Node:Host,
   CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail}},
   setTimeout(callback){const token={};timers.set(token,callback);return token},clearTimeout:token=>timers.delete(token),
@@ -260,5 +260,39 @@ test('reopening invalidates the previous close intent before its passive phase',
   f.reset();f.close(false);f.settle();
   assert.equal(f.trigger().props['aria-expanded'],false);
   assert.deepEqual(f.document.focusCalls,[],'The old intent cannot survive the next non-returning close');
+ }finally{f.dispose()}
+});
+
+test('a new selection renders the peek closed in the commit that shows it, before the row\'s own context follows',()=>{
+ const f=fixture();
+ try{
+  f.render({selection:'selection-a'});f.open();assert.equal(f.panel().props.role,'dialog');
+  // One commit, not yet settled: the page shows the newly chosen chat while the
+  // row still has its old list data. The composer's focus claim looks for a
+  // visible dialog in this commit.
+  f.commit({selection:'selection-b'});
+  assert.throws(()=>f.panel(),/Expected one Details panel/,'The old peek is not in the new selection\'s first commit');
+  assert.equal(f.trigger().props['aria-expanded'],false);
+  f.settle();
+  assert.deepEqual(f.document.focusCalls,[],'Closing for a new selection returns focus to nothing');
+  // The row's own context follows a snapshot later. The peek stays closed, also
+  // when the old selection comes back, and a new one opens under the new selection.
+  f.render({contextKey:'context-b'});
+  assert.throws(()=>f.panel(),/Expected one Details panel/);
+  f.render({selection:'selection-a'});
+  assert.equal(f.trigger().props['aria-expanded'],false);
+  f.render({selection:'selection-b'});f.open();
+  assert.equal(f.panel().props.role,'dialog');
+ }finally{f.dispose()}
+});
+
+test('without a page selection a row closes its peek with its own context, in the same commit',()=>{
+ const f=fixture();
+ try{
+  f.open();
+  f.commit({contextKey:'context-b'});
+  assert.throws(()=>f.panel(),/Expected one Details panel/);
+  f.settle();
+  assert.equal(f.trigger().props['aria-expanded'],false);
  }finally{f.dispose()}
 });

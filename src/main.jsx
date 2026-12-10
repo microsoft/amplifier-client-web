@@ -1397,6 +1397,15 @@ function App(){
   const visible=node=>!!node?.isConnected&&!!node.getClientRects().length&&!node.closest('[hidden],[inert]')&&getComputedStyle(node).visibility==='visible';
   const editable=safe&&visible(editor)&&editor.isContentEditable&&editor.getAttribute('aria-readonly')!=='true'&&editor.getAttribute('aria-disabled')!=='true';
   const heading=root.current?.querySelector('[data-part="new-draft-heading"]');
+  // The chosen chat's history is not on screen yet. Leave a navigation focus
+  // intent unclaimed: the claim is made once, by the render that has the
+  // history, and every guard is read then. A person who is waiting for the
+  // chat they chose is still on that navigation, however long it takes.
+  // Until then the intent ends as before: a newer pointer, key, input or
+  // focus event replaces `focusInteraction`; a window blur or a hidden
+  // document calls `cancelFocus`; another navigation calls `beginFocus`; a
+  // changed host clears it in `remember`. A refused claim is not retried.
+  if(historyPending)return;
   const target=conversationNavigation.current.claimFocus(current,{interaction:focusInteraction.current,editable,
    heading:safe&&visible(heading),authentication:authenticationBoundary().generation});
   if(target)(target==='heading'?heading:editor).focus({preventScroll:true});
