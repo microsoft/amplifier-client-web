@@ -83,7 +83,7 @@ test('interrupted setup continues the original request after reload without adop
   return new Promise(resolve=>{finish=()=>{current={...checked,operation:{id:'original-id',state:'completed'},inspection:{...checked.inspection,prepared:{preset:'ubuntu-command',stage:'imported-unobserved'}}};resolve(accepted(current))}});
  };
  await mount(SandboxSetup,{act:dispatch},async root=>{
-  assert.match(ordinaryText(root),/download and import will not be repeated/);
+  assert.match(ordinaryText(root),/check or finish the original preparation/);
   assert.equal(button(root,'Check availability only').props.disabled,true);
   await act(async()=>root.root.findByType('input').props.onChange({target:{value:'/different/private'}}));
   await act(async()=>{button(root,'Continue setup').props.onClick();button(root,'Continue setup').props.onClick()});
