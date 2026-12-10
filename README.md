@@ -109,7 +109,11 @@ those destinations by familiar terms without searching saved values or sending
 anything to a provider. Existing page IDs, deep links, scopes and unsaved editor
 state remain authoritative. Native links use `?settings` for the root or
 `?settings=<page>` for an existing editor; they select no host and perform no
-setting change. Accepted entry navigation removes the query. Native windows
+setting change. Cold and warm links share the existing chat LaunchQueue receiver;
+warm Settings navigation keeps the current document, computer and unfinished
+editors. Accepted entry navigation removes the query; a failed entry waits for an
+explicit retry. Native adapters must deliver the allowed Settings URLs to that
+same workspace. Native windows
 omit browser-install instructions. `tests/settings-search-browser.mjs` checks desktop
 and narrow navigation, focus, search and a real dirty editor using a synthetic
 read-only host; it does not qualify an installed host or configuration changes.

@@ -72,14 +72,15 @@ jobs:
             fi
             # The baseline is one coherent old layout: the styles and the
             # transcript component they were written for. Old styles with the
-            # current component put End & follow under the composer.
-            git restore --source="$baseline" -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/transcript-viewport.jsx
+            # current component put End & follow under the composer. Keep the
+            # old entry component's link receiver on its matching interface too.
+            git restore --source="$baseline" -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/transcript-viewport.jsx src/chat-deep-link.js
             printf '%s\n' "$baseline" > "$AMPLIFIER_TEST_ARTIFACTS/baseline.txt"
           fi
           sha256sum --check "$AMPLIFIER_TEST_ARTIFACTS/tests.sha256"
           printf '%s\n' "$SOURCE" > "$AMPLIFIER_TEST_ARTIFACTS/source-kind.txt"
           git diff --name-only > "$AMPLIFIER_TEST_ARTIFACTS/restored-paths.txt"
-          sha256sum src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/transcript-viewport.jsx src/main-refresh.css package-lock.json build-inputs.lock.json > "$AMPLIFIER_TEST_ARTIFACTS/inputs.sha256"
+          sha256sum src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/transcript-viewport.jsx src/chat-deep-link.js src/main-refresh.css package-lock.json build-inputs.lock.json > "$AMPLIFIER_TEST_ARTIFACTS/inputs.sha256"
       - run: npm ci
       - run: npm run prepare:inputs
       - run: npx --no-install playwright install --with-deps chromium
