@@ -153,3 +153,114 @@ test('an unknown Sandbox program keeps the normal shutdown and observation contr
   assert.equal(calls[1].args.expectedRevision,3);
  });
 });
+
+const desktopSettings={kind:'windows-desktop',memoryMb:4096,name:'Windows desktop',location:'This computer',network:'none',retention:'destroy',profile:'installer'};
+const desktopChoice={id:'windows-desktop',label:'Windows desktop',available:true,reasons:[],settings:desktopSettings};
+const desktopInspection={...checked,inspection:{...checked.inspection,choices:[desktopChoice],engines:[]}};
+const desktopProfile={id:'sandbox',label:'Windows desktop',kind:'windows-desktop',lifetime:'disposable',operations:['start','open','reconcile','remove']};
+const desktopRow={...row,kind:'windows-desktop',name:'Windows desktop',lifetime:'disposable',operations:['open','reconcile','remove']};
+const desktopPage=(resource=null,profile=desktopProfile)=>({...sandboxPage(resource),capability:{status:'configured',profiles:[profile]}});
+
+test('Windows desktop selection uses the exact choice without a prepared-image or revision claim',async()=>{
+ const calls=[];let current=desktopInspection;
+ await mount(SandboxSetup,{act:async(name,args)=>{
+  calls.push({name,args});
+  if(name==='testing.sandbox.select')current={...current,selected:desktopSettings};
+  return accepted(current);
+ }},async root=>{
+  assert.deepEqual(calls,[{name:'testing.sandbox.read',args:{}}]);
+  assert.ok(button(root,'Use Windows desktop'));assert.match(ordinaryText(root),/4 GiB memory · No network access/);
+  assert.match(ordinaryText(root),/Closing a desktop discards its contents/);
+  assert.doesNotMatch(ordinaryText(root),/revision|undefined|prepared.*image|ready to run/i);
+  await act(async()=>button(root,'Use Windows desktop').props.onClick());
+  const {requestId,...args}=calls[1].args;assert.ok(requestId);
+  assert.deepEqual({name:calls[1].name,args},{name:'testing.sandbox.select',args:{expectedRevision:'config-one',inspectionId:'inspection-one',candidateId:'windows-desktop'}});
+  assert.match(ordinaryText(root),/Selected: Windows desktop · This computer/);
+  assert.doesNotMatch(text(root.toJSON()),/undefined|revision undefined/);
+ });
+});
+
+test('Windows desktop setup keeps unmet prerequisites visible and refuses selection',async()=>{
+ const calls=[];
+ const current={...desktopInspection,inspection:{...desktopInspection.inspection,choices:[{...desktopChoice,available:false,reasons:['Enable Windows Sandbox in Windows settings, then restart this computer.']} ]}};
+ await mount(SandboxSetup,{act:async(name,args)=>{calls.push({name,args});return accepted(current)}},async root=>{
+  assert.equal(button(root,'Use Windows desktop').props.disabled,true);
+  assert.match(ordinaryText(root),/Enable Windows Sandbox in Windows settings/);
+  assert.deepEqual(calls,[{name:'testing.sandbox.read',args:{}}]);
+ });
+});
+
+test('Windows desktop creation uses the existing task request without queue or guest-command controls',async()=>{
+ const calls=[];
+ await mount(TaskEnvironments,{workspaceId:'w',sessionId:'a',active:true,act:async(name,args)=>{
+  calls.push({name,args});return accepted(name==='workspace.environments.read'?{...desktopPage(),capability:{...desktopPage().capability,status:'ready'}}:{request:{state:'completed'}});
+ }},async root=>{
+  assert.equal(button(root,'Create Windows desktop').props.disabled,false);
+  assert.equal(root.root.findAllByType('textarea').length,0);
+  assert.equal(button(root,'Queue check'),undefined);assert.equal(button(root,'Start test environment'),undefined);
+  assert.match(text(root.toJSON()),/Network access is off/);
+  assert.doesNotMatch(text(root.toJSON()),/starting image|Stop keeps|snapshot of its working folder/);
+  await act(async()=>root.root.findByProps({'aria-label':'Create Windows desktop'}).props.onSubmit({preventDefault(){}}));
+  const {requestId,...args}=calls[1].args;assert.ok(requestId);
+  assert.deepEqual({name:calls[1].name,args},{name:'workspace.environments.start',args:{workspaceId:'w',sessionId:'a',profileId:'sandbox'}});
+ });
+});
+
+test('Windows desktop opens and inspects the exact resource, then explicitly closes and discards it',async()=>{
+ const calls=[];
+ await mount(TaskEnvironments,{workspaceId:'w',sessionId:'a',active:true,act:async(name,args)=>{
+  calls.push({name,args});return accepted(name==='workspace.environments.read'?desktopPage(desktopRow):{request:{state:'completed'}});
+ }},async root=>{
+  for(const label of ['Run program','Run check','Shut down Sandbox','Stop and keep data','Save artifact evidence','Remove environment…'])assert.equal(button(root,label),undefined,label);
+  assert.equal(root.root.findAllByType('textarea').length,0);
+  await act(async()=>button(root,'Open desktop').props.onClick());
+  await act(async()=>button(root,'Inspect desktop').props.onClick());
+  await act(async()=>button(root,'Close and discard…').props.onClick());
+  assert.equal(calls.filter(call=>call.name==='workspace.environments.remove').length,0,'opening confirmation has no removal effect');
+  assert.match(text(root.toJSON()),/discards everything inside it\. Files are not exported/);
+  await act(async()=>button(root,'Keep environment').props.onClick());
+  assert.equal(button(root,'Close and discard desktop'),undefined);
+  await act(async()=>button(root,'Close and discard…').props.onClick());
+  await act(async()=>button(root,'Close and discard desktop').props.onClick());
+  const mutations=calls.filter(call=>call.name!=='workspace.environments.read');
+  assert.deepEqual(mutations.map(call=>call.name),['workspace.environments.open','workspace.environments.reconcile','workspace.environments.remove']);
+  for(const mutation of mutations){const {requestId,...args}=mutation.args;assert.ok(requestId);assert.deepEqual(args,{workspaceId:'w',sessionId:'a',id:'sandbox-one',expectedRevision:3})}
+ });
+});
+
+test('an unknown Windows desktop can be inspected or explicitly discarded without reopening it',async()=>{
+ const current={...desktopRow,status:'unknown',lastOperation:{action:'workspace.environments.open',state:'outcome_unknown',result:{}}};
+ const calls=[];
+ await mount(TaskEnvironments,{workspaceId:'w',sessionId:'a',active:true,act:async(name,args)=>{calls.push({name,args});return accepted(desktopPage(current))}},async root=>{
+  assert.equal(button(root,'Open desktop').props.disabled,true);
+  assert.equal(button(root,'Inspect desktop').props.disabled,false);
+  assert.equal(button(root,'Close and discard…').props.disabled,false);
+  assert.match(text(root.toJSON()),/original request result is uncertain/);
+  assert.deepEqual(calls.map(call=>call.name),['workspace.environments.read']);
+ });
+});
+
+for(const mode of ['missing operations','retained lifetime','read only','removed'])test('Windows desktop does not infer controls for '+mode,async()=>{
+ const resource={...desktopRow,...(mode==='missing operations'?{operations:[]}:mode==='retained lifetime'?{lifetime:'persistent'}:mode==='removed'?{status:'removed'}:{})};
+ const profile={...desktopProfile,...(mode==='missing operations'?{operations:[]}:mode==='retained lifetime'?{lifetime:'persistent'}:{})};
+ await mount(TaskEnvironments,{workspaceId:'w',sessionId:'a',active:true,readOnly:mode==='read only',act:async()=>accepted(desktopPage(resource,profile))},async root=>{
+  for(const label of ['Open desktop','Inspect desktop','Close and discard…','Run program','Run check','Shut down Sandbox','Stop and keep data','Save artifact evidence'])assert.equal(button(root,label),undefined,label);
+  if(mode!=='removed')assert.equal(button(root,'Create Windows desktop'),undefined);
+  assert.equal(root.root.findAllByType('textarea').length,0);
+ });
+});
+
+test('a lost Windows desktop open reply retains its exact request and never replays on refresh',async()=>{
+ const calls=[];
+ await mount(TaskEnvironments,{workspaceId:'w',sessionId:'a',active:true,act:async(name,args,meta)=>{
+  calls.push({name,args,meta});if(name==='workspace.environments.open')throw Error('Connection lost');return accepted(desktopPage(desktopRow));
+ }},async root=>{
+  await act(async()=>button(root,'Open desktop').props.onClick());
+  assert.equal(button(root,'Open desktop').props.disabled,true);assert.equal(button(root,'Close and discard…').props.disabled,true);
+  await act(async()=>button(root,'Refresh test environments').props.onClick());
+  assert.equal(calls.filter(call=>call.name==='workspace.environments.open').length,1);
+  await act(async()=>button(root,'Check the same environment request').props.onClick());
+  const attempts=calls.filter(call=>call.name==='workspace.environments.open');
+  assert.equal(attempts.length,2);assert.deepEqual(attempts[1],attempts[0],'explicit request inspection uses the same receipt and command identity');
+ });
+});

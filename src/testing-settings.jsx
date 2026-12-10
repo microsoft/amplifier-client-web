@@ -115,22 +115,24 @@ export function SandboxSetup({act}){
   }finally{pending.current=false;if(live.current&&current===epoch.current)setBusy(false)}
  }
  const inspection=data?.inspection,unavailable=data&&(!data.supported||!data.package?.compatible);
+ const desktop=data?.selected?.kind==='windows-desktop'||inspection?.choices.some(choice=>choice.settings?.kind==='windows-desktop');
  const outcome=error||(!data?'Loading Sandbox settings…':unavailable?data.reason:working?'Checking availability…':data.operation?.state==='outcome_unknown'?'Couldn’t confirm the check. Refresh status.':data.operation?.state==='failed'?data.operation.detail:inspection&&!inspection.choices.length?'No prepared starting image was found. Prepare one in Sandbox, then check again.':data.operation?.state==='completed'?'Availability checked.':'');
  return <section className="a-testing-section" aria-label="Sandbox setup"><h4>Sandbox</h4>
   <p>Run work in an isolated computer.</p>
-  {data?.selected&&<p>Selected: {data.selected.baselineId} · revision {data.selected.baselineRevision} · {data.selected.name} · {data.selected.location}</p>}
+  {data?.selected&&<p>Selected: {data.selected.kind==='windows-desktop'?`${data.selected.name} · ${data.selected.location}`:`${data.selected.baselineId} · revision ${data.selected.baselineRevision} · ${data.selected.name} · ${data.selected.location}`}</p>}
+  {desktop&&<p>Windows desktops are disposable. Network access is off. Closing a desktop discards its contents; it cannot be stopped and kept for later.</p>}
   {outcome&&<p role={error||unavailable||['failed','outcome_unknown'].includes(data?.operation?.state)?'alert':'status'}>{outcome}</p>}
   {data?.supported&&data.package?.compatible&&<button type="button" className="a-soft" disabled={blocked} onClick={()=>run('check',folder?{stateRoot:folder}:{})}>{data.operation?'Check availability':'Set up Sandbox'}</button>}
-  {inspection&&<ul>{inspection.choices.map(choice=><li key={choice.id}><strong>{choice.baselineId}</strong><p>{choice.label} · revision {choice.baselineRevision}</p>
+  {inspection&&<ul>{inspection.choices.map(choice=>{const native=choice.settings?.kind==='windows-desktop';return <li key={choice.id}><strong>{native?choice.label:choice.baselineId}</strong><p>{native?`${choice.settings.memoryMb/1024} GiB memory · No network access`:`${choice.label} · revision ${choice.baselineRevision}`}</p>
     {choice.reasons.map((reason,index)=><p key={index}>{reason}</p>)}
-    <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>Use {choice.baselineId} · revision {choice.baselineRevision}</button>
-   </li>)}</ul>}
+    <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>{native?`Use ${choice.label}`:`Use ${choice.baselineId} · revision ${choice.baselineRevision}`}</button>
+   </li>})}</ul>}
   {(data?.selected||!!inspection?.choices.length)&&<p>Applies to new environments.</p>}
   {data&&<details><summary>Advanced</summary>
    <p>{data.package?.compatible?'Sandbox software is included':'The included Sandbox software needs repair'}{data.package?.version?' · '+data.package.version:''}.</p>
    <p>Folder: {inspection?.stateRoot||data.selected?.stateRoot||'Sandbox’s normal location'}</p>
    {data.selected&&<p>{data.selected.network==='none'?'Network access is off.':'Internet-only networking is selected.'}</p>}
-   {inspection&&<><ul>{inspection.engines.map(engine=><li key={engine.name}>{engine.name}: {engine.installed&&engine.host_compatible?'Installed for this computer':'Not available on this computer'}</li>)}</ul><ul>{inspection.choices.map(choice=><li key={choice.id}>{choice.label} · revision {choice.baselineRevision}</li>)}</ul><p>Guest, desktop and application readiness have not been tested.</p></>}
+   {inspection&&<><ul>{inspection.engines.map(engine=><li key={engine.name}>{engine.name}: {engine.installed&&engine.host_compatible?'Installed for this computer':'Not available on this computer'}</li>)}</ul><ul>{inspection.choices.map(choice=><li key={choice.id}>{choice.label}{choice.settings?.kind==='windows-desktop'?'':` · revision ${choice.baselineRevision}`}</li>)}</ul><p>Guest, desktop and application readiness have not been tested.</p></>}
    <p>Checks may update Sandbox’s local setup records. They do not install engines, download images or start guests.</p>
    {data.supported&&data.package?.compatible&&<><p>Use an existing private folder, or leave this empty for the selected folder or normal location. No files are moved.</p>
     <label className="a-field">Existing Sandbox folder<input value={folder} disabled={blocked} onChange={event=>setFolder(event.target.value)} placeholder="Use the normal Sandbox location"/></label>
