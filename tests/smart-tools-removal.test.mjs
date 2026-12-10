@@ -10,6 +10,16 @@ test.after(()=>vite.close());
 const server={id:'local',name:'Local test',status:'disconnected',tools:[]};
 const state=(page='server')=>({selectedSessionId:'chat',view:{smartToolsEditor:{page,serverId:'local'}},smartTools:{servers:[server],installations:[],catalog:[],operations:[]}});
 const remove=view=>view.root.findAllByType('button').find(b=>b.props['data-action']==='smartTools.remove');
+for(const simple of [true,false])test('empty '+(simple?'ordinary':'advanced')+' tool list describes additional tools only',async()=>{
+ let component;const calls=[];
+ const empty={...state('home'),smartTools:{servers:[],installations:[],catalog:[],operations:[]}};
+ try{
+  await act(async()=>{component=create(React.createElement(SmartToolsSettings,{state:empty,simple,act:async(action,args)=>{calls.push({action,args});return {accepted:true}}}))});
+  assert.ok(component.root.findAllByType('h4').some(node=>node.children.join('')==='No additional tools installed'));
+  assert.ok(!component.root.findAllByType('h4').some(node=>node.children.join('')==='No tools installed yet'));
+  assert.ok(calls.every(call=>call.action==='view.update'),'reading an empty tool list only updates its view; it does not install, connect or inspect a tool');
+ }finally{await act(async()=>component?.unmount())}
+});
 for(const receipt of [{accepted:true,operationId:'queued-removal'},{accepted:true,status:'unknown'}])test(`removal ${receipt.operationId?'acceptance':'unknown'} keeps the connection editor until configuration confirms removal`,async()=>{
  let component,s=state();const calls=[];
  const dispatch=async(action,args)=>{calls.push({action,args});if(action==='smartTools.remove')return receipt;return {accepted:true}};

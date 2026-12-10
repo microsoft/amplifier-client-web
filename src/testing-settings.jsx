@@ -29,7 +29,7 @@ export function TestingSettings({act,navigate}){
  const pending=useRef(false),action=useRef(act);action.current=act;
  const dirty=!!data&&(JSON.stringify(defaults)!==JSON.stringify(inputs(data.defaults))||JSON.stringify(overrides)!==JSON.stringify(inputs(data.runnerOverrides)));
  function accept(result){setData(result);setDefaults(inputs(result.defaults));setOverrides(inputs(result.runnerOverrides))}
- useSettingsDraft('testing-capacity',{label:'Testing & resources',dirty,review:()=>navigate('testing'),discard:()=>{if(data)accept(data)}});
+ useSettingsDraft('testing-capacity',{label:'Environments',dirty,review:()=>navigate('testing'),discard:()=>{if(data)accept(data)}});
  useEffect(()=>{let live=true;action.current('testing.capacity.read',{}).then(response=>{
   if(!response?.accepted||!response.result)throw Error(response?.error||'Testing settings could not be read.');
   if(live)accept(response.result);
@@ -67,7 +67,7 @@ export function TestingSettings({act,navigate}){
    accept(response.result);setNotice('Current settings loaded.');
   }catch(e){setError(e.message)}finally{pending.current=false;setBusy(false)}
  }
- return <section className="a-testing-settings" aria-label="Testing and resources">
+ return <section className="a-testing-settings" aria-label="Environments">
   <SandboxSetup act={act}/>
   <p>Choose how much isolated testing Amplifier can run across your workspaces. Higher limits allow more work at once when the machine has enough resources.</p>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
@@ -118,12 +118,12 @@ export function SandboxSetup({act}){
  const outcome=error||(!data?'Loading Sandbox settings…':unavailable?data.reason:working?'Checking availability…':data.operation?.state==='outcome_unknown'?'Couldn’t confirm the check. Refresh status.':data.operation?.state==='failed'?data.operation.detail:inspection&&!inspection.choices.length?'No prepared starting image was found. Prepare one in Sandbox, then check again.':data.operation?.state==='completed'?'Availability checked.':'');
  return <section className="a-testing-section" aria-label="Sandbox setup"><h4>Sandbox</h4>
   <p>Run work in an isolated computer.</p>
-  {data?.selected&&<p>Selected: {data.selected.name} · {data.selected.location}</p>}
+  {data?.selected&&<p>Selected: {data.selected.baselineId} · revision {data.selected.baselineRevision} · {data.selected.name} · {data.selected.location}</p>}
   {outcome&&<p role={error||unavailable||['failed','outcome_unknown'].includes(data?.operation?.state)?'alert':'status'}>{outcome}</p>}
   {data?.supported&&data.package?.compatible&&<button type="button" className="a-soft" disabled={blocked} onClick={()=>run('check',folder?{stateRoot:folder}:{})}>{data.operation?'Check availability':'Set up Sandbox'}</button>}
-  {inspection&&<ul>{inspection.choices.map(choice=><li key={choice.id}><strong>{choice.label}</strong>
+  {inspection&&<ul>{inspection.choices.map(choice=><li key={choice.id}><strong>{choice.baselineId}</strong><p>{choice.label} · revision {choice.baselineRevision}</p>
     {choice.reasons.map((reason,index)=><p key={index}>{reason}</p>)}
-    <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>Use {choice.label}</button>
+    <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>Use {choice.baselineId} · revision {choice.baselineRevision}</button>
    </li>)}</ul>}
   {(data?.selected||!!inspection?.choices.length)&&<p>Applies to new environments.</p>}
   {data&&<details><summary>Advanced</summary>

@@ -16,7 +16,7 @@ const text=node=>typeof node==='string'?node:(node?.children||[]).map(text).join
 const ordinaryText=root=>(root.toJSON()?.children||[]).filter(node=>node?.type!=='details').map(text).join('');
 const button=(root,label)=>root.root.findAllByType('button').find(node=>text(node)===label);
 const base={supported:true,package:{compatible:true,version:'0.21.1'},revision:'config-one',selected:null,operation:null,inspection:null,reason:'Check engines and prepared images.'};
-const choice={id:'ubuntu-r2',label:'Ubuntu 24.04',baselineRevision:2,available:true,reasons:[]};
+const choice={id:'ubuntu-r2',baselineId:'ubuntu',label:'Ubuntu 24.04',baselineRevision:2,available:true,reasons:[]};
 const checked={...base,operation:{id:'inspection-one',state:'completed',detail:'Choose a prepared image.'},inspection:{stateRoot:'/private/sandbox',guestReady:false,reason:'Choose an image.',engines:[{name:'qemu',installed:false,host_compatible:true}],choices:[choice]}};
 async function mount(Component,props,run){let root;try{await act(async()=>{root=create(React.createElement(Component,props))});await run(root)}finally{await act(async()=>root?.unmount())}}
 
@@ -32,9 +32,10 @@ test('Settings reads only metadata then explicitly checks the public default and
   assert.equal(calls.length,2);assert.equal(calls[1].name,'testing.sandbox.check');assert.equal(calls[1].args.expectedRevision,'config-one');assert.ok(calls[1].args.requestId);assert.equal('stateRoot' in calls[1].args,false);
   assert.equal(button(root,'Set up Sandbox').props.disabled,true);
   await act(async()=>resolve());assert.match(text(root.root.findByType('details')),/qemu: Not available/);assert.match(text(root.root.findByType('details')),/readiness have not been tested/);
-  assert.doesNotMatch(ordinaryText(root),/qemu|readiness have not been tested|revision 2/);
+  assert.doesNotMatch(ordinaryText(root),/qemu|readiness have not been tested/);
+  assert.match(ordinaryText(root),/ubuntu.*revision 2/);
   assert.match(ordinaryText(root),/Applies to new environments/);
-  await act(async()=>button(root,'Use Ubuntu 24.04').props.onClick());
+  await act(async()=>button(root,'Use ubuntu · revision 2').props.onClick());
   assert.equal(calls[2].name,'testing.sandbox.select');assert.equal(calls[2].args.inspectionId,'inspection-one');assert.equal(calls[2].args.candidateId,'ubuntu-r2');assert.equal(calls[2].args.expectedRevision,'config-one');
  });
 });
@@ -43,7 +44,7 @@ test('missing prerequisite prevents choosing, and lost acknowledgment only reads
  const calls=[];const unavailable={...checked,inspection:{...checked.inspection,choices:[{...choice,available:false,reasons:['A compatible engine is missing.']}]}};
  const dispatch=async(name,args)=>{calls.push(name);if(name==='testing.sandbox.read')return accepted(unavailable);throw Error('Lost result')};
  await mount(SandboxSetup,{act:dispatch},async root=>{
-  assert.equal(button(root,'Use Ubuntu 24.04').props.disabled,true);
+  assert.equal(button(root,'Use ubuntu · revision 2').props.disabled,true);
   assert.match(text(root.toJSON()),/compatible engine is missing/);
   await act(async()=>button(root,'Check availability').props.onClick());
   assert.deepEqual(calls,['testing.sandbox.read','testing.sandbox.check','testing.sandbox.read']);
@@ -67,8 +68,41 @@ test('a late passive read cannot replace a newer setup request or rewrite the ad
   assert.equal(calls.at(-1).args.stateRoot,folder);
   await act(async()=>late());
   assert.match(text(root.toJSON()),/Checking availability/);
-  assert.equal(button(root,'Use Ubuntu 24.04'),undefined);
+  assert.equal(button(root,'Use ubuntu · revision 2'),undefined);
   assert.equal(button(root,'Check availability').props.disabled,true);
+ });
+});
+
+test('same-label images remain distinguishable and select only the exact displayed candidate',async()=>{
+ const second={...choice,id:'project-r3',baselineId:'project-work',baselineRevision:3};
+ const calls=[];let current={...checked,inspection:{...checked.inspection,choices:[choice,second]}};
+ const dispatch=async(name,args)=>{
+  calls.push({name,args});
+  if(name==='testing.sandbox.select')current={...current,selected:{baselineId:second.baselineId,baselineRevision:second.baselineRevision,name:second.label,location:'This computer'},operation:{id:'selected-two',state:'completed'}};
+  return accepted(current);
+ };
+ await mount(SandboxSetup,{act:dispatch},async root=>{
+  assert.ok(button(root,'Use ubuntu · revision 2'));
+  assert.ok(button(root,'Use project-work · revision 3'));
+  assert.deepEqual(calls.map(call=>call.name),['testing.sandbox.read']);
+  await act(async()=>{button(root,'Use project-work · revision 3').props.onClick();button(root,'Use project-work · revision 3').props.onClick()});
+  assert.equal(calls.length,2);
+  const {requestId,...selected}=calls[1].args;assert.ok(requestId);
+  assert.deepEqual({name:calls[1].name,args:selected},{name:'testing.sandbox.select',args:{expectedRevision:'config-one',inspectionId:'inspection-one',candidateId:'project-r3'}});
+  assert.match(ordinaryText(root),/Selected: project-work · revision 3 · Ubuntu 24.04 · This computer/);
+  assert.match(ordinaryText(root),/Applies to new environments/);
+  assert.doesNotMatch(ordinaryText(root),/ready to run/i);
+ });
+});
+
+for(const unavailable of [{supported:false,package:{compatible:true},reason:'Sandbox is unavailable on this host.'},{supported:true,package:{compatible:false},reason:'The included Sandbox software needs repair.'}])test('unsupported or incompatible Sandbox preserves its refusal: '+unavailable.reason,async()=>{
+ const calls=[];
+ await mount(SandboxSetup,{act:async(name,args)=>{calls.push({name,args});return accepted({...base,...unavailable})}},async root=>{
+  assert.equal(button(root,'Set up Sandbox'),undefined);
+  assert.equal(root.root.findAllByType('input').length,0);
+  assert.match(ordinaryText(root),new RegExp(unavailable.reason.replaceAll('.','\\.')));
+  assert.doesNotMatch(ordinaryText(root),/ready to run|Availability checked/i);
+  assert.deepEqual(calls,[{name:'testing.sandbox.read',args:{}}]);
  });
 });
 
