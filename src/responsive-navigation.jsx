@@ -29,7 +29,9 @@ export function inertModalSiblings(overlay,except){
  const sync=()=>{
   for(const [node,release] of releases)if(node.parentElement!==parent){release();releases.delete(node)}
   for(const sibling of parent.children){
-   if(sibling===overlay||sibling.tagName==='STYLE'||sibling.matches(except)||releases.has(sibling))continue;
+   // Native dialogs own modality through showModal(), including dialogs mounted
+   // after Settings opens. Their own inert attribute would block that top layer.
+   if(sibling===overlay||sibling.tagName==='STYLE'||sibling.tagName==='DIALOG'||sibling.matches(except)||releases.has(sibling))continue;
    releases.set(sibling,holdInert(sibling));
   }
  };
