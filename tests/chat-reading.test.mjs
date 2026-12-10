@@ -61,6 +61,9 @@ test('modal panel, focused/overlay Canvas and narrow navigation occlude local tr
  assert.equal(transcriptVisible({...state,canvas:{open:true}},{compactCanvas:true}),false);
  assert.equal(transcriptVisible(state,{compactCanvas:true,peerPreview:true}),false);
  assert.equal(transcriptVisible(state,{canvasOverlay:true,stepInspector:true}),false);
+ assert.equal(transcriptVisible(state,{canvasOverlay:true,threadPreview:true}),false,'a hierarchy drawer covers the parent reading owner');
+ assert.equal(transcriptVisible(state,{compactCanvas:true,threadPreview:true}),false);
+ assert.equal(transcriptVisible({...state,canvas:{open:true},view:{canvasFocused:true}},{threadPreview:true}),true,'docked thread preview suppresses the flagged Canvas but leaves the main transcript visible');
  assert.equal(transcriptVisible({...state,canvas:{open:true},view:{canvasFocused:true}},{stepInspector:true}),true);
  assert.equal(transcriptVisible({...state,canvas:{open:true}},{compactCanvas:false,canvasOverlay:false}),true,'ordinary split Canvas leaves chat visible');
 });

@@ -22,6 +22,7 @@ import {BundleSettings} from './bundles';
 import {CapacityControls} from './capacity';
 import {SettingsPageContext} from './settings-ui';
 import {SubagentHistoryButton} from './subagent-history';
+import {ThreadDisplayControls,ThreadLineage} from './thread-hierarchy';
 import {openContextInspector} from './context-inspector';
 import './chat-pages.css';
 
@@ -49,6 +50,7 @@ function Info({session,state,act,open,questionReviewState}){
   {(session.failure||session.error||session.moduleFailures?.length>0)&&<ConversationFailure session={session}/>}
   <dl className="a-chat-facts"><div><dt>Status</dt><dd>{session.status}</dd></div>{session.createdAt&&<div><dt>Created</dt><dd>{new Date(session.createdAt*1000).toLocaleString()}</dd></div>}</dl>
   {session.workspace&&<CopyDetail label="Workspace / saved settings home" value={session.workspace}/>}
+  {state.settings?.focusOnMyChats===true&&session.thread&&<section aria-label="Chat display"><ThreadLineage chat={session}/><ThreadDisplayControls chat={session} state={state} dispatch={act}/></section>}
   <details><summary>Call receipts &amp; provider quota</summary><CapacityControls session={session} act={act} readOnly/></details>
   <details aria-busy={reading||undefined}><summary>Locations &amp; identifiers</summary>
    <CopyDetail label="Session ID" value={identity}/>

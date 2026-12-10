@@ -18,6 +18,7 @@ import {PrivacySettings,AdvancedSettings} from './settings-everyday';
 import {SuggestionSettings,SuggestionAdvancedSettings} from './suggestion-model-settings.jsx';
 import {suggestionScope} from './transcript-suggestion.js';
 import {ComposerReturnSettings} from './composer-return-preference.jsx';
+import {FocusedChatSettings} from './focused-chat-preference.jsx';
 import {SettingsPageContext} from './settings-ui';
 import {AttentionBadge,AttentionReview} from './attention';
 import {ProviderSettings,RoutingSettings} from './setup';
@@ -107,7 +108,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  else if(page==='testing')content=<TestingSettings act={dispatch||act} navigate={navigate}/>;
  else if(page==='access-approvals')content=<AccessMode globalOnly act={dispatch||act}/>;
  else if(page==='privacy')content=<PrivacySettings suggestionsSupported={suggestionsSupported} state={state} navigate={navigate}/>;
- else if(page==='chat-input')content=<>{suggestionEditor(SuggestionSettings)}<ComposerReturnSettings/></>;
+ else if(page==='chat-input')content=<><FocusedChatSettings state={state} act={dispatch||act}/>{suggestionEditor(SuggestionSettings)}<ComposerReturnSettings/></>;
  else if(page==='suggestion-advanced')content=suggestionEditor(SuggestionAdvancedSettings);
  else if(page==='model-capacity')content=<ModelCapacitySettings act={dispatch||act} navigate={navigate}/>;
  else if(page==='external-agents')content=<ExternalAgentSettings act={dispatch||act} navigate={navigate}/>;

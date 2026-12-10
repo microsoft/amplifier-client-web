@@ -12,9 +12,11 @@ import {startingWorkView,workspaceChatQuery,currentWorkspaceChatQuery,currentWor
 import {LandingToolbar,WorkLandingFrame,WorkStatusFilters,FocusNavigation} from './work-landing';
 export {WorkViewSwitcher} from './work-landing';
 import {workGroups as groups,workAction} from './work-status';
+import {ThreadLineage,ThreadSummary} from './thread-hierarchy';
+import {sameFocusPreference} from './chat-navigation.js';
 
 
-function WorkCard({chat,kind,state,act,hero=false,compact=false}){
+function WorkCard({chat,kind,state,act,hero=false,compact=false,lineage=false}){
  const title=useChatTitle(chat).title,activity=activityFor(chat,state),now=useActivityClock();
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const receipts=unreadChatItems(state,chat.id);
@@ -34,6 +36,7 @@ function WorkCard({chat,kind,state,act,hero=false,compact=false}){
  return <article className={'a-work-card'+(hero?' is-hero':'')+(compact?' is-compact':'')} data-session-id={chat.id} data-kind={kind}>
   <div className="a-work-card-meta"><span>{chat.location?.kind==='managed'?'No workspace':chat.workspaceName||'Workspace'}</span>{validTime&&<time dateTime={new Date(at*1000).toISOString()} title={'Last activity: '+time.long}>Updated {time.short==='now'?'just now':time.short+' ago'}</time>}</div>
   <button className="a-work-card-open" type="button" onClick={()=>act('session.select',{id:chat.id})} data-action="session.select"><h3>{title}</h3>{chat.description&&<p>{chat.description}</p>}<span className={'a-work-card-cta'+(hero?' a-primary':'')}>{verb}<ArrowRight size={16}/></span></button>
+  {state.settings?.focusOnMyChats===true&&(chat.thread?.counts?.total>0||lineage&&(chat.thread?.parentId||chat.thread?.rootId&&chat.thread.rootId!==chat.id))&&<div className="a-work-card-thread">{lineage&&<ThreadLineage chat={chat}/>}<ThreadSummary chat={chat}/></div>}
   <div className="a-work-card-foot"><span className="a-work-status" data-kind={activity.kind}><i/>{activity.kind==='idle'?'Saved conversation':activity.label}</span>{receipts.length>0&&<button type="button" disabled={busy} aria-label={'Mark response reviewed: '+title} onClick={review}>{busy?'Saving…':'Mark read'}<CheckCircle2 size={14}/></button>}</div>
   {error&&<p role="alert">{error}</p>}
  </article>;
@@ -45,8 +48,11 @@ export function AdaptiveWorkHome({host,state,act,presentation}){
 }
 
 export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=null,workspaceView,onWorkspaceView}){
- const nav=useContext(WorkNavigationContext),view=workspaceId?{...workspaceView,navAge:state.view?.navAge||'all'}:state.view||{};
- const pinnedScope=workspaceId||model.state.workHomePinnedScope,value=model.state.workHome,ready=(!workspaceId||currentWorkspaceChatQuery(state.view?.workWorkspaceChats,view,workspaceId))&&hasNavigationResource(model.state,'workHome')&&currentWorkPage(value,view,pinnedScope);
+ const nav=useContext(WorkNavigationContext),focused=state.settings?.focusOnMyChats===true;
+ const view=workspaceId?{...workspaceView,navAge:state.view?.navAge||'all',
+  workHomeChatMode:focused&&workspaceView?.workHomeChatMode==='all'?'all':'primary'}:{...state.view,workHomeChatMode:'primary'};
+ const chatMode=view.workHomeChatMode,lineage=focused&&!!workspaceId&&chatMode==='all';
+ const pinnedScope=workspaceId||model.state.workHomePinnedScope,value=model.state.workHome,ready=sameFocusPreference(model.state.settings,state.settings)&&(!workspaceId||currentWorkspaceChatQuery(state.view?.workWorkspaceChats,view,workspaceId))&&hasNavigationResource(model.state,'workHome')&&currentWorkPage(value,view,pinnedScope,state.settings);
  const level=presentation.interfaceDetail||presentation.executionDetail||'standard',mode=view.workHomeView||startingWorkView(presentation);
  const scope=pinnedScope||view.workHomeScope||'all',filter=view.workHomeFilter||'all',query=view.workHomeQuery||'';
  const context=currentWorkContext(model.state.workHomeContext,view,pinnedScope),workspace=context?.workspace;
@@ -82,6 +88,11 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
  flush.current=flushSearch;
  const chooseScope=scope=>{if(pinnedScope)return;clearTimeout(timer.current);pendingSearch.current=null;setSearch('');patch({workHomeScope:scope,workHomeQuery:'',workHomePages:{}})};
  const changeSearch=value=>{setSearch(value);pendingSearch.current=value;clearTimeout(timer.current);timer.current=setTimeout(flushSearch,220)};
+ const changeChatMode=workHomeChatMode=>{
+  if(workHomeChatMode===chatMode)return;
+  clearTimeout(timer.current);const workHomeQuery=pendingSearch.current??query;pendingSearch.current=null;
+  patch({workHomeChatMode,workHomeQuery,workHomePages:{}});
+ };
  const pages=ready?value.groups:{},total=Object.values(pages).reduce((sum,page)=>sum+page.total,0);
  const stateForCards=model.state;
  const projects=[...new Map([...(model.state.workspaceShortcuts||[]).map(row=>({...row,id:row.workspaceId||row.id,name:row.customName||row.name})),...(workspace?[workspace]:[])].filter(row=>row.id&&row.name).map(row=>[row.id,row])).values()];
@@ -94,12 +105,12 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
   const page=pages[kind];if(!page)return null;
   const items=limit?page.items.slice(0,limit):page.items;
   return <section className="a-work-group" key={kind} data-group={kind} aria-label={groups[kind].title}><div className="a-work-group-heading"><h2>{groups[kind].title}</h2>{kind!=='idle'&&<span>{page.total}</span>}{limit&&page.total>limit&&<button type="button" aria-label={'See all '+groups[kind].title.toLowerCase()} onClick={()=>setFilter(kind)}>{kind==='idle'?'Browse saved chats':'See all'}<ArrowRight size={14}/></button>}</div>
-   <div className="a-work-group-items">{items.map((chat,index)=><WorkCard key={chat.id} chat={chat} kind={kind} state={stateForCards} act={act} compact={compact||featured&&index>0}/>)}</div>
+   <div className="a-work-group-items">{items.map((chat,index)=><WorkCard key={chat.id} chat={chat} kind={kind} state={stateForCards} act={act} compact={compact||featured&&index>0} lineage={lineage}/>)}</div>
    {!page.total&&<p className="a-work-empty">{groups[kind].empty}</p>}
    {!limit&&page.pages>1&&<div className="a-work-pagination"><button type="button" aria-disabled={!page.index||undefined} onClick={()=>{if(page.index)patch({workHomePages:{...view.workHomePages,[kind]:page.index-1}})}}>Previous</button><span>{page.start+1}–{page.end} of {page.total}</span><button type="button" aria-disabled={page.index+1>=page.pages||undefined} onClick={()=>{if(page.index+1<page.pages)patch({workHomePages:{...view.workHomePages,[kind]:page.index+1}})}}>Next</button></div>}
   </section>;
  }
- const focusKey=JSON.stringify([scope,view.workHomeScope||'all',query,view.navAge||'all']);
+ const focusKey=JSON.stringify([scope,view.workHomeScope||'all',query,view.navAge||'all',...(chatMode==='all'?['all']:[])]);
  const savedFocus=focusCursor?.key===focusKey?focusCursor:null;
  const focusKind=filter!=='all'?filter:pages[savedFocus?.kind]?.items.length?savedFocus.kind:Object.keys(groups).find(key=>pages[key]?.items.length);
  const focusPage=pages[focusKind],focus=focusPosition(focusPage,savedFocus?.kind===focusKind?savedFocus:null),focusChat=focus&&focusPage.items[focus.index];
@@ -141,6 +152,7 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
  const filters=ready&&<WorkStatusFilters value={filter} counts={Object.fromEntries(Object.entries(pages).map(([key,page])=>[key,page.total]))} onChange={setFilter}/>;
  const toolbar=<LandingToolbar home={!workspaceId} mode={mode} onMode={workHomeView=>patch({workHomeView})} presentation={presentation} onReset={workHomeView=>patch({workHomeView,workHomeFilter:'all'})} actions={<button type="button" className="a-home-create a-soft" aria-label="New chat" disabled={!canStart} onClick={newChat}><Plus/><span>New chat</span></button>}/>;
  const content=<>
+   {workspaceId&&focused&&<div className="a-work-tabs a-workspace-chat-mode" role="group" aria-label="Workspace chats to show">{[['primary','My chats'],['all','All']].map(([value,label])=><button key={value} type="button" aria-pressed={chatMode===value} onClick={()=>changeChatMode(value)}>{label}</button>)}</div>}
    <div className="a-home-query">
     <label className="a-home-search"><Search size={18}/><input ref={searchInput} type="search" aria-label="Search your work" placeholder="Find your work…" maxLength={500} value={search} onChange={event=>changeSearch(event.target.value)} onBlur={flushSearch}/>{search&&<button type="button" className="a-icon" aria-label="Clear work search" onClick={()=>{changeSearch('');searchInput.current?.focus()}}><X size={16}/></button>}</label>
     {!workspaceId&&<select aria-label="Work scope" value={scope} disabled={!!pinnedScope} onChange={event=>chooseScope(event.target.value)}>{pinnedScope?<option value={scope}>{projects.find(row=>row.id===scope)?.name||'Unavailable workspace'}</option>:<><option value="all">All work</option><option value="managed">No workspace</option>{projects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</>}</select>}
@@ -151,7 +163,7 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
    {ready&&value.unavailable?<p role="alert">This workspace is unavailable. {!pinnedScope&&<button type="button" onClick={()=>chooseScope('all')}>Show all work</button>}</p>:ready&&<>
     {filters}
     {!total?<div className="a-home-welcome"><Inbox size={32}/><h2>{query?'No matching work.':'A fresh place to begin.'}</h2><p>{query?'Try another phrase or a different scope.':'Bring a question, an idea, or a project. You can organize it as it grows.'}</p><button type="button" className="a-primary" onClick={event=>query?changeSearch(''):newChat(event)}>{query?'Clear search':'Start a chat'}<ArrowRight/></button></div>:
-     focusMode?<div className="a-home-focus"><div className="a-focus-caption"><h2>{groups[focusKind].title}</h2>{focusPage.total>1&&<button type="button" onClick={()=>patch({workHomeView:'brief',workHomeFilter:focusKind})}>See all {focusPage.total}<ArrowRight size={15}/></button>}</div>{focusChat?<><WorkCard key={focusChat.id} chat={focusChat} kind={focusKind} state={stateForCards} act={act} hero/>
+     focusMode?<div className="a-home-focus"><div className="a-focus-caption"><h2>{groups[focusKind].title}</h2>{focusPage.total>1&&<button type="button" onClick={()=>patch({workHomeView:'brief',workHomeFilter:focusKind})}>See all {focusPage.total}<ArrowRight size={15}/></button>}</div>{focusChat?<><WorkCard key={focusChat.id} chat={focusChat} kind={focusKind} state={stateForCards} act={act} hero lineage={lineage}/>
       {focusPage.total>1&&<FocusNavigation position={focusPage.start+focus.index+1} total={focusPage.total} previousDisabled={!focusPage.start&&!focus.index} onPrevious={()=>moveFocus(-1)} onNext={()=>moveFocus(1,lastFocus)} nextLabel={lastFocus?'Start again':'Next'} name={focusChat.title}/>}
 </>:<p className="a-work-empty">{groups[focusKind].empty}</p>}
      </div>:

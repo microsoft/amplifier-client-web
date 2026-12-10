@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {startingWorkView,homePatch,readWorkspaceChatChoices,saveWorkspaceChatChoices,workspaceChatQuery,currentWorkspaceChatQuery,currentWorkPage,currentWorkContext,focusPosition,stepFocus,readFocusCursor,saveFocusCursor} from '../src/adaptive-work.js';
+import {startingWorkView,homePatch,readWorkspaceChatChoices,saveWorkspaceChatChoices,workspaceChatQuery,currentWorkspaceChatQuery,currentWorkPage,currentWorkContext,workReadingKey,focusPosition,stepFocus,readFocusCursor,saveFocusCursor} from '../src/adaptive-work.js';
 test('appearance chooses arrival only; explicit starting preference wins',()=>{
  assert.equal(startingWorkView({interfaceDetail:'minimal'}),'focus');
  assert.equal(startingWorkView({interfaceDetail:'standard'}),'brief');
@@ -15,6 +15,50 @@ test('late pages cannot answer a new project, search or page',()=>{
  assert.equal(currentWorkPage(data,{workHomeScope:'a',workHomeQuery:'launch',workHomePages:{idle:1}}),true);
  for(const changes of [{workHomeScope:'b'},{workHomeQuery:'offsite'},{workHomePages:{idle:2}},{navAge:'24h'}])
   assert.equal(currentWorkPage(data,{workHomeScope:'a',workHomeQuery:'launch',workHomePages:{idle:1},...changes}),false);
+});
+
+test('workHome keeps its scalar workspace scope while checking its own boolean and each group page witness',()=>{
+ const view={workHomeScope:'exact-workspace'},base={scope:'exact-workspace',requestedScope:'exact-workspace',query:'',requestedPages:{}};
+ const groups=focus=>Object.fromEntries(['attention','unread','working','waiting','paused','idle'].map(kind=>[kind,{
+  items:[],total:0,scope:focus?{focusOnMyChats:true}:{},
+ }]));
+ const focused={...base,focusOnMyChats:true,groups:groups(true)};
+ const off={...base,focusOnMyChats:false,groups:groups(false)};
+ assert.equal(currentWorkPage(focused,view,null,{focusOnMyChats:true}),true);
+ assert.equal(currentWorkPage(focused,view,null,{focusOnMyChats:false}),false);
+ assert.equal(currentWorkPage(off,view,null,{focusOnMyChats:false}),true);
+ assert.equal(currentWorkPage(off,view,null,{focusOnMyChats:true}),false);
+ assert.equal(currentWorkPage({...off,focusOnMyChats:undefined},view),true,'Absent top-level witness is legacy-compatible only when Off');
+ for(const value of [undefined,false,null,'true',1])
+  assert.equal(currentWorkPage({...focused,focusOnMyChats:value},view,null,{focusOnMyChats:true}),false);
+ for(const kind of Object.keys(focused.groups)){
+  assert.equal(currentWorkPage({...focused,groups:{...focused.groups,[kind]:off.groups[kind]}},view,null,{focusOnMyChats:true}),false,kind+' empty page is still scoped');
+  assert.equal(currentWorkPage({...off,groups:{...off.groups,[kind]:focused.groups[kind]}},view),false,kind+' stale focused page cannot answer Off');
+ }
+ assert.equal(focused.scope,'exact-workspace');
+});
+
+test('workspace All uses the existing exact workspace query and fences delayed primary results',()=>{
+ const values=new Map(),browser={sessionStorage:{getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)}};
+ const primary={workHomeScope:'one',workHomeQuery:'launch',workHomePages:{working:2}};
+ const all={...primary,workHomeChatMode:'all'};
+ const query=workspaceChatQuery(all,'one');
+ assert.deepEqual(query,{workspaceId:'one',query:'launch',pages:{working:2},mode:'all'});
+ assert.equal(currentWorkspaceChatQuery(query,all,'one'),true);
+ assert.equal(currentWorkspaceChatQuery(query,all,'two'),false);
+ assert.equal(currentWorkspaceChatQuery(query,primary,'one'),false);
+ assert.equal(currentWorkspaceChatQuery({...query,mode:'primary'},all,'one'),false);
+ assert.equal(currentWorkspaceChatQuery({...query,mode:'unsupported'},primary,'one'),false);
+ saveWorkspaceChatChoices(browser,'one',all);
+ assert.equal(readWorkspaceChatChoices(browser,'one').workHomeChatMode,'all');
+ assert.equal(readWorkspaceChatChoices(browser,'two').workHomeChatMode,undefined);
+ const page={scope:'one',requestedScope:'one',query:'launch',requestedPages:{working:2},mode:'all'};
+ assert.equal(currentWorkPage(page,all,'one'),true);
+ assert.equal(currentWorkPage(page,primary,'one'),false);
+ assert.equal(currentWorkPage({...page,mode:'primary'},all,'one'),false);
+ assert.equal(currentWorkPage({...page,mode:undefined},primary,'one'),true);
+ assert.notEqual(workReadingKey(primary,'focus'),workReadingKey(all,'focus'));
+ assert.equal(workReadingKey(primary,'focus'),workReadingKey({...primary,workHomeChatMode:'primary'},'focus'),'Default reading identity stays unchanged');
 });
 
 test('A to B to A restores bounded workspace choices and cursor without sharing request keys',()=>{

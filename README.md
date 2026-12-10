@@ -85,6 +85,51 @@ still current and send only the changed surroundings. A changed page arrives
 normally. A fresh connection starts with a complete snapshot. This optimization
 stores no chat text in browser storage and does not change loading older messages.
 
+## Focus on your chats
+
+On a supporting host, **Settings → Chat & input → Focus on my chats** keeps
+delegated work under its originating conversation. It is off by default and
+saved once for the installation owner across browsers. Turning it off preserves
+the earlier navigation behavior, including Recent's agent-created-chat filter.
+When on, ordinary navigation shows primary chats; **Search** and workspace
+**Chats → All** also find ordinary subordinate threads, with lineage labels.
+The workspace All choice never broadens to other workspaces.
+
+**Sub-threads (N)** opens a right-side hierarchy and a read-only saved-message
+preview (a modal drawer at narrow widths). Expanding, filtering and previewing
+do not select another chat, mark it read or start work. **Open chat** is a
+separate navigation action. **Show as primary** in a child preview and
+**Chat → Chat info** display controls are explicit, reversible presentation
+overrides; they do not make workers writable or alter execution ancestry.
+The **need you** badge opens an attention-filtered hierarchy, including matching
+ancestor branches even when they lie beyond the first ordinary page.
+**Return to subordinate** retains the explicitly chosen parent; **Use original
+display** separately removes the override.
+
+The paired host owns `settings.focusOnMyChats` and its setting-specific revision,
+`session.threadDisplay`, `/api/threads`, and `/api/thread-preview`.
+Preference saves submit only that setting with
+`expectedFocusOnMyChatsRevision`; display writes carry `expectedRevision`.
+Workspace queries extend `workWorkspaceChats` with `mode: "primary" | "all"`;
+focused page scopes carry `focusOnMyChats: true`. The client fences stale
+navigation pages, hierarchy reads and preview responses, and never retries an
+uncertain write automatically. Passive preview pages contain only bounded saved
+public user/assistant messages, not drafts or runtime/private traces.
+Hierarchy pages carry an exact `scope` and `directoryRevision`; continuation
+supplies that revision and a stale page requires an explicit first-page refresh.
+The metadata-only `status: "attention"` query filters matching branches before
+paging. Preview links and deferred full-text/media references are inert; use
+**Open chat** for further browsing.
+The canonical preview returns `capturedAt` and `page.before`, `hasEarlier`,
+`revision`, `windowKey`, coverage and unavailable ranges. Each of its at most
+20 public messages is capped at 16,000 characters, with `textTruncated`
+disclosure; the client retains at most 100 messages. Worker read-only reasons
+come from `source.thread.readOnlyReason`.
+
+`node tests/thread-hierarchy-browser.mjs` exercises the production client using
+synthetic HTTP/SSE responses; it is not installed-host or provider acceptance.
+Unified's integration owner must qualify and select the exact client/host pair.
+
 ## Cancel a response
 
 **Cancel response** ends current work, including a response retained in a paused

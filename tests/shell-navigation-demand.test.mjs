@@ -58,6 +58,38 @@ async function fixture(run,{dispatch=async()=>({accepted:true}),connection={},co
  finally{if(root)await act(async()=>root.unmount());Object.assign(globalThis,prior)}
 }
 
+test('root focus preference and revision update existing shell hosts without a new catalog request',()=>fixture(async f=>{
+ let input=state({workSurface:'chat'},{settings:{focusOnMyChats:false,focusOnMyChatsRevision:0}});
+ await f.render(input);const old=await f.accept(0),host=f.current().hostFor(instance);
+ assert.ok(host.getSnapshot().recentNavigation);
+ input={...input,settings:{focusOnMyChats:true,focusOnMyChatsRevision:1}};
+ await f.render(input);
+ assert.equal(host.getSnapshot().settings.focusOnMyChats,true);
+ assert.equal(host.getSnapshot().recentNavigation,undefined);
+ assert.equal(host.getSnapshot().navigationResourcePending.recentNavigation.status,'pending');
+ assert.equal(f.calls.length,1,'Preference propagation does not add a fetch loop');
+ const stale=structuredClone(old),entry=stale.instances.chats;
+ entry.stateRevision=2;
+ entry.resources.context={...entry.resources.context,revision:2,value:{...entry.resources.context.value,focusOnMyChats:true,settings:input.settings}};
+ input={...input,shellResources:stale};await f.render(input);
+ assert.equal(host.getSnapshot().recentNavigation,undefined,'New context with an old page is not coverage');
+ const fresh=structuredClone(stale);fresh.instances.chats.stateRevision=3;
+ for(const name of ['recentNavigation','pinnedNavigation']){
+  const record=fresh.instances.chats.resources[name];record.revision++;
+  record.value.focusOnMyChats=true;
+  record.value[name].scope.focusOnMyChats=true;
+ }
+ input={...input,shellResources:fresh};await f.render(input);
+ assert.equal(host.getSnapshot().recentNavigation.scope.focusOnMyChats,true);
+ input={...input,settings:{focusOnMyChats:true,focusOnMyChatsRevision:3}};
+ await f.render(input);
+ assert.equal(host.getSnapshot().recentNavigation,undefined,'Same-value newer revision also retires existing reading membership');
+ input={...input,settings:{focusOnMyChats:false,focusOnMyChatsRevision:4}};
+ await f.render(input);
+ assert.equal(host.getSnapshot().settings.focusOnMyChats,false);
+ assert.equal(f.calls.length,1);
+}));
+
 // Actual useShell hostFor dispatch adapter -> WorkSurface -> ChatSearch. Only
 // bootstrap/resources and terminal command replies are synthetic; unlike
 // shellFor, this cannot accidentally turn a local patch into a root update.

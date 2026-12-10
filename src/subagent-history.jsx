@@ -1,9 +1,11 @@
 import React from 'react';
 import {GitBranch,ChevronRight,ChevronLeft} from 'lucide-react';
 import {subagentCount,subagentPage} from './chat-navigation';
+import {ThreadSummary} from './thread-hierarchy';
 
 export function SubagentHistoryButton({state,session,act}){
  const count=subagentCount(state,session);
+ if(state.settings?.focusOnMyChats===true)return state.view?.panel?null:<ThreadSummary chat={session}/>;
  if(!count)return null;
  return <button type="button" className="a-soft" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:'subagent-history',subagentHistory:{sessionId:session.id,filter:'',index:0}}})}><GitBranch/>Subagent history ({count})</button>;
 }

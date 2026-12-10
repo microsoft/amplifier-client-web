@@ -74,3 +74,92 @@ test('workspace aggregate witnesses cannot be relabeled by the shared age overla
  assert.equal(navigationSnapshot(current,state).workspaceShortcuts,current.workspaceShortcuts);
  assert.equal(navigationSnapshot(old,state,undefined,false).workspaceShortcuts,old.workspaceShortcuts);
 });
+
+test('focus preference and revision transitions withdraw every old membership and retained sidebar page',()=>{
+ for(const [before,after] of [[{},{focusOnMyChats:true,focusOnMyChatsRevision:1}],
+  [{focusOnMyChats:true,focusOnMyChatsRevision:1},{focusOnMyChats:false,focusOnMyChatsRevision:2}],
+  [{focusOnMyChats:true,focusOnMyChatsRevision:1},{focusOnMyChats:true,focusOnMyChatsRevision:3}]]){
+  const page={items:[{id:'old'}],scope:{mode:'all'}};
+  const old={selectedWorkspaceId:'a',settings:{...before,workspaces:{showPaths:true}},view:{},
+   recentNavigation:page,recentShortcuts:page.items,pinnedNavigation:page,workHome:{groups:{idle:page}},
+   workStatusWorking:page,workspaceShortcuts:[{chatCount:40}],workspaceExplorer:{totalChats:40},
+   sidebarNavigation:{search:page,workspace:page,recent:page,pinned:page,recentView:{navFilter:'saved'}},
+   navigationResources:['recentNavigation','workHome','workStatusWorking','workspaceExplorer','sidebarSearch'],
+   navigationResourceRetained:{recentNavigation:{recentNavigation:page},workspaceShortcuts:{workspaceShortcuts:[{chatCount:40}]}}},
+   state={selectedWorkspaceId:'a',settings:after,view:{}},baseline=structuredClone(old);
+  const next=navigationSnapshot(old,state);
+  assert.equal(next.settings.focusOnMyChats,after.focusOnMyChats);
+  assert.equal(next.settings.focusOnMyChatsRevision,after.focusOnMyChatsRevision);
+  assert.deepEqual(next.settings.workspaces,{showPaths:true});
+  for(const field of ['recentNavigation','recentShortcuts','pinnedNavigation','workHome','workStatusWorking','workspaceShortcuts','workspaceExplorer'])
+   assert.equal(next[field],undefined,field);
+  assert.deepEqual(next.navigationResources,[]);
+  assert.deepEqual(next.navigationResourceRetained,{});
+  assert.deepEqual(next.sidebarNavigation,{recentView:{navFilter:'saved'}});
+  for(const field of ['recentNavigation','pinnedNavigation','workHome','workStatusWorking','workspaceShortcuts','workspaceExplorer','sidebarSearch'])
+   assert.equal(next.navigationResourcePending[field].status,'pending');
+  assert.equal(navigationSnapshot(next,state),next,'Repeated overlays do not manufacture fresh evidence');
+  assert.deepEqual(old,baseline);
+  assert.equal(navigationSnapshot(old,state,undefined,false).recentNavigation,page,'Independent custom modules are not rewritten');
+ }
+});
+
+test('matching preference witnesses and legacy Off snapshots keep authoritative pages unchanged',()=>{
+ for(const settings of [undefined,{focusOnMyChats:false},{focusOnMyChats:true,focusOnMyChatsRevision:4}]){
+  const page={items:[{id:'current'}],scope:settings?.focusOnMyChats?{focusOnMyChats:true}:{}};
+  const shown=navigationSnapshot({settings,recentNavigation:page,view:{},navigationResourceFocus:{recentNavigation:settings?.focusOnMyChats}},{settings,view:{}});
+  assert.equal(shown.recentNavigation,page);
+ }
+});
+
+test('new context cannot cover stale payloads; only the mismatched named pages are withdrawn',()=>{
+ for(const focused of [false,true]){
+  const settings={focusOnMyChats:focused,focusOnMyChatsRevision:4};
+  const current={items:[{id:'current'}],scope:focused?{focusOnMyChats:true}:{}};
+  const old={items:[{id:'stale'}],scope:focused?{}:{focusOnMyChats:true}};
+  const snapshot={settings,view:{},recentNavigation:old,recentShortcuts:old.items,pinnedNavigation:current,
+   sidebarNavigation:{search:old,workspace:current,recentView:{navFilter:'kept'}},
+   navigationResources:['recentNavigation','pinnedNavigation','sidebarSearch','sidebarWorkspace'],
+   navigationResourceFocus:{recentNavigation:focused,pinnedNavigation:focused,sidebarSearch:focused,sidebarWorkspace:focused},
+   navigationResourceRetained:{workStatusIdle:{workStatusIdle:old}}};
+  const shown=navigationSnapshot(snapshot,{settings,view:{}});
+  assert.equal(shown.recentNavigation,undefined);
+  assert.equal(shown.recentShortcuts,undefined);
+  assert.equal(shown.sidebarNavigation.search,undefined);
+  assert.equal(shown.pinnedNavigation,current);
+  assert.equal(shown.sidebarNavigation.workspace,current);
+  assert.deepEqual(shown.sidebarNavigation.recentView,{navFilter:'kept'});
+  assert.deepEqual(shown.navigationResources,['pinnedNavigation','sidebarWorkspace']);
+  assert.deepEqual(shown.navigationResourceRetained,{});
+  assert.equal(shown.navigationResourcePending.recentNavigation.status,'pending');
+  assert.equal(shown.navigationResourcePending.workStatusIdle.status,'pending');
+  assert.equal(navigationSnapshot(shown,{settings,view:{}}),shown);
+ }
+});
+
+test('snapshot overlays fence wrapper witnesses on arrays and aggregates without relabeling counts',()=>{
+ for(const focused of [false,true]){
+  const settings={focusOnMyChats:focused,focusOnMyChatsRevision:4};
+  const snapshot={settings,view:{navAge:'all'},workspaceShortcuts:[{chatCount:12}],workspaceExplorer:{totalChats:12},workspaceOverview:{totalChats:12},
+   navigationResourceAges:{workspaceShortcuts:'all',workspaceExplorer:'all'},
+   navigationResources:['workspaceShortcuts','workspaceExplorer','workspaceOverview'],
+   navigationResourceFocus:{workspaceShortcuts:!focused,workspaceExplorer:!focused,workspaceOverview:focused}};
+  const shown=navigationSnapshot(snapshot,{settings,view:{navAge:'all'}});
+  assert.equal(shown.workspaceShortcuts,undefined);assert.equal(shown.workspaceExplorer,undefined);
+  assert.equal(shown.workspaceOverview,snapshot.workspaceOverview);
+  assert.deepEqual(shown.navigationResources,['workspaceOverview']);
+  assert.deepEqual(shown.navigationResourceFocus,{workspaceOverview:focused});
+  assert.equal(shown.navigationResourcePending.workspaceShortcuts.status,'pending');
+  assert.equal(shown.navigationResourcePending.workspaceExplorer.status,'pending');
+  assert.equal(navigationSnapshot(shown,{settings,view:{navAge:'all'}}),shown);
+ }
+});
+
+test('focused retained aggregate wrappers cannot survive an overlay with newer context',()=>{
+ const settings={focusOnMyChats:true,focusOnMyChatsRevision:5};
+ const snapshot={settings,view:{},navigationResourceRetained:{workspaceShortcuts:{focusOnMyChats:false,workspaceShortcuts:[{chatCount:12}]}}};
+ const shown=navigationSnapshot(snapshot,{settings,view:{}});
+ assert.deepEqual(shown.navigationResourceRetained,{});
+ assert.equal(shown.navigationResourcePending.workspaceShortcuts.status,'pending');
+ assert.equal(navigationSnapshot(shown,{settings,view:{}}),shown);
+});

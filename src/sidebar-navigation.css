@@ -46,3 +46,14 @@
 @media(pointer:coarse){#amp-one .a-chat-age-filter input[type=range]{height:44px;min-height:44px}}
 @media(forced-colors:active){#amp-one .a-chat-age-stops>span{background:CanvasText;forced-color-adjust:none}}
 #amp-one .a-chat-group-heading{grid-column:1/-1;margin:16px 0 6px;font-size:var(--a-text-sm,13px);font-weight:600;color:var(--a-muted)}
+
+/* A thread disclosure is a second row, not a narrow extra column beside the
+   chat title. Only rows with thread information opt out of fixed rail heights. */
+#amp-one .a-nav-chat[data-has-thread=true]{flex-wrap:wrap;overflow:visible}
+#amp-one :is(.a-nav-slot,.a-pinned-chats,.a-pinned-drag) .a-nav-chat[data-has-thread=true]{height:auto!important;max-height:none!important}
+#amp-one .a-nav-chat[data-has-thread=true]>button.a-nav-chat-select{height:auto;min-height:44px}
+#amp-one .a-nav-chat-thread{order:1;flex:0 0 100%;min-width:0;max-width:100%;box-sizing:border-box;padding:4px 8px 6px;overflow:visible}
+#amp-one .a-nav-chat-thread .a-thread-lineage{display:block;white-space:normal;overflow-wrap:anywhere;margin:0 4px 3px}
+#amp-one .a-nav-chat-thread .a-thread-summary{max-width:100%;min-height:44px;box-sizing:border-box;margin:0;padding:6px 4px;text-align:left;justify-content:flex-start;white-space:normal;overflow-wrap:anywhere}
+#amp-one .a-nav-chat-thread .a-thread-attention{min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#amp-one .a-nav-chat-thread :is(.a-thread-summary,.a-thread-attention):focus-visible{outline:2px solid var(--a-accent);outline-offset:2px}

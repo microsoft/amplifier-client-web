@@ -6,7 +6,7 @@ import {ArchiveButton,ArchiveContext,ArchiveRowFocus} from '../archive-feedback.
 import React,{useEffect,useLayoutEffect,useRef,useState,useContext,useId,useSyncExternalStore} from 'react';
 import {ShellContext} from './runtime';
 import {MessageCircle,Search,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus} from 'lucide-react';
-import {chatPage,visibleWorkspaces,movePin,recentLimit,recentPageMatches,CHAT_AGES} from '../chat-navigation';
+import {chatPage,visibleWorkspaces,movePin,recentLimit,recentPageMatches,focusPreference,focusScopeMatches,CHAT_AGES} from '../chat-navigation';
 import {followLaterHistory} from '../history-scroll';
 import {request} from '../api';
 import {NavigationRow,NavigationStatus,ActivityTime,CopyDetail,WorkspaceDetails,useActivityClock,navigationDetailsContext} from '../navigation-details';
@@ -29,6 +29,7 @@ import {ChatShortcutBadge} from '../chat-shortcuts';
 import {workGroups} from '../work-status';
 import {LandingCollection,WorkStatusFilters} from '../work-landing';
 import {workspaceEditorFocus} from '../navigation-editor-focus';
+import {ThreadLineage,ThreadSummary} from '../thread-hierarchy';
 const patch=(act,value)=>act('view.update',{patch:value});
 // Sidebar and main browsing are two presentations of the same host draft.
 // Keep its in-flight save and edit revision with that host, not with either view.
@@ -385,19 +386,20 @@ function SidebarSection({id,title,count,model,actions,children}){
   <div id={contentId} hidden={closed}>{children}</div>
  </section>;
 }
-export function ChatRow({chat,model,now,showLocation=true,handle,floating=false,landing=false,overview=false}){
+export function ChatRow({chat,model,now,showLocation=true,handle,floating=false,landing=false,overview=false,lineage=false}){
  const preview=useChatTitle(chat);
  chat={...chat,title:preview.title,titlePreviewSource:preview.source};
  const {state,choose}=model,title=chat.title,activity=activityFor(chat,state);
  const selected=workSurface(state)==='chat'&&chat.id===state.selectedSessionId;
  const paths=!!state.settings?.workspaces?.showPaths&&showLocation;
  const hasWorkspace=showLocation&&!!chat.workspaceId&&chat.location?.kind!=='managed';
+ const hasThread=state.settings?.focusOnMyChats===true&&!!(chat.thread?.counts?.total>0||lineage&&(chat.thread?.parentId||chat.thread?.rootId&&chat.thread.rootId!==chat.id));
  const location=chat.location?.kind==='managed'?'No workspace':paths?chat.workspace:chat.workspaceName||chat.workspaceLabel||chat.workspace;
  const content=<>{handle}<button className="a-nav-chat-select" type="button" data-tooltip="off" onPointerEnter={revealNavigationTitles} onFocus={revealNavigationTitles} data-navigation-select data-action="session.select" aria-current={selected?'page':undefined} aria-label={title} onClick={()=>choose(chat.id)}><NavigationStatus activity={activity}/><span className="a-nav-chat-label"><span ref={preview.ref} data-scroll-title className="a-nav-chat-title"><span>{title}</span></span>{(!landing||showLocation)&&<small className="a-nav-chat-workspace" title={showLocation?chat.workspace:undefined}>{showLocation?location:activity.label}</small>}{landing&&chat.description&&<span className="a-landing-description">{chat.description}</span>}{landing&&<small className="a-landing-status">{activity.kind==='idle'?'Saved conversation':activity.label}</small>}</span><ActivityTime at={chat.recentActivityAt} now={now}/></button></>;
  const className='a-nav-chat '+(selected?'is-selected':'')+(landing?' a-landing-chat':'')+(overview?' a-overview-chat':'');
  // The drag preview uses the exact same contents without interactive flyouts.
  if(floating)return <div className={className} data-show-paths={paths} data-has-workspace={hasWorkspace}>{content}<MoreHorizontal className="a-navigation-more"/></div>;
- return <NavigationRow contextKey={navigationDetailsContext(state)} className={className} data-show-paths={paths} data-has-workspace={hasWorkspace} data-session-id={chat.id} label={title} details={({close})=><ChatDetails chat={chat} model={model} now={now} close={close}/>}>{content}<ChatShortcutBadge id={chat.id}/></NavigationRow>;
+ return <NavigationRow contextKey={navigationDetailsContext(state)} className={className} data-show-paths={paths} data-has-workspace={hasWorkspace} data-has-thread={hasThread||undefined} data-session-id={chat.id} label={title} details={({close})=><ChatDetails chat={chat} model={model} now={now} close={close}/>}>{content}{hasThread&&<div className="a-nav-chat-thread">{lineage&&<ThreadLineage chat={chat}/>}<ThreadSummary chat={chat}/></div>}<ChatShortcutBadge id={chat.id}/></NavigationRow>;
 }
 function ChatPagination({page,onChange,label='conversations'}){
  if(page.pages<2)return null;
@@ -408,24 +410,27 @@ export function useRecentShortcuts(host,state,act){
  const initial={limit:recentLimit(state.recentNavigation?.scope?.limit??state.view?.navRecentLimit),showAgentCreated:state.view?.navShowAgentCreated===true};
  const [settings,setSettings]=useState(initial),[page,setPage]=useState(state.recentNavigation||{items:[],total:0,remaining:0,limit:initial.limit});
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
- const ownerFor=current=>JSON.stringify([current?.navigationResourceScope?.[0],current?.navigationResourceScope?.[1],current?.generation,current?.navigationReadingOwner]);
+ const ownerFor=current=>JSON.stringify([current?.navigationResourceScope?.[0],current?.navigationResourceScope?.[1],current?.generation,current?.navigationReadingOwner,focusPreference(current?.settings)]);
  const owner=ownerFor(state);
  const acceptedOwner=useRef(owner),observedOwner=useRef(owner);
  const accepted=useRef(page),acceptedSource=useRef(state.recentNavigation),intent=useRef(null),sequence=useRef(0),mounted=useRef(true),waiting=useRef(false),uncertain=useRef(false),readWait=useRef(null);
  const latest=useRef(null);latest.current={host,state,act};
  const scopeFor=current=>{
   const mode=current.sidebarNavigation?.pinned?.scope?.mode||'all';
-  return {...(current.recentScope||{mode,workspaceId:mode==='all'?null:current.selectedWorkspaceId??null,filter:''}),
+  const scope={...(current.recentScope||{mode,workspaceId:mode==='all'?null:current.selectedWorkspaceId??null,filter:''}),
    ...(current.recentScope?{
     clientId:latest.current.host.clientId??current.recentScope.clientId,
     instanceId:latest.current.host.instanceId??current.recentScope.instanceId,
     generation:current.generation??current.recentScope.generation
    }:{}),
    age:current.view?.navAge||'all',selectedSessionId:current.selectedSessionId??null};
+  delete scope.focusOnMyChats;delete scope.threadMode;delete scope.showAgentCreated;
+  if(current.settings?.focusOnMyChats===true){scope.focusOnMyChats=true;scope.threadMode='primary'}
+  return scope;
  };
  const desired=(value,current=latest.current.state)=>({...scopeFor(current),...value});
- const sameQuery=(scope,current)=>Object.entries(scope).every(([key,value])=>key==='selectedSessionId'||scopeFor(current)[key]===value);
- const queryKey=value=>JSON.stringify(['mode','workspaceId','filter','age','section','clientId','instanceId','generation']
+ const sameQuery=(scope,current)=>focusScopeMatches(scope,current.settings)&&Object.entries(scope).every(([key,value])=>key==='selectedSessionId'||scopeFor(current)[key]===value);
+ const queryKey=value=>JSON.stringify(['mode','workspaceId','filter','age','section','clientId','instanceId','generation','focusOnMyChats','threadMode']
   .map(key=>value?.scope?.[key]??(key==='age'?'all':null)));
  // Catalog revisions are monotonic only within one query. Returning to a
  // cached range may legitimately have an older revision than the range left.
@@ -437,7 +442,8 @@ export function useRecentShortcuts(host,state,act){
   acceptedSource.current=candidate;
   candidate={...candidate,items:[...new Map(candidate.items.map(row=>[row.id,row])).values()]};
   acceptedOwner.current=owner;accepted.current=candidate;uncertain.current=false;setPage(candidate);
-  setSettings({limit:candidate.scope.limit,showAgentCreated:candidate.scope.showAgentCreated});
+  setSettings({limit:candidate.scope.limit,showAgentCreated:latest.current.state.settings?.focusOnMyChats===true
+   ?latest.current.state.view?.navShowAgentCreated===true:candidate.scope.showAgentCreated});
  };
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;readWait.current?.abort()}},[]);
  useLayoutEffect(()=>{
@@ -463,12 +469,13 @@ export function useRecentShortcuts(host,state,act){
   // This ref is set synchronously, before React renders or dispatch can await.
   // Scroll, fallback, toggle and Retry must all share the same flight.
   if(waiting.current||uncertain.current)return;
-  const wanted={limit:accepted.current.limit,showAgentCreated:accepted.current.scope?.showAgentCreated,...value},ticket=++sequence.current;
+  const focused=latest.current.state.settings?.focusOnMyChats===true;
+  const wanted={limit:accepted.current.limit,showAgentCreated:focused?latest.current.state.view?.navShowAgentCreated===true:accepted.current.scope?.showAgentCreated,...value},ticket=++sequence.current;
   const requestOwner=ownerFor(latest.current.state);
  const scope=scopeFor(latest.current.state),minRevision=(accepted.current.scope?.viewRevision??0)+1;
   intent.current={wanted,scope,minRevision};waiting.current=true;setSettings(wanted);setBusy(true);setError('');
   try{
-   const receipt=await patch(act,{navRecentLimit:wanted.limit,navShowAgentCreated:wanted.showAgentCreated});
+   const receipt=await patch(act,{navRecentLimit:wanted.limit,...(!focused?{navShowAgentCreated:wanted.showAgentCreated}:{})});
    if(receipt?.accepted===false)throw Error(receipt.error||'Recent settings were not saved.');
    if(!mounted.current||ticket!==sequence.current)return;
    const controller=new AbortController();readWait.current=controller;
@@ -529,7 +536,8 @@ export function useRecentShortcuts(host,state,act){
   finally{if(mounted.current&&ticket===sequence.current){waiting.current=false;setBusy(false)}}
  };
  const queryPending=state.navigationResourcePending?.recentNavigation;
- const matching=acceptedOwner.current===owner&&page.scope?.showAgentCreated===(state.view?.navShowAgentCreated===true)
+ const matching=acceptedOwner.current===owner&&focusScopeMatches(page.scope,state.settings)
+  &&(state.settings?.focusOnMyChats===true?page.scope?.threadMode==='primary':page.scope?.showAgentCreated===(state.view?.navShowAgentCreated===true))
   &&Object.entries(scopeFor(state)).every(([key,value])=>key==='selectedSessionId'||page.scope?.[key]===value);
  // The accepted page can outlive shell reading retention (e.g. interest release
  // or an expansion wait). Only its exact current source grants row fallback;
@@ -664,9 +672,9 @@ export function PinnedItems({page,model,workspaceModel=model,now,navigation,canE
   <ChatPagination page={page} label="pinned items" onChange={index=>patch(model.act,{navPinnedPage:index})}/>
  </>;
 }
-function LandingChats({page,model,now,showLocation,planAct,layout,identity,onPage}){
+function LandingChats({page,model,now,showLocation,planAct,layout,identity,onPage,lineage=false}){
  const {selectedSessionId,clientId,instanceId,generation,...query}=page.scope;
- return <LandingCollection page={page} layout={layout} identity={identity} queryKey={query} onPage={onPage} className="a-nav-chats" groupHeading={chat=>chat.group&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>} wrap={planAct?(nodes,rows)=><WorkspacePlans ids={rows.map(chat=>chat.id).slice(0,50)} act={planAct}>{nodes}</WorkspacePlans>:undefined}>{chat=><div className="a-landing-chat-item"><ChatRow chat={chat} model={model} now={now} showLocation={showLocation} landing/>{planAct&&<WorkspacePlan id={chat.id}/>}</div>}</LandingCollection>;
+ return <LandingCollection page={page} layout={layout} identity={identity} queryKey={query} onPage={onPage} className="a-nav-chats" groupHeading={chat=>chat.group&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>} wrap={planAct?(nodes,rows)=><WorkspacePlans ids={rows.map(chat=>chat.id).slice(0,50)} act={planAct}>{nodes}</WorkspacePlans>:undefined}>{chat=><div className="a-landing-chat-item"><ChatRow chat={chat} model={model} now={now} showLocation={showLocation} landing lineage={lineage}/>{planAct&&<WorkspacePlan id={chat.id}/>}</div>}</LandingCollection>;
 }
 export function ChatListViews({page,view,act}){
  const change=value=>patch(act,{...value,navChatPage:{...page.scope,
@@ -744,7 +752,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}
   </div>
   <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>update({navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAge:'all'})}>Clear filters</button>}</div>
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>update({navStatusFilter})}/>}
-  <div ref={results} aria-label="Search results"><ArchiveRowFocus.Provider value={captureArchiveFocus}>{layout?<LandingChats page={page} model={model} now={now} showLocation layout={layout} identity={identity} onPage={index=>update({navChatPage:{...page.scope,index}})}/>:<div className="a-nav-chats" aria-busy={!!page.pending}>{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<ChatRow chat={chat} model={model} now={now} showLocation/></React.Fragment>)}</div>}</ArchiveRowFocus.Provider></div>
+  <div ref={results} aria-label="Search results"><ArchiveRowFocus.Provider value={captureArchiveFocus}>{layout?<LandingChats page={page} model={model} now={now} showLocation lineage layout={layout} identity={identity} onPage={index=>update({navChatPage:{...page.scope,index}})}/>:<div className="a-nav-chats" aria-busy={!!page.pending}>{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<ChatRow chat={chat} model={model} now={now} showLocation lineage/></React.Fragment>)}</div>}</ArchiveRowFocus.Provider></div>
   {!page.total&&!page.pending&&!page.unavailable&&<div className="a-search-empty"><h2>No chats found</h2><p>Try another name or workspace, or clear your filters.</p><button type="button" className="a-soft" onClick={clear}>Clear search and filters</button></div>}
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>update({navChatPage:{...page.scope,index}})}/>}
  </section>;

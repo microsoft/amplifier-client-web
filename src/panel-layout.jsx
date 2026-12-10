@@ -18,7 +18,7 @@ export function fitPanels({available=1200,gap=12,rail=0,navPinned=false,canvasOp
  return {overlay,docked,nav,canvas,navMax,canvasMax,expandedNav:docked?nav:Math.min(Math.max(NAV_MIN,navWidth),Math.max(NAV_MIN,available-rail))};
 }
 export function showingOverview(state){
- if(state.peerPreview||state.stepInspector)return false;
+ if(state.peerPreview||state.stepInspector||state.threadPreview)return false;
  return !state.view?.settingsCanvas&&(!!state.view?.canvasDraft?.library||!state.canvasWorkspace?.views?.length||!!state.canvas?.placeholder);
 }
 const Layout=createContext(null);
@@ -31,15 +31,15 @@ export function WorkspaceLayout({state,act,children,presentation={},appearanceCs
   const measure=()=>setMetrics({available:el.clientWidth,gap:parseFloat(getComputedStyle(el).columnGap)||0,rail:0});
   const observer=new ResizeObserver(measure);observer.observe(el);measure();return()=>observer.disconnect();
  },[appearanceCss,appearanceScheme,presentation.layout,state.view?.layout]);
- const view=state.view||{},canvasOnLeft=(presentation.layout||view.layout)==='work',overview=showingOverview(state),widthKey=overview?'canvasOverviewWidth':'canvasWidth',canvasWidth=view[widthKey]??(overview?320:(presentation.layout||view.layout)==='conversation'?440:Math.max(440,metrics.available*.5)),sizes=fitPanels({...metrics,navPinned:!navigationNarrow&&!!view.navPinned,canvasOpen:!!state.selectedSessionId&&!!state.canvas?.open,navWidth:view.navWidth,canvasWidth,...draft});
+ const view=state.view||{},canvasOnLeft=!state.threadPreview&&(presentation.layout||view.layout)==='work',overview=showingOverview(state),widthKey=overview?'canvasOverviewWidth':'canvasWidth',canvasWidth=view[widthKey]??(overview?320:(presentation.layout||view.layout)==='conversation'?440:Math.max(440,metrics.available*.5)),sizes=fitPanels({...metrics,navPinned:!navigationNarrow&&!!view.navPinned,canvasOpen:(!!state.selectedSessionId||!!state.threadPreview)&&!!state.canvas?.open,navWidth:view.navWidth,canvasWidth,...draft});
  const persist=(key,value)=>{
-  const fitted=fitPanels({...metrics,navPinned:!navigationNarrow&&!!view.navPinned,canvasOpen:!!state.selectedSessionId&&!!state.canvas?.open,navWidth:view.navWidth,canvasWidth,[key]:value,priority:key==='navWidth'?'nav':'canvas'});
+  const fitted=fitPanels({...metrics,navPinned:!navigationNarrow&&!!view.navPinned,canvasOpen:(!!state.selectedSessionId||!!state.threadPreview)&&!!state.canvas?.open,navWidth:view.navWidth,canvasWidth,[key]:value,priority:key==='navWidth'?'nav':'canvas'});
   const patch={[key==='canvasWidth'?widthKey:key]:Math.round(value)};
   if(fitted.docked&&state.canvas?.open&&!fitted.overlay){patch.navWidth=Math.round(fitted.nav);patch[widthKey]=Math.round(fitted.canvas)}
   setDraft(null);act('view.update',{patch});
  };
  return <Layout.Provider value={{...sizes,narrow,navigationNarrow,canvasOnLeft,preview:(key,value)=>setDraft({[key]:value,priority:key==='navWidth'?'nav':'canvas'}),cancel:()=>setDraft(null),persist}}>
-  <main ref={host} className="a-layout" data-part="workspace" data-narrow={narrow} data-navigation-narrow={navigationNarrow} data-canvas-open={!!state.selectedSessionId&&!!state.canvas?.open} data-pane-layout="" data-canvas-mode={overview?'overview':'artifact'} data-canvas-overlay={sizes.overlay} style={{'--nav-width':sizes.expandedNav+'px','--canvas-width':sizes.canvas+'px','--chat-min':CHAT_MIN+'px','--layout-gap':metrics.gap+'px'}}>{children}</main>
+  <main ref={host} className="a-layout" data-part="workspace" data-thread-preview={!!state.threadPreview} data-narrow={narrow} data-navigation-narrow={navigationNarrow} data-canvas-open={(!!state.selectedSessionId||!!state.threadPreview)&&!!state.canvas?.open} data-pane-layout="" data-canvas-mode={overview?'overview':'artifact'} data-canvas-overlay={sizes.overlay} style={{'--nav-width':sizes.expandedNav+'px','--canvas-width':sizes.canvas+'px','--chat-min':CHAT_MIN+'px','--layout-gap':metrics.gap+'px'}}>{children}</main>
  </Layout.Provider>;
 }
 export function usePanelLayout(state,act){

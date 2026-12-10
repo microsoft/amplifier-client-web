@@ -10,7 +10,7 @@ import {navigationResources} from './navigation-demand';
 import {shellScope,resourceSnapshots,matchesResources,retainResourceVersions,pendingSnapshots} from './resources';
 import {createShellDiagnostics} from './diagnostics';
 import {navigationExpanded,useNarrowScreen,NAVIGATION_NARROW_QUERY} from '../responsive-navigation';
-import {chatPage} from '../chat-navigation';
+import {chatPage,focusScopeMatches} from '../chat-navigation';
 
 export const ShellContext=createContext(null);
 export function useShellContext(){return useContext(ShellContext)}
@@ -37,7 +37,7 @@ export function acceptedNavigationReadQueries(bootstrap,envelope,demand,snapshot
   if(resource==='sidebarSearch'){
    const view={...base,...snapshot.sidebarNavigation?.recentView,...base.navRecentView,navAge:base.navAge||'all',navChatScope:'all'};
    const scope=chatPage({...snapshot,...context,view,library:{bounded:true},sidebarNavigation:undefined},undefined,{section:'search'}).scope;
-   const saved=view.navChatPage,matches=saved&&(saved.sort||'activity')===(scope.sort||'activity')
+   const saved=view.navChatPage,matches=saved&&focusScopeMatches(saved,context.settings)&&(saved.sort||'activity')===(scope.sort||'activity')
     &&(saved.locationFilter||'all')===(scope.locationFilter||'all')&&Object.entries(scope).every(([key,value])=>saved[key]===value);
    queries.push([...identity,resource,scope,matches&&Number.isSafeInteger(saved.index)?Math.max(0,saved.index):null]);
   }else queries.push([...identity,resource,base.navWorkspaceMode||'recent',base.navWorkspaceFilter||'',base.navWorkspacePath??null,
@@ -235,13 +235,14 @@ export function useShell(state,dispatch,clientId,displayState=state,connection={
   if(latest.current.bootstrap&&!state?.shellResources)void refresh('reconnect');
  },[state,reconnectTick,refresh]);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;inflight.current?.controller.abort()}},[]);
- // Selection intent is private and immediate; it never causes a catalog GET.
+ // Selection intent and current preference changes apply immediately; neither
+ // causes a catalog GET. The ordered resource stream supplies matching pages.
  useLayoutEffect(()=>{
   for(const host of hosts.current.values()){
    const snapshot=navigationSnapshot(host.snapshot,displayState,host.scope,host.sharedAge);
    if(snapshot!==host.snapshot){host.snapshot=freeze(snapshot);host.listeners.forEach(fn=>fn())}
   }
- },[displayState?.selectedSessionId,displayState?.selectedWorkspaceId,displayState?.navigationPending,displayState?.view?.workSurface,displayState?.view?.workWorkspaceId,displayState?.view?.navAge]);
+ },[displayState?.selectedSessionId,displayState?.selectedWorkspaceId,displayState?.navigationPending,displayState?.view?.workSurface,displayState?.view?.workWorkspaceId,displayState?.view?.navAge,displayState?.settings?.focusOnMyChats,displayState?.settings?.focusOnMyChatsRevision]);
  useEffect(()=>{
   const onShell=e=>{if(e.detail.shellClientId===clientId)diagnostics.current.record('notify')};
   const visibility=()=>{setVisible(!document.hidden);diagnostics.current.record('visibility')};

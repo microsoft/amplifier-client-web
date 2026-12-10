@@ -1,4 +1,5 @@
 import {workGroups} from './work-status.js';
+import {focusValueMatches,focusScopeMatches} from './chat-navigation.js';
 const workKinds=Object.keys(workGroups);
 export const workViews=['focus','brief','studio'];
 export function startingWorkView(presentation={}){
@@ -15,6 +16,7 @@ export function homePatch(presentation={},extra={},view={}){
 function workspaceChatChoices(value={}){
  return {workHomeFilter:workKinds.includes(value?.workHomeFilter)?value.workHomeFilter:'all',
   workHomeQuery:typeof value?.workHomeQuery==='string'?value.workHomeQuery.slice(0,500):'',
+  ...(value?.workHomeChatMode==='all'?{workHomeChatMode:'all'}:{}),
   workHomePages:Object.fromEntries(workKinds.filter(kind=>Number.isSafeInteger(value?.workHomePages?.[kind])
    &&value.workHomePages[kind]>=0&&value.workHomePages[kind]<=1_000_000).map(kind=>[kind,value.workHomePages[kind]]))};
 }
@@ -28,11 +30,13 @@ export function saveWorkspaceChatChoices(browser,workspaceId,values){
 }
 export function workspaceChatQuery(view,workspaceId){
  const choices=workspaceChatChoices(view);
- return {workspaceId,query:choices.workHomeQuery,pages:choices.workHomePages};
+ return {workspaceId,query:choices.workHomeQuery,pages:choices.workHomePages,
+  ...(choices.workHomeChatMode==='all'?{mode:'all'}:{})};
 }
 export function currentWorkspaceChatQuery(value,view,workspaceId){
  const query=workspaceChatQuery(view,workspaceId);
  return value?.workspaceId===workspaceId&&value?.query===query.query
+  &&(value?.mode||'primary')===(query.mode||'primary')
   &&workKinds.every(kind=>(value?.pages?.[kind]||0)===(query.pages[kind]||0));
 }
 
@@ -40,6 +44,7 @@ export function currentWorkspaceChatQuery(value,view,workspaceId){
 // the matching resource before restoring; a loading placeholder has no height.
 export function workReadingKey(view,mode){
  return JSON.stringify([mode,view.workHomeScope||'all',view.workHomeQuery||'',view.workHomeFilter||'all',view.navAge||'all',
+  ...(view.workHomeChatMode==='all'?['all']:[]),
   ...workKinds.map(key=>view.workHomePages?.[key]||0)]);
 }
 export function rememberHomeScroll(pane,key,storageKey='amplifier.work-home-reading.v1'){
@@ -53,9 +58,15 @@ export function rememberHomeScroll(pane,key,storageKey='amplifier.work-home-read
  pane.addEventListener('scroll',scroll,{passive:true});browser.addEventListener('pagehide',persist);
  return ()=>{persist();pane.removeEventListener('scroll',scroll);browser.removeEventListener('pagehide',persist)};
 }
-export function currentWorkPage(value,view={},pinnedScope=null){
+export function workPageFocusMatches(value,settings){
+ return focusValueMatches(value?.focusOnMyChats,settings)
+  &&Object.values(value?.groups||{}).every(page=>focusScopeMatches(page?.scope,settings));
+}
+export function currentWorkPage(value,view={},pinnedScope=null,settings={}){
  return value?.scope===(pinnedScope||view.workHomeScope||'all')
+  &&workPageFocusMatches(value,settings)
   &&value?.requestedScope===(view.workHomeScope||'all')&&value?.query===(view.workHomeQuery||'')
+  &&(value?.mode||'primary')===(view.workHomeChatMode||'primary')
   &&(value?.age||'all')===(view.navAge||'all')
   &&workKinds.every(key=>(value.requestedPages?.[key]||0)===(view.workHomePages?.[key]||0));
 }

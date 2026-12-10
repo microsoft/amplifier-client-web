@@ -3,6 +3,136 @@ import assert from 'node:assert/strict';
 import {chatPage,visibleWorkspaces,workspaceLabel,CHAT_PAGE_SIZE,recentLimit,recentPageMatches} from '../src/chat-navigation.js';
 const fixture=()=>({view:{},selectedWorkspaceId:'project',selectedSessionId:'chat-0',workspaces:[{id:'project',path:'/fixture',available:true},{id:'other',path:'/other',available:true}],sessions:Array.from({length:5000},(_,i)=>({id:'chat-'+i,title:'Saved chat '+i,workspaceId:'project',workspace:'/fixture'}))});
 
+test('focused ordinary lists use role before selected, pinned or agent-created exceptions',()=>{
+ const state=fixture();
+ state.settings={focusOnMyChats:true,focusOnMyChatsRevision:1};
+ state.sessions=[
+  {id:'human',sessionKind:'root',thread:{role:'primary'}},
+  {id:'agent',sessionKind:'root',agentCreated:true,thread:{role:'subordinate'}},
+  {id:'worker',sessionKind:'worker',thread:{role:'subordinate'}},
+  {id:'promoted',sessionKind:'worker',agentCreated:true,thread:{role:'primary',override:'primary'}},
+  {id:'demoted',sessionKind:'root',thread:{role:'subordinate',override:'subordinate'}},
+  {id:'internal',sessionKind:'internal',thread:{role:'primary'}},
+ ].map(row=>({...row,workspaceId:'project'}));
+ state.pinnedSessionIds=state.sessions.map(row=>row.id);
+ for(const selectedSessionId of ['agent','worker','demoted','internal'])for(const navShowAgentCreated of [false,true]){
+  state.selectedSessionId=selectedSessionId;state.view.navShowAgentCreated=navShowAgentCreated;
+  for(const section of [null,'recent','workspace','pinned'])
+   assert.deepEqual(chatPage(state,null,{section}).items.map(row=>row.id),['human','promoted'],section);
+ }
+ assert.equal(state.sessions.length,6,'Filtering is navigation only, never deletion');
+});
+
+test('focused global Search includes ordinary workers and agents, but not internal sessions',()=>{
+ const state=fixture();state.settings={focusOnMyChats:true};
+ state.view={navChatScope:'all',navShowAgentCreated:false};
+ state.sessions=[
+  {id:'human',sessionKind:'root',workspaceId:'project'},
+  {id:'agent',sessionKind:'root',workspaceId:'project',agentCreated:true},
+  {id:'worker',sessionKind:'worker',workspaceId:'other',agentCreated:true},
+  {id:'internal',sessionKind:'internal',workspaceId:'project'},
+  {id:'managed-worker',sessionKind:'worker',location:{kind:'managed'}},
+  {id:'unregistered',sessionKind:'worker',workspaceId:'missing'},
+ ];
+ assert.deepEqual(chatPage(state,null,{section:'search'}).items.map(row=>row.id),['human','agent','worker','managed-worker']);
+ state.view.navFilter='worker';
+ assert.deepEqual(chatPage(state,null,{section:'search'}).items.map(row=>row.id),['worker','managed-worker']);
+ state.view.navFilter='';state.view.navChatScope='workspace';
+ assert.deepEqual(chatPage(state,null,{section:'workspace'}).items.map(row=>row.id),['human']);
+});
+
+test('absent and explicit Off preserve legacy Recent and Search hiding, selected exceptions and forks',()=>{
+ const state=fixture();state.view={navChatScope:'all'};
+ state.sessions=[
+  {id:'human',sessionKind:'root',thread:{role:'subordinate'}},
+  {id:'agent',sessionKind:'root',agentCreated:true,thread:{role:'primary'}},
+  {id:'selected-agent',sessionKind:'root',agentCreated:true},
+  {id:'worker',sessionKind:'worker',thread:{role:'primary'}},
+  {id:'fork',nativeParentId:'human',forkTranscript:[{}]},
+ ].map(row=>({...row,workspaceId:'project'}));
+ state.selectedSessionId='selected-agent';
+ for(const settings of [undefined,{}, {focusOnMyChats:false}]){
+  state.settings=settings;
+  for(const section of ['search','recent']){
+   assert.deepEqual(chatPage(state,null,{section}).items.map(row=>row.id),['human','selected-agent','fork']);
+   state.view.navShowAgentCreated=true;
+   assert.deepEqual(chatPage(state,null,{section}).items.map(row=>row.id),['human','agent','selected-agent','fork']);
+   state.view.navShowAgentCreated=false;
+  }
+ }
+});
+
+test('focused local membership is applied before page counts, while server pages remain authoritative',()=>{
+ const state=fixture();state.settings={focusOnMyChats:true};
+ state.sessions=Array.from({length:120},(_,i)=>({id:String(i),workspaceId:'project',thread:{role:i<70?'subordinate':'primary'}}));
+ const first=chatPage(state,null,{section:'recent'});
+ assert.equal(first.total,50);assert.equal(first.pages,1);assert.equal(first.items[0].id,'70');
+ const authoritative={...first,items:[{id:'server-only',thread:{role:'subordinate'}}],total:940,pages:24};
+ state.sidebarNavigation={recent:authoritative};state.library={bounded:true};
+ assert.equal(chatPage(state,null,{section:'recent'}),authoritative,'Client never filters an already-paged server result');
+});
+
+test('chat pages require their own focus witness even under a newer matching settings context',()=>{
+ for(const section of [null,'recent','pinned','workspace','search']){
+  const state=fixture();state.view.navChatScope='all';
+  const legacy=chatPage(state,null,{section});
+  assert.equal(Object.hasOwn(legacy.scope,'focusOnMyChats'),false,'Off keeps the legacy scope shape');
+  state.settings={focusOnMyChats:true,focusOnMyChatsRevision:1};
+  const focused=chatPage(state,null,{section});assert.equal(focused.scope.focusOnMyChats,true);
+  state.library={bounded:true};
+  const install=page=>{if(section)state.sidebarNavigation={[section]:page};else state.chatNavigation=page};
+  install(legacy);
+  assert.equal(chatPage(state,null,{section}).pending,true,section);
+  install(focused);assert.equal(chatPage(state,null,{section}),focused);
+  state.settings={focusOnMyChats:false,focusOnMyChatsRevision:2};
+  assert.equal(chatPage(state,null,{section}).pending,true,`Old focused ${section} page cannot answer Off`);
+  install(legacy);assert.equal(chatPage(state,null,{section}),legacy);
+ }
+});
+
+test('Recent focus witness distinguishes both transitions without changing legacy scope matching',()=>{
+ const scope={section:'shortcuts',mode:'all',workspaceId:null,filter:'',limit:20,showAgentCreated:false,selectedSessionId:null};
+ const legacy={items:[],scope},focused={items:[],scope:{...scope,focusOnMyChats:true,threadMode:'primary'}};
+ assert.equal(recentPageMatches(legacy,scope),true);
+ assert.equal(recentPageMatches(focused,focused.scope),true);
+ assert.equal(recentPageMatches(legacy,focused.scope),false);
+ assert.equal(recentPageMatches(focused,scope),false);
+ for(const bad of [false,null,'true',1])
+  assert.equal(recentPageMatches({items:[],scope:{...scope,focusOnMyChats:bad}},focused.scope),false);
+});
+
+test('focused production Search omits legacy agent-created scope and matches its expanded thread mode',()=>{
+ const state={settings:{focusOnMyChats:true,focusOnMyChatsRevision:1},selectedSessionId:'parent',selectedWorkspaceId:'workspace',
+  workspaces:[{id:'workspace',path:'/fixture',available:true}],library:{bounded:true},
+  view:{navChatScope:'all',navAge:'all',navFilter:'Worker child',navArchive:'active',navLocationFilter:'all',navStatusFilter:'all',navSort:'activity'}};
+ const search={total:1,index:0,pages:1,start:0,end:1,scope:{mode:'all',workspaceId:null,filter:'Worker child',
+  selectedSessionId:'parent',focusOnMyChats:true,threadMode:'all',age:'all',group:'recent',section:'search'},
+  items:[{id:'worker',title:'Worker child',thread:{role:'subordinate',parentId:'parent'}}]};
+ state.sidebarNavigation={search};
+ for(const navShowAgentCreated of [undefined,false,true]){
+  state.view.navShowAgentCreated=navShowAgentCreated;
+  assert.equal(chatPage(state,null,{section:'search'}),search);
+ }
+ state.sidebarNavigation.search={...search,scope:{...search.scope,threadMode:'primary'}};
+ assert.equal(chatPage(state,null,{section:'search'}).pending,true,'A primary-only result cannot answer expanded Search');
+ state.sidebarNavigation.search={...search,scope:{...search.scope,focusOnMyChats:undefined}};
+ assert.equal(chatPage(state,null,{section:'search'}).pending,true,'Focused witness remains mandatory');
+});
+
+test('focused production Recent has no legacy agent-created field and only accepts primary thread membership',()=>{
+ const scope={mode:'all',workspaceId:null,filter:'',selectedSessionId:'parent',focusOnMyChats:true,threadMode:'primary',
+  age:'all',section:'shortcuts',limit:20,viewRevision:0,clientId:'client',instanceId:'chats',generation:0};
+ const page={total:1,remaining:0,limit:20,start:0,end:1,scope,items:[{id:'parent'}]};
+ const expected={...scope,showAgentCreated:false};
+ assert.equal(recentPageMatches(page,expected),true);
+ assert.equal(recentPageMatches(page,{...expected,showAgentCreated:true}),true);
+ for(const threadMode of ['all',undefined])
+  assert.equal(recentPageMatches({...page,scope:{...scope,threadMode}},expected),false);
+ assert.equal(recentPageMatches({...page,scope:{...scope,focusOnMyChats:undefined}},expected),false);
+ const off={...page,scope:{...scope,focusOnMyChats:undefined,threadMode:undefined}};
+ assert.equal(recentPageMatches(off,{...expected,focusOnMyChats:undefined,threadMode:undefined}),false,'Off still requires the legacy boolean');
+});
+
 test('pinning retains Recent membership and normal sort with stable ties',()=>{
  for(const navSort of ['activity','created','name']){
   const state=fixture();state.view.navSort=navSort;

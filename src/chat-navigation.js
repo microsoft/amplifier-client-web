@@ -19,10 +19,13 @@ function listGroup(chat,group,now){
 export function recentLimit(value){
  return Number.isSafeInteger(value)&&value>=20&&value%20===0?value:20;
 }
-export function recentPageMatches(page,{limit,showAgentCreated,selectedSessionId,...scope}){
+export function recentPageMatches(page,{limit,showAgentCreated,selectedSessionId,focusOnMyChats,...scope}){
  return Array.isArray(page?.items)&&page.scope?.section==='shortcuts'
-  &&recentLimit(page.scope.limit)===page.scope.limit&&typeof page.scope.showAgentCreated==='boolean'
-  &&page.scope.limit===limit&&page.scope.showAgentCreated===showAgentCreated
+  &&focusScopeMatches(page.scope,{focusOnMyChats})
+  &&recentLimit(page.scope.limit)===page.scope.limit
+  &&page.scope.limit===limit
+  &&(focusOnMyChats===true?page.scope.threadMode==='primary'
+   :typeof page.scope.showAgentCreated==='boolean'&&page.scope.showAgentCreated===showAgentCreated)
   &&page.scope.selectedSessionId===(selectedSessionId??null)
   &&Object.entries(scope).every(([key,value])=>page.scope[key]===value);
 }
@@ -39,17 +42,45 @@ export function isTopLevelChat(chat){
  if(chat?.forkTranscript?.length||chat?.editOrigin)return true;
  return !chat?.nativeParentId;
 }
+// This policy is only for complete local catalogs. Server pages already own
+// membership, counts and pagination and must never be filtered after paging.
+export function isFocusedChat(chat){
+ if(chat?.sessionKind==='internal')return false;
+ if(chat?.thread?.role==='primary'||chat?.thread?.role==='subordinate')return chat.thread.role==='primary';
+ if(chat?.thread?.override==='primary'||chat?.thread?.override==='subordinate')return chat.thread.override==='primary';
+ return isTopLevelChat(chat)&&chat?.agentCreated!==true;
+}
+export function focusPreference(settings={}){
+ return {focusOnMyChats:settings?.focusOnMyChats===true,
+  focusOnMyChatsRevision:Number.isSafeInteger(settings?.focusOnMyChatsRevision)&&settings.focusOnMyChatsRevision>=0?settings.focusOnMyChatsRevision:0};
+}
+export function sameFocusPreference(left,right){
+ const a=focusPreference(left),b=focusPreference(right);
+ return a.focusOnMyChats===b.focusOnMyChats&&a.focusOnMyChatsRevision===b.focusOnMyChatsRevision;
+}
+// The producer adds this witness to focused page scopes only. A newer settings
+// context cannot relabel an old page, in either direction across an On/Off edit.
+export function focusScopeMatches(scope,settings){
+ return scope?.focusOnMyChats===(settings?.focusOnMyChats===true?true:undefined);
+}
+// Resource wrappers and workHome carry an explicit boolean in both modes.
+// Only Off also accepts absence, for legacy producers that omit the field.
+export function focusValueMatches(value,settings){
+ return settings?.focusOnMyChats===true?value===true:value===false||value===undefined;
+}
 function recentActivity(chat){
  return [chat.navigationActivityAt,chat.recentActivityAt,chat.createdAt].find(value=>typeof value==='number'&&Number.isFinite(value)&&value>=0)??0;
 }
-function orderedChats(state,workspace,mode='workspace',pinFirst=true){
+function orderedChats(state,workspace,mode='workspace',pinFirst=true,section=null){
  const workspaces=visibleWorkspaces(state),byId=new Map(workspaces.map(row=>[row.id,row])),byPath=new Map(workspaces.map(row=>[row.path,row]));
  const pinned=new Set(state.pinnedSessionIds||[]);
  const organization=state.conversationOrganization||{},archived=organization.archived||{},view=state.view||{},archive=view.navArchive||'active';
  const sort=view.navSort||'activity';
  const pinOrder=new Map((state.pinnedSessionIds||[]).map((id,index)=>[id,index]));
  return (state.sessions||[]).map((chat,position)=>({chat,position,workspace:byId.get(chat.workspaceId)||byPath.get(chat.workspace)}))
-  .filter(row=>isTopLevelChat(row.chat)&&(row.workspace||row.chat.location?.kind==='managed')&&(mode==='all'||row.chat.location?.kind!=='managed'&&row.workspace?.id===workspace?.id))
+  .filter(row=>(state.settings?.focusOnMyChats===true
+   ?section==='search'||view.navThreadMode==='all'?row.chat.sessionKind!=='internal':isFocusedChat(row.chat)
+   :isTopLevelChat(row.chat))&&(row.workspace||row.chat.location?.kind==='managed')&&(mode==='all'||row.chat.location?.kind!=='managed'&&row.workspace?.id===workspace?.id))
   .filter(({chat})=>mode!=='all'||view.navLocationFilter!=='managed'||chat.location?.kind==='managed')
   .filter(({chat})=>(archive==='all'||(archive==='archived')===Object.hasOwn(archived,chat.id)))
   .map(row=>({...row.chat,workspace:row.workspace?.path||row.chat.workspace,workspaceId:row.chat.location?.kind==='managed'?null:row.workspace.id,workspaceName:row.chat.location?.kind==='managed'?'No workspace':row.workspace.name||'',workspaceLabel:row.chat.location?.kind==='managed'?'No workspace':row.workspace?.label,pinned:pinned.has(row.chat.id),recentActivityAt:recentActivity(row.chat),position:row.position}))
@@ -59,11 +90,15 @@ export function chatPage(state,workspace,{section=null}={}){
  const view=state.view||{},mode=view.navChatScope==='all'?'all':'workspace',filter=view.navFilter||'',selectedSessionId=state.selectedSessionId??null;
  workspace=visibleWorkspaces(state).find(row=>row.id===(workspace?.id??state.selectedWorkspaceId));
  const scope={mode,workspaceId:mode==='all'?null:workspace?.id??null,filter,selectedSessionId};
+ if(state.settings?.focusOnMyChats===true){
+  scope.focusOnMyChats=true;
+  scope.threadMode=section==='search'||view.navThreadMode==='all'?'all':'primary';
+ }
  if(section)scope.section=section;
  const grouped=['search','workspace'].includes(section),group=view.navGroup||'recent',age=view.navAge||'all',now=Math.floor(Date.now()/60000)*60;
  scope.age=age;
  if(grouped)scope.group=group;
- if(section==='recent'||section==='search')scope.showAgentCreated=view.navShowAgentCreated===true;
+ if(state.settings?.focusOnMyChats!==true&&(section==='recent'||section==='search'))scope.showAgentCreated=view.navShowAgentCreated===true;
  if(view.navSort&&view.navSort!=='activity')scope.sort=view.navSort;
  if(mode==='all'&&view.navLocationFilter==='managed')scope.locationFilter='managed';
  const statusFilter=view.navStatusFilter||'all';
@@ -72,9 +107,9 @@ export function chatPage(state,workspace,{section=null}={}){
  const projection=section?state.sidebarNavigation?.[section]:state.chatNavigation;
  const sameSort=value=>(value?.sort||'activity')===(scope.sort||'activity');
  const sameLocation=value=>(value?.locationFilter||'all')===(scope.locationFilter||'all');
- const saved=view.navChatPage,matches=saved&&sameLocation(saved)&&sameSort(saved)&&Object.entries(scope).every(([key,value])=>saved[key]===value);
+ const saved=view.navChatPage,matches=saved&&focusScopeMatches(saved,state.settings)&&sameLocation(saved)&&sameSort(saved)&&Object.entries(scope).every(([key,value])=>saved[key]===value);
  const requestedIndex=section==='pinned'?Math.max(0,Math.min((projection?.pages||1)-1,view.navPinnedPage||0)):matches&&Number.isSafeInteger(saved.index)?Math.max(0,Math.min((projection?.pages||1)-1,saved.index)):null;
- if(projection?.scope&&sameLocation(projection.scope)&&sameSort(projection.scope)&&Array.isArray(projection.items)&&Object.entries(scope).every(([key,value])=>projection.scope[key]===value)&&(requestedIndex===null||projection.index===requestedIndex))return projection;
+ if(projection?.scope&&focusScopeMatches(projection.scope,state.settings)&&sameLocation(projection.scope)&&sameSort(projection.scope)&&Array.isArray(projection.items)&&Object.entries(scope).every(([key,value])=>projection.scope[key]===value)&&(requestedIndex===null||projection.index===requestedIndex))return projection;
  // A bounded snapshot cannot answer a different search or page locally. The
  // control updates immediately, while the shared action fetches its real rows.
  if(state.library?.bounded){
@@ -82,9 +117,9 @@ export function chatPage(state,workspace,{section=null}={}){
   const unavailable=state.navigationResourcePending?.[resource]?.status==='retry';
   return {items:[],total:0,index:0,pages:1,start:0,end:0,scope,pending:!unavailable,...(unavailable?{unavailable:true}:{})};
  }
- let chats=filterList(orderedChats(state,workspace,mode,section!=='recent'),filter,chat=>[chat.title||'Untitled conversation',chat.description||'',chat.id,sessionIdentity(chat),chat.workspace,chat.workspaceName]);
+ let chats=filterList(orderedChats(state,workspace,mode,section!=='recent',section),filter,chat=>[chat.title||'Untitled conversation',chat.description||'',chat.id,sessionIdentity(chat),chat.workspace,chat.workspaceName]);
  if(section==='pinned')chats=chats.filter(chat=>chat.pinned);
- if(section==='recent'||section==='search')chats=chats.filter(chat=>scope.showAgentCreated||chat.agentCreated!==true||chat.id===selectedSessionId);
+ if(state.settings?.focusOnMyChats!==true&&(section==='recent'||section==='search'))chats=chats.filter(chat=>scope.showAgentCreated||chat.agentCreated!==true||chat.id===selectedSessionId);
  const seconds=ageLimits[age];
  if(seconds)chats=chats.filter(chat=>chat.pinned||chat.recentActivityAt>0&&chat.recentActivityAt>=now-seconds);
  const activityCounts={attention:0,working:0,unread:0,idle:0};

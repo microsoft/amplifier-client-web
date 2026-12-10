@@ -227,8 +227,17 @@ try{
    state={...state,revision:state.revision+1,view:{...state.view,...cover},canvas:{...state.canvas,open:kind==='canvas',placeholder:true}};
    await page.evaluate(value=>window.emitState(value),shell.state());
    if(kind==='native-modal')await page.evaluate(()=>{const dialog=document.createElement('dialog');dialog.id='synthetic-modal';dialog.innerHTML='<p>Synthetic preview</p><button>Close</button>';document.body.append(dialog);dialog.showModal()});
+   // Admission is not a covered render. Keep the cover through a browser frame
+   // before appending, including native dialogs opened and closed by the fixture.
+   if(kind==='modal')await expect(page.locator('.a-overlay')).toBeVisible();
+   else if(kind==='native-modal')await expect(page.locator('dialog:modal')).toBeVisible();
+   else if(kind==='canvas')await expect(page.locator('#workspace-canvas')).toBeVisible();
+   else await expect.poll(()=>pane.evaluate(el=>!!el.closest('[inert]'))).toBe(true);
+   await frames(page);
    const top=await pane.evaluate(el=>el.scrollTop),id='occluded-'+kind;
    await append(id,'Occluded synthetic response\n\n'.repeat(35));
+   await expect(pane.locator(`[data-message-id="${id}"]`)).toBeAttached();
+   await frames(page);
    assert.equal(await pane.evaluate(el=>el.scrollTop),top,'no follow behind '+kind);
    state={...state,revision:state.revision+1,view:{...state.view,panel:null,navExpanded:false},canvas:{...state.canvas,open:false}};
    if(kind==='native-modal')await page.evaluate(()=>{const dialog=document.querySelector('#synthetic-modal');dialog.close();dialog.remove()});
