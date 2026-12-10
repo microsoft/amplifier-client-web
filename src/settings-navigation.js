@@ -2,7 +2,7 @@ export const chatSettingsPages={"conversation": "session-details", "runtime": "c
 // Unknown or retired saved destinations fall back without migrating configuration.
 export const settingsSections=[
  {id:'general',title:'General',pages:[['chat-input','Chat & input'],['workspaces','Workspaces'],['workspace-starters','Workspace starters'],['instance-branding','App name & icon'],['voice','Voice'],['automation','Terminal & automation'],['install-app','Install app'],['suggestion-advanced','Suggested messages · Advanced settings']]},
- {id:'ai',title:'AI & tools',pages:[['ai-connections','AI connections'],['overview','AI connections'],['smart-tools','Smart Tools'],['external-agents','External agents'],['advanced','Advanced'],['model-capacity','Model capacity'],['providers','Provider configuration'],['routing','Model rules'],['app-bundles','Configured bundles'],['add-bundles','Discover bundles'],['defaults','Conversation defaults'],['registries','Module & source registries'],['tool-connections','Tool connections'],['ready-conversations','Ready conversations'],['testing','Testing & resources']]},
+ {id:'ai',title:'AI & tools',pages:[['ai-connections','AI connections'],['overview','AI connections'],['testing','Environments'],['smart-tools','Smart Tools'],['external-agents','External agents'],['advanced','Advanced'],['model-capacity','Model capacity'],['providers','Provider configuration'],['routing','Model rules'],['app-bundles','Configured bundles'],['add-bundles','Discover bundles'],['defaults','Conversation defaults'],['registries','Module & source registries'],['tool-connections','Tool connections'],['ready-conversations','Ready conversations']]},
  {id:'computers',title:'Computers & connections',pages:[['computers','Computers'],['linked-instances','Linked instances']]},
  {id:'appearance',title:'Appearance & notifications',pages:[['appearance','Appearance'],['notifications','Notifications']]},
  {id:'updates',title:'Updates & repair',pages:[['updates','Updates'],['repair','Backup & repair']]},
@@ -13,7 +13,7 @@ export const settingsSections=[
 const parents={
  'suggestion-advanced':'chat-input','workspace-starters':'workspaces',
  'access-approvals':'privacy',permissions:'privacy',diagnostics:'privacy',history:'privacy',storage:'privacy',reset:'privacy',
- providers:'advanced',routing:'advanced','model-capacity':'advanced','app-bundles':'advanced','add-bundles':'advanced',defaults:'advanced',registries:'advanced','tool-connections':'advanced','ready-conversations':'advanced',testing:'advanced',
+ providers:'advanced',routing:'advanced','model-capacity':'advanced','app-bundles':'advanced','add-bundles':'advanced',defaults:'advanced',registries:'advanced','tool-connections':'advanced','ready-conversations':'advanced',
 };
 const scopes={
  'ai-connections':'Across workspaces on this Amplifier',overview:'Across workspaces on this Amplifier',
@@ -32,6 +32,7 @@ const scopes={
 const aliases={
  'ai-connections':['AI service','provider','API key','model','account'],
  'smart-tools':['tools','MCP'],computers:['desktop','Reach','computer use','browser use'],
+ testing:['Sandbox','isolated work','testing','resources','starting image'],
  'linked-instances':['link computer','remote','Tempo'],
  'chat-input':['Enter','Return','send','keyboard','suggestions'],
  'instance-branding':['name','icon','identity'],appearance:['theme','color','font','readability'],

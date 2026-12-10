@@ -59,6 +59,20 @@ test('Reset names both scopes without changing its route',()=>{
  assert.equal(settingsParent('reset'),'privacy');
  assert.deepEqual(settingsTrail(settingsPatch('reset')).map(row=>row.key),['index','privacy','reset']);
 });
+test('Environments is directly available in AI & tools with the same saved route and scope',()=>{
+ assert.equal(settingsTitle('testing'),'Environments');
+ assert.equal(settingsParent('testing'),null);
+ assert.ok(settingsSectionPages(settingsSections.find(section=>section.id==='ai')).some(([page])=>page==='testing'));
+ assert.equal(settingsEntry('?settings=testing'),'testing');
+ const saved={settingsSection:'setup',settingsExpanded:['testing']};
+ assert.equal(settingsLocation(saved).page,'testing');
+ assert.deepEqual(settingsPatch('testing'),{panel:'settings',...saved});
+ assert.deepEqual(settingsTrail(saved).map(row=>row.key),['index','testing']);
+ assert.equal(settingsScope('testing'),'Across workspaces on this Amplifier installation');
+ for(const query of ['Sandbox','isolated work','testing','starting image']){
+  assert.ok(searchSettings(query).some(row=>row.page==='testing'),query);
+ }
+});
 test('saved and agent navigation from the old hierarchy stays meaningful',()=>{
  assert.equal(settingsLocation({settingsSection:'maintenance',settingsExpanded:['notifications']}).section.id,'appearance');
  assert.equal(settingsPatch('loaded-modules').panel,'chat-models');
@@ -148,5 +162,5 @@ test('scope guidance preserves browser, app, workspace and explicit reset distin
  assert.match(settingsScope('reset'),/preferences or saved setup and access.*chats and files stay/);
  const source=readFileSync(new URL('../src/settings-everyday.jsx',import.meta.url),'utf8');
  assert.match(source,/\['reset','Reset','Restore preferences or start fresh while keeping chats and files.'/);
- assert.match(source,/pages:\['model-capacity','ready-conversations','testing','automation','install-app'\]/);
+ assert.match(source,/pages:\['model-capacity','ready-conversations','automation','install-app'\]/);
 });

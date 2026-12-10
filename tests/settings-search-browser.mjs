@@ -11,6 +11,8 @@ import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {SettingsExperience} from '/src/settings-experience.jsx';
 import {settingsBaseNavigation} from '/src/settings-mobile.js';
+import {accepted,capacity,execution,runners} from '/tests/u06-capacity-fixtures.mjs';
+import '/src/base.css';
 import '/src/reference.css';
 import '/src/settings-experience.css';
 import '/src/settings-mobile.css';
@@ -24,6 +26,17 @@ function Fixture(){
   window.calls.push({name,args});
   if(name==='view.update'){setState(value=>({...value,view:{...value.view,...args.patch}}));return {accepted:true}};
   if(name==='modelCapacity.read')return {accepted:true,result:{revision:3,maxWaitingCalls:256,waitTimeoutSeconds:60}};
+  if(['providers.list','providers.decisionModels','routing.list','modules.diagnostics'].includes(name))return {accepted:true};
+  if(name==='testing.capacity.read')return accepted({...capacity(null),runner:{backend:null,description:'No test runner selected.'}});
+  if(name==='testing.machine.read')return accepted({supported:false,reason:'Machine resource observation is unavailable in this fixture.'});
+  if(name==='testing.runners.read')return accepted(runners());
+  if(name==='testing.execution.read')return accepted(execution());
+  if(name==='testing.sandbox.read')return accepted({supported:true,package:{compatible:true,version:'0.21.0'},revision:'fixture-config',selected:null,
+   operation:{id:'fixture-inspection',state:'completed'},inspection:{stateRoot:'/fixture/sandbox',guestReady:false,engines:[],choices:[
+    {id:'fixture-base',baselineId:'prepared-linux-workspace',baselineRevision:1,label:'linux 24.04 arm64',available:true,reasons:[]},
+    {id:'fixture-complete',baselineId:'integrated-complete-48d-20261210',baselineRevision:2,label:'linux 24.04 arm64',available:true,reasons:[]},
+    {id:'fixture-unavailable',baselineId:'prepared-without-engine',baselineRevision:1,label:'linux 24.04 arm64',available:false,reasons:['A compatible engine is missing.']}
+   ]}});
   throw Error('Navigation fixture refuses effects: '+name);
  };
  return <div className="a-overlay a-settings-overlay a-settings-redesign-overlay"><section className="a-dialog wide">
@@ -33,7 +46,8 @@ function Fixture(){
 createRoot(document.getElementById('fixture')).render(<Fixture/>);
 `;
 let vite,browser,page,phase='start',failure=null,passed=false;
-const cases=[],errors=[],blocked=[];
+const cases=[],errors=[],blocked=[],calls=[];
+const readOnlyActions=['view.update','modelCapacity.read','providers.list','providers.decisionModels','routing.list','modules.diagnostics','testing.capacity.read','testing.machine.read','testing.runners.read','testing.execution.read','testing.sandbox.read'];
 const root=()=>page.locator('.a-settings-experience');
 async function index(){
  if(await root().getAttribute('data-compact')!=='true')return;
@@ -103,11 +117,34 @@ try{
    await page.getByRole('combobox',{name:'Settings page',exact:true}).selectOption('advanced');
    await expect(root()).toHaveAttribute('data-settings-page','advanced');
    await page.locator('summary').filter({hasText:'Performance & runtime'}).click();
-   await expect(page.locator('[data-settings-destination="testing"]')).toBeVisible();
+   await expect(page.locator('.a-advanced-group [data-settings-destination="testing"]')).toHaveCount(0);
   }
   const box=await root().evaluate(node=>({width:innerWidth,left:node.getBoundingClientRect().left,right:node.getBoundingClientRect().right,overflow:node.scrollWidth>node.clientWidth+1}));
   assert.ok(box.left>=-1&&box.right<=box.width+1&&!box.overflow,JSON.stringify(box));
   cases.push(width+': six groups, empty search, Escape/clear focus, heading/Tab and narrow page selection');
+  phase=width+' direct Environments';await index();
+  await page.locator('[data-settings-section="ai"]').click();
+  if(width===390)await page.getByRole('combobox',{name:'Settings page',exact:true}).selectOption('testing');
+  else await page.getByRole('navigation',{name:'AI & tools pages',exact:true}).getByRole('button',{name:'Environments',exact:true}).click();
+  await expect(root()).toHaveAttribute('data-settings-page','testing');
+  if(width===390)await expect(page.getByRole('combobox',{name:'Settings page',exact:true})).toHaveValue('testing');
+  await expect(heading).toBeFocused();await page.keyboard.press('Tab');
+  assert.ok(await root().evaluate(node=>node.contains(document.activeElement)),'next Tab from Environments stays in Settings');
+  await expect(page.locator('.a-settings-scope-note')).toContainText('Across workspaces on this Amplifier installation');
+  const sandbox=page.getByRole('region',{name:'Sandbox setup',exact:true});
+  for(const label of ['Use prepared-linux-workspace · revision 1','Use integrated-complete-48d-20261210 · revision 2'])await expect(sandbox.getByRole('button',{name:label,exact:true})).toBeEnabled();
+  await expect(sandbox.getByRole('button',{name:'Use prepared-without-engine · revision 1',exact:true})).toBeDisabled();
+  await expect(sandbox).toContainText('A compatible engine is missing.');
+  await expect(sandbox).toContainText('Applies to new environments.');
+  const imageLayout=await sandbox.evaluate(node=>({width:innerWidth,left:node.getBoundingClientRect().left,right:node.getBoundingClientRect().right,overflow:node.scrollWidth>node.clientWidth+1,
+   controls:[...node.querySelectorAll('button')].filter(button=>button.textContent.startsWith('Use ')).map(button=>({left:button.getBoundingClientRect().left,right:button.getBoundingClientRect().right,overflow:button.scrollWidth>button.clientWidth+1}))}));
+  assert.ok(imageLayout.left>=-1&&imageLayout.right<=imageLayout.width+1&&!imageLayout.overflow&&imageLayout.controls.every(button=>button.left>=-1&&button.right<=imageLayout.width+1&&!button.overflow),JSON.stringify(imageLayout));
+  await capture('environments-'+width);
+  await search('privacy','Privacy & files');await search('Sandbox','Environments');
+  await expect(root()).toHaveAttribute('data-settings-page','testing');
+  assert.equal((await page.evaluate(()=>window.calls)).filter(row=>row.name==='testing.sandbox.read').length,1,'the retained page needs no repeated availability check');
+  assert.deepEqual((await page.evaluate(()=>window.calls)).filter(row=>!readOnlyActions.includes(row.name)),[],'opening and searching Environments cannot select an image or start work');
+  cases.push(width+': direct Environments, existing scope, Sandbox search, distinct same-OS images, unavailable choice, focus and contained image labels; read-only navigation');
   phase=width+' native install guidance';
   await search('install app','Install app');
   await expect(root()).toHaveAttribute('data-settings-page','install-app');
@@ -130,13 +167,14 @@ try{
    window.dispatchEvent(new Event('amplifier-window-changed'));
   });
   await search('install app','Install app');await expect(root()).toContainText('connect to Amplifier');
-  assert.ok((await page.evaluate(()=>window.calls)).every(row=>['view.update','modelCapacity.read'].includes(row.name)));
+  assert.ok((await page.evaluate(()=>window.calls)).every(row=>readOnlyActions.includes(row.name)));
   cases.push(width+': valid native embedding hides browser installation in search, Advanced and retained content; wrong-origin presentation does not hide it; editor draft survives');
+  calls.push({width,actions:await page.evaluate(()=>window.calls)});
   await page.close();page=null;
  }
  assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);passed=true;
-}catch(error){failure=String(error.stack||error);process.exitCode=1;console.error(failure);await capture('failure').catch(()=>{})}
+}catch(error){failure=String(error.stack||error);process.exitCode=1;console.error(failure);await capture('failure').catch(()=>{});if(page)calls.push({phase,actions:await page.evaluate(()=>window.calls).catch(()=>null)})}
 finally{
  await browser?.close();await vite?.close();
- await writeFile(evidence+'/receipt.json',JSON.stringify({passed,phase,failure,cases,errors,blocked,scope:'Mounted production Settings/editor with synthetic read-only host; no live settings changes, provider calls or installed pairing.',cleanup:{browserClosed:true,fixtureServerClosed:true}},null,2)+'\n');
+ await writeFile(evidence+'/receipt.json',JSON.stringify({passed,phase,failure,cases,errors,blocked,calls,scope:'Mounted production Settings/editor with synthetic read-only host; no live settings changes, provider calls or installed pairing.',cleanup:{browserClosed:true,fixtureServerClosed:true}},null,2)+'\n');
 }
