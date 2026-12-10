@@ -143,3 +143,13 @@ test('interrupted preparation ignores stale continuation intent',()=>{
   assert.equal(result.installable,action==='install');
  }
 });
+
+test('current ownership attention keeps the queued work disclosure available',()=>{
+ const currentStatus={status:'action-required',title:'Update needs attention',detail:'Current runtime ownership cannot be checked.',actionRequired:true,action:'diagnostics'};
+ const result=updateOverview({phase:'app-staged',pendingApp:{revision:'candidate'},currentStatus});
+ assert.equal(result.title,currentStatus.title);
+ assert.equal(result.failed,true);
+ assert.equal(result.waiting,true);
+ assert.equal(result.processing,false);
+ assert.equal(result.busy,true);
+});

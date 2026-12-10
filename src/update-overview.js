@@ -66,7 +66,7 @@ export function updateOverview(updates={},options={},attentionItems=[]){
   const tone={current:'ready',working:'working',waiting:'working',retrying:'working',
    available:'available',protected:'error','action-required':'error',unverified:'error',unchecked:'neutral'}[current.status]||'neutral';
   const failed=!!current.actionRequired;
-  const waiting=!failed&&current.status==='waiting'&&overview.waiting;
+  const waiting=overview.waiting;
   return {...result,title:current.title,detail:current.detail,tone,current,failed,waiting,
    busy:overview.busy,processing:!failed&&!waiting&&['working','waiting','retrying'].includes(current.status)};
  }
