@@ -111,33 +111,31 @@ export function SandboxSetup({act}){
   }catch(e){
    // A lost reply is observed through the existing setup receipt, never replayed.
    try{const value=await load();if(live.current&&current===epoch.current)setData(value)}catch{}
-   if(live.current&&current===epoch.current)setError(e.message+' Refresh to read the original result. No request was repeated.');
+   if(live.current&&current===epoch.current)setError('Couldn’t confirm the check. Refresh status.');
   }finally{pending.current=false;if(live.current&&current===epoch.current)setBusy(false)}
  }
- const inspection=data?.inspection;
+ const inspection=data?.inspection,unavailable=data&&(!data.supported||!data.package?.compatible);
+ const outcome=error||(!data?'Loading Sandbox settings…':unavailable?data.reason:working?'Checking availability…':data.operation?.state==='outcome_unknown'?'Couldn’t confirm the check. Refresh status.':data.operation?.state==='failed'?data.operation.detail:inspection&&!inspection.choices.length?'No prepared starting image was found. Prepare one in Sandbox, then check again.':data.operation?.state==='completed'?'Availability checked.':'');
  return <section className="a-testing-section" aria-label="Sandbox setup"><h4>Sandbox</h4>
-  <p>Run work in a separate computer using a prepared starting image. Your files and account credentials are not copied into it.</p>
-  {error&&<p role="alert">{error}</p>}
-  {data?<><p>{data.package?.compatible?`Sandbox software is included${data.package.version?' · '+data.package.version:''}.`:'The included Sandbox software needs repair.'}</p><p>{data.reason}</p></>:<p>Reading Sandbox settings…</p>}
-  {data?.selected&&<p>Selected: {data.selected.name} · {data.selected.location}. This configures future work; no running guest is implied. {data.selected.network==='none'?'Network access is off.':'Internet-only networking is selected.'}</p>}
-  {data?.operation&&<p role="status">{working?'Checking availability… ':''}{data.operation.detail}</p>}
-  {data?.supported&&data.package?.compatible&&<>
-   <details><summary>Advanced: use an existing Sandbox folder</summary><p>Leave this empty to use the selected folder or Sandbox’s normal location. Choose only an existing private folder on this computer; no files are moved.</p>
-    <label className="a-field">Existing Sandbox folder<input value={folder} disabled={blocked} onChange={event=>setFolder(event.target.value)} placeholder="Use the normal Sandbox location"/></label>
-   </details>
-   <button type="button" className="a-soft" disabled={blocked} onClick={()=>run('check',folder?{stateRoot:folder}:{})}>{data.operation?'Check availability':'Set up Sandbox'}</button>
-   <p>This checks the local engine and saved starting images and may update Sandbox’s own setup records. It does not install software, download an image or start a guest.</p>
-  </>}
-  {inspection&&<>
-   <p>Last checked availability. Guest, desktop and application readiness have not been tested.</p>
-   <ul>{inspection.engines.map(engine=><li key={engine.name}>{engine.name}: {engine.installed&&engine.host_compatible?'Installed for this computer':'Not available on this computer'}</li>)}</ul>
-   <p>{inspection.reason}</p>
-   <ul>{inspection.choices.map(choice=><li key={choice.id}><strong>{choice.label}</strong> · revision {choice.baselineRevision}
+  <p>Run work in an isolated computer.</p>
+  {data?.selected&&<p>Selected: {data.selected.name} · {data.selected.location}</p>}
+  {outcome&&<p role={error||unavailable||['failed','outcome_unknown'].includes(data?.operation?.state)?'alert':'status'}>{outcome}</p>}
+  {data?.supported&&data.package?.compatible&&<button type="button" className="a-soft" disabled={blocked} onClick={()=>run('check',folder?{stateRoot:folder}:{})}>{data.operation?'Check availability':'Set up Sandbox'}</button>}
+  {inspection&&<ul>{inspection.choices.map(choice=><li key={choice.id}><strong>{choice.label}</strong>
     {choice.reasons.map((reason,index)=><p key={index}>{reason}</p>)}
     <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>Use {choice.label}</button>
-   </li>)}</ul>
-   {!!inspection.choices.length&&<p>Choosing an image replaces the selection for future work on this app. Existing Sandbox, Docker and Incus environments keep their original settings.</p>}
-  </>}
+   </li>)}</ul>}
+  {(data?.selected||!!inspection?.choices.length)&&<p>Applies to new environments.</p>}
+  {data&&<details><summary>Advanced</summary>
+   <p>{data.package?.compatible?'Sandbox software is included':'The included Sandbox software needs repair'}{data.package?.version?' · '+data.package.version:''}.</p>
+   <p>Folder: {inspection?.stateRoot||data.selected?.stateRoot||'Sandbox’s normal location'}</p>
+   {data.selected&&<p>{data.selected.network==='none'?'Network access is off.':'Internet-only networking is selected.'}</p>}
+   {inspection&&<><ul>{inspection.engines.map(engine=><li key={engine.name}>{engine.name}: {engine.installed&&engine.host_compatible?'Installed for this computer':'Not available on this computer'}</li>)}</ul><ul>{inspection.choices.map(choice=><li key={choice.id}>{choice.label} · revision {choice.baselineRevision}</li>)}</ul><p>Guest, desktop and application readiness have not been tested.</p></>}
+   <p>Checks may update Sandbox’s local setup records. They do not install engines, download images or start guests.</p>
+   {data.supported&&data.package?.compatible&&<><p>Use an existing private folder, or leave this empty for the selected folder or normal location. No files are moved.</p>
+    <label className="a-field">Existing Sandbox folder<input value={folder} disabled={blocked} onChange={event=>setFolder(event.target.value)} placeholder="Use the normal Sandbox location"/></label>
+   </>}
+  </details>}
   <button type="button" className="a-soft" disabled={busy} onClick={refresh}>Refresh Sandbox status</button>
  </section>;
 }

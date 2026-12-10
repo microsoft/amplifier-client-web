@@ -13,6 +13,7 @@ test.beforeEach(()=>storage.clear());
 test.after(()=>{globalThis.sessionStorage=originalStorage;return server.close()});
 const accepted=result=>({accepted:true,result});
 const text=node=>typeof node==='string'?node:(node?.children||[]).map(text).join('');
+const ordinaryText=root=>(root.toJSON()?.children||[]).filter(node=>node?.type!=='details').map(text).join('');
 const button=(root,label)=>root.root.findAllByType('button').find(node=>text(node)===label);
 const base={supported:true,package:{compatible:true,version:'0.21.1'},revision:'config-one',selected:null,operation:null,inspection:null,reason:'Check engines and prepared images.'};
 const choice={id:'ubuntu-r2',label:'Ubuntu 24.04',baselineRevision:2,available:true,reasons:[]};
@@ -24,11 +25,15 @@ test('Settings reads only metadata then explicitly checks the public default and
  const dispatch=async(name,args)=>{calls.push({name,args});if(name==='testing.sandbox.read')return accepted(current);if(name==='testing.sandbox.check')return new Promise(done=>{resolve=()=>{current=checked;done(accepted(checked))}});return accepted({...checked,operation:{id:'select-one',state:'accepted',detail:'Checking exact selection…'}})};
  await mount(SandboxSetup,{act:dispatch},async root=>{
   assert.deepEqual(calls,[{name:'testing.sandbox.read',args:{}}]);
-  assert.ok(button(root,'Set up Sandbox'));assert.match(text(root.toJSON()),/software is included/);
+  assert.ok(button(root,'Set up Sandbox'));assert.match(text(root.toJSON()),/Run work in an isolated computer/);
+  assert.match(text(root.root.findByType('details')),/software is included/);
+  assert.doesNotMatch(ordinaryText(root),/software is included|Folder:|setup records/);
   await act(async()=>{button(root,'Set up Sandbox').props.onClick();button(root,'Set up Sandbox').props.onClick()});
   assert.equal(calls.length,2);assert.equal(calls[1].name,'testing.sandbox.check');assert.equal(calls[1].args.expectedRevision,'config-one');assert.ok(calls[1].args.requestId);assert.equal('stateRoot' in calls[1].args,false);
   assert.equal(button(root,'Set up Sandbox').props.disabled,true);
-  await act(async()=>resolve());assert.match(text(root.toJSON()),/qemu: Not available/);assert.match(text(root.toJSON()),/readiness have not been tested/);
+  await act(async()=>resolve());assert.match(text(root.root.findByType('details')),/qemu: Not available/);assert.match(text(root.root.findByType('details')),/readiness have not been tested/);
+  assert.doesNotMatch(ordinaryText(root),/qemu|readiness have not been tested|revision 2/);
+  assert.match(ordinaryText(root),/Applies to new environments/);
   await act(async()=>button(root,'Use Ubuntu 24.04').props.onClick());
   assert.equal(calls[2].name,'testing.sandbox.select');assert.equal(calls[2].args.inspectionId,'inspection-one');assert.equal(calls[2].args.candidateId,'ubuntu-r2');assert.equal(calls[2].args.expectedRevision,'config-one');
  });
@@ -42,7 +47,7 @@ test('missing prerequisite prevents choosing, and lost acknowledgment only reads
   assert.match(text(root.toJSON()),/compatible engine is missing/);
   await act(async()=>button(root,'Check availability').props.onClick());
   assert.deepEqual(calls,['testing.sandbox.read','testing.sandbox.check','testing.sandbox.read']);
-  assert.match(text(root.toJSON()),/No request was repeated/);
+  assert.match(text(root.toJSON()),/Couldn’t confirm the check\. Refresh status\./);
  });
 });
 
@@ -61,7 +66,7 @@ test('a late passive read cannot replace a newer setup request or rewrite the ad
   await act(async()=>button(root,'Set up Sandbox').props.onClick());
   assert.equal(calls.at(-1).args.stateRoot,folder);
   await act(async()=>late());
-  assert.match(text(root.toJSON()),/The new availability check is running/);
+  assert.match(text(root.toJSON()),/Checking availability/);
   assert.equal(button(root,'Use Ubuntu 24.04'),undefined);
   assert.equal(button(root,'Check availability').props.disabled,true);
  });
