@@ -26,7 +26,7 @@ export function ThreadSummary({chat}){
 }
 const previewScope=state=>JSON.stringify([state?.client?.hostInstanceId,state?.client?.historyScope,state?.selectedSessionId,state?.selectedWorkspaceId,state?.view?.workSurface,state?.view?.workWorkspaceId,state?.view?.panel,state?.canvas?.id,state?.canvas?.selectedVersion,state?.canvas?.open,state?.settings?.focusOnMyChats]);
 export function useThreadHierarchy(state){
- const [saved,setSaved]=useState(null),latest=useRef(state),dismissal=useRef(null),scope=previewScope(state);
+ const [saved,setSaved]=useState(null),latest=useRef(state),dismissal=useRef(null),intent=useRef(0),scope=previewScope(state);
  latest.current=state;
  const active=state?.settings?.focusOnMyChats===true&&saved?.scope===scope?saved:null;
  const clear=useCallback(()=>{dismissal.current=null;setSaved(null)},[]);
@@ -36,7 +36,7 @@ export function useThreadHierarchy(state){
   // The existing focus-return helper also works for navigation/header owners.
   // Verify their scope instead of selecting the parent to manufacture a log.
   const thread=trigger.closest('[data-session-id]')||trigger.closest('header');
-  dismissal.current=null;setSaved({parent,scope,status,origin:thread?{thread,trigger,sessionId:thread.dataset.sessionId}:null});
+  dismissal.current=null;setSaved({parent,scope,status,intent:++intent.current,origin:thread?{thread,trigger,sessionId:thread.dataset.sessionId}:null});
  },[scope]);
  const close=useCallback((restore=true)=>{
   if(restore&&saved)dismissal.current={origin:saved.origin,scope:saved.scope};
@@ -104,8 +104,18 @@ export function ThreadDisplayControls({chat,state,dispatch,onChanged}){
 
 function ThreadBranch({rootId,parent,query,status,path,selected,onSelect,depth=0}){
  const [page,setPage]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[expanded,setExpanded]=useState(new Set());
- const requestRef=useRef(null),version=useRef(0);
+ const requestRef=useRef(null),version=useRef(0),branch=useRef(null),returnFocus=useRef(null);
+ useEffect(()=>{
+  const doc=branch.current?.ownerDocument;
+  if(!doc)return;
+  const moved=event=>{const pending=returnFocus.current;if(pending&&event.target!==pending.opener&&event.target!==doc.body)pending.eligible=false};
+  const interacted=()=>{if(returnFocus.current)returnFocus.current.eligible=false};
+  doc.addEventListener('focusin',moved,true);doc.addEventListener('pointerdown',interacted,true);doc.addEventListener('keydown',interacted,true);
+  return()=>{doc.removeEventListener('focusin',moved,true);doc.removeEventListener('pointerdown',interacted,true);doc.removeEventListener('keydown',interacted,true)};
+ },[]);
  async function load(offset=0){
+  const opener=branch.current?.ownerDocument.activeElement;
+  returnFocus.current=opener?.closest('.a-thread-pages')?.parentElement===branch.current?{opener,eligible:true}:null;
   requestRef.current?.abort();const controller=new AbortController(),token=++version.current;requestRef.current=controller;setBusy(true);setError('');
   try{
    const directoryRevision=offset>0?page?.directoryRevision:null;
@@ -117,7 +127,19 @@ function ThreadBranch({rootId,parent,query,status,path,selected,onSelect,depth=0
   finally{if(version.current===token)setBusy(false)}
  }
  useEffect(()=>{setPage(null);setExpanded(new Set());load();return()=>{version.current++;requestRef.current?.abort()}},[rootId,parent.id,query,status]);
- return <div className="a-thread-branch">
+ useLayoutEffect(()=>{
+  const pending=returnFocus.current,node=branch.current,doc=node?.ownerDocument;
+  if(busy||!pending||!node)return;
+  const {opener,eligible}=pending;
+  returnFocus.current=null;
+  // Only a disappearing page control needs a destination. A newer focus choice
+  // (including the filter or main composer) always wins over delayed pages.
+  if(eligible&&!opener.isConnected&&doc.activeElement===doc.body&&!doc.hidden){
+   const target=node.querySelector('button')||node;
+   target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'});
+  }
+ },[busy,page,error]);
+ return <div className="a-thread-branch" ref={branch} tabIndex={-1}>
   {busy&&<p role="status">Loading sub-threads…</p>}
   {error&&<p role="alert">{error} <button type="button" className="a-link" onClick={()=>load()}>Retry list</button></p>}
   {page&&!busy&&!page.total&&<p>{query?'No matching threads in this branch.':'No sub-threads.'}</p>}
@@ -130,7 +152,7 @@ function ThreadBranch({rootId,parent,query,status,path,selected,onSelect,depth=0
     </div>{open&&canExpand&&<ThreadBranch rootId={rootId} parent={row} query={query} status={status} path={ancestors} selected={selected} onSelect={onSelect} depth={depth+1}/>}</li>;
    })}
   </ul>
-  {page&&(page.offset>0||page.nextOffset!=null)&&<div className="a-thread-pages"><button type="button" className="a-link" disabled={busy||!page.offset} onClick={()=>load(Math.max(0,page.offset-50))}>Previous threads</button><span>{page.offset+1}–{page.offset+page.items.length} of {page.total}</span><button type="button" className="a-link" disabled={busy||page.nextOffset==null} onClick={()=>load(page.nextOffset)}>More threads</button></div>}
+  {page&&(page.offset>0||page.nextOffset!=null)&&<div className="a-thread-pages"><button type="button" className="a-link" aria-disabled={busy||!page.offset||undefined} onClick={()=>{if(!busy&&page.offset)load(Math.max(0,page.offset-50))}}>Previous threads</button><span>{page.offset+1}–{page.offset+page.items.length} of {page.total}</span><button type="button" className="a-link" aria-disabled={busy||page.nextOffset==null||undefined} onClick={()=>{if(!busy&&page.nextOffset!=null)load(page.nextOffset)}}>More threads</button></div>}
  </div>;
 }
 
