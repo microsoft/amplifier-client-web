@@ -93,8 +93,6 @@
 #amp-one .a-updates [data-part="update-completed-batches"],#amp-one .a-updates [data-part="update-batch"]{overflow-wrap:anywhere}
 #amp-one .a-update-work{margin:0 0 18px}
 
-#amp-one .a-update-entry{display:inline-flex;align-items:center}
-#amp-one .a-update-entry>button{color:var(--a-accent)}
 #amp-one .a-update-action{margin:0 0 16px}
 #amp-one .a-update-action>button{display:inline-flex;align-items:center;gap:8px}
 #amp-one .a-update-action>button>svg{width:18px;height:18px;flex:none}

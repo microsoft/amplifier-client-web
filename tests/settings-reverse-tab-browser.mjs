@@ -176,15 +176,15 @@ async function journey(row){
    assert.fail(`${stage}: target not reached by native ${input}`);
   }
   async function open(){
+   const direct=settingsButton(page);
    const nav=page.getByRole('button',{name:'Open navigation',exact:true});
-   if(!await options.isVisible()&&await nav.isVisible()){
+   if(!await direct.isVisible()&&!await options.isVisible()&&await nav.isVisible()){
     await reach(nav,'Open navigation');await key('Enter','Open navigation');
    }
-   const direct=settingsButton(page);
    if(!await direct.isVisible()){
     await reach(options,'App options');await key('Enter','Open App options');
    }
-   const exactOpener=await options.elementHandle();
+   const exactOpener=await direct.elementHandle();
    await reach(direct,'Settings entry');
    await key('Enter','Open Settings');
    await expect(dialog).toBeVisible();
@@ -214,7 +214,7 @@ async function journey(row){
   }
   async function returned(opener){
    await expect(dialog).toHaveCount(0);
-   await expect(options).toBeFocused();
+   await expect(settingsButton(page)).toBeFocused();
    await expect(composer).toHaveText(draftText);
    assert.equal(state.selectedSessionId,'draft-chat');
    assert.equal(state.view.draft,draftText);
@@ -225,7 +225,7 @@ async function journey(row){
    const next=await key('Tab','After close, forward');
    assert.equal(next.inDialog,false);
    assert.ok(next.hits>0 && next.tag!=='BODY','Native Tab resumes in the revealed app');
-   await reach(options,'After close, reverse','Shift+Tab');
+   await reach(settingsButton(page),'After close, reverse','Shift+Tab');
   }
   async function captureOutline(target,label){
    await expect(target).toBeFocused();

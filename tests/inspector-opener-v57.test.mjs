@@ -20,7 +20,9 @@ test('INS08 opener and full source scope are wired to the shared owner tested by
  assert.match(source,/panelFocus\.current\.commit\(\{panel,requestedPanel:view\.panel,scope:modalScope/);
  assert.match(source,/panelFocus\.current\.observeFocus\(event\.target\)/);
  assert.match(source,/const open=p=>\{[^\n]*panelFocus\.current\.capture\(root\.current\)/);
- assert.match(source,/const shortcut=event=>\{[\s\S]*?panelFocus\.current\.capture\(root\.current\);[\s\S]*?patch:\{panel:'settings'/);
+ assert.match(source,/const openSettings=useCallback\(\(\)=>\{panelFocus\.current\.capture\(root\.current\);[^\n]*patch:settingsOpenPatch\(/);
+ assert.match(source,/if\(p==='settings'\)\{openSettings\(\);return;\}/);
+ assert.match(source,/const shortcut=event=>\{[\s\S]*?openSettings\(\);\n  \};/);
 });
 
 // A small DOM facade executes the production selector and complete key handler.

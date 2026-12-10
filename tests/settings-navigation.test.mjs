@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {settingsSections,advancedGroups,settingsLocation,settingsPatch,settingsUnread,settingsTitle,settingsParent,settingsScope,settingsSectionPages,searchSettings} from '../src/settings-navigation.js';
+import {settingsSections,advancedGroups,settingsLocation,settingsPatch,settingsOpenPatch,settingsEntry,settingsUnread,settingsTitle,settingsParent,settingsScope,settingsSectionPages,searchSettings} from '../src/settings-navigation.js';
 import {settingsTrail} from '../src/settings-mobile.js';
 
 test('every destination round-trips through the existing public view action',()=>{
@@ -17,6 +17,24 @@ test('every destination round-trips through the existing public view action',()=
  assert.ok(!seen.has('browser-appearance'));assert.ok(!seen.has('custom-appearance'));
  assert.ok(seen.has('computers'));assert.ok(!seen.has('desktop'));assert.ok(!seen.has('publishing'));assert.ok(seen.has('workspaces'));
  assert.throws(()=>settingsPatch('not-a-page'),/Unknown settings page/);
+});
+test('Settings links select existing pages without accepting actions, dynamic editors or a target host',()=>{
+ for(const section of settingsSections)for(const [page] of section.pages){
+  assert.equal(settingsEntry('?settings='+encodeURIComponent(page)),page);
+ }
+ for(const search of ['?settings','?settings='])assert.equal(settingsEntry(search),'settings');
+ for(const search of ['', '?settings=reset&settings=repair','?settings=&settings=','?settings=maintenance.reset','?settings=https://another','?reset=apply','?settings=conversation','?settings=shell:unknown','?settings=unknown']){
+  assert.equal(settingsEntry(search),null,search);
+ }
+ assert.deepEqual(settingsPatch(settingsEntry('?settings=updates&host=https://another')),
+  {panel:'settings',settingsSection:'maintenance',settingsExpanded:['updates']});
+});
+test('opening Settings preserves the selected editor on desktop and uses the ordinary compact index',()=>{
+ const view={settingsSection:'privacy',settingsExpanded:['reset'],draft:'Keep typing',providerEditor:{key:'private unfinished value'},selectedSessionId:'kept'};
+ const before=structuredClone(view);
+ assert.deepEqual({...view,...settingsOpenPatch()},{...view,panel:'settings',toolbarMenuOpen:false});
+ assert.deepEqual({...view,...settingsOpenPatch(true)},{...view,panel:'settings',toolbarMenuOpen:false,settingsSection:'index',settingsExpanded:[]});
+ assert.deepEqual(view,before);
 });
 test('one suggested-messages Advanced destination belongs to Chat & input and links from global Advanced',()=>{
  assert.equal(settingsParent('suggestion-advanced'),'chat-input');
@@ -96,7 +114,7 @@ test('appearance profiles stay on one settings page and retired appearance subpa
 test('old desktop destination opens the single Computers page',()=>{assert.equal(settingsLocation({settingsExpanded:['desktop']}).page,'computers');assert.deepEqual(settingsPatch('desktop'),settingsPatch('computers'))});
 
 test('six ordinary groups keep distinct editors and meaningful nested destinations',()=>{
- assert.deepEqual(settingsSections.map(section=>section.title),['General','AI & tools','Computers','Appearance & notifications','Updates & repair','Privacy & data']);
+ assert.deepEqual(settingsSections.map(section=>section.title),['General','AI & tools','Computers & connections','Appearance & notifications','Updates & repair','Privacy & data']);
  for(const section of settingsSections){
   const pages=settingsSectionPages(section).map(([id])=>id);
   assert.ok(pages.includes(section.pages[0][0]));

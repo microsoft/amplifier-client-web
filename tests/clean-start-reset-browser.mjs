@@ -64,6 +64,18 @@ try{
  await expect(dialog.getByRole('heading',{name:'Welcome to Amplifier',exact:true})).toBeVisible();
  await expect.poll(()=>calls.some(row=>row.action==='view.update'&&row.args.patch.settingsExpanded?.includes('ai-connections'))).toBe(true);
  checks.push('Ordinary no-query entry still opens first-connection setup');
+ for(const destination of ['', 'updates']){
+  state.view={...initialView};state.revision++;calls.length=0;
+  await page.goto(vite.resolvedUrls.local[0]+'?settings='+destination);
+  await expect(dialog).toBeVisible();await expect(page).not.toHaveURL(/settings=/);
+  const entered=calls.filter(row=>row.action==='view.update'&&row.args.patch.panel==='settings');
+  assert.equal(entered.length,1);assert.equal(entered[0].args.patch.settingsExpanded?.includes('updates'),destination==='updates'?true:undefined);
+  assert.equal(calls.filter(row=>row.action==='maintenance.reset').length,0);
+  assert.equal(calls.filter(row=>row.action==='view.update'&&row.args.patch.settingsExpanded?.includes('ai-connections')).length,0);
+  assert.equal(await page.evaluate(()=>window.amplifier.getState().client.hostInstanceId),snapshot().client.hostInstanceId);
+  assert.deepEqual({sessions:state.sessions,draft:state.view.draft},original);
+ }
+ checks.push('Root and Updates links use the current host and only navigate, preserving draft, held input and Stop without starting onboarding or maintenance');
  state.view={...initialView};state.revision++;calls.length=0;holdEntry=true;
  await page.goto(vite.resolvedUrls.local[0]+'?settings=reset');
  await expect.poll(()=>calls.some(row=>row.action==='view.update'&&row.args.patch.settingsExpanded?.includes('reset'))).toBe(true);

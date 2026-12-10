@@ -1,29 +1,23 @@
 import React from 'react';
-import {ArrowUpCircle,Clock3,LoaderCircle} from 'lucide-react';
+import {ArrowUpCircle} from 'lucide-react';
 import './updates.css';
 
 // The host owns admission and replacement. This control retains the rendered
 // target, and never turns a missing reply into permission to submit it again.
-export function UpdateAction({updates,act,compact=false}){
+export const UpdateActionContext=React.createContext(null);
+export function useUpdateAction({updates,act}){
  const action=updates.updateAction, target=action?.target;
  const key=JSON.stringify(target||null);
  const observation=JSON.stringify([key,action?.phase,action?.requestId]);
  const gesture=JSON.stringify([observation,action?.canApply,action?.canWait,action?.canSuspend,action?.canCancelWait,action?.cancelTarget]);
- const [open,setOpen]=React.useState(false),[request,setRequest]=React.useState(null),[error,setError]=React.useState('');
- const current=React.useRef(null),pending=React.useRef(null),dialog=React.useRef(null);
- const title=React.useId(),description=React.useId();
+ const [request,setRequest]=React.useState(null),[error,setError]=React.useState('');
+ const current=React.useRef(null),pending=React.useRef(null);
  React.useLayoutEffect(()=>{
-  pending.current=null;setRequest(null);setError('');setOpen(false);
+  pending.current=null;setRequest(null);setError('');
   return()=>{current.current=null;pending.current=null};
  },[observation]);
  React.useLayoutEffect(()=>{current.current={observation,gesture}});
- React.useEffect(()=>{
-  const node=dialog.current;
-  if(open)node?.showModal?.();
-  return()=>{if(node?.open)node.close()};
- },[open]);
  const exact=()=>current.current?.gesture===gesture;
- const close=()=>{dialog.current?.close?.();setOpen(false)}; // Closing never cancels accepted work.
  async function submit(kind){
   if(!target||!exact()||pending.current)return;
   if(kind==='cancel'?!action.canCancelWait:kind==='suspend'?!action.canSuspend:!(action.canApply||action.canWait))return;
@@ -36,25 +30,40 @@ export function UpdateAction({updates,act,compact=false}){
    const result=await act(method,args,{propagateError:true});
    if(!stillCurrent())return;
    if(result?.accepted===false){pending.current=null;setRequest(null);setError(result.error||'The update changed. Review its current status.');return}
-   if(result?.accepted===true&&typeof result.requestId==='string'&&result.requestId){setRequest({...owned,status:'accepted'});setOpen(false)}else unknown();
+   if(result?.accepted===true&&typeof result.requestId==='string'&&result.requestId){setRequest({...owned,status:'accepted'})}else unknown();
   }catch(failure){
    if(!stillCurrent())return;
    if(failure?.accepted===false){pending.current=null;setRequest(null);setError(failure.message||'The update was not accepted.');return}
    unknown();
   }
  }
- if(!target||action.phase==='unavailable')return null;
+ return {action,target,observation,request,error,exact,submit};
+}
+
+// App keeps the current request while this Settings control is closed. A
+// reopened view observes it; closing a page is never permission to replay.
+export function UpdateAction(){
+ const operation=React.useContext(UpdateActionContext);
+ const [open,setOpen]=React.useState(false),dialog=React.useRef(null);
+ const title=React.useId(),description=React.useId();
+ React.useLayoutEffect(()=>{setOpen(false)},[operation?.observation]);
+ React.useEffect(()=>{if(operation?.request?.status==='accepted')setOpen(false)},[operation?.request]);
+ React.useEffect(()=>{
+  const node=dialog.current;
+  if(open)node?.showModal?.();
+  return()=>{if(node?.open)node.close()};
+ },[open]);
+ if(!operation?.target||operation.action.phase==='unavailable')return null;
+ const {action,request,error,exact,submit}=operation;
+ const close=()=>{dialog.current?.close?.();setOpen(false)}; // Closing never cancels accepted work.
  const waiting=action.phase==='waiting',applying=action.phase==='applying';
  const status=request?.status==='unknown'?'Update status needs checking':applying?'Finishing update…':waiting?'Waiting for current work':request?'Update requested…':'Update ready';
- const Icon=applying||request?.status==='pending'?LoaderCircle:waiting?Clock3:ArrowUpCircle;
- const activate=()=>{if(!exact())return;if(action.canApply&&!pending.current)void submit('wait');else setOpen(true)};
- return <div className={compact?'a-update-entry':'a-update-action'} data-part={compact?'update-entry':'update-action'}>
-  {compact?<button type="button" className="a-icon" aria-label={status} title={status} aria-haspopup={action.canApply?undefined:'dialog'} onClick={activate}><Icon aria-hidden="true"/></button>:<>
+ const activate=()=>{if(!exact())return;if(action.canApply&&!request)void submit('wait');else setOpen(true)};
+ return <div className="a-update-action" data-part="update-action">
    {waiting||applying||request?<p role="status">{status}</p>:<button type="button" className="a-primary" onClick={activate}><ArrowUpCircle aria-hidden="true"/>Update Amplifier</button>}
    {waiting&&<p className="a-caption">Current work can finish. New work can start after the update. You can close this view.</p>}
    {action.canCancelWait&&<button type="button" className="a-soft" disabled={!!request} data-action="updates.cancelWait" onClick={()=>submit('cancel')}>Cancel update</button>}
    {error&&<p role="alert">{error}</p>}
-  </>}
   {open&&<dialog ref={dialog} className="a-update-choice" aria-labelledby={title} aria-describedby={description}
    onCancel={event=>{event.preventDefault();close()}} onClose={()=>setOpen(false)}
    onKeyDown={event=>{event.stopPropagation();if(event.repeat&&(event.key==='Enter'||event.key===' '))event.preventDefault()}}>

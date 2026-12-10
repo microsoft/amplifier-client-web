@@ -420,6 +420,18 @@ test('collapsed sidebar toggle lives in the header without duplicate chat contro
  assert.doesNotMatch(draft,/aria-label="Chat"|Copy session ID/);
  assert.doesNotMatch(expanded,/aria-label="Chat"|Copy session ID/);
 });
+test('the persistent header Settings entrance navigates without applying a prepared update',async t=>{
+ const opened=[],calls=[],state={view:{},attention:{settingsUnread:2},updates:{updateAction:{
+  target:{hostInstanceId:'kept-host',revision:'a'.repeat(40),generation:'b'.repeat(32),attemptId:'prepared'},phase:'ready',canApply:true}}};
+ let root;t.after(async()=>{if(root)await act(async()=>root.unmount())});
+ await act(async()=>{root=create(render(React.createElement(WorkHeader,{state,presentation:{},open:page=>opened.push(page),act:(...args)=>calls.push(args)})))});
+ const settings=root.root.findAll(node=>node.type==='button'&&node.props['aria-label']==='Settings');
+ assert.equal(settings.length,1);assert.equal(settings[0].findByProps({role:'status'}).children.join(''),'2');
+ assert.equal(root.root.findAllByProps({'data-part':'update-action'}).length,0);
+ assert.equal(root.root.findAllByProps({'data-part':'update-entry'}).length,0);
+ await act(async()=>settings[0].props.onClick());
+ assert.deepEqual(opened,['settings']);assert.deepEqual(calls,[]);
+});
 // Menu interaction is unit-owned here; the existing sidebar browser journey
 // owns native keyboard/focus, real clipboard boundaries and rendered notices.
 function menuDocument(){

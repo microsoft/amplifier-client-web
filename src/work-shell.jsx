@@ -23,7 +23,6 @@ import {useInertWhile,useModalFocus,useNarrowScreen,navigationExpanded,NAVIGATIO
 import {ShellSlot} from './shell/runtime';
 import {CanvasToggle} from './shell-panels';
 import {AttentionBadge} from './attention';
-import {UpdateAction} from './update-restart.jsx';
 import {chatPage,isTopLevelChat} from './chat-navigation';
 import {sessionStatus} from './session-status';
 import {ownershipState} from './ownership';
@@ -123,7 +122,7 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
   </nav>
   <ShellSlot name="conversation.header">{surface!=='home'&&<div className="a-work-heading"><strong title={title} aria-current="page" {...(surface==='chat'&&session?{role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session.id,tabIndex:0}:surface==='chat'?{role:'heading','aria-level':1,'data-part':'new-draft-heading',tabIndex:-1}:{})}>{title}</strong></div>}</ShellSlot>
   <div className="a-work-header-actions">
-   <UpdateAction updates={state.updates||{}} act={act} compact/>
+   <button type="button" className="a-icon" aria-label="Settings" title="Settings" onClick={()=>open('settings')}><Settings aria-hidden="true"/><AttentionBadge state={state} settings/></button>
    {!browsing&&session&&<><SessionActionMenu key={JSON.stringify([session.id,sessionIdentity(session)])} session={session}>
     <button onClick={()=>open('chat-rename')}><Pencil/>Rename</button>
     <button data-action="session.pin" onClick={()=>act('session.pin',{id:session.id,pinned:!(state.pinnedSessionIds||[]).includes(session.id)})}><Pin/>{(state.pinnedSessionIds||[]).includes(session.id)?'Unpin':'Pin'}</button>

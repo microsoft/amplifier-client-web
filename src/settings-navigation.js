@@ -3,7 +3,7 @@ export const chatSettingsPages={"conversation": "session-details", "runtime": "c
 export const settingsSections=[
  {id:'general',title:'General',pages:[['chat-input','Chat & input'],['workspaces','Workspaces'],['workspace-starters','Workspace starters'],['instance-branding','App name & icon'],['voice','Voice'],['automation','Terminal & automation'],['install-app','Install app'],['suggestion-advanced','Suggested messages · Advanced settings']]},
  {id:'ai',title:'AI & tools',pages:[['ai-connections','AI connections'],['overview','AI connections'],['smart-tools','Smart Tools'],['external-agents','External agents'],['advanced','Advanced'],['model-capacity','Model capacity'],['providers','Provider configuration'],['routing','Model rules'],['app-bundles','Configured bundles'],['add-bundles','Discover bundles'],['defaults','Conversation defaults'],['registries','Module & source registries'],['tool-connections','Tool connections'],['ready-conversations','Ready conversations'],['testing','Testing & resources']]},
- {id:'computers',title:'Computers',pages:[['computers','Computers'],['linked-instances','Linked instances']]},
+ {id:'computers',title:'Computers & connections',pages:[['computers','Computers'],['linked-instances','Linked instances']]},
  {id:'appearance',title:'Appearance & notifications',pages:[['appearance','Appearance'],['notifications','Notifications']]},
  {id:'updates',title:'Updates & repair',pages:[['updates','Updates'],['repair','Backup & repair']]},
  {id:'privacy',title:'Privacy & data',pages:[['privacy','Privacy & files'],['access-approvals','App default for access & approvals'],['permissions','File access'],['diagnostics','App diagnostic capture'],['history','Saved work'],['storage','Storage'],['reset','Reset']]},
@@ -69,8 +69,13 @@ export function settingsUnread(state,section){return section.pages.reduce((sum,[
 export function settingsTitle(page,sections=settingsSections){return sections.flatMap(s=>s.pages).find(([id])=>id===page)?.[1]||'Settings';}
 export function settingsParent(page,sections=settingsSections){const parent=page.startsWith('shell:')?'advanced':parents[page];return parent&&sections.some(section=>section.pages.some(([id])=>id===parent))?parent:null;}
 
+export function settingsOpenPatch(compact=false){
+ return {panel:'settings',toolbarMenuOpen:false,...(compact?{settingsSection:'index',settingsExpanded:[]}:{})};
+}
 // A native Open link chooses a settings page, never an action or target host.
 export function settingsEntry(search){
  const query=new URLSearchParams(search),pages=query.getAll('settings');
- return pages.length===1&&['reset','repair','computers'].includes(pages[0])?pages[0]:null;
+ if(pages.length!==1)return null;
+ if(pages[0]==='')return 'settings';
+ return settingsSections.some(section=>section.pages.some(([page])=>page===pages[0]))?pages[0]:null;
 }

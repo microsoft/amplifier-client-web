@@ -1,6 +1,7 @@
 // Finite U07 production-component checks. Every action terminates in an inert,
 // explicit producer; no candidate code, configuration, device or provider runs.
 import test from 'node:test';
+import {settingsSections} from '../src/settings-navigation.js';
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import React,{act} from 'react';
@@ -366,13 +367,13 @@ finite('U07.capacity.departed-read',['pending read','unmount','late result'], 'd
  return 'late response settled after unmount; only one read, no save or storage marker';
 });
 finite('U07.help.advanced-automation',['missing/present extension','groups','CLI help-only','headless limitation'], 'advanced links navigate only; CLI examples are text, not executed commands',async()=>{
- const destinations=[];let sections=[];
+ const destinations=[];let sections=settingsSections;
  await mount(AdvancedSettings,{state:{},sections,navigate:page=>destinations.push(page)},async(root,update)=>{
   assert.doesNotMatch(text(root),/Extension settings/);
   for(const name of ['routing','app-bundles','add-bundles','defaults','registries','model-capacity','ready-conversations','automation']){
    await click(root.root.findAll(n=>n.type==='button'&&n.props['data-settings-destination']===name)[0]);
   }
-  sections=[{pages:[['shell:finite','Finite extension']]}];
+  sections=[...settingsSections,{pages:[['shell:finite','Finite extension']]}];
   await update({state:{},sections,navigate:page=>destinations.push(page)});
   assert.match(text(root),/Extension settings/);await click(root.root.findAll(n=>n.type==='button'&&n.props['data-settings-destination']==='shell:finite')[0]);
  });

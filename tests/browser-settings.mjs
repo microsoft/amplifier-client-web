@@ -1,7 +1,8 @@
 import {settingsSections,settingsParent} from '../src/settings-navigation.js';
 // The menu's attention badge adds its own accessible unread-item label.
 // Keep an anchored match so unrelated Settings actions cannot satisfy it.
-export const settingsButton=scope=>scope.getByRole('button',{name:/^Settings(?: \d+ unread items)?$/});
+// The header precedes the optional open App options menu in document order.
+export const settingsButton=scope=>scope.getByRole('button',{name:/^Settings(?: \d+ unread items)?$/}).first();
 const click=(_label,control,options)=>control.click(options);
 // Instrumented callers supply every pointer/keyboard/touch activation. Their
 // navigation must reach visible controls; it never falls back to dispatch.
@@ -10,7 +11,7 @@ export async function openSettingsDialog(page,{activate=click}={}){
  if(await page.evaluate(()=>['settings','appearance'].includes(window.amplifier.getState().view?.panel))){await page.locator('.a-settings-experience').waitFor({state:'visible'});return;}
  if(await page.locator('.a-settings-experience').isVisible())return;
  const settings=settingsButton(page);
- if(await settings.isVisible()){await activate('Open Settings from navigation footer',settings);return;}
+ if(await settings.isVisible()){await activate('Open Settings',settings);return;}
  const options=page.getByRole('button',{name:'App options',exact:true});
  try{
   if(!await options.isVisible())await activate('Open navigation',page.getByRole('button',{name:'Open navigation',exact:true}),{timeout:1500});

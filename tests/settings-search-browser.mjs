@@ -108,6 +108,30 @@ try{
   const box=await root().evaluate(node=>({width:innerWidth,left:node.getBoundingClientRect().left,right:node.getBoundingClientRect().right,overflow:node.scrollWidth>node.clientWidth+1}));
   assert.ok(box.left>=-1&&box.right<=box.width+1&&!box.overflow,JSON.stringify(box));
   cases.push(width+': six groups, empty search, Escape/clear focus, heading/Tab and narrow page selection');
+  phase=width+' native install guidance';
+  await search('install app','Install app');
+  await expect(root()).toHaveAttribute('data-settings-page','install-app');
+  await expect(root()).toContainText('connect to Amplifier');
+  await search('capacity','Model capacity');await expect(field).toHaveValue('17');
+  await page.evaluate(()=>{
+   window.nativeSettingsState={version:1,revision:1,origin:location.origin,visible:false,rect:null,scale:1,computerName:'This computer'};
+   window.amplifierWindow={version:1,getState:()=>window.nativeSettingsState,postMessage:()=>{throw Error('Navigation must not send a native command')}};
+   window.dispatchEvent(new Event('amplifier-window-changed'));
+  });
+  await index();await input.fill('install app');await expect(page.locator('.a-settings-search-result')).toHaveCount(0);
+  await expect(root()).not.toContainText('connect to Amplifier');
+  await search('Advanced','Advanced');
+  const runtime=page.locator('.a-advanced-group').filter({hasText:'Performance & runtime'});
+  if(!await runtime.evaluate(node=>node.open))await runtime.locator('summary').click();
+  await expect(page.locator('[data-settings-destination="install-app"]')).toHaveCount(0);
+  await search('capacity','Model capacity');await expect(field).toHaveValue('17');
+  await page.evaluate(()=>{
+   window.nativeSettingsState={...window.nativeSettingsState,revision:2,origin:'https://another.invalid'};
+   window.dispatchEvent(new Event('amplifier-window-changed'));
+  });
+  await search('install app','Install app');await expect(root()).toContainText('connect to Amplifier');
+  assert.ok((await page.evaluate(()=>window.calls)).every(row=>['view.update','modelCapacity.read'].includes(row.name)));
+  cases.push(width+': valid native embedding hides browser installation in search, Advanced and retained content; wrong-origin presentation does not hide it; editor draft survives');
   await page.close();page=null;
  }
  assert.deepEqual(errors,[]);assert.deepEqual(blocked,[]);passed=true;
