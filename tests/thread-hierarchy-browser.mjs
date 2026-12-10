@@ -12,6 +12,7 @@ import {chromium,expect as baseExpect} from '@playwright/test';
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
+const visualOnly=process.argv.includes('--visual-only');
 const evidenceRoot=join(root,'.test-evidence/threads');
 await mkdir(evidenceRoot,{recursive:true});
 const evidence=await mkdtemp(join(evidenceRoot,'run-'));
@@ -20,6 +21,8 @@ process.env.TMPDIR=join(evidence,'browser-temp');await mkdir(process.env.TMPDIR)
 const expect=baseExpect.configure({timeout:6000});
 const draft='Keep this unfinished parent draft.';
 const capturedAt=1700000000;
+const longWorkspace='/home/example/projects/workspaces/managed-checkouts/01234567-89ab-cdef-0123-456789abcdef/workspaces/customer-research/quarterly-planning/approved-project-materials/reference-documents/working-documents/review-notes';
+const longRevision='8b7e6d5c4a39281706f5e4d3c2b1a09876543210fedcba9876543210abcdef12';
 const readOnlyReason='This worker is controlled by its parent. Open it to inspect saved messages; sending remains unavailable.';
 const attachment={id:'a'.repeat(32),name:'parent-notes.txt',mime:'text/plain',size:29};
 const metadata=(parentId,counts={total:0,working:0,attention:0})=>({role:parentId?'subordinate':'primary',origin:parentId?'delegate':'human',parentId,rootId:parentId?'parent':null,override:null,revision:7,counts});
@@ -42,7 +45,7 @@ function seed({focus=true,canvasOpen=true,unknownOrigin=false,cachedChild=false,
 }
 const sourcePaths=['src/main.jsx','src/api.js','src/chat-pages.jsx','src/workspace-chat-choices.jsx','src/thread-hierarchy.jsx','src/thread-preview.js','src/thread-hierarchy.css','src/panel-layout.jsx','src/work-shell.jsx','tests/thread-hierarchy-browser.mjs'];
 const hashes=async()=>Object.fromEntries(await Promise.all(sourcePaths.map(async path=>[path,createHash('sha256').update(await readFile(join(root,path))).digest('hex')])));
-const report={scope:'Mounted full src/main.jsx with synthetic HTTP/SSE. No live host, history, model calls, or publication.',evidence,startedAt:new Date().toISOString(),sourceBefore:await hashes(),cases:[],offOrigin:[],cleanup:{}};
+const report={scope:'Mounted full src/main.jsx with synthetic HTTP/SSE. No live host, history, model calls, or publication.',selection:visualOnly?'long-workspace visual regression only':'all cases',evidence,startedAt:new Date().toISOString(),sourceBefore:await hashes(),cases:[],screenshots:{},offOrigin:[],cleanup:{}};
 let vite,http,browser,page,fixture,origin;
 const panel=()=>page.locator('[data-part="thread-hierarchy"]');
 const trigger=()=>page.locator('[data-part="header"]').getByRole('button',{name:`Sub-threads of Parent (${fixture.state.sessions.find(row=>row.id==='parent').thread.counts.total})`,exact:true});
@@ -51,9 +54,9 @@ const composer=()=>page.getByRole('textbox',{name:'Message Amplifier',exact:true
 const row=title=>panel().getByRole('button',{name:new RegExp('^'+title+' /fixture')});
 const transcript=()=>panel().locator('.a-thread-transcript');
 const frames=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-async function capture(name){const path=join(evidence,name+'.png');await page.screenshot({path,animations:'disabled'});return path}
+async function capture(name){const path=join(evidence,name+'.png');const bytes=await page.screenshot({path,animations:'disabled'});report.screenshots[name]={path,sha256:createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length};return path}
 function publicPreview(row,before){
- return {source:{id:row.id,title:row.title,workspace:row.workspace,status:row.status,thread:row.thread},capturedAt,page:{items:before?[{id:row.id+'-older',role:'user',text:'Earlier saved '+row.title}]:[{id:row.id+'-user',role:'user',text:'Saved user message '+row.title},{id:row.id+'-assistant',role:'assistant',text:'Saved assistant response '+row.title}],hasEarlier:!before,before:before?null:'earlier-'+row.id,revision:'saved-'+row.id+'-1'}};
+ return {source:{id:row.id,title:row.title,workspace:row.workspace,workspaceLabel:row.workspaceLabel,workspaceName:row.workspaceName,status:row.status,thread:row.thread},capturedAt,page:{items:before?[{id:row.id+'-older',role:'user',text:'Earlier saved '+row.title}]:[{id:row.id+'-user',role:'user',text:'Saved user message '+row.title},{id:row.id+'-assistant',role:'assistant',text:'Saved assistant response '+row.title}],hasEarlier:!before,before:before?null:'earlier-'+row.id,revision:'saved-'+row.id+'-1'}};
 }
 async function newPage(options={}){
  fixture={state:seed(options),rows:children(),branches:{'child-a':[child('grandchild','Needle grandchild','child-a')]},parentRows:Array.from({length:51},(_,i)=>{const row=child('chooser-'+i,'Parent choice '+i,i===50?'another-root':null);if(i===50)row.thread.rootId='another-root';return row}),directoryRevision:'directory-1',reads:[],actions:[],errors:[],unknown:[],held:[],holdList:false,holdPreview:null,holdDisplay:false,holdOpen:false,openMode:null,listFailure:0,previewFailure:0,previewMode:null,rejectDisplay:false,rejectParent:false,allowOpen:false,expectedOpen:'child-b',allowDisplay:false};
@@ -66,7 +69,7 @@ async function newPage(options={}){
   state(){const value=baseShell.state();return {...value,client:{...value.client,historyScope}}},
   response(request){const value=baseShell.response(request);return value&&new URL(request.url()).pathname==='/api/clients/attach'?{...value,historyScope}:value},
  };
- page=await browser.newPage({viewport:{width:options.width||1440,height:900},colorScheme:options.scheme||'light',reducedMotion:'reduce'});page.setDefaultTimeout(7000);
+ page=await browser.newPage({viewport:{width:options.width||1440,height:options.height||900},colorScheme:options.scheme||'light',reducedMotion:'reduce'});page.setDefaultTimeout(7000);
  page.on('pageerror',error=>f.errors.push(error.stack||error.message));
  await page.addInitScript(installFixtureEvents);
  await page.route('**/*',async route=>{
@@ -103,6 +106,7 @@ async function newPage(options={}){
     if(f.previewFailure-->0)return await route.fulfill({status:503,json:{error:'Synthetic preview temporarily unavailable.'}});
     if([403,404].includes(f.previewMode))return await route.fulfill({status:f.previewMode,json:{error:'Synthetic child relationship is no longer accessible.'}});
     const snapshot=publicPreview(source,q.before);
+    if(f.previewRevision)snapshot.page.revision=f.previewRevision;
     if(f.previewMode==='changed-child')snapshot.source={...snapshot.source,id:'different-child'};
     if(f.previewMode==='bounded-page'){
      snapshot.page.items=Array.from({length:20},(_,i)=>({id:source.id+'-bounded-'+i,role:i%2?'assistant':'user',text:i===19?'x'.repeat(16000):'Bounded saved message '+i,...(i===19?{textTruncated:true}:{})}));
@@ -183,7 +187,34 @@ async function preserved(before,{scroll=true,allowedActions=[]}={}){
 }
 async function retained(){return page.evaluate(()=>{const s=window.amplifier.getState(),parent=s.sessions.find(row=>row.id==='parent');return {selectedSessionId:s.selectedSessionId,draft:s.view.draft,attachments:parent.draftAttachments,canvas:s.canvas,canvasWorkspace:s.canvasWorkspace,messages:parent.messages,scrollTop:document.querySelector('.a-messages').scrollTop}})}
 async function focusGeometry(locator){return locator.evaluate(node=>{const r=node.getBoundingClientRect(),style=getComputedStyle(node),inset=parseFloat(style.outlineWidth)+parseFloat(style.outlineOffset),clips=[];for(let p=node.parentElement;p;p=p.parentElement){const s=getComputedStyle(p),b=p.getBoundingClientRect();if(/hidden|clip|auto|scroll/.test(s.overflowX)&&((r.left-inset)<b.left||(r.right+inset)>b.right))clips.push(p.className);if(/hidden|clip|auto|scroll/.test(s.overflowY)&&((r.top-inset)<b.top||(r.bottom+inset)>b.bottom))clips.push(p.className)}return {focusVisible:node.matches(':focus-visible'),outline:style.outlineStyle,hit:node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),clips}})}
+async function rowGeometry(locator){
+ return locator.evaluate(node=>{
+  const box=element=>{const b=element.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom,width:b.width,height:b.height}};
+  const text=element=>{const range=document.createRange();range.selectNodeContents(element);const rects=[...range.getClientRects()].filter(r=>r.width&&r.height),style=getComputedStyle(element);return {...box(element),lineCount:new Set(rects.map(r=>Math.round(r.top))).size,rects:rects.map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom})),overflow:element.scrollWidth>element.clientWidth+1,lineClamp:style.webkitLineClamp,textOverflow:style.textOverflow}};
+  // Stop at the hierarchy: the outer shell also contains intentional off-canvas
+  // navigation. The document and the visible panel must still fit the viewport.
+  const overflowingAncestors=[];for(let p=node;p;p=p.parentElement){if(p.scrollWidth>p.clientWidth+1)overflowingAncestors.push(p.className||p.tagName);if(p.matches('[data-part="thread-hierarchy"]'))break}
+  return {button:box(node),row:box(node.closest('.a-thread-row')),panel:box(node.closest('[data-part="thread-hierarchy"]')),title:text(node.querySelector('strong')),secondary:text(node.querySelector('small')),overflowingAncestors,viewport:{width:innerWidth,height:innerHeight,documentOverflow:document.documentElement.scrollWidth>innerWidth+1}};
+ });
+}
+function assertReadableRow(geometry){
+ const {button,row,title,secondary,overflowingAncestors}=geometry;
+ assert.ok(title.width>=160||title.width>=row.width*.8,`Title lost useful width: ${JSON.stringify(geometry)}`);
+ assert.ok(title.width>=button.width*.8,'Title must occupy the row content width, not compete with the workspace path');
+ assert.equal(title.lineCount,1,'Worker child must remain on one line');
+ assert.ok(secondary.top>=title.bottom,'Workspace/status must start below the title');
+ assert.ok(secondary.lineCount>=2&&secondary.lineCount<=12,'The long path must wrap into a bounded readable block');
+ for(const item of [title,secondary]){
+  assert.equal(item.overflow,false);assert.ok(!item.lineClamp||item.lineClamp==='none');assert.notEqual(item.textOverflow,'ellipsis');
+  assert.ok(item.rects.every(r=>r.left>=item.left-1&&r.right<=item.right+1&&r.top>=item.top-1&&r.bottom<=item.bottom+1),'All text must fit inside its block without clipping');
+ }
+ assert.ok(secondary.bottom<=button.bottom&&button.right<=row.right+1);
+ assert.deepEqual(overflowingAncestors,[],'The row and its hierarchy ancestors must not overflow horizontally');
+ assert.equal(geometry.viewport.documentOverflow,false);
+ assert.ok(geometry.panel.left>=-1&&geometry.panel.right<=geometry.viewport.width+1);
+}
 async function run(name,body,options){
+ if(visualOnly&&!name.startsWith('long-workspace-'))return;
  const record={name,passed:false};report.cases.push(record);console.log('CASE '+name);
  try{await newPage(options);await body(record);assert.deepEqual(fixture.errors,[]);assert.deepEqual(fixture.unknown,[]);record.passed=true;console.log('PASS '+name)}
  catch(error){record.failure=error.stack||String(error);console.error('FAIL '+name+'\n'+record.failure);if(page)record.screenshot=await capture(name+'-failure').catch(()=>null)}
@@ -368,7 +399,8 @@ try{
   assert.equal((await messages.last().locator('.a-markdown').textContent()).length,16000);
   await expect(messages.last()).toContainText('Message shortened for this preview. Open chat to read more.');
   const stamp=await page.evaluate(value=>new Date(value*1000).toLocaleString(),capturedAt);
-  await expect(transcript().getByRole('status')).toHaveText(`Saved snapshot · ${stamp} · revision saved-child-b-1 · not following live work`);
+  await expect(transcript().getByRole('status')).toHaveText(`Saved snapshot · ${stamp} · not following live work`);
+  await expect(transcript().locator('.a-thread-snapshot-details')).not.toHaveAttribute('open','');
   await expect(transcript().getByRole('button',{name:'Load earlier messages',exact:true})).toBeEnabled();
   for(const [mode,message] of [['too-many-messages','identity could not be confirmed'],['oversize-text','unsupported message']]){
    fixture.previewMode=mode;await transcript().getByRole('button',{name:'Refresh preview',exact:true}).click();
@@ -455,6 +487,57 @@ try{
   record.bounds=await panel().evaluate(node=>{const b=node.getBoundingClientRect();return {left:b.left,right:b.right,width:innerWidth,overflow:node.scrollWidth>node.clientWidth+1}});assert.ok(record.bounds.left>=0&&record.bounds.right<=record.bounds.width&&!record.bounds.overflow,JSON.stringify(record.bounds));
   record.screenshot=await capture('narrow-'+scheme);await page.keyboard.press('Escape');await expect(panel()).toHaveCount(0);await expect(trigger()).toBeFocused();await page.keyboard.press('Tab');assert.equal(await page.evaluate(()=>document.activeElement===document.body),false);
  },{width:390,scheme,canvasOpen:false});
+ for(const viewport of [{width:1440,height:900,scheme:'light'},{width:390,height:844,scheme:'light'},{width:390,height:900,scheme:'dark'}])await run(`long-workspace-stacked-title-${viewport.width}x${viewport.height}`,async record=>{
+  assert.ok(longWorkspace.length>=180);assert.match(longRevision,/^[a-f0-9]{64}$/);
+  fixture.rows=[
+   {...child('worker','Worker child'),workspace:longWorkspace,sessionKind:'worker',status:'working',historyReadOnly:true,thread:{...metadata('parent'),readOnlyReason}},
+   {...child('labelled-child','Labelled child'),workspace:longWorkspace,workspaceLabel:'Research workspace'},
+   {...child('named-child','Named child'),workspace:longWorkspace,workspaceName:'Planning workspace'},
+  ];fixture.previewRevision=longRevision;
+  const before=await retained();await openPanel();
+  const worker=panel().locator('.a-thread-select').filter({has:page.getByText('Worker child',{exact:true})});
+  await expect(worker.locator('small')).toHaveText(`${longWorkspace} · working`);
+  await expect(panel().locator('.a-thread-select').filter({has:page.getByText('Labelled child',{exact:true})}).locator('small')).toHaveText('Research workspace · idle');
+  await expect(panel().locator('.a-thread-select').filter({has:page.getByText('Named child',{exact:true})}).locator('small')).toHaveText('Planning workspace · idle');
+  // A supplied label/name is presentation only: do not derive a new workspace
+  // identity from the basename or mutate the authoritative path.
+  assert.ok(fixture.rows.every(item=>item.workspace===longWorkspace&&item.workspaceId==='project'));
+  await worker.click();await expect(transcript().locator('[data-preview-message-id]')).toHaveCount(2);await frames();
+  record.geometry=await rowGeometry(worker);assertReadableRow(record.geometry);
+  const stamp=await page.evaluate(value=>new Date(value*1000).toLocaleString(),capturedAt);
+  const status=transcript().getByRole('status'),details=transcript().locator('.a-thread-snapshot-details'),summary=details.locator('summary'),revision=details.locator('code');
+  await expect(status).toHaveText(`Saved snapshot · ${stamp} · not following live work`);await expect(status).not.toContainText(longRevision);
+  await expect(summary).toHaveText('Snapshot details');assert.equal(await details.evaluate(node=>node.tagName),'DETAILS');
+  assert.equal(await details.evaluate(node=>node.open),false);await expect(revision).not.toBeVisible();
+  record.screenshot=await capture(`long-workspace-${viewport.width}x${viewport.height}`);
+  const reads=fixture.reads.length,actions=fixture.actions.length;
+  await transcript().getByRole('button',{name:'Show as primary',exact:true}).focus();await page.keyboard.press('Tab');await expect(summary).toBeFocused();
+  record.detailsFocus=await focusGeometry(summary);assert.ok(record.detailsFocus.focusVisible&&record.detailsFocus.hit);assert.notEqual(record.detailsFocus.outline,'none');
+  record.detailsFocusBounds=await summary.evaluate(node=>{const r=node.getBoundingClientRect(),head=node.closest('.a-thread-preview-head'),h=head.getBoundingClientRect(),style=getComputedStyle(node);return {summary:{top:r.top,bottom:r.bottom,left:r.left,right:r.right},head:{top:h.top,bottom:h.bottom,left:h.left,right:h.right,scrollTop:head.scrollTop},outlineWidth:style.outlineWidth,outlineOffset:style.outlineOffset}});
+  await page.keyboard.press('Enter');await expect(details).toHaveAttribute('open','');await expect(revision).toBeVisible();await expect(revision).toHaveText(longRevision);await expect(details).toContainText('Revision');
+  await revision.scrollIntoViewIfNeeded();await frames();
+  record.revisionGeometry=await revision.evaluate(node=>{
+   const range=document.createRange();range.selectNodeContents(node);const details=node.closest('details'),b=details.getBoundingClientRect(),head=node.closest('.a-thread-preview-head').getBoundingClientRect(),panel=node.closest('[data-part="thread-hierarchy"]'),rects=[...range.getClientRects()].map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom}));
+   return {details:{left:b.left,right:b.right,top:b.top,bottom:b.bottom},head:{top:head.top,bottom:head.bottom},rects,viewport:{width:innerWidth,height:innerHeight},overflow:details.scrollWidth>details.clientWidth+1||panel.scrollWidth>panel.clientWidth+1||document.documentElement.scrollWidth>innerWidth+1};
+  });
+  const g=record.revisionGeometry;assert.equal(g.overflow,false);assert.ok(g.rects.length>0&&g.rects.every(r=>r.left>=g.details.left-1&&r.right<=g.details.right+1&&r.top>=g.details.top-1&&r.bottom<=g.details.bottom+1&&r.right<=g.viewport.width+1&&r.top>=g.head.top-1&&r.bottom<=g.head.bottom+1),'Full revision must wrap within its disclosure and be readable in the scroll container');
+  record.expandedScreenshot=await capture(`long-workspace-${viewport.width}x${viewport.height}-details`);
+  await page.keyboard.press('Enter');await expect(revision).not.toBeVisible();assert.equal(await details.evaluate(node=>node.open),false);
+  await page.keyboard.press('Tab');await expect(transcript().getByRole('button',{name:'Load earlier messages',exact:true})).toBeFocused();
+  await frames();assert.equal(fixture.reads.length,reads,'Snapshot disclosure must not fetch or refresh');assert.equal(fixture.actions.length,actions,'Snapshot disclosure must not dispatch any action');
+  // Reproduce the pre-fix global button inline-flex conflict only in this
+  // disposable page. Never rewrite production source to obtain red evidence.
+  const oldLayout=await page.addStyleTag({content:'#amp-one .a-thread-select{display:inline-flex!important;align-items:center!important;justify-content:center!important}#amp-one .a-thread-select :is(strong,small){width:auto!important;min-width:auto!important}'});
+  await frames();record.oldInlineFlexGeometry=await rowGeometry(worker);
+  try{assertReadableRow(record.oldInlineFlexGeometry);assert.fail('Old inline-flex layout unexpectedly passed the regression')}
+  catch(error){if(error.message==='Old inline-flex layout unexpectedly passed the regression')throw error;record.oldInlineFlexRejection=error.message}
+  finally{await oldLayout.evaluate(node=>node.remove());await frames()}
+  assertReadableRow(await rowGeometry(worker));
+  await page.keyboard.press('Escape');await expect(panel()).toHaveCount(0);await preserved(before);
+  // Keep this assertion after the other evidence so a clipped outline does not
+  // prevent capturing the independent title, revision and passive-read results.
+  assert.deepEqual(record.detailsFocus.clips,[],'Keyboard focus outline must fit the actual preview scroll container');
+ },{...viewport,canvasOpen:false});
  await run('display-promotion-cas-and-explicit-return',async record=>{
   const before=await retained();await openPanel();await select('Child B');fixture.allowDisplay=true;fixture.holdDisplay=true;
   const promote=transcript().getByRole('button',{name:'Show as primary',exact:true});await promote.focus();await page.keyboard.down('Enter');await page.keyboard.down('Enter');await page.keyboard.up('Enter');
@@ -503,6 +586,6 @@ finally{
  if(http){http.closeAllConnections();await new Promise(resolve=>http.close(resolve))}
  await vite?.close();report.cleanup.serverClosed=true;
  await rm(join(evidence,'vite-cache'),{recursive:true,force:true});await rm(join(evidence,'browser-temp'),{recursive:true,force:true});report.cleanup.disposableCacheAndProfileRemoved=true;
- report.sourceAfter=await hashes();report.sourcesStable=JSON.stringify(report.sourceBefore)===JSON.stringify(report.sourceAfter);report.finishedAt=new Date().toISOString();report.passed=!report.infrastructureFailure&&report.sourcesStable&&report.cases.length===25&&report.cases.every(row=>row.passed)&&report.offOrigin.length===0;
+ report.sourceAfter=await hashes();report.sourcesStable=JSON.stringify(report.sourceBefore)===JSON.stringify(report.sourceAfter);report.finishedAt=new Date().toISOString();report.passed=!report.infrastructureFailure&&report.sourcesStable&&report.cases.length===(visualOnly?3:28)&&report.cases.every(row=>row.passed)&&report.offOrigin.length===0;
  await writeFile(join(evidence,'receipt.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({passed:report.passed,cases:report.cases.map(({name,passed})=>({name,passed})),evidence,sourcesStable:report.sourcesStable}));if(!report.passed)process.exitCode=1;
 }

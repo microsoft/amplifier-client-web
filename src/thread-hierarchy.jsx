@@ -148,7 +148,7 @@ function ThreadBranch({rootId,parent,query,status,path,selected,onSelect,depth=0
     const ancestors=[...path,row],cyclic=path.some(item=>item.id===row.id),canExpand=!cyclic&&depth<32&&row.thread?.counts?.total>0,open=expanded.has(row.id);
     return <li key={row.id}><div className="a-thread-row">
      {canExpand?<button type="button" className="a-icon" aria-label={`${open?'Collapse':'Expand'} ${row.title||row.id}`} aria-expanded={open} onClick={()=>setExpanded(old=>{const next=new Set(old);if(open)next.delete(row.id);else next.add(row.id);return next})}><ChevronRight style={{transform:open?'rotate(90deg)':undefined}}/></button>:<GitBranch aria-hidden="true"/>}
-     <button type="button" className="a-thread-select" aria-pressed={selected?.id===row.id} onClick={()=>onSelect(row,ancestors)}><strong>{row.title||row.id}</strong><small>{row.workspaceName||row.workspace||'No workspace'} · {row.activity?.label||row.status||'Saved'}{row.archived?' · Archived':''}{row.thread?.override==='primary'?' · Shown as primary':''}</small>{row.thread?.counts?.attention>0&&<small>{row.thread.counts.attention} sub-threads need you</small>}</button>
+     <button type="button" className="a-thread-select" aria-pressed={selected?.id===row.id} onClick={()=>onSelect(row,ancestors)}><strong>{row.title||row.id}</strong><small>{row.workspaceName||row.workspaceLabel||row.workspace||'No workspace'} · {row.activity?.label||row.status||'Saved'}{row.archived?' · Archived':''}{row.thread?.override==='primary'?' · Shown as primary':''}</small>{row.thread?.counts?.attention>0&&<small>{row.thread.counts.attention} sub-threads need you</small>}</button>
     </div>{open&&canExpand&&<ThreadBranch rootId={rootId} parent={row} query={query} status={status} path={ancestors} selected={selected} onSelect={onSelect} depth={depth+1}/>}</li>;
    })}
   </ul>
@@ -182,11 +182,12 @@ function ThreadTranscript({child,rootId,path,state,dispatch,onOpen,onChanged}){
  }
  const source=snapshot?.source||child,cursor=snapshot?.page?.before;
  return <section className="a-thread-transcript" aria-label={`Preview ${child.title||child.id}`}>
-  <div className="a-thread-preview-head"><p className="a-thread-breadcrumb" aria-label="Thread ancestry">{path.map(row=>row.title||row.id).join(' › ')}</p><h3>{source.title||child.id}</h3><p className="a-caption">Read-only saved messages · {source.workspace||child.workspace||'No workspace'}{source.status?` · ${source.status}`:''}</p>{source.thread?.readOnlyReason&&<p>{source.thread.readOnlyReason}</p>}
+  <div className="a-thread-preview-head"><p className="a-thread-breadcrumb" aria-label="Thread ancestry">{path.map(row=>row.title||row.id).join(' › ')}</p><h3>{source.title||child.id}</h3><p className="a-caption">Read-only saved messages · {source.workspaceName||source.workspaceLabel||child.workspaceName||child.workspaceLabel||source.workspace||child.workspace||'No workspace'}{source.status?` · ${source.status}`:''}</p>{source.thread?.readOnlyReason&&<p>{source.thread.readOnlyReason}</p>}
    <div className="a-thread-pages"><button className="a-soft" type="button" disabled={busy} onClick={()=>load()}><RefreshCw/>Refresh preview</button><button className="a-soft" type="button" disabled={!snapshot||opening||unknown} onClick={engage}><ArrowUpRight/>{opening?'Opening…':'Open chat'}</button></div>
    {snapshot&&<ThreadDisplayControls chat={source} state={state} dispatch={dispatch} onChanged={onChanged}/>}
+   {snapshot&&<details className="a-thread-snapshot-details"><summary>Snapshot details</summary><p>Revision <code>{snapshot.page.revision}</code></p></details>}
   </div>
-  <p className="a-caption a-peer-snapshot-status" role="status">{snapshot?`Saved snapshot${Number.isFinite(snapshot.capturedAt)?' · '+new Date(snapshot.capturedAt*1000).toLocaleString():''} · revision ${snapshot.page.revision} · not following live work`:busy?'Reading saved snapshot…':'No saved snapshot available.'}</p>
+  <p className="a-caption a-peer-snapshot-status" role="status">{snapshot?`Saved snapshot${Number.isFinite(snapshot.capturedAt)?' · '+new Date(snapshot.capturedAt*1000).toLocaleString():''} · not following live work`:busy?'Reading saved snapshot…':'No saved snapshot available.'}</p>
   {unknown&&<p role="status">Opening was not confirmed. Check the selected chat before another navigation; refreshing this preview does not retry that request.</p>}
   {error&&<p role="alert">{error}{snapshot?' Previous snapshot retained; currentness unknown.':<button className="a-link" type="button" disabled={busy} onClick={()=>load()}>Retry preview</button>}</p>}
   <div className="a-peer-preview-scroll" ref={scroll} aria-busy={busy}>
