@@ -14,9 +14,11 @@ parallel preference pane. Browser-only pages have neither these controls nor the
 full-window treatment. Existing host editors and draft/navigation owners remain
 unchanged.
 
-The same Vite build emits `native-settings.html` and its shared `assets/` chunks.
-The native app bundles that entry and assets for service-independent Settings.
-Asset references in this entry are relative. This entry renders the exact same
+The same Vite build emits `native-settings.html` and a classic script/CSS bundle
+under `assets/native-settings/`. The native app bundles that entry and assets for
+service-independent Settings. This local entry uses relative resources without
+ES-module fetches, which WebKit's file loader does not support; the normal browser
+entry keeps its module build. This entry renders the exact same
 Settings component with host editors unavailable: it makes no host/API request,
 starts no service on mount and keeps no editable copy of host settings. The local
 entry accepts `?settings=<group>` and the native-only DOM event

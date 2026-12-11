@@ -1,4 +1,4 @@
-import {defineConfig} from 'vite';
+import {build,defineConfig} from 'vite';
 import {copyFileSync,cpSync,existsSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
@@ -17,11 +17,19 @@ export default defineConfig({
  define:{__AMPLIFIER_BUILD__:JSON.stringify(buildIdentity)},
 
  base:'/',
- plugins:[{name:'bundle-shareable-skin',apply:'build',closeBundle(){
-  // Only the local Settings entry is loaded from a native bundle. Its assets
-  // remain the same build's shared chunks; the normal browser base is unchanged.
+ plugins:[{name:'bundle-shareable-skin',apply:'build',async closeBundle(){
+  // WebKit's file loader does not fetch ES modules. Emit the same Settings
+  // component as a classic bundle for this one local entry; no local web server.
+  await build({configFile:false,base:'./',publicDir:false,
+   define:{__AMPLIFIER_BUILD__:JSON.stringify(buildIdentity),'process.env.NODE_ENV':'"production"'},
+   build:{outDir:fileURLToPath(new URL('./dist/assets/native-settings/',import.meta.url)),emptyOutDir:true,
+    lib:{entry:fileURLToPath(new URL('./src/native-settings-entry.jsx',import.meta.url)),name:'AmplifierSettings',formats:['iife'],fileName:()=>'native-settings.js',cssFileName:'native-settings'},
+    rollupOptions:{output:{inlineDynamicImports:true}}}});
   const settingsEntry=fileURLToPath(new URL('./dist/native-settings.html',import.meta.url));
-  writeFileSync(settingsEntry,readFileSync(settingsEntry,'utf8').replaceAll('="/assets/','="./assets/'));
+  const settingsHTML=readFileSync(fileURLToPath(new URL('./native-settings.html',import.meta.url)),'utf8')
+   .replace('</head>','<link rel="stylesheet" href="./assets/native-settings/native-settings.css"></head>')
+   .replace('<script type="module" src="/src/native-settings-entry.jsx"></script>','<script defer src="./assets/native-settings/native-settings.js"></script>');
+  writeFileSync(settingsEntry,settingsHTML);
   writeFileSync(fileURLToPath(new URL('./dist/build.json',import.meta.url)),JSON.stringify(buildIdentity)+'\n');
   copyFileSync(source,destination);
   const vendor=fileURLToPath(new URL('./dist/vendor',import.meta.url));mkdirSync(vendor,{recursive:true});
@@ -35,6 +43,6 @@ export default defineConfig({
   copyFileSync(packageFile('pdfjs-dist','LICENSE'),`${licenses}/pdfjs.txt`);
   for(const name of ['mermaid','dompurify','highlight.js','katex'])copyFileSync(packageFile(name,'LICENSE'),`${licenses}/${name}.txt`);
  }}],
- build:{outDir:'./dist',emptyOutDir:true,rollupOptions:{input:{app:fileURLToPath(new URL('./index.html',import.meta.url)),shellValidation:fileURLToPath(new URL('./shell-validation.html',import.meta.url)),nativeSettings:fileURLToPath(new URL('./native-settings.html',import.meta.url))}}},
+ build:{outDir:'./dist',emptyOutDir:true,rollupOptions:{input:{app:fileURLToPath(new URL('./index.html',import.meta.url)),shellValidation:fileURLToPath(new URL('./shell-validation.html',import.meta.url))}}},
  server:{proxy:{'/api':{target:'http://127.0.0.1:8765',ws:true}}},
 });
