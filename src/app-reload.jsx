@@ -7,6 +7,7 @@ import {subscribeCanvasReload,hasLocalCanvasEdits,canvasReloadBlocked,canvasRelo
 import {viewStorageOwner,flushViewStorage} from './view-storage.js';
 import {NativeViewRestartContext} from './native-view-entry.jsx';
 import {hasUnsavedSettings} from './settings-drafts.jsx';
+import {retireMcpAppsForReload} from './mcp-app-teardown.js';
 
 export const AppReloadContext=createContext(null);
 export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorkspace,restartBlocked=()=>null}){
@@ -39,7 +40,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
  const reload=async()=>{
   if(!installed||reloadBlocked||pending.current)return;
   pending.current=true;setBusy(true);setError('');
-  try{await reloadWhenSaved({prepare:()=>preparation.current(),assertReady:()=>{if(currentBlocked.current)throw Error(currentBlocked.current);if(canvasReloadBlocked(workspace.current))throw Error(canvasReloadMessage)},reload:()=>window.location.reload()})}
+  try{await reloadWhenSaved({prepare:()=>preparation.current(),assertReady:()=>{if(currentBlocked.current)throw Error(currentBlocked.current);if(canvasReloadBlocked(workspace.current))throw Error(canvasReloadMessage)},retire:retireMcpAppsForReload,reload:()=>window.location.reload()})}
   catch(e){setError(e.message||'Your changes could not be saved. Try again when connected.');pending.current=false;setBusy(false)}
  };
  return {available:!!installed,version:installed?.version,busy,blocked:reloadBlocked,error,reload};

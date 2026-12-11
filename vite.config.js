@@ -17,7 +17,10 @@ export default defineConfig({
  define:{__AMPLIFIER_BUILD__:JSON.stringify(buildIdentity)},
 
  base:'/',
- plugins:[{name:'bundle-shareable-skin',apply:'build',closeBundle(){
+ // closeBundle also runs after bundling fails. Publish companion files only
+ // after Rollup has actually written output; otherwise ENOENT here masks the
+ // original diagnostic and could stamp stale assets from an earlier build.
+ plugins:[{name:'bundle-shareable-skin',apply:'build',writeBundle(){
   writeFileSync(fileURLToPath(new URL('./dist/build.json',import.meta.url)),JSON.stringify(buildIdentity)+'\n');
   copyFileSync(source,destination);
   const vendor=fileURLToPath(new URL('./dist/vendor',import.meta.url));mkdirSync(vendor,{recursive:true});
