@@ -1,8 +1,9 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useRef,useState,useId} from 'react';
 import {useSettingsDraft} from './settings-drafts';
 
 const key='amplifier-storage-cleanup-pending';
-const pendingSave=()=>{try{return JSON.parse(sessionStorage.getItem(key)||'null')}catch{return null}};
+const pendingSave=()=>{try{return JSON.parse(viewStorage.getItem(key)||'null')}catch{return null}};
 const gib=1024**3;
 import {formatStorageBytes as bytes} from './storage-bytes';
 export function StorageCleanupSettings({act,navigate=()=>{}}){
@@ -10,14 +11,16 @@ export function StorageCleanupSettings({act,navigate=()=>{}}){
  const [report,setReport]=useState(null),[draft,setDraft]=useState(null),[pending,setPending]=useState(pendingSave),[preview,setPreview]=useState(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const mounted=useRef(true),epoch=useRef(0),flight=useRef(false),draftRef=useRef(draft);draftRef.current=draft;
- const retain=value=>{try{value?sessionStorage.setItem(key,JSON.stringify(value)):sessionStorage.removeItem(key)}catch{if(value){setError('This browser could not save a recovery receipt. Nothing was submitted. Enable session storage and try again.');return false}}setPending(value);return true};
+ const retain=value=>{try{value?viewStorage.setItem(key,JSON.stringify(value)):viewStorage.removeItem(key)}catch{if(value){setError('This browser could not save a recovery receipt. Nothing was submitted. Enable session storage and try again.');return false}}setPending(value);return true};
  async function load(){const version=++epoch.current;setBusy(true);setError('');try{
   const response=await act('storage.cleanup.read',{}, {feedback:false});if(!response?.accepted)throw Error(response?.error||'Cleanup settings could not be read.');
   if(mounted.current&&version===epoch.current){setReport(response.result);if(!draftRef.current)setDraft(response.result.policy)}
  }catch(e){if(mounted.current&&version===epoch.current)setError(e.message)}finally{if(mounted.current&&version===epoch.current)setBusy(false)}}
  useEffect(()=>{mounted.current=true;load();return()=>{mounted.current=false;epoch.current++}},[]);
  const dirty=!!draft&&!!report&&['enabled','keepDays','maxUnusedBytes','workspaceArchiveKeepDays','operationOutputKeepDays'].some(name=>draft[name]!==report.policy[name]);
- useSettingsDraft('storage-cleanup',{label:'Automatic cleanup',dirty:dirty||!!pending,review:()=>navigate('storage'),discard:()=>setDraft(report?.policy||null)});
+ useSettingsDraft('storage-cleanup',{label:'Automatic cleanup',dirty:dirty||!!pending,
+  restartSafe:!flight.current&&(!dirty||pending?.action==='storage.cleanup.save'&&['enabled','keepDays','maxUnusedBytes','workspaceArchiveKeepDays','operationOutputKeepDays'].every(key=>(draft[key]??null)===(pending.args[key]??null))),
+  review:()=>navigate('storage'),discard:()=>setDraft(report?.policy||null)});
  const errors={};
  if(draft){
   if(!Number.isSafeInteger(draft.keepDays)||draft.keepDays<0||draft.keepDays>3650)errors.keepDays='Enter a whole number from 0 to 3650 days.';

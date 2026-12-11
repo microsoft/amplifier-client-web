@@ -1,12 +1,13 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useId,useRef,useState} from 'react';
 
 const kinds={'scratch-directory':'Scratch folder','browser-profile':'Browser profile folder','sqlite-database':'SQLite database'};
 export function TaskStorage({workspaceId,sessionId,initial,act,active,readOnly}){
  const formId=useId(),visit=useRef(0),inFlight=useRef(false),mounted=useRef(false),key='amplifier-task-storage:'+workspaceId+':'+sessionId;
- const [draft,setDraft]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key))||{kind:'scratch-directory',label:'',pending:null}}catch{return {kind:'scratch-directory',label:'',pending:null}}});
+ const [draft,setDraft]=useState(()=>{try{return JSON.parse(viewStorage.getItem(key))||{kind:'scratch-directory',label:'',pending:null}}catch{return {kind:'scratch-directory',label:'',pending:null}}});
  const [page,setPage]=useState(initial||{items:[],nextOffset:null}),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const pending=useRef(draft.pending);
- const retain=(value,required=false)=>{try{sessionStorage.setItem(key,JSON.stringify(value))}catch{if(required)return false}pending.current=value.pending;if(mounted.current)setDraft(value);return true};
+ const retain=(value,required=false)=>{try{viewStorage.setItem(key,JSON.stringify(value))}catch{if(required)return false}pending.current=value.pending;if(mounted.current)setDraft(value);return true};
  const result=outer=>{const value=outer?.result?.accepted!==undefined?outer.result:outer;if(!value||value.accepted===false)throw Error(value?.error||'Task storage could not be read.');return value.result};
  const refresh=async(offset=0)=>{
   const turn=++visit.current;setBusy(true);setError('');
@@ -24,7 +25,7 @@ export function TaskStorage({workspaceId,sessionId,initial,act,active,readOnly})
    result(await act(request.action,request.args,{id:request.id}));
    // A response from a replaced panel must not erase its successor's receipt.
    let cleared=true;
-   try{const retained=JSON.parse(sessionStorage.getItem(key));if(retained?.pending?.id===request.id)cleared=retain({...retained,label:request.action.endsWith('.provision')?'':retained.label,pending:null},true)}catch{cleared=false}
+   try{const retained=JSON.parse(viewStorage.getItem(key));if(retained?.pending?.id===request.id)cleared=retain({...retained,label:request.action.endsWith('.provision')?'':retained.label,pending:null},true)}catch{cleared=false}
    if(mounted.current&&turn===visit.current){await refresh();if(!cleared)setError('The response was received, but this tab could not clear its saved request. Check the same storage change after browser storage is available.')}
   }catch(e){if(turn===visit.current)setError(e.message||'No confirmed response. Check the same request.')}
   finally{inFlight.current=false;if(mounted.current)setBusy(false)}

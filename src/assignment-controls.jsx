@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useCallback,useLayoutEffect,useRef,useState} from 'react';
 import {AssignmentTaskList} from './assignment-task-list.jsx';
 import {AssignmentAdoption} from './assignment-adoption.jsx';
@@ -25,12 +26,12 @@ function OwnerAssignmentControls({dispatch,sessionId,memberLabels={}}){
  },[observationVersion,invalidate]);
  const [integrationOwner,setIntegrationOwner]=useState(null);
  const [retiringMember,setRetiringMember]=useState('');
- const [draft,setDraft]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key)||'null')}catch{return null}});
+ const [draft,setDraft]=useState(()=>{try{return JSON.parse(viewStorage.getItem(key)||'null')}catch{return null}});
  const draftRef=useRef(draft);
  const save=value=>{
   if(!alive.current)return false;
   draftRef.current=value;setDraft(value);
-  try{value?sessionStorage.setItem(key,JSON.stringify(value)):sessionStorage.removeItem(key);return true}catch{return false}
+  try{value?viewStorage.setItem(key,JSON.stringify(value)):viewStorage.removeItem(key);return true}catch{return false}
  };
  const readSequence=useRef(0);
  const read=async()=>{if(!alive.current)return;const epoch=observationEpoch.current,sequence=++readSequence.current;setReading(true);setError('');try{
@@ -52,7 +53,7 @@ function OwnerAssignmentControls({dispatch,sessionId,memberLabels={}}){
   const ownsPending=()=>{
    if(!alive.current||draftRef.current!==submitted)return false;
    if(!persisted)return true;
-   try{return sessionStorage.getItem(key)===serialized}catch{return false}
+   try{return viewStorage.getItem(key)===serialized}catch{return false}
   };
   try{
    const response=await dispatch(pending.action,pending.args,{id:pending.id,feedback:false});

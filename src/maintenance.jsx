@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import {NotificationSettings} from './notification-settings';
 import {HistoryCleanup} from './history-cleanup';
 import {authenticationBoundary,request} from './api';
@@ -79,7 +80,7 @@ export async function readResetCompletion(id){
 }
 function resetReference(key){
  try{
-  const text=sessionStorage.getItem(key);if(!text)return null;
+  const text=viewStorage.getItem(key);if(!text)return null;
   const value=JSON.parse(text);
   return value?.apply===true&&typeof value.commandId==='string'&&value.commandId&&
    typeof value.host==='string'&&typeof value.account==='string'&&typeof value.client==='string'?{...value,restored:true}:{unreadable:true,apply:true};
@@ -88,8 +89,8 @@ function resetReference(key){
 function clearResetReference(key,id,notify=false){
  const saved=resetReference(key);
  if(saved&&saved.commandId!==id)throw Error('Another Reset request needs its own result check.');
- sessionStorage.removeItem(key);
- if(sessionStorage.getItem(key))throw Error('Could not clear the saved Reset request. Check its result again before another reset.');
+ viewStorage.removeItem(key);
+ if(viewStorage.getItem(key))throw Error('Could not clear the saved Reset request. Check its result again before another reset.');
  if(notify)resetReferenceChanges.dispatchEvent(new Event('change'));
 }
 export function PreferenceReset(props){
@@ -204,8 +205,8 @@ function PreferenceResetReview({state,act,readCompletion=readResetCompletion,rea
   if(apply){
    try{
     if(full)saveCleanStartReference(current);
-    else{const encoded=JSON.stringify(current);sessionStorage.setItem(key,encoded);
-    if(sessionStorage.getItem(key)!==encoded)throw Error('Reference not saved.');}
+    else{const encoded=JSON.stringify(current);viewStorage.setItem(key,encoded);
+    if(viewStorage.getItem(key)!==encoded)throw Error('Reference not saved.');}
    }catch{setError('This browser could not keep track of the Reset request. Nothing was submitted. Allow session storage before trying again.');return;}
   }
   focusOwner.current=globalThis.document?.activeElement;owner.current=current;setPending(current);setReview(null);setError('');setNotice('');setFinished(false);

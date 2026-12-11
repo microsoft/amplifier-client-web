@@ -22,3 +22,13 @@ test('duplicated tabs recover independent copies and unrelated identities cannot
 test('unavailable storage does not prevent typing or keeping the in-memory draft',()=>{
  const drafts=createDraftJournal('client',()=>{throw Error('Storage disabled')});drafts.resume('old');assert.equal(drafts.stage('a','retain').persisted,false);assert.equal(drafts.entries()[0].text,'retain');
 });
+test('local restart flush retains private edits without a request and leaves an unconfirmed predecessor alone',()=>{
+ const saved=storage(),old=createDraftJournal('old',()=>saved);old.stage('chat','prior draft');
+ const before=saved.getItem('amplifier.pendingDrafts.v1'),unrelated=createDraftJournal('other',()=>saved);
+ unrelated.resume(null);assert.equal(unrelated.flush(),true);assert.equal(saved.getItem('amplifier.pendingDrafts.v1'),before);
+ let available=false;
+ const drafts=createDraftJournal('client',()=>{if(!available)throw Error('Storage unavailable');return saved});
+ assert.equal(drafts.stage('chat','current edit').persisted,false);assert.equal(drafts.flush(),false);
+ available=true;assert.equal(drafts.flush(),true);
+ const restored=createDraftJournal('next',()=>saved);restored.resume('client');assert.equal(restored.entries()[0].text,'current edit');
+});

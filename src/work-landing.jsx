@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useContext,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowLeft,ArrowRight,SlidersHorizontal,X} from 'lucide-react';
 import {WorkNavigationContext} from './work-navigation';
@@ -5,8 +6,8 @@ import {focusPosition,stepFocus,startingWorkView,workViews,rememberHomeScroll,re
 import {workGroups} from './work-status';
 import './adaptive-work.css';
 
-function readLocal(key,fallback){try{return JSON.parse(sessionStorage.getItem(key))??fallback}catch{return fallback}}
-function writeLocal(key,value){try{sessionStorage.setItem(key,JSON.stringify(value))}catch{}}
+function readLocal(key,fallback){try{return JSON.parse(viewStorage.getItem(key))??fallback}catch{return fallback}}
+function writeLocal(key,value){try{viewStorage.setItem(key,JSON.stringify(value))}catch{}}
 function readCursor(key){
  const value=readLocal(key,null);
  return value&&typeof value.key==='string'&&Number.isSafeInteger(value.page)&&value.page>=0

@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{createContext,useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 
 const parts=(value,timezone)=>Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(value)).map(row=>[row.type,row.value]));
@@ -17,17 +18,19 @@ const startDate=spec=>spec.startAt?localFields(spec.startAt,spec.timezone).start
 // Remounting a panel restores details, never a previous confirmation.
 const retainedDrafts=new Map();
 const targetDrafts=new Map();
+export const hasUnsavedScheduleDrafts=()=>[...targetDrafts.values()].some(rows=>[...rows.values()].some(row=>row.dirty));
 // Schedule-create recovery only. A fresh preview is not a backend one-use token.
 // Keep the original private submission across panel remounts and tab reloads;
 // never use this record as permission to resend it.
 const pendingCreates=new Map();
-// sessionStorage is already origin/tab scoped. Mutable workspace/native fields
+// Recovery is already scoped to this browser tab or authenticated native view.
+// Mutable workspace/native fields
 // cannot supply an escape hatch from an unresolved request for this app chat.
 const createScope=session=>JSON.stringify([session.id]);
 const createStorageKey=scope=>'amplifier.schedule-create.v1:'+scope;
 function readCreate(scope){
  try{
-  const raw=typeof sessionStorage==='undefined'?null:sessionStorage.getItem(createStorageKey(scope));
+  const raw=viewStorage.getItem(createStorageKey(scope));
   if(raw){
    const value=JSON.parse(raw);
    if(value.scope!==scope||typeof value.id!=='string'||!value.id||value.args?.sessionId!==JSON.parse(scope)[0])return {unavailable:true};
@@ -37,10 +40,8 @@ function readCreate(scope){
  }catch{return {unavailable:true}}
 }
 function retainCreate(scope,value){
- if(typeof sessionStorage!=='undefined'){
-  if(value)sessionStorage.setItem(createStorageKey(scope),JSON.stringify(value));
-  else sessionStorage.removeItem(createStorageKey(scope));
- }
+ if(value)viewStorage.setItem(createStorageKey(scope),JSON.stringify(value));
+ else viewStorage.removeItem(createStorageKey(scope));
  if(value)pendingCreates.set(scope,value);else pendingCreates.delete(scope);
 }
 function settleCreate(scope,id){
@@ -51,6 +52,14 @@ function rememberDraft(owner,value){
  const drafts=targetDrafts.get(owner)||new Map();
  drafts.set(value.editing?.id||null,value);targetDrafts.set(owner,drafts);retainedDrafts.set(owner,value);
  return value;
+}
+function confirmDraft(owner,target,baseline){
+ const current=targetDrafts.get(owner)?.get(target);
+ if(!current)return;
+ // These existing maps and mounted refs share this draft. Confirmation updates
+ // only its saved baseline, including after Cancel or remount; newer text stays.
+ current.baseline=baseline;
+ current.dirty=JSON.stringify(configuration(current.draft))!==JSON.stringify(baseline);
 }
 // Explicit Create intent is local to this browser tab and owner. It cannot
 // carry a schedule ID or activation preview. Keep other target drafts intact.
@@ -87,7 +96,11 @@ function OwnerScheduleControls({session,act,focused}){
  const clearReview=()=>{reviewRef.current=null;setReview(null)};
  const invalidate=()=>{version.current++;clearReview()};
  const remember=value=>{editorRef.current=value;rememberDraft(owner,value);setEditor(value)};
- const edit=patch=>{if(!mounted.current||blockedReason())return;invalidate();remember({...editorRef.current,draft:{...editorRef.current.draft,...patch}});setNotice('')};
+ const edit=patch=>{
+  if(!mounted.current||blockedReason())return;
+  invalidate();const previous=editorRef.current,baseline=previous.baseline||configuration(previous.draft),draft={...previous.draft,...patch};
+  remember({...previous,baseline,dirty:JSON.stringify(configuration(draft))!==JSON.stringify(baseline),draft});setNotice('');
+ };
  function blockedReason(target=editorRef.current.editing){
   if(!target)return '';
   const row=latest.current.records.find(record=>record.id===target.id);
@@ -175,6 +188,7 @@ function OwnerScheduleControls({session,act,focused}){
     const record=response.result?.schedule;
     if(record?.sessionId!==owner||typeof record.id!=='string'||record.authorization?.commandId!==operation.id)throw Error('The schedule save was not confirmed for this request. Check saved schedules; nothing will be sent again.');
     if(!settleCreate(scope,operation.id))return;
+    confirmDraft(owner,null,value.config);
     createRef.current=null;
     if(!mounted.current)return;
     setUnconfirmedCreate(null);setConfirmedCreate(record);
@@ -190,6 +204,7 @@ function OwnerScheduleControls({session,act,focused}){
    return;
   }
   await request(value.editing?'schedule.update':'schedule.create',{...value.config,...(value.editing?{id:value.editing.id}:{}),expectedRevision:value.editing?.revision??0,previewHash:value.previewHash},()=>{
+   confirmDraft(owner,value.editing?.id||null,value.config);
    if(current!==version.current||identity!==latest.current.ownerIdentity)return;
    targetDrafts.get(owner)?.delete(value.editing?.id||null);remember(prepareNewSchedule(owner));
    setOpen(false);setNotice('Schedule saved. Check its current state below.');setFocusRevision(value=>value+1);
@@ -203,6 +218,8 @@ function OwnerScheduleControls({session,act,focused}){
    if(matches.length!==1){setNotice('The original schedule save is still unconfirmed. No exact saved request was found. Nothing was resent; do not create a replacement yet.');return}
    if(!settleCreate(scope,operation.id))return;
    createRef.current=null;setUnconfirmedCreate(null);setConfirmedCreate(matches[0]);
+   const {sessionId,expectedRevision,previewHash,...baseline}=operation.args;
+   confirmDraft(owner,null,baseline);
    invalidate();setNotice('Schedule save confirmed. Check its current state below. No input was sent again.');
   });
  }

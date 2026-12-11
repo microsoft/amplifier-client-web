@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import {layoutPreferences} from './chat-layout.js';
 
 const KEY='amplifier.chat.layout-start.v1';
@@ -36,7 +37,7 @@ export function startingLayoutActions(state,preference,{available=0,manualNaviga
 }
 // Initialization records contain destination identifiers and booleans only.
 // This is not another host state cache; saved Canvas restoration stays host-owned.
-export function createLayoutStarts({storage=()=>globalThis.sessionStorage,authentication=()=>null,navigationPreference=()=>null}={}){
+export function createLayoutStarts({storage=()=>viewStorage,authentication=()=>null,navigationPreference=()=>null}={}){
  let rows={},epoch=0,navSequence=0,canvasSequence=0;
  const acceptedOrder=new Map();
  const migrated=new Set();

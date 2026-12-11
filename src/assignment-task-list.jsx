@@ -1,9 +1,10 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {returnToDetailOpener} from './coordination-detail-focus.js';
 import './assignment-task-list.css';
 
 const emptyDraft=()=>({title:'',description:'',blockedReason:'',dependsOn:[]});
-const load=key=>{try{return JSON.parse(sessionStorage.getItem(key)||'null')||{draft:emptyDraft()}}catch{return {draft:emptyDraft()}}};
+const load=key=>{try{return JSON.parse(viewStorage.getItem(key)||'null')||{draft:emptyDraft()}}catch{return {draft:emptyDraft()}}};
 const firstPage=(view='active')=>({view,cursors:[null]});
 const pageArgs=page=>({view:page.view,...(page.cursors.at(-1)?{after:page.cursors.at(-1)}:{}),limit:8});
 const dependencyLabel=(id,labels)=>labels?.[id]||'Prerequisite · '+id;
@@ -24,7 +25,7 @@ function TaskList({dispatch,sessionId,compact=false,enabled=true,onAssignmentCha
  const reload=()=>{changePage(firstPage(page.view));setRefresh(n=>n+1)};
  useEffect(()=>()=>{alive.current=false;invalidate()},[]);
  useEffect(()=>{if(typeof document==='undefined')return;const changed=()=>{invalidate();setVisible(!document.hidden)};document.addEventListener('visibilitychange',changed);return()=>document.removeEventListener('visibilitychange',changed)},[]);
- const persist=next=>{savedRef.current=next;setSaved(next);try{sessionStorage.setItem(storageKey,JSON.stringify(next))}catch{setError('This browser could not save the pending task change. Keep this view open until its response is confirmed.')}};
+ const persist=next=>{savedRef.current=next;setSaved(next);try{viewStorage.setItem(storageKey,JSON.stringify(next))}catch{setError('This browser could not save the pending task change. Keep this view open until its response is confirmed.')}};
  useEffect(()=>{
   if(!open||!enabled||!visible||busy)return;
   let active=true;const epoch=observationEpoch.current,controller=new AbortController();observer.current=controller;

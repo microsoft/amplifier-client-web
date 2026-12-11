@@ -1,3 +1,4 @@
+import {viewStorageFor} from './view-storage.js';
 // Question-private intake. Encoding stays in the shared readAttachment helper;
 // only host-confirmed metadata and unresolved upload identities survive reload.
 export const QUESTION_TEXT_LIMIT=8000;
@@ -18,7 +19,7 @@ export function questionComposeScope(state,sessionId,question,resume,authenticat
 export const questionComposeKey=scope=>JSON.stringify(['amplifier.questionDraft.v3',scope.host,scope.historyScope,scope.draftClient||scope.client,scope.sessionId,scope.questionId,scope.contentRevision]);
 export const legacyQuestionComposeKey=scope=>JSON.stringify(['amplifier.questionDraft.v1',scope.host,scope.sessionId,scope.questionId,scope.contentRevision]);
 export const questionMediaArgs=scope=>({sessionId:scope.sessionId,questionId:scope.questionId,contentRevision:scope.contentRevision});
-export function questionDraftStorage(owner=globalThis){try{return owner.sessionStorage}catch{return undefined}}
+export function questionDraftStorage(owner=globalThis){try{return viewStorageFor(owner)}catch{return undefined}}
 export function questionPreviewItems(items,clientId){
  // Never restore preview URLs from private browser storage. Only fresh scoped
  // host metadata is eligible, and pending GETs require the originating client.

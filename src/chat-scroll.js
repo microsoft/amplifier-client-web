@@ -1,3 +1,4 @@
+import {viewStorageFor,registerViewStorageFlush} from './view-storage.js';
 // Reading positions contain identifiers and offsets only, never message text.
 const STORAGE_KEY='amplifier.chat-reading.v1';
 export function readingPositions(storage){
@@ -33,7 +34,7 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
   set(gutterProperties[0],left);set(gutterProperties[1],right);
  };
  const restoreGutterInsets=()=>{for(const [name,{value,priority}] of previousGutterProperties){if(value)pane.style.setProperty(name,value,priority);else pane.style.removeProperty(name)}};
- let storage;try{storage=view.sessionStorage}catch{}
+ let storage;try{storage=viewStorageFor(view)}catch{}
  const positions=readingPositions(storage);
  let frame=0,disposed=false,sessionId=null,ready=false,restore=null,submitted=null,snapshot=null,saveTimer=0,initial=false,resuming=false;
  // Keep the desired reading offset separate from the actual geometry. A pane
@@ -108,6 +109,7 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
   ...(seenResponses?{responses:Object.fromEntries(Object.entries(seenResponses).slice(-256))}:{}),
  })};
  const report=()=>{const remaining=pane.scrollHeight-pane.scrollTop-pane.clientHeight;if(ready){pane.dataset.overflowAbove=String(pane.scrollTop>8);pane.dataset.overflowBelow=String(remaining>1);updateGutterInsets()}else clearOverflow();onAway(remaining>NEAR_BOTTOM);if(visible()){capture();if(seenResponses)noteVisibleResponses(responsesForSession());view.clearTimeout(saveTimer);saveTimer=view.setTimeout(persist,200)}};
+ const unregisterStorageFlush=registerViewStorageFlush(persist);
  const restorePosition=position=>{
   constrainedPosition=null;
   const anchor=visibleMessage(pane,position.messageId);
@@ -309,6 +311,6 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
    else if(loadAnchor){attemptedAnchor=null;restore=target;update()}
   },
   reveal(){stop();manualReading=false;returnPending=false;following.current=true;if(callId&&callSessionId===sessionId)callPaused=false;if(visible()){pane.scrollTop=pane.scrollHeight;report()}else update()},
-  dispose(){persist();disposed=true;clearOverflow();clearIframeFocus();restoreGutterInsets();pane.style.overflowAnchor=previousOverflowAnchor;view.cancelAnimationFrame(frame);view.clearTimeout(saveTimer);resize.disconnect();mutations.disconnect();pane.removeEventListener('scroll',scroll);pane.removeEventListener('wheel',wheel);pane.removeEventListener('touchstart',touchStart);pane.removeEventListener('touchmove',touchMove);pane.removeEventListener('keydown',keyDown);view.removeEventListener('pagehide',pageHide);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('focusin',queueIframeFocus);document.removeEventListener('focusout',queueIframeFocus);view.removeEventListener('blur',queueIframeFocus);view.removeEventListener('focus',queueIframeFocus);document.removeEventListener('toggle',modalChanged,true);document.removeEventListener('close',modalChanged,true)},
+  dispose(){unregisterStorageFlush();persist();disposed=true;clearOverflow();clearIframeFocus();restoreGutterInsets();pane.style.overflowAnchor=previousOverflowAnchor;view.cancelAnimationFrame(frame);view.clearTimeout(saveTimer);resize.disconnect();mutations.disconnect();pane.removeEventListener('scroll',scroll);pane.removeEventListener('wheel',wheel);pane.removeEventListener('touchstart',touchStart);pane.removeEventListener('touchmove',touchMove);pane.removeEventListener('keydown',keyDown);view.removeEventListener('pagehide',pageHide);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('focusin',queueIframeFocus);document.removeEventListener('focusout',queueIframeFocus);view.removeEventListener('blur',queueIframeFocus);view.removeEventListener('focus',queueIframeFocus);document.removeEventListener('toggle',modalChanged,true);document.removeEventListener('close',modalChanged,true)},
  };
 }

@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {useSettingsDraft} from './settings-drafts';
 
@@ -7,7 +8,7 @@ const hasEdits=(draft,report)=>!!draft&&!!report&&(draft.maxWaitingCalls!==repor
 const isCapacitySnapshot=snapshot=>['revision','maxWaitingCalls','waitTimeoutSeconds'].every(key=>
  Number.isSafeInteger(snapshot?.[key])&&snapshot[key]>=0);
 const saved=()=>{try{
- const request=JSON.parse(sessionStorage.getItem(storageKey)||'null');
+ const request=JSON.parse(viewStorage.getItem(storageKey)||'null');
  if(request&&(typeof request.id!=='string'||!request.id||!request.args||!['expectedRevision','maxWaitingCalls','waitTimeoutSeconds'].every(key=>Number.isSafeInteger(request.args[key])&&request.args[key]>=0)))throw Error('Invalid retained save');
  return {request,error:''};
 }catch{return {request:null,error:storageMessage}}};
@@ -17,7 +18,7 @@ export function ModelCapacitySettings({act,navigate=()=>{}}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[outcome,setOutcome]=useState('');
  const editor=useRef(null),waitingInput=useRef(null),saveButton=useRef(null);
  const epoch=useRef(0),mounted=useRef(true),reading=useRef(false),sending=useRef(false),pendingRef=useRef(pending);
- const retain=value=>{try{value?sessionStorage.setItem(storageKey,JSON.stringify(value)):sessionStorage.removeItem(storageKey);pendingRef.current=value;setPending(value);return true}catch{setStorageError(value?storageMessage:'Browser storage could not clear the completed save record. Reopen these settings after restoring storage access; do not start another save.');return false}};
+ const retain=value=>{try{value?viewStorage.setItem(storageKey,JSON.stringify(value)):viewStorage.removeItem(storageKey);pendingRef.current=value;setPending(value);return true}catch{setStorageError(value?storageMessage:'Browser storage could not clear the completed save record. Reopen these settings after restoring storage access; do not start another save.');return false}};
  const load=async()=>{
   if(reading.current||sending.current)return;
   reading.current=true;const current=++epoch.current;setBusy(true);setError('');
@@ -33,6 +34,7 @@ export function ModelCapacitySettings({act,navigate=()=>{}}){
  useEffect(()=>{mounted.current=true;load();return()=>{mounted.current=false;epoch.current++;reading.current=false}},[]);
  const dirty=hasEdits(draft,report);
  useSettingsDraft('model-capacity',{label:'Model capacity',dirty:dirty||!!pending,
+  restartSafe:!sending.current&&(!dirty||!!pending&&['maxWaitingCalls','waitTimeoutSeconds'].every(key=>draft[key]===pending.args[key])),
   review:()=>navigate('model-capacity'),reviewTarget:()=>[waitingInput.current,saveButton.current,editor.current],
   discard:()=>{if(sending.current||pendingRef.current)return false;setDraft(report?{...report}:null);setError('')}});
  const change=(key,value)=>{setDraft({...draft,[key]:value===''?'':Number(value)});setNotice('')};

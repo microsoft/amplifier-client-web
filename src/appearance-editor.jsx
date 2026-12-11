@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import {useCallback,useEffect,useRef,useState} from 'react';
 
 // Editor text is private to this tab and is not a presentation preference.
@@ -22,7 +23,7 @@ function load(storage,key,theme,fallback){
  }catch{}
  return blank(theme,fallback);
 }
-const browserStorage=()=>globalThis.sessionStorage;
+const browserStorage=()=>viewStorage;
 export function useAppearanceEditor(theme,fallback,{storage=browserStorage,namespace}={}){
  const key=appearanceEditorStorageKey(namespace);
  const [draft,setState]=useState(()=>load(storage,key,theme,fallback));

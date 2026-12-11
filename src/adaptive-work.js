@@ -1,3 +1,4 @@
+import {viewStorageFor,registerViewStorageFlush} from './view-storage.js';
 import {workGroups} from './work-status.js';
 const workKinds=Object.keys(workGroups);
 export const workViews=['focus','brief','studio'];
@@ -19,11 +20,11 @@ function workspaceChatChoices(value={}){
    &&value.workHomePages[kind]>=0&&value.workHomePages[kind]<=1_000_000).map(kind=>[kind,value.workHomePages[kind]]))};
 }
 export function readWorkspaceChatChoices(browser,workspaceId){
- try{return workspaceChatChoices(JSON.parse(browser.sessionStorage.getItem('amplifier.workspace-chats.v1:'+workspaceId)))}catch{return workspaceChatChoices()}
+ try{return workspaceChatChoices(JSON.parse(viewStorageFor(browser).getItem('amplifier.workspace-chats.v1:'+workspaceId)))}catch{return workspaceChatChoices()}
 }
 export function saveWorkspaceChatChoices(browser,workspaceId,values){
  const choices=workspaceChatChoices(values);
- try{browser.sessionStorage.setItem('amplifier.workspace-chats.v1:'+workspaceId,JSON.stringify(choices))}catch{}
+ try{viewStorageFor(browser).setItem('amplifier.workspace-chats.v1:'+workspaceId,JSON.stringify(choices))}catch{}
  return choices;
 }
 export function workspaceChatQuery(view,workspaceId){
@@ -45,13 +46,14 @@ export function workReadingKey(view,mode){
 export function rememberHomeScroll(pane,key,storageKey='amplifier.work-home-reading.v1'){
  const browser=pane.ownerDocument.defaultView;
  let storage,saved,timer;
- try{storage=browser.sessionStorage;saved=JSON.parse(storage.getItem(storageKey)||'null')}catch{}
+ try{storage=viewStorageFor(browser);saved=JSON.parse(storage.getItem(storageKey)||'null')}catch{}
  pane.scrollTop=saved?.key===key&&Number.isFinite(saved.top)?Math.max(0,saved.top):0;
  let top=pane.scrollTop;
  const persist=()=>{browser.clearTimeout(timer);try{storage?.setItem(storageKey,JSON.stringify({key,top}))}catch{}};
+ const unregister=registerViewStorageFlush(persist);
  const scroll=()=>{top=pane.scrollTop;browser.clearTimeout(timer);timer=browser.setTimeout(persist,200)};
  pane.addEventListener('scroll',scroll,{passive:true});browser.addEventListener('pagehide',persist);
- return ()=>{persist();pane.removeEventListener('scroll',scroll);browser.removeEventListener('pagehide',persist)};
+ return ()=>{unregister();persist();pane.removeEventListener('scroll',scroll);browser.removeEventListener('pagehide',persist)};
 }
 export function currentWorkPage(value,view={},pinnedScope=null){
  return value?.scope===(pinnedScope||view.workHomeScope||'all')
@@ -68,14 +70,14 @@ export function currentWorkContext(value,view={},pinnedScope=null){
 const focusStorageKey='amplifier.work-home-focus.v1';
 export function readFocusCursor(browser,storageKey=focusStorageKey){
  try{
-  const value=JSON.parse(browser.sessionStorage.getItem(storageKey));
+  const value=JSON.parse(viewStorageFor(browser).getItem(storageKey));
   return value&&typeof value.key==='string'&&workKinds.includes(value.kind)
    &&Number.isSafeInteger(value.page)&&value.page>=0&&Number.isSafeInteger(value.index)&&value.index>=-1
    &&(value.id===null||typeof value.id==='string')?value:null;
  }catch{return null}
 }
 export function saveFocusCursor(browser,value,storageKey=focusStorageKey){
- try{browser.sessionStorage.setItem(storageKey,JSON.stringify(value))}catch{}
+ try{viewStorageFor(browser).setItem(storageKey,JSON.stringify(value))}catch{}
 }
 export function focusPosition(page,cursor){
  if(!page?.items?.length)return null;
