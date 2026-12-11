@@ -27,7 +27,7 @@ test('INS08 opener and full source scope are wired to the shared owner tested by
 
 // A small DOM facade executes the production selector and complete key handler.
 // It does not emulate native Tab order; the paired browser regression owns that.
-function panelTabFixture({emptyControls=false,panel='session-details'}={}) {
+function panelTabFixture({emptyControls=false,panel='session-details',nativeModal=false}={}) {
  const inside=new Set(),calls=[];
  const position={before:4,after:2};
  const node=(name,{visible=true,inert=false,outside=false,modal=null,indexHeading=false,firstPosition='before',parentElement=null}={})=>{
@@ -56,7 +56,9 @@ function panelTabFixture({emptyControls=false,panel='session-details'}={}) {
  const pageHeading=node('subpage heading');
  const nativeDialog=node('native dialog child',{outside:true,modal:{}});
  const nestedModal=node('nested modal child',{modal:{}});
- const document={activeElement:preview};
+ const document={activeElement:preview,querySelector:selector=>{
+  assert.equal(selector,'dialog:modal');return nativeModal?{}:null;
+ }};
  const dialog={isConnected:true,contains:element=>element===dialog||inside.has(element),querySelectorAll:selector=>{
   assert.match(selector,/\[tabindex="0"\]/);
   return emptyControls?[]:[close,preview,hidden,inert,select,last,...(panel==='settings'?[closedChild]:[])];
@@ -154,6 +156,13 @@ test('Stale panel or source handlers do not move focus or dismiss the current pa
   }
   assert.deepEqual(f.calls,[]);
  }
+});
+test('A native modal keeps keyboard ownership even when focus is outside it',()=>{
+ const f=panelTabFixture({nativeModal:true});
+ for(const active of [f.close,f.last,f.outside])for(const key of ['Tab','Escape'])for(const shiftKey of [false,true]){
+  assert.deepEqual(f.key(active,{key,shiftKey}),{prevented:false,active});
+ }
+ assert.deepEqual(f.calls,[]);
 });
 test('Current modal Escape still closes through the latest action or Settings guard',()=>{
  const f=panelTabFixture();

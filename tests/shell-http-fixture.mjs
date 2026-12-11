@@ -15,6 +15,7 @@ export function createShellHttpFixture(readState,{resourceValue,contextValue}={}
   availability:'disconnected',theme:{id:'reference',name:'Reference',css:''},renderedPreferences:{},
  };
  let clientId,registration;
+ const clients=new Set();
  const page=input=>({items:input.sessions||[],total:input.sessions?.length||0,pages:1,page:1,
   scope:{mode:'all',workspaceId:input.selectedWorkspaceId,filter:''}});
  function envelope(input){
@@ -69,8 +70,12 @@ export function createShellHttpFixture(readState,{resourceValue,contextValue}={}
    return {accepted:true,result:Object.hasOwn(input,'appearance')?input.appearance:{renderedPreferences:{}}};
   }
   if(path==='/api/clients/attach'){
-   clientId=request.postDataJSON().clientId;registration=undefined;
-   return {clientId,kind:'web',hostInstanceId,transports:[]};
+   const {clientId:next,resumeClientId}=request.postDataJSON();
+   // Match the host's attachment receipt: only a new view can copy a known
+   // predecessor. A requested identity alone never confirms draft recovery.
+   const resumedClientId=!clients.has(next)&&clients.has(resumeClientId)?resumeClientId:null;
+   clients.add(next);clientId=next;registration=undefined;
+   return {clientId,resumedClientId,kind:'web',hostInstanceId,transports:[]};
   }
   if(path!=='/api/shell'&&path!=='/api/shell/resources')return undefined;
   const demand=path==='/api/shell/resources'?request.postDataJSON():{

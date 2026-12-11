@@ -1,8 +1,10 @@
 // Browser geometry and input boundaries; synthetic DOM, no app or model calls.
-import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {buildSync} from 'esbuild';
 import {chromium,expect} from '@playwright/test';
 import assert from 'node:assert/strict';
-const source=await readFile(process.env.AMPLIFIER_CHAT_SCROLL_SOURCE||new URL('../src/chat-scroll.js',import.meta.url),'utf8');
+const source=buildSync({entryPoints:[process.env.AMPLIFIER_CHAT_SCROLL_SOURCE||fileURLToPath(new URL('../src/chat-scroll.js',import.meta.url))],
+ bundle:true,write:false,format:'esm',platform:'browser'}).outputFiles[0].text;
 const browser=await chromium.launch({headless:true});
 try{
  const page=await browser.newPage({viewport:{width:1200,height:900},deviceScaleFactor:1.25});

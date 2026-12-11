@@ -1,10 +1,13 @@
 // Exact controller + native browser scroll setter; synthetic geometry only.
 // Records quantization separately from cumulative loss; never loosens the oracle.
 import assert from 'node:assert/strict';
-import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {buildSync} from 'esbuild';
 import {chromium} from '@playwright/test';
 
-const source=await readFile(new URL('../src/chat-scroll.js',import.meta.url),'utf8');
+const source=buildSync({entryPoints:[fileURLToPath(new URL('../src/chat-scroll.js',import.meta.url))],
+ bundle:true,write:false,format:'esm',platform:'browser'}).outputFiles[0].text;
 const out=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/chat-scroll-fractional';
 const evidence={scope:'synthetic fractional-prefix eviction using production controller and native setter',cases:[],pageErrors:[],passed:false};
 let browser,failure;
