@@ -72,7 +72,7 @@ addresses, account information, credentials or local-service authority.
 
 A paired native adapter may supply `amplifierWindow.version: 2` and a state with
 `version: 2`. Every other state field and its validation above stays the same.
-The adapter version and state version must match. Versions other than 1 and 2
+The adapter version and state version must match. Versions other than 1, 2 and 3
 are unavailable; the client does not guess a schema from fields. Before sending,
 it rechecks version, origin and revision against the current binding.
 
@@ -120,6 +120,39 @@ continues to receive exactly its original layout and computers messages and
 needs no version-2 support to use this client. Independently released native
 receivers must enable version 2 only after their parser and same-window controls
 are paired and qualified. The web source alone does not enable the native feature.
+
+## Version 3: One local maintenance entry
+
+Version 3 retains the exact version-2 layout and computers messages, with
+`version: 3`. Its state adds one required boolean:
+
+```js
+{ /* the state fields above */ version: 3, localMaintenance: true }
+```
+
+The native app sets `localMaintenance` only when this retained workspace matches
+its managed local installation's registration, address and host identity, and
+its native maintenance controls are available in the same Settings group. A
+remote workspace has `false`. An origin match alone does not identify the local
+installation. Reset the binding on navigation or registration changes as above.
+
+With `true`, the native pane owns the installation's combined current status and
+primary Check/Update controls. The web page keeps its existing channel, automatic
+policy, release notes, current failure actions and Details. Its service-only
+summary moves into Details. The existing restart chooser remains a secondary
+“Choose when to restart…” action when current work requires a decision, retaining
+wait, suspend, cancel and unknown-result semantics. An idle prepared update has
+no second web Update button. Merely changing presentation sends no action and
+does not settle an uncertain result.
+
+This is still presentation only: no new web-to-native command, file, credential
+or lifecycle authority crosses the adapter. Native controls use their existing
+installation/update owners; the web retains the existing service action owners.
+The native implementation must coordinate both update paths before advertising
+`true`; hiding web buttons alone does not satisfy that promise. Offline native
+Settings retains Start/Repair independently. Version 1/2, missing, invalid and
+remote adapters leave ordinary browser controls unchanged. The exact version-3
+native source and this client must be paired and qualified before delivery.
 
 ## Native receiver boundary
 

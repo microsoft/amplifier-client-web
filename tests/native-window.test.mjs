@@ -36,6 +36,27 @@ test('only a complete current top-level presentation state is accepted',()=>{
   f.win.top=f.win;f.win.amplifierWindow.getState=()=>{throw Error('not bound')};assert.equal(nativeWindowState(f.win),null);
 });
 
+test('local maintenance presentation requires version 3 and an exact boolean',()=>{
+ for(const version of [1,2]){
+  const f=fixture();f.win.amplifierWindow.version=version;
+  f.replace({...f.state,version,localMaintenance:true});
+  assert.equal(nativeWindowState(f.win).localMaintenance,undefined);
+ }
+ for(const localMaintenance of [true,false]){
+  const f=fixture();f.win.amplifierWindow.version=3;
+  f.replace({...f.state,version:3,localMaintenance});
+  assert.deepEqual(nativeWindowState(f.win),f.state);
+  assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),true);
+  assert.deepEqual(Object.keys(f.messages.at(-1)).sort(),['anchor','revision','type','version']);
+ }
+ for(const localMaintenance of [undefined,null,1,'local']){
+  const f=fixture();f.win.amplifierWindow.version=3;
+  f.replace({...f.state,version:3,localMaintenance});
+  assert.equal(nativeWindowState(f.win),null);
+  assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),false);
+ }
+});
+
 test('computer menu uses only current bounded geometry and a trusted activation',()=>{
   const f=fixture();assert.equal(openNativeComputers(f.win,f.button,{isTrusted:false}),false);
   assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),true);
@@ -104,7 +125,7 @@ test('layout is deduplicated and never includes registry or DOM text',()=>{
 
 function settingsFixture(version=2){
   const f=fixture(),observations=[];let nodes=[],scans=0;
-  f.win.amplifierWindow.version=version;f.replace({...f.state,version});
+  f.win.amplifierWindow.version=version;f.replace({...f.state,version,...(version===3?{localMaintenance:true}:{})});
   f.root.querySelectorAll=selector=>{assert.equal(selector,'.a-settings-experience');scans++;return nodes};
   f.win.MutationObserver=class{constructor(callback){this.callback=callback}observe(node,options){observations.push({node,options,callback:this.callback})}disconnect(){}};
   const node={isConnected:true,parentElement:f.root,group:'ai',hidden:false,
@@ -153,6 +174,18 @@ test('version 1 messages and observation remain unchanged when Settings mounts',
   assert.deepEqual(Object.keys(f.messages[0]).sort(),['background','dragRegions','revision','type','version','viewport']);
   assert.equal(f.messages[0].version,1);assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),true);
   assert.deepEqual(f.messages.at(-1),{version:1,type:'computers',revision:1,anchor:{x:90,y:4,width:120,height:40}});dispose();
+});
+
+test('version 3 retains the closed Settings layout without sending maintenance commands',()=>{
+ const f=settingsFixture(3),dispose=bindNativeWindowLayout(f.root);
+ f.node.group='updates';f.setNodes([f.node]);f.flush();
+ assert.deepEqual(f.messages.at(-1).settings,{group:'updates'});
+ assert.equal(f.messages.at(-1).version,3);
+ assert.deepEqual(Object.keys(f.messages.at(-1)).sort(),['background','dragRegions','revision','settings','type','version','viewport']);
+ f.replace({...f.state,revision:2,localMaintenance:false});f.flush();
+ assert.deepEqual(f.messages.at(-1).settings,{group:'updates'});
+ assert.equal(f.messages.at(-1).revision,2);
+ dispose();
 });
 
 test('adapter version changes cannot receive a message captured under another schema',()=>{

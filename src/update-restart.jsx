@@ -42,7 +42,7 @@ export function useUpdateAction({updates,act}){
 
 // App keeps the current request while this Settings control is closed. A
 // reopened view observes it; closing a page is never permission to replay.
-export function UpdateAction(){
+export function UpdateAction({continuation=false}){
  const operation=React.useContext(UpdateActionContext);
  const [open,setOpen]=React.useState(false),dialog=React.useRef(null);
  const title=React.useId(),description=React.useId();
@@ -57,10 +57,13 @@ export function UpdateAction(){
  const {action,request,error,exact,submit}=operation;
  const close=()=>{dialog.current?.close?.();setOpen(false)}; // Closing never cancels accepted work.
  const waiting=action.phase==='waiting',applying=action.phase==='applying';
+ // The native control owns the idle Update gesture. Keep the existing choices
+ // when current work needs a decision, and keep every accepted/unknown result.
+ if(continuation&&action.canApply&&!waiting&&!applying&&!request&&!error)return null;
  const status=request?.status==='unknown'?'Update status needs checking':applying?'Finishing update…':waiting?'Waiting for current work':request?'Update requested…':'Update ready';
  const activate=()=>{if(!exact())return;if(action.canApply&&!request)void submit('wait');else setOpen(true)};
  return <div className="a-update-action" data-part="update-action">
-   {waiting||applying||request?<p role="status">{status}</p>:<button type="button" className="a-primary" onClick={activate}><ArrowUpCircle aria-hidden="true"/>Update Amplifier</button>}
+   {waiting||applying||request?<p role="status">{status}</p>:<button type="button" className={continuation?'a-soft':'a-primary'} onClick={activate}><ArrowUpCircle aria-hidden="true"/>{continuation?'Choose when to restart…':'Update Amplifier'}</button>}
    {waiting&&<p className="a-caption">Current work can finish. New work can start after the update. You can close this view.</p>}
    {action.canCancelWait&&<button type="button" className="a-soft" disabled={!!request} data-action="updates.cancelWait" onClick={()=>submit('cancel')}>Cancel update</button>}
    {error&&<p role="alert">{error}</p>}
