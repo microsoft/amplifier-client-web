@@ -1,11 +1,11 @@
 # Amplifier Web Client
 
-The browser interface for [Amplifier Unified](https://github.com/microsoft/amplifier-unified):
+The browser interface for [Amplifier](https://github.com/microsoft/amplifier-unified):
 conversations, workspaces, tool activity, and interactive work surfaces. The client
 connects to a Unified host over HTTP, server-sent events, and WebSockets; the host
 runs agents and stores conversation history.
 
-**To use Amplifier, install [Unified](https://github.com/microsoft/amplifier-unified#readme).**
+**To use Amplifier, [install Amplifier](https://github.com/microsoft/amplifier-unified#readme).**
 This repository is for developers working on its web client. Source changes here
 do not automatically update a Unified installation.
 
@@ -129,8 +129,13 @@ while existing work finishes; closing the dialog does not cancel that intent.
 input unchanged. An uncertain response is observed rather than resubmitted.
 
 This bundled interface requires the paired host's `updates.updateAction`,
-`updates.waitForIdle`, and `updates.cancelWait` contract. It does not coordinate
-independent desktop/package updates or establish native relaunch parity.
+`updates.waitForIdle`, and `updates.cancelWait` contract. A paired native app may
+own the combined local installation's primary maintenance controls through the
+[version-3 presentation adapter](docs/native-window.md#version-3-one-local-maintenance-entry).
+The web keeps channel/preferences, current failures, Details and the existing
+restart choices. Remote and browser-only hosts retain their ordinary controls.
+The presentation interface itself performs no desktop replacement and does not
+establish native relaunch parity.
 `node tests/update-action-browser.mjs` checks mounted Chromium interaction,
 focus, keyboard repeat, narrow layout, and draft preservation with synthetic host
 projections. Actual admission, continuation and installed updates belong to the

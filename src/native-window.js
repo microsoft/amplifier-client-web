@@ -16,16 +16,18 @@ export function nativeWindowState(win){
   try{
     if(!win||win.top!==win||![win.innerWidth,win.innerHeight].every(n=>Number.isFinite(n)&&n>0))return null;
     const adapter=win.amplifierWindow;
-    if(![1,2].includes(adapter?.version)||typeof adapter.getState!=='function'||typeof adapter.postMessage!=='function')return null;
+    if(![1,2,3].includes(adapter?.version)||typeof adapter.getState!=='function'||typeof adapter.postMessage!=='function')return null;
     const state=adapter.getState();
     if(state?.version!==adapter.version||!Number.isSafeInteger(state.revision)||state.revision<0||
       state.origin!==win.location.origin||typeof state.visible!=='boolean'||
       !Number.isFinite(state.scale)||state.scale<=0||typeof state.computerName!=='string'||
       !state.computerName.trim()||state.computerName.length>160||/[\x00-\x1f\x7f]/.test(state.computerName))return null;
+    if(state.version===3&&typeof state.localMaintenance!=='boolean')return null;
     if(state.visible&&(!viewportRect(state.rect,win.innerWidth,win.innerHeight)||state.rect.y>160||state.rect.height>160))return null;
     if(!state.visible&&state.rect!==null)return null;
     return {version:state.version,revision:state.revision,origin:state.origin,visible:state.visible,
-      rect:state.visible?copyRect(state.rect):null,scale:state.scale,computerName:state.computerName};
+      rect:state.visible?copyRect(state.rect):null,scale:state.scale,computerName:state.computerName,
+      ...(state.version===3?{localMaintenance:state.localMaintenance}:{})};
   }catch{return null}
 }
 
@@ -101,7 +103,7 @@ export function bindNativeWindowLayout(root){
   const headerChanges=win.MutationObserver?new win.MutationObserver(schedule):null;
   const rootChanges=win.MutationObserver?new win.MutationObserver(schedule):null;
   const settingsChanges=win.MutationObserver?new win.MutationObserver(schedule):null;
-  const settingsMounted=()=>{settingsDirty=true;if(nativeWindowState(win)?.version===2)schedule()};
+  const settingsMounted=()=>{settingsDirty=true;if(nativeWindowState(win)?.version>=2)schedule()};
   function clearSettings(){settingsChanges?.disconnect();settingsNodes=[];settingsDirty=true}
   function settings(){
     if(settingsDirty){
@@ -149,7 +151,7 @@ export function bindNativeWindowLayout(root){
       opaqueWindowColor(root.ownerDocument.querySelector?.('meta[name="theme-color"]')?.content);
     const message={type:'layout',viewport:{width:win.innerWidth,height:win.innerHeight},
       dragRegions:state.visible&&safe?windowDragRegions(state.rect,blocked):[],background,
-      ...(state.version===2?{settings:settings()}:{})};
+      ...(state.version>=2?{settings:settings()}:{})};
     if(state.version===1)clearSettings();
     const signature=JSON.stringify([state.version,state.revision,message]);
     if(signature!==last&&send(win,state,message))last=signature;

@@ -162,6 +162,48 @@ try{
  await openSettingsPage(page,'updates');await expect(action().getByRole('status')).toHaveText('Update status needs checking');
  await expect(entry()).toHaveCount(0);assert.equal(updateCalls().length,5);await draftKept();
  cases.push('Closing and reopening Settings retains an unknown current request without resubmission');
+
+ phase='native local maintenance presentation';
+ const nativePresentation=async(localMaintenance,version=3)=>page.evaluate(({localMaintenance,version})=>{
+  const state={version,revision:(window.amplifierWindow?.getState()?.revision||0)+1,
+   origin:location.origin,visible:false,rect:null,scale:1,computerName:'This computer',localMaintenance};
+  window.amplifierWindow={version,getState:()=>state,postMessage:()=>{}};
+  window.dispatchEvent(new Event('amplifier-window-changed'));
+ },{localMaintenance,version});
+ const check=()=>updates.locator('[data-part="update-controls"]').getByRole('button',{name:'Check for updates',exact:true});
+ await nativePresentation(true);
+ await expect(check()).toHaveCount(0);await expect(entry()).toHaveCount(0);
+ await expect(action().getByRole('alert')).toContainText('outcome is unknown');
+ assert.equal(updateCalls().length,5);await draftKept();
+ await expect(advanced.locator('[data-part="application-update"]')).toHaveCount(1);
+ await expect(updates.locator(':scope > [data-part="application-update"]')).toHaveCount(0);
+ await expect(updates.getByLabel('Update channel',{exact:true})).toBeVisible();
+ await expect(updates.getByLabel('Keep Amplifier up to date',{exact:true})).toBeVisible();
+ cases.push('Local native presentation keeps the original unknown result and shared preferences without duplicate primary controls');
+
+ // A new host observation ends the earlier unknown request. Presentation does
+ // not reconcile it, submit an update or change its target by itself.
+ loseUpdateReply=false;await project({...busy,canSuspend:true,requestId:'confirmed-service-result'});
+ const continuation=()=>action().getByRole('button',{name:'Choose when to restart…',exact:true});
+ await expect(continuation()).toBeVisible();await expect(entry()).toHaveCount(0);
+ await continuation().focus();await page.keyboard.press('Enter');
+ await expect(dialog.getByRole('button',{name:'Update when idle',exact:true})).toBeVisible();
+ await expect(dialog.getByRole('button',{name:'Suspend and update',exact:true})).toBeVisible();
+ await dialog.getByRole('button',{name:'Update when idle',exact:true}).click();
+ await expect.poll(()=>updateCalls().length).toBe(6);
+ await expect(action().getByRole('status')).toHaveText('Waiting for current work');
+ await action().getByRole('button',{name:'Cancel update',exact:true}).click();
+ await expect.poll(()=>updateCalls().length).toBe(7);
+ assert.deepEqual(updateCalls()[6].args,{...target,requestId:updateCalls()[5].id});
+ await project(ready);await expect(entry()).toHaveCount(0);await expect(continuation()).toHaveCount(0);
+ await draftKept();assert.equal(updateCalls().length,7);
+ cases.push('Native maintenance retains exact wait/suspend/cancel choices but has no second idle Update gesture');
+
+ await nativePresentation(false);await expect(entry()).toBeVisible();await expect(check()).toBeVisible();
+ await nativePresentation(true,2);await expect(entry()).toBeVisible();await expect(check()).toBeVisible();
+ await nativePresentation(undefined);await expect(entry()).toBeVisible();await expect(check()).toBeVisible();
+ await draftKept();assert.equal(updateCalls().length,7);
+ cases.push('Remote, earlier and invalid native adapters retain ordinary service controls without a reload or implicit action');
  assert.deepEqual(errors,[]);passed=true;
 }catch(error){failure=String(error.stack||error);process.exitCode=1;console.error(failure);await capture('failure').catch(()=>{})}
 finally{
