@@ -15,6 +15,7 @@ test('native state exposes only display values; addresses and private fields are
  const read=nativeSettingsSnapshot(s);assert.equal(read.connections[1].status,'saved');assert.equal(read.connections[1].tempoStatus,'Not enabled');assert.equal(read.deviceName,'This Mac');assert.equal(read.localService.canStop,true);
  assert.equal(read.secret,undefined);assert.equal(read.preferences.token,undefined);assert.equal(read.connections[0].token,undefined);assert.equal(read.connections[0].address,undefined);
  assert.equal(read.localService.canRemoveHost,false);assert.equal(read.canRemoveApp,false);
+ s.updates.automatic=null;assert.equal(nativeSettingsSnapshot(s).updates.automatic,null);
 });
 test('unbound and malformed native states never produce local controls',()=>{
  for(const patch of [{version:2},{revision:-1},{revision:NaN},{deviceName:''},{deviceName:'x\0y'},{platform:'other'},{connections:null},{localService:{state:'assumed',summary:'Ready'}},{updates:null}])assert.equal(nativeSettingsSnapshot({...snapshot(),...patch}),null);

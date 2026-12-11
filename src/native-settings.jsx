@@ -42,7 +42,7 @@ export function NativeSettingsContent({native,group,offline=false}){
    <details><summary>Connection options</summary>{row.tempoStatus&&<p>Tempo: {row.tempoStatus}</p>}<div className="a-native-setting-controls"><Action native={native} action="connection-edit" args={{id:row.id}}>Edit connection…</Action>{!row.isDefault&&<Action native={native} action="connection-default" args={{id:row.id}}>Open by default</Action>}<Action native={native} action="connection-tempo" args={{id:row.id}}>{s.pairingConnectionId===row.id?'Cancel approval':'Connect Tempo…'}</Action>{row.status!=='disconnected'&&<Action native={native} action="connection-disconnect" args={{id:row.id}}>Disconnect</Action>}<Action native={native} action="connection-forget" args={{id:row.id}}>Forget…</Action></div></details>
   </div>)}
   <div className="a-native-setting-controls"><Action native={native} action="connection-add">Add computer…</Action><Action native={native} action="connection-local">Use this computer</Action></div>
-  {offline&&<Row title="Connected apps" detail="Review apps approved to connect to this Amplifier."><Action native={native} action="manage-devices">Manage connected apps…</Action></Row>}
+  {offline&&s.currentConnectionId&&<Row title="Connected apps" detail="Review apps approved to connect to this Amplifier."><Action native={native} action="manage-devices">Manage connected apps…</Action></Row>}
  </section>;
  if(group==='appearance')return <section className="a-native-settings-block" aria-label="Notifications and Tempo"><h4>Notifications & Tempo</h4>{scope}
   <Toggle native={native} name="notificationsEnabled" title="Show notifications"/>
@@ -60,10 +60,10 @@ export function NativeSettingsContent({native,group,offline=false}){
  </section>;
  if(group==='updates')return <section className="a-native-settings-block" aria-label="Installation updates"><h4>Amplifier on {s.deviceName}</h4>
   <p role="status">{s.updates.summary}</p><div className="a-native-setting-controls"><Action native={native} action="update-check" disabled={!s.updates.canCheck}>{s.connectedHost?.isLocal===true?'Check for updates':'Check desktop app updates'}</Action>{s.updates.canUpdate&&<Action native={native} action="update-install">Update Amplifier</Action>}</div>
-  <details><summary>Desktop update details</summary><Row title="Check for desktop app updates automatically"><input type="checkbox" aria-label="Check for desktop app updates automatically" checked={s.updates.automatic} disabled={!!native.pending} onChange={event=>native.perform('update-automatic',{value:event.target.checked})}/></Row></details>
+  {typeof s.updates.automatic==='boolean'&&<details><summary>Desktop update details</summary><Row title="Check for desktop app updates automatically"><input type="checkbox" aria-label="Check for desktop app updates automatically" checked={s.updates.automatic} disabled={!!native.pending} onChange={event=>native.perform('update-automatic',{value:event.target.checked})}/></Row></details>}
   {service.canRepair&&<details><summary>Repair this installation</summary><p>Repair keeps your chats and settings.</p><Action native={native} action="repair">Open repair…</Action></details>}
  </section>;
- if(group==='privacy')return <section className="a-native-settings-block" aria-label="Local access and installation"><h4>Connected app access</h4>{scope}<Action native={native} action="manage-devices">Manage connected apps…</Action>
+ if(group==='privacy')return <section className="a-native-settings-block" aria-label="Local access and installation"><h4>Connected app access</h4>{scope}{s.currentConnectionId?<Action native={native} action="manage-devices">Manage connected apps…</Action>:<p>Open a saved workspace to review its connected apps.</p>}
   <details><summary>Reset or remove</summary>{service.canReset&&<Action native={native} action="reset">Reset preferences…</Action>}{service.canRemoveHost&&<Action native={native} action="remove-host">Remove local service…</Action>}{s.canRemoveApp&&<Action native={native} action="remove-app">Remove Amplifier app…</Action>}</details>
  </section>;
  return null;

@@ -59,7 +59,8 @@ idempotent. A snapshot contains `version:1`, a monotonic integer `revision`,
   canRemoveHost}`. State is `running|stopped|unknown|busy`; all action flags default
   to false. A remote workspace does not grant local maintenance authority.
 - `updates`: `{summary,canCheck,canUpdate,automatic}`. On Mac, `automatic` means
-  Sparkle's automatic desktop-app **checks**, not host auto-install policy. Its
+  Sparkle's automatic desktop-app **checks**, not host auto-install policy; null
+  means this desktop updater is unavailable and hides that control. Its
   distinctly labeled control stays under Desktop update details; the host's
   existing automatic-update policy stays with its existing owner.
 - Optional `login:{detail,needsApproval}`, `notice`, and `canRemoveApp`.
