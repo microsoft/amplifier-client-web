@@ -22,7 +22,7 @@ export function nativeSettingsSnapshot(value){
   connections:value.connections.map(row=>({id:row.id,name:row.name,isDefault:row.isDefault,status:row.status,tempoStatus:label(row.tempoStatus)?row.tempoStatus:null})),currentConnectionId:label(value.currentConnectionId)?value.currentConnectionId:null,pairingConnectionId:label(value.pairingConnectionId)?value.pairingConnectionId:null,
   connectedHost:value.connectedHost?{id:value.connectedHost.id,name:value.connectedHost.name,isLocal:value.connectedHost.isLocal,available:value.connectedHost.available}:null,
   localService:{state:value.localService.state,summary:value.localService.summary,...flags(value.localService,['canStart','canStop','canRestart','canRepair','canReset','canRemoveHost'])},
-  updates:{summary:value.updates.summary,...flags(value.updates,['canCheck','canUpdate','automatic'])},
+  updates:{summary:value.updates.summary,...flags(value.updates,['canCheck','canUpdate']),automatic:typeof value.updates.automatic==='boolean'?value.updates.automatic:null},
   login:value.login&&label(value.login.detail)?{detail:value.login.detail,needsApproval:value.login.needsApproval===true}:null,
   canRemoveApp:value.canRemoveApp===true,notice:label(value.notice)?value.notice:''};
 }
