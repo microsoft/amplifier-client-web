@@ -1,13 +1,14 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useRef,useState} from 'react';
 
 const basename=path=>path?.split(/[\\/]/).filter(Boolean).pop()||'Repository';
 export function IntegrationValidation({session,act,candidate}){
  const key='amplifier-integration-validation:'+session.id;
- const [pending,setPending]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key)||'null')}catch{return null}});
+ const [pending,setPending]=useState(()=>{try{return JSON.parse(viewStorage.getItem(key)||'null')}catch{return null}});
  const [repository,setRepository]=useState(''),[command,setCommand]=useState(''),[timeout,setTimeout]=useState(300),[runs,setRuns]=useState([]),[choices,setChoices]=useState({}),[ids,setIds]=useState(''),[results,setResults]=useState('[]'),[value,setValue]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[next,setNext]=useState(null);
  const inflight=useRef(false),scope=useRef(candidate?.id),visit=useRef(0);scope.current=candidate?.id;
  useEffect(()=>{visit.current++;setIds('');setResults('[]');setNext(null);setValue(null);setError('');return()=>{visit.current++}},[candidate?.id]);
- const retain=request=>{setPending(request);try{request?sessionStorage.setItem(key,JSON.stringify(request)):sessionStorage.removeItem(key)}catch{}};
+ const retain=request=>{setPending(request);try{request?viewStorage.setItem(key,JSON.stringify(request)):viewStorage.removeItem(key)}catch{}};
  const addRun=run=>{setRuns(previous=>[...previous.filter(row=>row.id!==run.id),run].slice(-64));setChoices(previous=>({...previous,[run.captureId]:{...previous[run.captureId],[run.repositoryPath]:run.id}}))};
  const run=async(action,args)=>{if(inflight.current)return;const request=pending||{action,args:{sessionId:session.id,...args},id:crypto.randomUUID()};retain(request);inflight.current=true;setBusy(true);setError('');try{
   const response=await act(request.action,request.args,{id:request.id});

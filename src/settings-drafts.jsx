@@ -1,6 +1,8 @@
 import React,{createContext,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 
 const DraftContext=createContext(null);
+const mountedDraftOwners=new Set();
+export const hasUnsavedSettings=()=>[...mountedDraftOwners].some(read=>read());
 const focusable='input,textarea,select,button,a[href],summary,[tabindex]';
 function usableFocus(node){
  if(!node?.isConnected||!node.focus||node.ownerDocument?.visibilityState==='hidden'
@@ -42,6 +44,9 @@ export function useSettingsDrafts({ownerRef:providedOwner,scope=null}={}){
  const register=useCallback((id,entry)=>{const changed=!!entries.current.get(id)?.dirty!==!!entry.dirty;entries.current.set(id,entry);if(changed)recount()},[recount]);
  const remove=useCallback(id=>{if(entries.current.delete(id))recount()},[recount]);
  const hasUnsaved=useCallback(()=>[...entries.current.values()].some(entry=>entry.dirty),[]);
+ // Restart observes these existing owners; it never confirms/discards an edit.
+ const restartBlocked=useCallback(()=>[...entries.current.values()].some(entry=>entry.dirty&&entry.restartSafe!==true),[]);
+ useLayoutEffect(()=>{mountedDraftOwners.add(restartBlocked);return()=>mountedDraftOwners.delete(restartBlocked)},[restartBlocked]);
  const confirmClose=useCallback(()=>{
   const dirty=[...entries.current.values()].filter(entry=>entry.dirty);
   if(!dirty.length)return Promise.resolve(true);

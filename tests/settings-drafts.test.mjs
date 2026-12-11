@@ -4,7 +4,7 @@ import React,{act as renderAct,useLayoutEffect} from 'react';
 import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {SettingsDraftProvider,useSettingsDraft,useSettingsDrafts,useGuardedSettingsPanel,useGuardedSettingsDraft}=await server.ssrLoadModule('/src/settings-drafts.jsx');
+const {SettingsDraftProvider,useSettingsDraft,useSettingsDrafts,useGuardedSettingsPanel,useGuardedSettingsDraft,hasUnsavedSettings}=await server.ssrLoadModule('/src/settings-drafts.jsx');
 const {useSettingsHistory}=await server.ssrLoadModule('/src/settings-layout.jsx');
 const {settingsTrail,settingsBaseNavigation}=await server.ssrLoadModule('/src/settings-mobile.js');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -14,6 +14,17 @@ function Draft({entry}){useSettingsDraft('connection',entry);return null}
 let guard;
 function Fixture({entry}){guard=useSettingsDrafts();return React.createElement(SettingsDraftProvider,{value:guard.context},React.createElement(Draft,{entry}),guard.dialog)}
 const click=(root,label)=>root.root.findAllByType('button').find(button=>button.children.includes(label)).props.onClick();
+test('native restart observes only live unsaved drafts while keeping ordinary navigation protection',async()=>{
+ let root;const entry={label:'Capacity settings',dirty:true,review:()=>{},discard:()=>{}};
+ try{
+  await renderAct(async()=>root=create(React.createElement(Fixture,{entry})));
+  assert.equal(hasUnsavedSettings(),true);
+  await renderAct(async()=>root.update(React.createElement(Fixture,{entry:{...entry,restartSafe:true}})));
+  assert.equal(hasUnsavedSettings(),false,'A persisted uncertain request needs no duplicate close barrier');
+  assert.equal(guard.hasUnsaved(),true,'Ordinary discard/navigation still respects that pending request');
+  await renderAct(async()=>root.unmount());root=null;assert.equal(hasUnsavedSettings(),false);
+ }finally{if(root)await renderAct(async()=>root.unmount())}
+});
 test('a committed unsaved settings edit blocks navigation before passive effects run',async()=>{
  const observations=[];let root;
  function CommitProbe({dirty}){

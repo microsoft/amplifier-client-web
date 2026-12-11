@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import './coordination.css';
 import {WorkspaceReview} from './workspace-review.jsx';
@@ -36,10 +37,10 @@ export function CoordinationPanel({dispatch,sessionId,session,onOpenChat,expecte
 function CoordinationTargets({dispatch,sessionId,expectedWorkspace,onScopeInvalid}){
  // Session storage is isolated by origin and tab; client IDs rotate on reload.
  const storageKey='amplifier-coordination-v1';
- const [saved,setSaved]=useState(()=>{try{return {...empty,...JSON.parse(sessionStorage.getItem(storageKey)||'null')}}catch{return empty}});
+ const [saved,setSaved]=useState(()=>{try{return {...empty,...JSON.parse(viewStorage.getItem(storageKey)||'null')}}catch{return empty}});
  const inflight=useRef(new Set()),refreshRead=useRef(0),mounted=useRef(false);
  const savedRef=useRef(saved),[items,setItems]=useState([]),[error,setError]=useState(''),[refreshError,setRefreshError]=useState(''),[waitError,setWaitError]=useState(''),[notice,setNotice]=useState(''),[working,setWorking]=useState(null),[waiting,setWaiting]=useState(false);
- const write=update=>{const next=update(savedRef.current);savedRef.current=next;setSaved(next);try{sessionStorage.setItem(storageKey,JSON.stringify(next))}catch{setNotice('This browser could not save delivery cursors. Reports may appear again after reload.')}};
+ const write=update=>{const next=update(savedRef.current);savedRef.current=next;setSaved(next);try{viewStorage.setItem(storageKey,JSON.stringify(next))}catch{setNotice('This browser could not save delivery cursors. Reports may appear again after reload.')}};
  const refresh=async()=>{
   if(!mounted.current)return;
   const read=++refreshRead.current,isCurrent=()=>mounted.current&&read===refreshRead.current;

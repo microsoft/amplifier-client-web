@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useCallback,useId,useLayoutEffect,useRef,useState} from 'react';
 const key='amplifier.messageOutbox.v1';
 export function readOutbox(storage){
@@ -44,12 +45,12 @@ export function ClosedDeliveryItems({entries,sessionId,scope,reopen}){
  </details>;
 }
 export function useMessageOutbox(){
- const [entries,setEntries]=useState(()=>{try{return readOutbox(sessionStorage)}catch{return []}}),current=useRef(entries),[storageError,setStorageError]=useState(false);
+ const [entries,setEntries]=useState(()=>{try{return readOutbox(viewStorage)}catch{return []}}),current=useRef(entries),[storageError,setStorageError]=useState(false);
  const update=useCallback((id,patch)=>{
   const rows=current.current,found=rows.some(row=>row.id===id);
   if(!found&&patch!==null&&!patch.commandId)return; // A late reply cannot recreate an already acknowledged entry.
   const next=patch===null?rows.filter(row=>row.id!==id):found?rows.map(row=>row.id===id?{...row,...patch}:row):[...rows,{id,...patch}];
-  current.current=next;setEntries(next);try{sessionStorage.setItem(key,JSON.stringify(next));setStorageError(false)}catch{setStorageError(true)}
+  current.current=next;setEntries(next);try{viewStorage.setItem(key,JSON.stringify(next));setStorageError(false)}catch{setStorageError(true)}
   return next.find(row=>row.id===id);
  },[]);
  const acknowledge=useCallback((sessionId,inputId,receipt,scope)=>{

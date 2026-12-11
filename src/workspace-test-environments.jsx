@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useId,useRef,useState} from 'react';
 
 function unwrap(outer){
@@ -65,12 +66,12 @@ function removalResult(value,target){
 export function TaskEnvironments({workspaceId,sessionId,act,active,readOnly}){
  const form=useId(),visit=useRef(0),inFlight=useRef(false),live=useRef(active),mounted=useRef(false);
  const key='amplifier-test-environment:'+workspaceId+':'+sessionId;
- const [draft,setDraft]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key))||{profileId:'linux-python',command:'',pending:null}}catch{return {profileId:'linux-python',command:'',pending:null}}});
+ const [draft,setDraft]=useState(()=>{try{return JSON.parse(viewStorage.getItem(key))||{profileId:'linux-python',command:'',pending:null}}catch{return {profileId:'linux-python',command:'',pending:null}}});
  const [page,setPage]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[request,setRequest]=useState(null),[removing,setRemoving]=useState(null),[fullCopy,setFullCopy]=useState(false),[checkOutput,setCheckOutput]=useState(null);
  const [inspection,setInspection]=useState(null),inspectionEpoch=useRef(0),pageScope=useRef(null),current=useRef(null);
  current.current={key,active,page};
  const pending=useRef(draft.pending);
- const retain=(value,required=false)=>{try{sessionStorage.setItem(key,JSON.stringify(value))}catch{if(required)return false}pending.current=value.pending;if(mounted.current)setDraft(value);return true};
+ const retain=(value,required=false)=>{try{viewStorage.setItem(key,JSON.stringify(value))}catch{if(required)return false}pending.current=value.pending;if(mounted.current)setDraft(value);return true};
  const refresh=async(offset=page?.offset||0)=>{
   inspectionEpoch.current++;setInspection(null);
   const token=++visit.current;
@@ -88,7 +89,7 @@ export function TaskEnvironments({workspaceId,sessionId,act,active,readOnly}){
   const saved=pending.current||{action,args:{workspaceId,sessionId,...args,requestId:args.requestId||crypto.randomUUID()},id:crypto.randomUUID()};
   if(!retain({...draft,pending:saved},true)){setError('This tab cannot save a recovery receipt. Allow browser storage or use another tab before changing the environment. Nothing was sent.');return}
   // A late response from an old mount must not clear a newer saved request.
-  const clearPending=()=>{try{const retained=JSON.parse(sessionStorage.getItem(key));if(retained?.pending?.id!==saved.id)return true;return retain({...retained,pending:null},true)}catch{return false}};
+  const clearPending=()=>{try{const retained=JSON.parse(viewStorage.getItem(key));if(retained?.pending?.id!==saved.id)return true;return retain({...retained,pending:null},true)}catch{return false}};
   inFlight.current=true;setBusy(true);setError('');
   try{
    const result=unwrap(await act(saved.action,saved.args,{id:saved.id}));

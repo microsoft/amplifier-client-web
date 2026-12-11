@@ -1,3 +1,4 @@
+import {viewStorage,registerViewStorageFlush} from './view-storage.js';
 import React,{createContext,useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronRight} from 'lucide-react';
 
@@ -12,11 +13,11 @@ export function useCanvasSectionStatus(status){
  useEffect(()=>{report?.(status||'');return()=>report?.('')},[report,status]);
 }
 export function useCanvasOverviewState(state){
- const [records,setRecords]=useState(()=>{try{const value=JSON.parse(sessionStorage.getItem(localKey)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return {}}});
+ const [records,setRecords]=useState(()=>{try{const value=JSON.parse(viewStorage.getItem(localKey)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return {}}});
  const key=JSON.stringify([state.selectedWorkspaceId,state.selectedSessionId]),draft=state.view?.canvasDraft||{};
  const update=value=>setRecords(previous=>{
   const next=Object.fromEntries([...Object.entries(previous).filter(([id])=>id!==key).slice(-99),[key,{...previous[key],...value}]]);
-  try{sessionStorage.setItem(localKey,JSON.stringify(next))}catch{}
+  try{viewStorage.setItem(localKey,JSON.stringify(next))}catch{}
   return next;
  });
  return [{...draft,...records[key]},update];
@@ -41,10 +42,11 @@ export function useCanvasReading(ref,sessionId,name,visible){
   const node=ref.current;if(!node||!sessionId)return;
   const key='amplifier.canvas-reading.v1:'+sessionId+':'+name;
   let offset=saved.current.get(key);
-  if(offset===undefined)try{offset=JSON.parse(sessionStorage.getItem(key)||'null')}catch{}
+  if(offset===undefined)try{offset=JSON.parse(viewStorage.getItem(key)||'null')}catch{}
   if(visible)node[name==='tabs'?'scrollLeft':'scrollTop']=Number.isFinite(offset)&&offset>=0?offset:0;
   let timer;
-  const persist=()=>{try{sessionStorage.setItem(key,JSON.stringify(saved.current.get(key)))}catch{}};
+  const persist=()=>{try{viewStorage.setItem(key,JSON.stringify(saved.current.get(key)))}catch{}};
+  const unregister=registerViewStorageFlush(()=>{if(saved.current.has(key))persist()});
   const remember=()=>{
    if(!visible||!node.getClientRects().length)return;
    const value=node[name==='tabs'?'scrollLeft':'scrollTop'];
@@ -54,6 +56,6 @@ export function useCanvasReading(ref,sessionId,name,visible){
   };
   node.addEventListener('scroll',remember,{passive:true});
   window.addEventListener('pagehide',persist);
-  return()=>{clearTimeout(timer);if(saved.current.has(key))persist();node.removeEventListener('scroll',remember);window.removeEventListener('pagehide',persist)};
+  return()=>{unregister();clearTimeout(timer);if(saved.current.has(key))persist();node.removeEventListener('scroll',remember);window.removeEventListener('pagehide',persist)};
  },[ref,sessionId,name,visible]);
 }

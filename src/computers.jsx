@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{createContext,useCallback,useContext,useEffect,useRef,useState} from 'react';
 import {Monitor,ChevronDown,ExternalLink,X,Square,Eye} from 'lucide-react';
 import {settingsPatch} from './settings-navigation';
@@ -17,7 +18,7 @@ const connectionChanges=new EventTarget();
 const identity=value=>typeof value==='string'&&value.length>0&&value.length<=512;
 function connectionReference(key,account){
  try{
-  const text=sessionStorage.getItem(key);if(text===null)return null;
+  const text=viewStorage.getItem(key);if(text===null)return null;
   if(text.length>4096)throw Error();
   const value=JSON.parse(text);
   if(!value||Object.keys(value).sort().join(',')!=='account,client,deviceId,host,id,sessionId,version'||value.version!==1||
@@ -30,8 +31,8 @@ function connectionReference(key,account){
 function clearConnection(key,account,reference){
  const saved=connectionReference(key,account);
  if(saved&&Object.keys(reference).some(field=>saved[field]!==reference[field]))throw Error('Another connection request needs its own result check.');
- sessionStorage.removeItem(key);
- if(sessionStorage.getItem(key)!==null)throw Error('Could not clear the saved connection request. Check its result again.');
+ viewStorage.removeItem(key);
+ if(viewStorage.getItem(key)!==null)throw Error('Could not clear the saved connection request. Check its result again.');
  connectionChanges.dispatchEvent(new Event('change'));
 }
 function connectionResult(value,id){
@@ -117,8 +118,8 @@ function BoundComputersProvider({state,session,act,onShare,children,account,host
   try{
    auth=connectionAuthentication(account,host);
    reference={version:1,id:crypto.randomUUID(),account,host,client,sessionId:sid,deviceId:args.deviceId||null};
-   const text=JSON.stringify(reference);sessionStorage.setItem(key,text);
-   if(sessionStorage.getItem(key)!==text)throw Error();
+   const text=JSON.stringify(reference);viewStorage.setItem(key,text);
+   if(viewStorage.getItem(key)!==text)throw Error();
   }catch{setError('This browser could not safely keep track of the connection request. Nothing was submitted. Check that you are signed in and session storage is available.');return null}
   connecting.current=true;connectionOwner.current=reference;setConnection(reference);
   connectionChanges.dispatchEvent(new Event('change'));setPending('connect');setError('');setHandoff(null);

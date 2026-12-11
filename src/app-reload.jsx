@@ -1,18 +1,34 @@
-import React,{createContext,useContext,useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import React,{createContext,useContext,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {RefreshCw} from 'lucide-react';
 import {frontendBuild} from './feedback-diagnostics';
 import {createBuildDiscovery,reloadWhenSaved} from './app-reload.js';
 import './app-reload.css';
 import {subscribeCanvasReload,hasLocalCanvasEdits,canvasReloadBlocked,canvasReloadMessage} from './canvas-reload-guard.js';
+import {viewStorageOwner,flushViewStorage} from './view-storage.js';
+import {NativeViewRestartContext} from './native-view-entry.jsx';
+import {hasUnsavedSettings} from './settings-drafts.jsx';
 
 export const AppReloadContext=createContext(null);
-export function useAppReload({client,blocked,prepare,canvasWorkspace}){
+export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorkspace,restartBlocked=()=>null}){
  const [installed,setInstalled]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const localDirty=useSyncExternalStore(subscribeCanvasReload,hasLocalCanvasEdits,()=>false);
  const workspace=useRef(canvasWorkspace);workspace.current=canvasWorkspace;
  const currentBlocked=useRef(blocked);currentBlocked.current=blocked;
  const reloadBlocked=blocked||(localDirty||canvasWorkspace?.views?.some(view=>view.dirty)?canvasReloadMessage:'');
  const pending=useRef(false),preparation=useRef(prepare);preparation.current=prepare;
+ const restartOwner=useContext(NativeViewRestartContext);
+ const restart=useRef({restartBlocked,prepareRestart});restart.current={restartBlocked,prepareRestart};
+ useLayoutEffect(()=>{
+  if(!restartOwner||!viewStorageOwner.identity())return;
+  const owner={
+   blocked:()=>!viewStorageOwner.attached()?'not-ready':
+    hasUnsavedSettings()||canvasReloadBlocked(workspace.current)?'unsaved-editor':
+    currentBlocked.current?'local-effect':restart.current.restartBlocked()||(!viewStorageOwner.ready()?'storage-unavailable':null),
+   prepare:async()=>{await restart.current.prepareRestart();await flushViewStorage()},
+  };
+  restartOwner.current=owner;
+  return()=>{if(restartOwner.current===owner)restartOwner.current=null};
+ },[restartOwner]);
  const discovery=useRef(null);
  useEffect(()=>{
   const owner=createBuildDiscovery({loaded:frontendBuild,onInstalled:setInstalled});discovery.current=owner;

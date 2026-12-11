@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useRef,useState} from 'react';
 import {IntegrationValidation} from './integration-validation';
 
@@ -14,7 +15,7 @@ export function IntegrationEvidence({session,act}){
  const [dependencies,setDependencies]=useState('[]'),[manual,setManual]=useState('[]'),[purpose,setPurpose]=useState(''),[candidate,setCandidate]=useState(null),[result,setResult]=useState(null),[receipts,setReceipts]=useState([]),[next,setNext]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const inFlight=useRef(false),choices=repositoryChoices(session),source=session.worktreeInspection?.repository;
  const selected=repository||choices[0]?.path||'custom';
- const remember=value=>{setCandidate(value);try{sessionStorage.setItem('amplifier-integration-candidate:'+session.id,value.id)}catch{}};
+ const remember=value=>{setCandidate(value);try{viewStorage.setItem('amplifier-integration-candidate:'+session.id,value.id)}catch{}};
  const run=async(action,args={})=>{if(inFlight.current)return;inFlight.current=true;setBusy(true);setError('');try{
   const response=await act(action,{sessionId:session.id,...args});
   if(!response?.accepted||!response.result)throw Error(response?.error||'No confirmed observation. Read saved observations before trying again.');
@@ -29,7 +30,7 @@ export function IntegrationEvidence({session,act}){
  const inspect=()=>{try{return run('runtime.provenance',{modules:deps().map(row=>row.module)})}catch(e){setError(e.message)}};
  const capture=()=>{try{return run('integration.capture',{purpose,repositories:repositories.map(({repositoryPath,sourceRevision})=>({repositoryPath,sourceRevision})),dependencies:deps()})}catch(e){setError(e.message)}};
  const importManual=()=>{try{const rows=JSON.parse(manual);if(!Array.isArray(rows)||rows.length>8||rows.some(row=>typeof row.repositoryPath!=='string'||!row.repositoryPath||typeof row.sourceRevision!=='string'||!row.sourceRevision)||new Set(rows.map(row=>row.repositoryPath)).size!==rows.length)throw Error('Use up to eight distinct repository paths with exact source revisions.');setRepositories(rows.map(({repositoryPath,sourceRevision})=>({repositoryPath,sourceRevision})));setError('')}catch(e){setError(e.message)}};
- const restore=event=>{if(event.target!==event.currentTarget||!event.currentTarget.open||candidate||busy)return;try{const id=sessionStorage.getItem('amplifier-integration-candidate:'+session.id);if(id)void run('integration.read',{id})}catch{}};
+ const restore=event=>{if(event.target!==event.currentTarget||!event.currentTarget.open||candidate||busy)return;try{const id=viewStorage.getItem('amplifier-integration-candidate:'+session.id);if(id)void run('integration.read',{id})}catch{}};
  return <details data-review-target="integration" className="a-integration-work" data-part="integration-evidence" onToggle={restore}><summary>Combine and check work</summary>
   <p>Choose the repositories to check together. Save their current versions, run your checks, then collect the results. This does not merge files or publish anything.</p>
   <label htmlFor="candidate-repository">Repository or working copy</label><select id="candidate-repository" value={selected} disabled={busy} onChange={e=>setRepository(e.target.value)}>{choices.map(row=><option key={row.path} value={row.path}>{repositoryName(row.path)} · {row.label}{choices.filter(other=>repositoryName(other.path)===repositoryName(row.path)).length>1?' · '+row.path:''}</option>)}<option value="custom">Another repository folder…</option></select>

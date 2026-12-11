@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useRef,useState} from 'react';
 import {IntegrationEvidence} from './integration-evidence';
 
@@ -32,8 +33,8 @@ function WorktreeMoveReceipt({row,sessionId,act}){
 export function WorktreeControls({session,act}){
  const [repositoryPath,setRepositoryPath]=useState(''),[ref,setRef]=useState('HEAD'),[branch,setBranch]=useState(''),[carry,setCarry]=useState(false),[path,setPath]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const storageKey='amplifier-checkout-change:'+session.id;
- const [pending,setPending]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(storageKey)||'null')}catch{return null}});
- const retain=value=>{setPending(value);try{value?sessionStorage.setItem(storageKey,JSON.stringify(value)):sessionStorage.removeItem(storageKey)}catch{}};
+ const [pending,setPending]=useState(()=>{try{return JSON.parse(viewStorage.getItem(storageKey)||'null')}catch{return null}});
+ const retain=value=>{setPending(value);try{value?viewStorage.setItem(storageKey,JSON.stringify(value)):viewStorage.removeItem(storageKey)}catch{}};
  const relocate=async(action,args)=>{if(busy)return;const request=pending||{action,args:{sessionId:session.id,...args},id:crypto.randomUUID()};retain(request);setBusy(true);try{const response=await act(request.action,request.args,{id:request.id});if(response?.accepted)retain(null)}finally{setBusy(false)}};
  const run=async(action,args={})=>{setBusy(true);setError('');try{const result=await act(action,{sessionId:session.id,...args});if(result?.accepted!==true)throw Error(result?.error||'No confirmed response. Inspect the saved checkout status before trying again.');return result}catch(e){setError(e.message||'The checkout result could not be confirmed. Inspect its saved status.')}finally{setBusy(false)}};
  const inspected=(session.worktreeInspection?.repositorySelection||'')===repositoryPath.trim()?session.worktreeInspection:null,working=session.workingDirectory||session.workspace;

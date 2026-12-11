@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 
 const textFor=intent=>(intent?.paths||[]).map(row=>row.path+(row.kind==='directory'&&!row.path.endsWith('/')?'/':'')).join('\n');
@@ -8,7 +9,7 @@ export function WorkspaceAwareness(props){
 
 function WorkspaceAwarenessView({dispatch,sessionId,context,refresh}){
  const key='amplifier-file-intent-draft:'+sessionId,fieldId=useId();
- const [draft,setDraft]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key)||'null')}catch{return null}});
+ const [draft,setDraft]=useState(()=>{try{return JSON.parse(viewStorage.getItem(key)||'null')}catch{return null}});
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[inspected,setInspected]=useState(null);
  const [inspectError,setInspectError]=useState(null),inspectRequest=useRef(0);
  const [page,setPage]=useState(null),[offsets,setOffsets]=useState([0]),[paging,setPaging]=useState(false);
@@ -18,7 +19,7 @@ function WorkspaceAwarenessView({dispatch,sessionId,context,refresh}){
  useEffect(()=>{setPage(null);setOffsets([0])},[awareness]);
  useLayoutEffect(()=>()=>{inspectRequest.current++},[]);
  const loaded=own?.sessionId===sessionId&&awareness?.own.sessionId===sessionId;
- const saveDraft=value=>{setDraft(value);try{if(value)sessionStorage.setItem(key,JSON.stringify(value));else sessionStorage.removeItem(key)}catch{setNotice('Your draft stays on this page, but this browser could not save it for reload.')}};
+ const saveDraft=value=>{setDraft(value);try{if(value)viewStorage.setItem(key,JSON.stringify(value));else viewStorage.removeItem(key)}catch{setNotice('Your draft stays on this page, but this browser could not save it for reload.')}};
  useEffect(()=>{if(!draft)return;const prevent=event=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent)},[draft]);
  const edit=text=>saveDraft({text,revision:draft?.revision??own.revision,executionRevision:draft?.executionRevision??awareness.own.executionRevision,id:crypto.randomUUID()});
  const save=async event=>{

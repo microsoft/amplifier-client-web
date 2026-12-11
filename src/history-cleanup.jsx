@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {request} from './api';
 
@@ -15,7 +16,7 @@ const journalPrefix='amplifier.history-cleanup.pending.v1:';
 const recoveryChanges=new EventTarget();
 function readPending(key){
  try{
-  const text=sessionStorage.getItem(key);
+  const text=viewStorage.getItem(key);
   if(!text)return null;
   const value=JSON.parse(text);
   return value?.apply===true&&typeof value.commandId==='string'&&value.commandId&&typeof value.host==='string'&&typeof value.account==='string'?value:{unreadable:true,apply:true};
@@ -24,8 +25,8 @@ function readPending(key){
 function clearReference(key,commandId,notify=false){
  const retained=readPending(key);
  if(retained&&retained.commandId!==commandId)return;
- sessionStorage.removeItem(key);
- if(sessionStorage.getItem(key))throw Error('Could not clear the cleanup recovery reference. Check status again; cleanup will not be repeated.');
+ viewStorage.removeItem(key);
+ if(viewStorage.getItem(key))throw Error('Could not clear the cleanup recovery reference. Check status again; cleanup will not be repeated.');
  if(notify)recoveryChanges.dispatchEvent(new Event('change'));
 }
 export function HistoryCleanup(props){
@@ -98,8 +99,8 @@ function CleanupReview({state,act,readCompletion=readCleanupCompletion,account,h
    // command is persisted, and no mutation is replayed from this reference.
    try{
     const encoded=JSON.stringify({commandId:request.commandId,apply:true,account,host});
-    sessionStorage.setItem(journalKey,encoded);
-    if(sessionStorage.getItem(journalKey)!==encoded)throw Error('Recovery reference was not saved.');
+    viewStorage.setItem(journalKey,encoded);
+    if(viewStorage.getItem(journalKey)!==encoded)throw Error('Recovery reference was not saved.');
    }catch{flight.current=false;setError('This browser could not save a cleanup recovery reference. Nothing was submitted. Enable session storage and try again.');return}
   }
   currentPending.current=request;setReview(null);setPending(request);

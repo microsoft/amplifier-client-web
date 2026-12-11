@@ -1,6 +1,7 @@
 import {createDraftJournal} from './draft-journal.js';
 import {downloadBlobContent} from './appearance-library.js';
 import {sidebarPreferences} from './sidebar-preferences.js';
+import {viewStorage,viewStorageOwner} from './view-storage.js';
 // A page owns one presentation identity. Reload/duplicate restores a copy of
 // the previous view, never the same writable client as another live tab.
 export const clientId=crypto.randomUUID();
@@ -63,6 +64,7 @@ function observeAuthentication(res,generation){
   if(expired||replaced){
     authenticationGeneration++;
     authenticationBaseline=null;
+    viewStorageOwner.suspend();
     for(const listener of authenticationListeners)listener(res.status===401?null:scope);
   }
   if(res.status===401){authenticationScope=null;authenticationExpired=true}
@@ -76,9 +78,16 @@ export function clientUrl(path){
 }
 export function attachClient(signal){
   if(!attachment){
-    let resumeClientId;try{resumeClientId=sessionStorage.getItem('amplifier.clientId')||undefined}catch{}
+    let resume={};
+    try{resume=viewStorageOwner.resume()}catch(error){if(viewStorageOwner.identity())return Promise.reject(error)}
+    const {resumeClientId}=resume;
     const generation=authenticationGeneration;
-    attachment=request('/api/clients/attach',{method:'POST',signal,body:{clientId,resumeClientId,kind:'web',protocolVersion:1}}).then(async result=>{
+    attachment=request('/api/clients/attach',{method:'POST',signal,body:{clientId,...resume,kind:'web',protocolVersion:1}}).then(async result=>{
+      if(viewStorageOwner.identity()){
+       if(generation!==authenticationGeneration||result.clientId!==clientId||result.historyScope!==authenticationScope)
+        throw Object.assign(Error('Sign in again to restore this window.'),{authenticationChanged:generation!==authenticationGeneration});
+       viewStorageOwner.bind(result);
+      }
       // A tab's local question-recovery namespace survives any number of reloads,
       // even when its question is not mounted. It never addresses another client.
       // A requested predecessor is not an acknowledged resume. Older hosts with
@@ -88,9 +97,9 @@ export function attachClient(signal){
        const key=JSON.stringify(['amplifier.questionRecovery.v1',result.hostInstanceId,result.historyScope]);
        let questionRecoveryClientId=confirmedResume||clientId;
        try{
-        const old=JSON.parse(sessionStorage.getItem(key)||'null');
+        const old=JSON.parse(viewStorage.getItem(key)||'null');
         if(confirmedResume&&old?.clientId===confirmedResume&&typeof old.recoveryClientId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(old.recoveryClientId))questionRecoveryClientId=old.recoveryClientId;
-        sessionStorage.setItem(key,JSON.stringify({clientId,recoveryClientId:questionRecoveryClientId}));
+        viewStorage.setItem(key,JSON.stringify({clientId,recoveryClientId:questionRecoveryClientId}));
        }catch{}
        resumedPresentation=Object.freeze({clientId,resumeClientId:confirmedResume,resumedClientId:confirmedResume,questionRecoveryClientId,
         hostInstanceId:result.hostInstanceId,historyScope:result.historyScope,generation});
@@ -111,8 +120,8 @@ export function attachClient(signal){
         sidebarRestore=await sidebarRestorations.get(binding);
        }
       }
-      if(!journalResumed){draftJournal.resume(resumeClientId);journalResumed=true}
-      try{sessionStorage.setItem('amplifier.clientId',clientId)}catch{}
+      if(!journalResumed){draftJournal.resume(confirmedResume);journalResumed=true}
+      try{viewStorageOwner.remember(clientId)}catch{}
       // Restore into this new private view before opening its state stream. No
       // message is submitted and no runtime/conversation action is replayed.
       for(const entry of draftJournal.entries()){

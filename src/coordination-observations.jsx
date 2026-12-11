@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {cursorStore,portableClientTiming,recapCommitTiming} from './coordination-observations.js';
 import {recentActionTimings,recentRequestTimings,download} from './api.js';
@@ -6,7 +7,7 @@ export function CoordinationObservations({dispatch,sessionId}){
  const root=useRef(null),epoch=useRef(0),visible=useRef(false),store=useRef(null);
  const commitTiming=useRef(null);
  if(!commitTiming.current||commitTiming.current.sessionId!==sessionId)commitTiming.current={sessionId,timing:recapCommitTiming()};
- if(!store.current){let storage;try{storage=sessionStorage}catch{}store.current=cursorStore(storage)}
+ if(!store.current){let storage;try{storage=viewStorage}catch{}store.current=cursorStore(storage)}
  const [shown,setShown]=useState(false),[report,setReport]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[diagnostic,setDiagnostic]=useState(null);
  const painted=()=>visible.current&&document.visibilityState!=='hidden'&&!!root.current?.getClientRects().length;
  const load=async()=>{

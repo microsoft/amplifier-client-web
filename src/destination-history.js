@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 // Tab-private destinations, never conversation bodies, drafts, or replayable commands.
 const STORAGE_KEY='amplifier.destinationHistory';
 const MAX_ENTRIES=30, MAX_BYTES=65536, LABEL_LIMIT=160;
@@ -37,7 +38,7 @@ function cleanEntry(row){
   return {key:row.key,kind:row.kind,...(['chat','workspace'].includes(row.kind)?{id:row.id}:{}),...(row.kind==='workspace'?{tab:row.tab}:{}),label:text(row.label),...(row.kind==='chat'?{workspaceLabel:text(row.workspaceLabel)}:{})};
 }
 
-export function createDestinationHistory({storage=()=>globalThis.sessionStorage,key=()=>crypto.randomUUID(),changed=()=>{}}={}){
+export function createDestinationHistory({storage=()=>viewStorage,key=()=>crypto.randomUUID(),changed=()=>{}}={}){
   let scope=null,entries=[],recent=[],cursor=-1,detached=false,current=null,pending=null,loaded=false,memoryOnly=false,lastPublished=null,observed=null;
   const retiredScopes=new Set();
   const snapshot=()=>({entries:entries.map(row=>({...row})),recent:recent.map(row=>({...row})),cursor,detached,pending:!!pending,ready:!!scope,memoryOnly,

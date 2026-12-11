@@ -166,3 +166,97 @@ the native window. Completing the common Settings presentation requires those
 controls in the same window and appropriate groups; a second native preferences
 window or a native-menu-only entrance does not fulfill that promise. No local
 setting values, credentials or service commands cross the URL-entry path.
+
+## Retained native views and app-only restart
+
+The browser owns private view recovery. Before scripts run in a bound top-level
+document, a paired native app supplies this immutable identity separately from
+the presentation adapter:
+
+```js
+window.amplifierView = Object.freeze({
+  version: 1,
+  id: "0123456789abcdef0123456789abcdef", // 32 lowercase hex, opaque
+  origin: "https://computer.example:8765" // exact document origin
+});
+```
+
+Each retained computer view gets its own ID, including two views of the same
+computer in different windows. Native Preferences keep only these IDs, their
+existing registration/profile binding and window layout. An app-only restart
+reuses them; a new unrelated view never reuses another view's identity. A changed
+registration, origin or durable host identity retains the existing separate
+browser-profile boundary. Native does not save chat URLs, editor content,
+cookies, authentication or browser storage values.
+
+The client's single `viewStorage` owner leaves ordinary browser sessionStorage
+unchanged. Native recoverable entries use same-origin persistent storage with
+the opaque view ID and the authenticated `historyScope` as their namespace.
+Existing domain records retain their own validation and outcome rules; an
+uncertain submission keeps its original ID and is never automatically resent.
+No DOM Storage API is replaced and no native checkpoint copy is made.
+
+The retained predecessor is sent to the existing authenticated client attach as
+`resumeClientId` together with `resumeHistoryScope`. A first view sends neither.
+The paired host checks that scope **before** copying a predecessor and reports
+the actual `resumedClientId` and authenticated scope. A mismatch creates a fresh
+view. Native private readers mount only after this response and its
+authenticated response header agree. A new sign-in has a new history scope,
+even for the same person; the old records remain inert. Authentication expiry
+retires mounted native readers, and sign-in re-entry creates a fresh document
+and client ID. Pre-authentication appearance caching and the narrow post-sign-out
+Reset observation token retain their existing session-only owners.
+
+The web client exposes only this fixed restart interface:
+
+```js
+window.amplifierViewLifecycle = {
+  version: 1,
+  prepareRestart(requestId) { /* Promise of the receipt below */ },
+  cancelRestart(requestId) { /* synchronous cancellation */ }
+};
+// requestId: one native-owned 32-lowercase-hex ID for this attempt
+{version: 1, viewId: "0123456789abcdef0123456789abcdef",
+ requestId: "fedcba9876543210fedcba9876543210", ready: true}
+// Or ready:false and one fixed reason:
+// not-ready, unsaved-editor, local-effect, storage-unavailable,
+// preparation-failed, cancelled
+```
+
+The native adapter holds input in each exact participating view while preparing
+and closing. It correlates the receipt with its own current document token,
+origin, registration, view and request; a page-supplied origin is not authority.
+Any refusal, cancellation, navigation or invalid/uncertain response keeps the
+app open and restores input in **all** participants. Cancellation synchronously
+invalidates a pending preparation; late completion cannot authorize exit.
+No exception text or private content crosses this interface. It cannot operate
+the service, navigate, execute arbitrary commands or grant tool access.
+
+Preparation lets already-admitted local queues settle, flushes the existing
+composer journal locally, then flushes existing reading-position writers. It
+creates no new network request and requires no successful service health check.
+Existing Settings and Canvas owners
+refuse closing a current unsaved in-memory editor. Unsaved schedule editor drafts
+are also still memory-only and require saving before app restart. A persisted
+uncertain message or matching saved Settings request does not authorize replay
+and does not itself prevent restart. Current voice/upload/send work, unavailable
+recovery storage must finish or remain open. Historical chats, past failures,
+retained Reset observations and service-side running work are not restart
+blockers. The existing best-effort surface checkpoint alone is not
+proof that every live editor can close.
+
+The outer native entry owns this same lifecycle before private readers mount and
+after authentication expires. An idle connection/sign-in screen can close without
+contacting the service. The authored `/login` pages share
+`/native-view-lifecycle.js` through `/native-sign-in.js`; no native route-only or
+DOM inference grants readiness. A current entered password, a submitted form and
+an exact one-use Windows entry ticket keep that document open. Remembered usernames
+and unrelated or invalid URL fragments do not block restart. No password,
+ticket or exception text leaves the page. A current failed private write remains
+protected even after authentication retires its readers. Old session-only Reset
+observations grant neither a restart veto nor permission to repeat the operation.
+
+App-only restart exits the native UI without calling the normal service-stop
+Quit path. Actual two-process restoration and unchanged service operation remain
+paired native qualification; persistent WebView profile data alone does not
+prove this behavior.

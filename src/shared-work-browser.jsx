@@ -1,3 +1,4 @@
+import {viewStorage} from './view-storage.js';
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import './shared-work-browser.css';
 
@@ -8,7 +9,7 @@ const json=value=>JSON.stringify(value,null,2);
 const initialView=()=>({filter:'accepted',query:'',after:null,previous:[],selected:null,summary:null,scroll:0});
 function loadView(key){
  try{
-  const saved=JSON.parse(sessionStorage.getItem(key)||'null');
+  const saved=JSON.parse(viewStorage.getItem(key)||'null');
   if(!saved||!filters.some(([key])=>key===saved.filter))return initialView();
   return {...initialView(),...saved,query:String(saved.query||'').slice(0,200)};
  }catch{return initialView()}
@@ -200,14 +201,14 @@ function Coverage({workspaceId,dispatch,enabled}){
 
 export function SharedWorkBrowser(props){return <WorkList key={[props.workspace.id,props.workspace.path,props.clientId,props.hostInstanceId].join(':')} {...props}/>}
 function WorkList({workspace,dispatch,onOpenChat,hostInstanceId=''}){
- // sessionStorage is tab-private (a duplicate gets a copy, never shared writes).
+ // Browser tabs have separate copies; native windows have distinct retained views.
  const key='amplifier-work-view:'+hostInstanceId+':'+workspace.id;
  const [saved,setSaved]=useState(()=>loadView(key)),savedRef=useRef(saved);
  const [page,setPage]=useState(null),pageRef=useRef(null),[busy,setBusy]=useState(true),[error,setError]=useState(''),[storageError,setStorageError]=useState('');
  const [refresh,setRefresh]=useState(0),[focusToken,setFocusToken]=useState(0),visible=useVisible();
  const epoch=useRef(0),observer=useRef(null),list=useRef(null),buttons=useRef(new Map()),backFocus=useRef(null);
- const persist=next=>{savedRef.current=next;setSaved(next);try{sessionStorage.setItem(key,JSON.stringify(next))}catch{setStorageError('Browser view preferences could not be saved; keep this tab open.')}};
- useEffect(()=>()=>{try{sessionStorage.setItem(key,JSON.stringify(savedRef.current))}catch{/* View-only preferences; no command or draft can be lost. */}},[key]);
+ const persist=next=>{savedRef.current=next;setSaved(next);try{viewStorage.setItem(key,JSON.stringify(next))}catch{setStorageError('Browser view preferences could not be saved; keep this tab open.')}};
+ useEffect(()=>()=>{try{viewStorage.setItem(key,JSON.stringify(savedRef.current))}catch{/* View-only preferences; no command or draft can be lost. */}},[key]);
  const invalidate=()=>{epoch.current++;observer.current?.abort()};
  const change=patch=>{invalidate();pageRef.current=null;setPage(null);setError('');persist({...savedRef.current,...patch,selected:null,summary:null,scroll:0,detailScroll:0})};
  const reload=()=>{invalidate();setRefresh(n=>n+1)};

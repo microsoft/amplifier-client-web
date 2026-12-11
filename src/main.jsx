@@ -50,6 +50,8 @@ import {bindWindowControlsOverlay} from './window-controls-overlay';
 import windowControlsOverlayCss from './window-controls-overlay.css?raw';
 import './window-controls-overlay.css';
 import {AppReloadContext,AppReloadNotice,useAppReload} from './app-reload.jsx';
+import {NativeViewEntry} from './native-view-entry.jsx';
+import {hasUnsavedScheduleDrafts} from './schedules.jsx';
 import {AppearanceSettings} from './appearance-settings';
 import {useAppearanceEditor} from './appearance-editor';
 import {appearancePreferenceMatches,createAppearancePreferenceClient,effectivePreferenceValue,sparseExecutionVisibilityPatch} from './appearance-preferences';
@@ -149,6 +151,12 @@ const icons={call:Phone,text:Bell,chat:MessageCircle};
 const pretty=v=>JSON.stringify(v,null,2);
 const nowLabel=value=>{try{return new Date(typeof value==='number'&&value<1e12?value*1000:value).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}catch{return ''}};
 const canvasFocusScope=state=>JSON.stringify([state?.client?.hostInstanceId,state?.client?.id,state?.client?.historyScope,state?.selectedWorkspaceId,state?.selectedSessionId]);
+function WorkspaceEntry({authenticationRequired=false,error='',retry,children}){
+ return <main className="boot" aria-label="Connect to Amplifier">{children}<img src={logo} alt=""/><h1>Amplifier</h1>
+  <p role={authenticationRequired||error?'alert':'status'}>{authenticationRequired?'Sign in to reconnect to Amplifier.':error||'Connecting to your workspace…'}</p>
+  {(authenticationRequired||error)&&<><button type="button" onClick={retry}>{authenticationRequired?'Sign in':'Retry connection'}</button>{!authenticationRequired&&<p><a href="?shell=recovery">Open recovery mode</a></p>}</>}
+ </main>;
+}
 function App(){
  const composerReturnHelpId=useId();
  const archiveRevision=useRef(0),archiveAction=useRef(null),[archiveFeedback,setArchiveFeedback]=useState({notice:null,pending:[]});
@@ -213,7 +221,7 @@ function App(){
   return()=>{for(const name of ['pointerdown','keydown','input','focusin','compositionstart'])document.removeEventListener(name,supersede,true);window.removeEventListener('blur',leave);document.removeEventListener('visibilitychange',hide)};
  },[]);
  const [connectionFailure,setConnectionFailure]=useState(null);
- const workspaceLinkReceiver=useRef(null),workspaceLinkAction=useRef(null),[workspaceLink,setWorkspaceLink]=useState(null);
+ const workspaceLinkReceiver=useRef(null),workspaceLinkAction=useRef(null),workspaceLinkCurrent=useRef(null),[workspaceLink,setWorkspaceLink]=useState(null);
  const reportError=useCallback(error=>{
   if(transportFailure(error)&&latest.current)setConnectionFailure(previous=>retainUnconfirmed(previous,error));
   else setError(actionErrorMessage(error));
@@ -749,7 +757,7 @@ function App(){
  const peerPresentation=useMemo(()=>({open:peerOpen,setOpen:setPeerOpen,preview:previewPeer}),[peerOpen,previewPeer]);
  useEffect(()=>{
   if(!workspaceLinkReceiver.current)workspaceLinkReceiver.current=createWorkspaceLinkReceiver({location,history,
-   launchQueue:window.launchQueue,onChange:setWorkspaceLink});
+   launchQueue:window.launchQueue,onChange:value=>{workspaceLinkCurrent.current=value;setWorkspaceLink(value)}});
   const host=state?.client?.hostInstanceId,scope=state?.client?.historyScope;
   if(!host||!scope)return;
   return workspaceLinkReceiver.current.bind((target,isCurrent)=>{
@@ -1314,7 +1322,14 @@ function App(){
  const sendingHere=outbox.entries.some(row=>outboxMatches(row,outboxSource)&&row.sessionId===(session?.id??null)&&row.status==='sending');
  const primaryAction=composerPrimaryAction({draft,attachments:availableAttachments,uploading,working,responseActive,stopping:session?.status==='stopping',voiceStatus:voice.status,voiceStarting,voiceAvailable:!externalConversation,busy,newChatPending,sending:sendingHere,historyPending,executionUnavailable});
  const resumeSend=pausedChat&&primaryAction.action==='conversation.send'&&!!(draft.trim()||availableAttachments.length);
- const appReload=useAppReload({client:streamClient,canvasWorkspace:state?.canvasWorkspace,blocked:callActive||voiceStarting?'Finish your voice call, then reload.':uploading||sendingHere||busy?'Wait for the current upload or send to finish.':'',prepare:async()=>{
+ const appReload=useAppReload({client:streamClient,canvasWorkspace:state?.canvasWorkspace,blocked:callActive||voiceStarting?'Finish your voice call, then reload.':uploading||sendingHere||busy?'Wait for the current upload or send to finish.':'',
+  restartBlocked:()=>hasUnsavedScheduleDrafts()?'unsaved-editor':['pending','opening'].includes(workspaceLinkCurrent.current?.status)?'local-effect':null,
+  prepareRestart:async()=>{
+   // Let already-admitted work settle, retaining each owner's unknown outcome.
+   // Closing the native UI requires no new request or healthy connection.
+   await Promise.allSettled([navigationQueue.current,commandQueue.current,capabilityCardQueue.current,sendQueue.current,uploadQueue.current]);
+   if(!draftJournal.flush())throw Error('Your unsent text could not be kept in this window.');
+  },prepare:async()=>{
   // Before a first state arrives there is no mounted editor to checkpoint.
   // The existing local draft journal remains intact across this recovery reload.
   if(!latest.current)return;
@@ -1529,7 +1544,7 @@ function App(){
   notice('failure',failureRow,!browsing&&<ConversationError state={state} session={session} act={act} onWriteMessage={()=>composerRef.current?.focus()}/>),
   notice('context',contextRow,<ContextDegradationNotice session={browsing?null:selectedSession} dismissalState={contextDismissalState}/>),
  ]);
- if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><main className="boot" aria-label="Connect to Amplifier"><AppReloadNotice/><img src={logo} alt=""/><h1>Amplifier</h1><p role={authenticationRequired||error||shell.error?'alert':'status'}>{authenticationRequired?'Sign in to reconnect to Amplifier.':error||shell.error||'Connecting to your workspace…'}</p>{(authenticationRequired||error||shell.error)&&<><button type="button" onClick={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}>{authenticationRequired?'Sign in':'Retry connection'}</button>{!authenticationRequired&&<p><a href="?shell=recovery">Open recovery mode</a></p>}</>}</main></AppReloadContext.Provider>;
+ if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><WorkspaceEntry authenticationRequired={authenticationRequired} error={error||shell.error} retry={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}><AppReloadNotice/></WorkspaceEntry></AppReloadContext.Provider>;
  if(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed')return <div className="boot" role="alert"><h1>Appearance unavailable</h1><p>{state.appearance?.error||'Appearance preferences could not be loaded. Your saved data was not replaced.'}</p><button type="button" onClick={()=>setBootAttempt(value=>value+1)}>Retry connection</button></div>;
  return <UpdateActionContext.Provider value={updateAction}><ComputersProvider state={state} session={session} act={dispatch} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={root} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...(presentation.accent?{'--a-accent':presentation.accent}:{})}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
   {activeCss&&<style>{activeCss}</style>}<ButtonTooltips rootRef={root}/>
@@ -1657,4 +1672,4 @@ function App(){
   </section></div>}
  </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider></UpdateActionContext.Provider>;
 }
-createRoot(document.getElementById('root')).render(<App/>);
+createRoot(document.getElementById('root')).render(<NativeViewEntry fallback={props=><WorkspaceEntry {...props}/>}><App/></NativeViewEntry>);

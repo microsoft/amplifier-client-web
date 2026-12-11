@@ -6,7 +6,7 @@ import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 const vite=await createServer({configFile:false,cacheDir:'node_modules/.vite-schedule-unknown',
  server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {ScheduleControls}=await vite.ssrLoadModule('/src/schedules.jsx');
+const {ScheduleControls,hasUnsavedScheduleDrafts}=await vite.ssrLoadModule('/src/schedules.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>vite.close());
 const storage=()=>{const map=new Map();return {map,getItem:key=>map.get(key)||null,setItem:(key,value)=>map.set(key,value),removeItem:key=>map.delete(key)}};
@@ -55,10 +55,31 @@ if(process.env.SCHEDULE_OLD_WITNESS==='1')test('source witness: a fresh preview/
  }finally{await close(root)}
 });
 
+test('restart protects current schedule edits and clears exact reverted or confirmed drafts',async()=>{
+ const owner=session('restart-draft'),p=producer();let root,finish,submitted;
+ const dispatch=(action,args,meta)=>{
+  if(action==='schedule.create'){submitted={args,meta};return new Promise(resolve=>finish=resolve)}
+  return p.dispatch(action,args,meta);
+ };
+ try{
+  root=await mount(owner,dispatch);assert.equal(hasUnsavedScheduleDrafts(),false);
+  await write(root,'A current edit');assert.equal(hasUnsavedScheduleDrafts(),true);
+  await write(root,'');assert.equal(hasUnsavedScheduleDrafts(),false);
+  await write(root,'Confirmed instructions');await click(root,'Preview schedule');
+  await act(async()=>{button(root,'Save and activate schedule').props.onClick()});
+  await click(root,'Cancel');
+  await act(async()=>finish({accepted:true,result:{schedule:{...submitted.args,id:'confirmed',revision:1,status:'active',authorization:{commandId:submitted.meta.id}}}}));
+  assert.equal(hasUnsavedScheduleDrafts(),false,'Confirmed work is not a stale restart blocker after Cancel');
+  await click(root,'Create schedule');await write(root,'Newer unsaved instructions');assert.equal(hasUnsavedScheduleDrafts(),true);
+  await write(root,'Confirmed instructions');assert.equal(hasUnsavedScheduleDrafts(),false,'Reverting to the actual saved version is clean');
+ }finally{await close(root)}
+});
+
 test('lost create blocks fresh preview/remount and checks original saved command without resending',async()=>{
  const p=producer(),owner=session('recover-duplicate');let root;
  try{
   root=await mount(owner,p.dispatch);await write(root,'Never execute this synthetic record');await click(root,'Preview schedule');
+  assert.equal(hasUnsavedScheduleDrafts(),true);
   await click(root,'Save and activate schedule');assert.equal(p.records.size,1);
   const first=p.calls.find(c=>c.action==='schedule.create');
   assert.match(first.meta.id,/./,'The exact command identity exists before submission');
@@ -68,6 +89,7 @@ test('lost create blocks fresh preview/remount and checks original saved command
   assert.equal(button(root,'Preview schedule').props.disabled,true);
   assert.match(content(root),/not confirmed/);
   await click(root,'Check saved schedule');
+  assert.equal(hasUnsavedScheduleDrafts(),false,'Passive confirmation clears this exact saved draft without replay');
   assert.match(content(root),/Schedule save confirmed/);
   assert.equal(p.records.size,1);
   assert.equal(p.calls.filter(c=>c.action==='schedule.create').length,1,'Status check is a read, never a replay');
