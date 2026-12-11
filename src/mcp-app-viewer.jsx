@@ -1,13 +1,16 @@
 import {CanvasControl} from './canvas-controls';
 import {McpContractReview} from './mcp-contract-review';
-import {clientUrl} from './api';
-import React,{useEffect,useRef,useState} from 'react';
-import {AppBridge,PostMessageTransport} from '@modelcontextprotocol/ext-apps/app-bridge';
+import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {AppBridge} from '@modelcontextprotocol/ext-apps/app-bridge';
+import {McpSandboxTransport,sandboxDescriptor,SANDBOX_NONCE} from './mcp-app-proxy.js';
+import {McpOperation} from './mcp-tasks.jsx';
 import {AlertCircle,Check,Loader,RefreshCw} from 'lucide-react';
 import {request} from './api';
 import {useMcpAppTheme} from './mcp-app-theme';
 import {MCP_VISIBILITY,useMcpAppVisibility} from './mcp-app-lifecycle';
 import {createMcpReadGate} from './mcp-app-reads';
+import {createMcpTeardown,registerMcpRetirement} from './mcp-app-teardown.js';
+import {keepMcpRequestAlive} from './mcp-app-progress.js';
 
 // The iframe can call tools only through its saved server binding. No host
 // credentials, app_control handle, or server selector crosses postMessage.
@@ -29,16 +32,18 @@ async function command(action,args,signal){
 const viewTarget=canvas=>Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].filter(key=>canvas[key]!=null).map(key=>[key,canvas[key]]));
 const viewUrl=(canvas,path,params={})=>{const query=new URLSearchParams({...viewTarget(canvas),...params}).toString();return `/api/canvas/${encodeURIComponent(canvas.id)}/${path}${query?'?'+query:''}`};
 
-async function callTool(canvas,params,signal){
+async function callTool(canvas,params,signal,onOperation){
  const id=crypto.randomUUID(),deadline=Date.now()+310000;
  let op=await request(viewUrl(canvas,'tools/call'),{method:'POST',body:{id,expectedRevision:canvas.revision||1,name:params.name,arguments:params.arguments||{}},signal});
  // A long-running call may outlive the HTTP wait. Inspect the same receipt;
  // never retry the mutation if the connection itself was lost.
- while(['pending','running','queued'].includes(op.status)){
+ while(['pending','running','queued','input_required','input-required','working'].includes(op.status)||op.pendingInput?.status==='pending'||op.task&&!['completed','failed','cancelled'].includes(op.task.status)){
+  onOperation?.(op);
   if(signal?.aborted||Date.now()>=deadline)throw new Error('No completion received. Inspect Smart Tools activity before retrying; input was not replayed.');
   await new Promise(resolve=>setTimeout(resolve,350));
   op=await request(`/api/smart-tools/operations/${encodeURIComponent(id)}`,{signal});
  }
+ onOperation?.(op);
  if(op.status==='completed'||op.result?.isError)return op.result;
  throw new Error(op.error||'Tool work was interrupted; it was not replayed.');
 }
@@ -56,11 +61,19 @@ function useHostTheme(scheme){
  return scheme==='dark'||scheme==='light'?scheme:systemTheme;
 }
 
-export function McpAppViewer({canvas,act,connectionKey}){
+export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef}){
  const frame=useRef(null),current=useRef(canvas),bridgeRef=useRef(null),hostContext=useRef(null),themeRef=useRef(),[status,setStatus]=useState({phase:'loading',text:'Connecting tool view…'});
  const connection=useRef(null),booted=useRef(false),[recovery,setRecovery]=useState(null),[recovering,setRecovering]=useState(false);
  const renderReport=useRef(null),resetCatalog=useRef(null),refreshConnection=useRef(null),lastConnection=useRef(null);
  const reconnectRevision=useRef(0),availabilityEpoch=useRef(0);
+ const retiring=useRef(null);
+ const [frameVersion,setFrameVersion]=useState(0),frameSerial=useRef(0),frameUsed=useRef(false),frameWait=useRef(null);
+ const bindFrame=useCallback(node=>{
+  frame.current=node;
+  const waiting=frameWait.current;
+  if(node&&waiting?.version===frameVersion){frameWait.current=null;waiting.resolve(node);}
+ },[frameVersion]);
+ const [toolOperation,setToolOperation]=useState(null);
  const rememberConnection=value=>{
   const previous=connection.current;connection.current=value;setRecovery(value);
   if(booted.current&&previous&&previous.status!=='ready'&&value?.status==='ready'){
@@ -80,17 +93,18 @@ export function McpAppViewer({canvas,act,connectionKey}){
  themeRef.current=theme;
  useEffect(()=>{
   const bridge=bridgeRef.current,previous=hostContext.current;
-  if(!bridge||!previous||previous.theme===theme&&previous[MCP_VISIBILITY]===visible)return;
+  if(!bridge||!previous||!booted.current||previous.theme===theme&&previous[MCP_VISIBILITY]===visible)return;
   const next={...previous,theme,[MCP_VISIBILITY]:visible};
   hostContext.current=next;
   bridge.setHostContext(next);
  },[theme,visible]);
- useEffect(()=>{
-  const controller=new AbortController();let bridge,live=true,initialized=false,lastReport='',availabilityRevision=0,latestAvailability;
+ useLayoutEffect(()=>{
+  const controller=new AbortController();let bridge,teardown,resizeObserver,live=true,initialized=false,lastReport='',availabilityRevision=0,latestAvailability;
+  const requireLive=()=>{if(!live)throw new Error('This tool view is closing. Input was not replayed.');if(!initialized)throw new Error('Initialize the tool view before sending requests.');};
   const reads=createMcpReadGate({isVisible:()=>visibleRef.current});
   let catalog;
   const clearCatalog=()=>{catalog=undefined};resetCatalog.current=clearCatalog;
-  const listTools=()=>current.current.readOnlyVersion?Promise.resolve({tools:[]}):catalog||(catalog=request(viewUrl(current.current,'tools'),{signal:controller.signal}).catch(error=>{catalog=null;throw error}));
+  const listTools=()=>{requireLive();return current.current.readOnlyVersion?Promise.resolve({tools:[]}):catalog||(catalog=request(viewUrl(current.current,'tools'),{signal:controller.signal}).catch(error=>{catalog=null;throw error}))};
   const report=(phase,text)=>{if(!live||lastReport===phase+text)return;lastReport=phase+text;setStatus({phase,text});act('canvas.report',{id:canvas.id,part:'mcp-app',status:phase==='ready'?'ready':phase==='error'?'error':'pending',message:text})};
   renderReport.current=report;
   const inspectConnection=()=>{
@@ -109,6 +123,10 @@ export function McpAppViewer({canvas,act,connectionKey}){
   };
   refreshConnection.current=inspectConnection;
   const start=async()=>{
+   // Reload/document replacement keeps the old iframe alive until its teardown
+   // response or deadline. A later replacement supersedes this pending start.
+   if(retiring.current)await retiring.current;
+   if(!live)return;
    let pending=inspectConnection(),availability;
    while(live){
     try{availability=await pending}catch(error){if(pending===latestAvailability)throw error}
@@ -116,19 +134,56 @@ export function McpAppViewer({canvas,act,connectionKey}){
    }
    if(!live)return;
    if(availability.source!=='available'){report('error',availability.message);return}
-   hostContext.current={theme:themeRef.current,[MCP_VISIBILITY]:visibleRef.current,displayMode:'inline',availableDisplayModes:['inline'],locale:navigator.language};
+   const sandbox=sandboxDescriptor(await request(viewUrl(canvas,'sandbox'),{signal:controller.signal}),location.origin);
+   if(!live)return;
+   // A new nonce changes only the URL fragment. Navigating the same iframe
+   // would retain the old one-shot proxy instead of running its handshake.
+   // Replace its browsing context only AFTER the previous teardown settled.
+   let targetFrame=frame.current;
+   if(frameUsed.current){
+    targetFrame=await new Promise(resolve=>{
+     const version=++frameSerial.current;
+     frameWait.current={version,resolve,owner:controller};
+     setFrameVersion(version);
+    });
+    if(!live||!targetFrame)return;
+   }
+   frameUsed.current=true;
+   const dimensions=()=>{const size=targetFrame?.getBoundingClientRect?.();return {width:Math.max(0,Math.round(size?.width||0)),height:Math.max(0,Math.round(size?.height||0))};};
+   hostContext.current={theme:themeRef.current,[MCP_VISIBILITY]:visibleRef.current,displayMode:'inline',availableDisplayModes:['inline'],locale:navigator.language,containerDimensions:dimensions()};
    bridge=new AppBridge(null,{name:'Amplifier Unified',version:'0.6.0'},
-    {serverTools:{listChanged:true},serverResources:{listChanged:true},updateModelContext:{text:{},structuredContent:{}},sandbox:{permissions:{},csp:{connectDomains:[],resourceDomains:[],frameDomains:['blob:'],baseUriDomains:[]}}},
+    {serverTools:{listChanged:true},serverResources:{listChanged:true},updateModelContext:{text:{},structuredContent:{}},sandbox:{permissions:sandbox.permissions,csp:sandbox.csp}},
     {hostContext:hostContext.current});
-   bridge.oncalltool=async params=>{
+   teardown=createMcpTeardown(bridge);
+   // Canvas owns a fixed available rectangle. Advertise it honestly and update
+   // it from the real frame, rather than promising unbounded View-driven size.
+   if(typeof ResizeObserver!=='undefined'){
+    resizeObserver=new ResizeObserver(()=>{
+     if(!live||!hostContext.current)return;
+     const containerDimensions=dimensions(),previous=hostContext.current.containerDimensions;
+     if(previous?.width===containerDimensions.width&&previous?.height===containerDimensions.height)return;
+     hostContext.current={...hostContext.current,containerDimensions};
+     if(initialized)bridge.setHostContext(hostContext.current);
+    });
+    resizeObserver.observe(targetFrame);
+   }
+   bridge.oncalltool=async(params,extra)=>{
     const callAvailabilityRevision=availabilityRevision;
+    const context=extra?.mcpReq,signal=context?.signal?AbortSignal.any([controller.signal,context.signal]):controller.signal;
+    let stopProgress=()=>{};
     try{
+     requireLive();
      if(current.current.readOnlyVersion)throw Error('This saved version is read-only. Select Latest for live features.');
-     // Metadata is an optimization hint, not a new admission dependency. The
-     // server still checks grants and schemas when an unknown call is sent.
-     const tools=await listTools().catch(error=>{if(controller.signal.aborted)throw error;return {tools:[]}});
+     // The host binds this catalogue and every call to the originating server.
+     // Fail closed on unavailable or App-hidden definitions; read-only hints
+     // still only govern local coalescing, never host admission.
+     const tools=await listTools();
+     requireLive();
      const definition=tools.tools?.find(tool=>tool.name===params.name);
-     const run=()=>callTool(current.current,params,controller.signal);
+     const visibility=definition?._meta?.ui?.visibility;
+     if(!definition||visibility!==undefined&&(!Array.isArray(visibility)||!visibility.includes('app')))throw Error('This tool is not available to the App.');
+     stopProgress=keepMcpRequestAlive(context,signal);
+     const run=()=>callTool(current.current,params,signal,value=>{if(live)setToolOperation(value)});
      const readOnly=definition?.annotations?.readOnlyHint===true&&definition?.annotations?.destructiveHint!==true;
      const result=await (readOnly?reads.run(params,run):run());
      // The tool owns its progress UI. Routine calls (including typing) must
@@ -137,43 +192,76 @@ export function McpAppViewer({canvas,act,connectionKey}){
      else if(callAvailabilityRevision===availabilityRevision&&connection.current?.status==='ready')report('ready','Tool view connected');
      return result;
     }catch(error){if(!error.backgroundReadPaused)report('error',error.message);throw error}
+    finally{stopProgress()}
    };
-   bridge.onlisttools=listTools;
-   const resource=(kind,params={})=>request(viewUrl(current.current,'resources',{kind,...params}),{signal:controller.signal});
+   bridge.setRequestHandler('tools/list',listTools);
+   const resource=(kind,params={})=>{requireLive();return request(viewUrl(current.current,'resources',{kind,...params}),{signal:controller.signal})};
    bridge.onreadresource=params=>resource('read',{uri:params.uri});
-   bridge.onlistresources=params=>resource('list',params?.cursor?{cursor:params.cursor}:{});
-   bridge.onlistresourcetemplates=params=>resource('templates',params?.cursor?{cursor:params.cursor}:{});
+   bridge.onlistresources=params=>resource('list',params?.cursor!=null?{cursor:params.cursor}:{});
+   bridge.onlistresourcetemplates=params=>resource('templates',params?.cursor!=null?{cursor:params.cursor}:{});
    bridge.onupdatemodelcontext=async context=>{
+    requireLive();
     if(current.current.readOnlyVersion)return {};
     await command('smartTools.context',{canvasId:canvas.id,expectedRevision:current.current.revision||1,context},controller.signal);return {};
    };
+   let resourceSent=false;
+   bridge.addEventListener('sandboxready',async()=>{
+    if(!live||resourceSent)return;
+    resourceSent=true;
+    try{await bridge.sendSandboxResourceReady({html:sandbox.html,csp:sandbox.csp,permissions:sandbox.permissions,_meta:{[SANDBOX_NONCE]:sandbox.nonce}});}
+    catch(error){report('error',error.message);}
+   });
    bridge.oninitialized=async()=>{
+    if(!live||initialized||!resourceSent)return;
     initialized=true;booted.current=true;
     try{
+     const next={...hostContext.current,theme:themeRef.current,[MCP_VISIBILITY]:visibleRef.current};
+     hostContext.current=next;bridge.setHostContext(next);
      await bridge.sendToolInput({arguments:current.current.mcp?.toolArguments||{}});
+     if(!live)return;
      const operationId=current.current.mcp?.operationId;
      const result=current.current.mcp?.savedResult?(await request(viewUrl(canvas,'result'),{signal:controller.signal})).result:operationId?(await request(`/api/smart-tools/operations/${encodeURIComponent(operationId)}`,{signal:controller.signal})).result:current.current.mcp?.result;
+     if(!live)return;
      if(result)await bridge.sendToolResult(result);
      const availability=connection.current;
      report(['ready','saved_version'].includes(availability?.status)?'ready':'error',availability?.message||'Tool view connected');
     }catch(error){report('error',error.message)}
    };
    bridge.onerror=error=>report('error',error.message);
-   await bridge.connect(new PostMessageTransport(frame.current.contentWindow,frame.current.contentWindow));
+   await bridge.connect(new McpSandboxTransport(targetFrame.contentWindow,sandbox.proxyOrigin,sandbox.nonce));
    // Connect before navigation so even a fast inline App.initialize is heard.
    if(live){
     bridgeRef.current=bridge;
-    const next={...hostContext.current,theme:themeRef.current,[MCP_VISIBILITY]:visibleRef.current};
-    hostContext.current=next;
-    bridge.setHostContext(next);
-    frame.current.src=clientUrl(viewUrl(canvas,'document'));
+    targetFrame.src=sandbox.proxyUrl;
    }
   };
-  booted.current=false;rememberConnection(null);
+  booted.current=false;rememberConnection(null);setToolOperation(null);
   reconnectRevision.current++;setRecovering(false);
   report('loading','Checking saved tool view…');start().catch(error=>report('error',error.message));
   const timeout=setTimeout(()=>{if(live&&!initialized)report('error',connection.current?.source==='available'?'The saved tool document did not initialize. Reload it to retry. Its scripts must work within the self-contained MCP App sandbox.':connection.current?.message||'The saved tool document could not be checked. Retry when the host is available.')},15000);
-  return()=>{live=false;reconnectRevision.current++;clearTimeout(timeout);reads.close();controller.abort();if(renderReport.current===report)renderReport.current=null;if(refreshConnection.current===inspectConnection)refreshConnection.current=null;if(resetCatalog.current===clearCatalog)resetCatalog.current=null;if(bridgeRef.current===bridge)bridgeRef.current=null;hostContext.current=null;bridge?.close().catch(()=>{})};
+  let retired;
+  const retire=()=>{
+   if(retired)return retired;
+   live=false;reconnectRevision.current++;clearTimeout(timeout);resizeObserver?.disconnect();reads.close();controller.abort();
+   if(frameWait.current?.owner===controller){
+    const waiting=frameWait.current;frameWait.current=null;waiting.resolve(null);
+   }
+   // CanvasWorkspace retains this exact subtree while this promise settles.
+   // Layout cleanup is the same idempotent fallback for whole-shell/page exit.
+   if(teardown&&initialized)retiring.current=teardown();
+   else if(bridge){try{Promise.resolve(bridge.close()).catch(()=>{})}catch{}retiring.current=null;}
+   retired=retiring.current||Promise.resolve('not_initialized');
+   if(renderReport.current===report)renderReport.current=null;
+   if(refreshConnection.current===inspectConnection)refreshConnection.current=null;
+   if(resetCatalog.current===clearCatalog)resetCatalog.current=null;
+   if(bridgeRef.current===bridge)bridgeRef.current=null;
+   hostContext.current=null;
+   return retired;
+  };
+  const lifecycle={retire};
+  if(lifecycleRef)lifecycleRef.current=lifecycle;
+  const unregister=registerMcpRetirement(retire);
+  return()=>{unregister();retire();if(lifecycleRef?.current===lifecycle)lifecycleRef.current=null;};
  },[canvas.id,renderIdentity,canvas.view?.reload]);
  // A second client or a backgrounded phone can keep its iframe mounted while
  // the shared connection changes. Refresh status only; never reconnect/replay.
@@ -213,7 +301,8 @@ export function McpAppViewer({canvas,act,connectionKey}){
    {status.phase==='error'&&recovery?.source==='available'&&<button type="button" className="a-link" style={{whiteSpace:'nowrap'}} title="Reloading resets unfinished inputs in this tool view" data-action="canvas.view" onClick={()=>{if(window.confirm('Reload this saved tool view? Unfinished input inside it will be reset. Previous tool calls will not be replayed.'))act('canvas.view',{id:canvas.id,patch:{reload:Date.now()}})}}>Reload saved view</button>}
   </div></CanvasControl>
   <CanvasControl inline={recovery?.status!=='ready'}><McpContractReview canvas={canvas} recovery={recovery} command={command} onApplied={()=>refreshConnection.current?.()}/></CanvasControl>
+  {toolOperation&&(toolOperation.pendingInput||toolOperation.task||toolOperation.continuation)&&<CanvasControl inline><McpOperation key={toolOperation.id} operation={toolOperation} act={dispatch}/></CanvasControl>}
   {canvas.sharedToolView&&<p className="a-caption">This view shares tool work with the original conversation.</p>}
-  <iframe ref={frame} title={canvas.title||'Interactive tool'} className="a-canvas-html" style={{flex:1,minHeight:0}} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer"/>
+  <iframe key={frameVersion} ref={bindFrame} title={canvas.title||'Interactive tool'} className="a-canvas-html" style={{flex:1,minHeight:0}} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"/>
  </div>;
 }

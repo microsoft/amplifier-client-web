@@ -6,6 +6,10 @@ import {ArrowLeft, ArrowRight, Box, Cable, Check, ChevronRight, Code2, Download,
 import {useListFilter} from './list-filter.jsx';
 import {PathField, ResultNotice} from './settings-ui';
 import {BlockCopy} from './block-copy.js';
+import {oauthEditor,collectOauth} from './smart-tools-oauth.js';
+import {McpOperations} from './mcp-tasks.jsx';
+import {McpSkills} from './mcp-skills.jsx';
+import {McpEvents,McpSubscriptions} from './mcp-events.jsx';
 import './smart-tools.css';
 
 const defaults = {page:'home', serverId:'', toolName:'', repository:'', ref:'', path:'', extras:'', connection:{id:'', name:'', transport:'stdio', command:'', args:'', env:'', cwd:'', url:'', headers:'', auth:'environment', installationId:''}, values:{}, raw:false, json:'{}'};
@@ -13,6 +17,9 @@ const working = operation => ['running','working','queued','pending','connecting
 const failed = operation => ['failed','error','interrupted'].includes(operation?.status || operation?.phase) || !!operation?.error || operation?.result?.isError === true;
 const pretty = value => JSON.stringify(value, null, 2);
 const list = value => Array.isArray(value) ? value : Object.values(value || {});
+// Outside Tool settings the host sends summary rows without tools/configuration.
+// Full rows always carry tools (possibly empty), including restored legacy rows.
+const connectionDetailsReady = row => Array.isArray(row?.tools);
 const title = name => name.replace(/[_.-]+/g, ' ').replace(/^./, character => character.toUpperCase());
 const sourceOf = row => row?.repository || row?.repo || row?.url || '';
 const phaseOf = operation => working(operation) ? 'working' : failed(operation) ? 'error' : 'ready';
@@ -45,6 +52,7 @@ function operationFor(operations, action, target={}) {
 
 function OperationNotice({operation, busyMessage}) {
   if (!operation) return null;
+  if(operation.pendingInput||operation.task||operation.continuation)return null;
   const savedView = operation.action === 'smartTools.open' && operation.status === 'completed' && operation.result?.activated === false;
   const message = operation.error || (operation.result?.isError ? 'The tool reported an error. See its result below.' : working(operation) ? busyMessage || 'Working…' : savedView ? 'Saved in Canvas. Your current view is unchanged.' : actionMessages[operation.action] || 'Finished');
   return <ResultNotice phase={phaseOf(operation)} message={typeof message === 'string' ? message : pretty(message)} detail={operation.status === 'interrupted' ? 'The previous app run ended before this request finished. Review the tool state before retrying.' : undefined}/>;
@@ -150,6 +158,9 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
   const tools = list(server?.tools).filter(item => (item._meta?.ui?.visibility || ['model','app']).includes('model')), selectedTool = tools.find(item => item.name === editor.toolName);
   const tool = selectedTool && {...selectedTool,...(server?.loadedSchemaRevision === server?.catalogRevision ? server?.loadedSchemas?.[editor.toolName] : {})};
   const schemaReady = !!tool?.inputSchema && server?.catalogState !== 'stale';
+  const taskSupport=tool?.execution?.taskSupport;
+  const [runAsTask,setRunAsTask]=useState(false);
+  useEffect(()=>setRunAsTask(false),[server?.id,tool?.name]);
   const operation = (action, target={}) => local?.action === action ? local : operationFor(operations, action, target);
   const run = async (action, args={}) => {
     setError(''); setLocal({action, status:'pending', target:args});
@@ -189,7 +200,12 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
   const selectCatalog=items=>edit({catalogSelection:[...new Set([...selectedIds,...items.filter(item=>!installedCatalog(item)).map(item=>item.id)])]});
   useEffect(()=>{edit({catalogPage:1});},[catalogQuery]);
   const back = editor.page === 'tool' ? 'server' : 'home';
-  const openConnection = item => navigate('connection', {connection:item ? {id:item.id,name:item.name,command:item.command,args:(item.args||[]).join('\n'),env:Object.entries(item.env||{}).map(([key,value]) => key+'='+value).join('\n'),cwd:item.cwd||'',transport:item.transport||'stdio',url:item.url||'',headers:Object.entries(item.headers||{}).map(([key,value]) => key+'='+value).join('\n'),auth:item.auth||'environment',installationId:item.installationId||''} : defaults.connection});
+  const openConnection = item => {
+    // Never turn omitted summary fields into a new saved connection draft.
+    // Waiting for the row is passive; arrival does not replace an existing draft.
+    if(item&&!connectionDetailsReady(item))return;
+    navigate('connection', {connection:item ? {id:item.id,name:item.name,command:item.command||'',args:(item.args||[]).join('\n'),env:Object.entries(item.env||{}).map(([key,value]) => key+'='+value).join('\n'),cwd:item.cwd||'',transport:item.transport||'stdio',url:item.url||'',headers:Object.entries(item.headers||{}).map(([key,value]) => key+'='+value).join('\n'),auth:item.auth||'environment',installationId:item.installationId||'',...oauthEditor(item)} : {...defaults.connection,...oauthEditor()}});
+  };
   const sourceArgs = () => ({repository:editor.repository.trim(), ...(editor.ref.trim() ? {ref:editor.ref.trim()} : {}), ...(editor.path.trim() ? {path:editor.path.trim()} : {})});
   const sourceTarget = {repository:editor.repository.trim(),ref:editor.ref.trim(),path:editor.path.trim()};
   const inspectionOp = operation('smartTools.inspect', sourceTarget);
@@ -224,6 +240,7 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
   const catalogStage=(editor.catalogReview?'review':editor.catalogInstalling||batchBusy?'install':'browse');
   useLayoutEffect(()=>{if(editor.page==='catalog'&&catalogStage!=='browse'){stageRef.current?.focus();stageRef.current?.scrollIntoView({block:'start'});}},[catalogStage,editor.page]);
   return <section className="a-settings-section a-smart-tools" data-part="smart-tools-settings" data-simple={simple}>
+    <McpOperations operations={operations} servers={servers} sessionId={state.selectedSessionId} act={act}/>
     {editor.page !== 'home' && (!simple||!['catalog'].includes(editor.page)) && <button type="button" className="a-link a-smart-back" data-action="view.update" onClick={() => navigate(back)}><ArrowLeft/>Back to {back === 'server' ? server?.name || 'connection' : 'Smart Tools'}</button>}
     {error && <ResultNotice phase="error" message={error}/>}
 
@@ -267,10 +284,11 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
     </ActivityRegion></>}
 
     {editor.page === 'connection' && <form id="smart-connection-form" onSubmit={async event => {event.preventDefault();try {
+      const oauth=collectOauth(connection);
       await run('smartTools.configure',{...(connection.id?{id:connection.id}:{}),name:connection.name.trim(),transport:connection.transport,
         ...(connection.installationId?{installationId:connection.installationId}:{}),
         ...(connection.transport === 'stdio' ? {command:connection.command.trim(),args:connection.args.split('\n').map(value => value.trim()).filter(Boolean),env:parseEnvironment(connection.env),...(connection.cwd.trim()?{cwd:connection.cwd.trim()}:{})} :
-          {url:connection.url.trim(),auth:connection.auth,headers:connection.auth==='oauth'?{}:parseHeaders(connection.headers)})});
+          {url:connection.url.trim(),auth:connection.auth,headers:connection.auth==='oauth'?{}:parseHeaders(connection.headers),...(oauth===undefined?{}:{oauth})})});
     } catch(caught) {setError(caught.message);}}}>
       <h4>{connection.id ? 'Edit connection' : 'Add MCP connection'}</h4><p>Save a connection, then connect when you are ready. Saving does not contact the server.</p>
       <label htmlFor="smart-tool-connection-name">Display name</label><input id="smart-tool-connection-name" required value={connection.name} placeholder="My Smart Tool" data-action="view.update" onChange={event => editConnection({name:event.target.value})}/>
@@ -283,7 +301,33 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
       </> : <>
         <label htmlFor="smart-tool-url">MCP endpoint</label><input id="smart-tool-url" type="url" required value={connection.url} placeholder="https://example.com/mcp" data-action="view.update" onChange={event => editConnection({url:event.target.value})}/>
         <label htmlFor="smart-tool-auth">Authorization</label><select id="smart-tool-auth" value={connection.auth} data-action="view.update" onChange={event => editConnection({auth:event.target.value})}><option value="environment">Header references or no authentication</option><option value="oauth">Browser sign-in (OAuth)</option></select>
-        {connection.auth === 'environment' ? <><label htmlFor="smart-tool-headers">Header references (optional)</label><textarea id="smart-tool-headers" value={connection.headers} placeholder="Authorization=MY_TOOL_AUTHORIZATION" data-action="view.update" onChange={event => editConnection({headers:event.target.value})}/><p className="a-caption">Use HEADER_NAME=APP_VARIABLE. The variable must contain the complete header value, such as a Bearer token. Never paste credentials here.</p></> : <p className="a-caption">The server must support MCP OAuth discovery. Start sign-in after saving, then review the provider’s consent page.</p>}
+        {connection.auth === 'environment' ? <><label htmlFor="smart-tool-headers">Header references (optional)</label><textarea id="smart-tool-headers" value={connection.headers} placeholder="Authorization=MY_TOOL_AUTHORIZATION" data-action="view.update" onChange={event => editConnection({headers:event.target.value})}/><p className="a-caption">Use HEADER_NAME=APP_VARIABLE. The variable must contain the complete header value, such as a Bearer token. Never paste credentials here.</p></> : <>
+          <label htmlFor="smart-tool-sign-in-setup">Sign-in setup</label>
+          <select id="smart-tool-sign-in-setup" value={connection.oauthMode||''} data-action="view.update" onChange={event=>editConnection({oauthMode:event.target.value})}>
+            <option value="" disabled>Choose setup from your tool provider</option>
+            {connection.id&&<option value="keep">Keep saved sign-in setup</option>}
+            <option value="url">Sign-in setup URL</option>
+            <option value="registered">Registered client</option>
+            {connection.id&&<option value="clear">Clear sign-in setup</option>}
+          </select>
+          {connection.oauthMode==='url'&&<>
+            <label htmlFor="smart-tool-sign-in-url">Sign-in setup URL</label>
+            <input id="smart-tool-sign-in-url" type="url" required value={connection.oauth?.clientMetadataUrl||''} placeholder="https://example.com/client.json" aria-describedby="smart-tool-sign-in-url-help" data-action="view.update" onChange={event=>editConnection({oauth:{...connection.oauth,clientMetadataUrl:event.target.value}})}/>
+            <p id="smart-tool-sign-in-url-help" className="a-caption">Use the public client setup document supplied by your tool provider, not the MCP endpoint or a sign-in page. It must use HTTPS and contain no credentials.</p>
+          </>}
+          {connection.oauthMode==='registered'&&<>
+            <label htmlFor="smart-tool-sign-in-issuer">Authorization server URL</label>
+            <input id="smart-tool-sign-in-issuer" type="url" required value={connection.oauth?.issuer||''} placeholder="https://login.example.com" data-action="view.update" onChange={event=>editConnection({oauth:{...connection.oauth,issuer:event.target.value}})}/>
+            <label htmlFor="smart-tool-client-id">Client ID</label>
+            <input id="smart-tool-client-id" required value={connection.oauth?.clientId||''} autoComplete="off" spellCheck={false} data-action="view.update" onChange={event=>editConnection({oauth:{...connection.oauth,clientId:event.target.value}})}/>
+            <label htmlFor="smart-tool-client-secret-env">Secret environment variable name (optional)</label>
+            <input id="smart-tool-client-secret-env" value={connection.oauth?.clientSecretEnv||''} pattern="[A-Za-z_][A-Za-z0-9_]*" placeholder="MY_TOOL_CLIENT_SECRET" autoComplete="off" spellCheck={false} aria-describedby="smart-tool-client-secret-help" data-action="view.update" onChange={event=>editConnection({oauth:{...connection.oauth,clientSecretEnv:event.target.value}})}/>
+            <p id="smart-tool-client-secret-help" className="a-caption">Use the client registered with this authorization server. If it requires a secret, enter only the name of an environment variable on the Amplifier host. Never paste the secret here.</p>
+          </>}
+          {connection.oauthMode==='keep'&&<p className="a-caption">Saving keeps the existing sign-in setup and credentials unchanged.</p>}
+          {connection.oauthMode==='clear'&&<p className="a-caption">Saving removes the configured client setup. New sign-in may need a setup URL or registered client. This does not revoke access at the provider.</p>}
+          <p className="a-caption">Start sign-in after saving, then review the provider’s consent page. Amplifier does not register a new client automatically.</p>
+        </>}
       </>}
       <OperationNotice operation={operation('smartTools.configure')} busyMessage="Saving the connection…"/>
       <SettingsActions><button type="submit" form="smart-connection-form" className="a-primary" data-action="smartTools.configure" disabled={!connection.name.trim() || !(connection.transport==='stdio'?connection.command:connection.url).trim() || anyPending}><Check/>Save connection</button><button type="button" className="a-soft" data-action="view.update" onClick={() => navigate('home')}>View connections<ArrowRight/></button></SettingsActions>
@@ -291,7 +335,8 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
 
     {(editor.page === 'server' || editor.page === 'tool') && !server && <ResultNotice phase="neutral" message="This connection is no longer configured."/>}
     {editor.page === 'server' && server && <ActivityRegion name={'smart-tool-connection-'+server.id} busy={working(lastConnectionOperation)}>
-      <div className="a-smart-heading"><div><h4>{server.name}</h4><p>{server.connectionState || server.status || 'Not connected'} · {tools.length} tools</p></div><button type="button" className="a-icon" aria-label={'Edit '+server.name} data-action="view.update" onClick={() => openConnection(server)}><Settings2/></button></div>
+      <div className="a-smart-heading"><div><h4>{server.name}</h4><p>{server.connectionState || server.status || 'Not connected'} · {tools.length} tools</p></div><button type="button" className="a-icon" aria-label={'Edit '+server.name} aria-describedby={!connectionDetailsReady(server)?'smart-tool-details-loading':undefined} disabled={!connectionDetailsReady(server)} data-action="view.update" onClick={() => openConnection(server)}><Settings2/></button></div>
+      {!connectionDetailsReady(server)&&<p id="smart-tool-details-loading" className="a-caption" role="status">Loading connection details…</p>}
       <div className="a-smart-source-summary" data-part="connector-account">
         <p>Account identity: {['verified','accepted'].includes(server.account?.status) ? (server.account.displayName || server.account.subject) : server.account?.status === 'changed' ? 'Changed — review required' : server.account?.status === 'unconfirmed' ? 'Unconfirmed — reconnect is blocked' : 'Unknown — the server has not supplied supported account details.'}</p>
         {server.account?.subject && <p className="a-caption">{server.account.issuer} · {server.account.subject}</p>}
@@ -322,6 +367,9 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
       {server.catalogState === 'stale' && <ResultNotice phase="neutral" message="Tool definitions need a refresh before another call."/>}<button type="button" className="a-link" data-action="smartTools.discover" disabled={anyPending || !['connected','ready'].includes(server.status)} onClick={() => run('smartTools.discover',{id:server.id,refresh:true})}>Refresh tool definitions</button><OperationNotice operation={operation('smartTools.discover',{id:server.id})}/>
       {tools.length > 4 && toolFilter}<div className="a-smart-list">{shownTools.map(item => <button type="button" key={item.name} className="a-smart-list-row" data-action="view.update" onClick={() => {navigate('tool',{toolName:item.name,values:{},raw:false,json:'{}'});if(server.catalogState!=='stale')run('smartTools.schemas',{id:server.id,names:[item.name],catalogRevision:server.catalogRevision});}}><Code2/><span><strong>{item.title || item.annotations?.title || title(item.name)}</strong><small>{item.description || item.name}</small>{item._meta?.ui?.resourceUri && <small className="a-smart-view-label">Interactive canvas view</small>}</span><ChevronRight/></button>)}</div>
       {!tools.length && <p className="a-smart-empty">Connect to discover the tools supplied by this server.</p>}
+      <McpSkills key={`${state.selectedSessionId}:${server.id}`} server={server} sessionId={state.selectedSessionId} source={smart.skills?.[state.selectedSessionId]?.[server.id]} act={act}/>
+      <McpEvents key={`events:${state.selectedSessionId}:${server.id}`} server={server} sessionId={state.selectedSessionId} catalog={smart.eventCatalogs?.[server.id]} subscriptions={smart.subscriptions} act={act}/>
+      <McpSubscriptions subscriptions={smart.subscriptions} operations={smart.operations} sessionId={state.selectedSessionId} serverId={server.id} act={act}/>
       <div className="a-dialog-actions"><button type="button" className="a-link a-danger" disabled={anyPending} data-action="smartTools.remove" onClick={async () => {
         const request = {id:server.id,accepted:false};
         setRemoving(request);
@@ -336,7 +384,9 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
       {tool._meta?.ui?.resourceUri && <div className="a-dialog-actions"><button type="button" className="a-soft" data-action="smartTools.open" disabled={anyPending} onClick={openView}><ExternalLink/>Open interactive view</button></div>}
       <OperationNotice operation={operation('smartTools.open',{id:server.id,tool:tool.name})} busyMessage="Opening the canvas view…"/>
       {!schemaReady && <><p>Load the current tool fields before making a call.</p><button type="button" className="a-soft" data-action="smartTools.schemas" disabled={anyPending || server.catalogState==='stale'} onClick={() => run('smartTools.schemas',{id:server.id,names:[tool.name],catalogRevision:server.catalogRevision})}>Load tool fields</button></>}<OperationNotice operation={operation('smartTools.schemas',{id:server.id})}/>
-      {schemaReady && <form id="smart-tool-form" ref={argumentForm} onSubmit={event => {event.preventDefault();try {const args=collectArguments(toolSchema,editor.values,editor.raw,editor.json);setArgumentError(null);run('smartTools.call',{id:server.id,name:tool.name,arguments:args,catalogRevision:server.catalogRevision});} catch(caught) {setArgumentError(caught);}}}>
+      {schemaReady && <form id="smart-tool-form" ref={argumentForm} onSubmit={event => {event.preventDefault();try {const args=collectArguments(toolSchema,editor.values,editor.raw,editor.json);setArgumentError(null);run('smartTools.call',{id:server.id,name:tool.name,arguments:args,catalogRevision:server.catalogRevision,...(taskSupport==='required'||taskSupport==='optional'&&runAsTask?{task:true}:{})});} catch(caught) {setArgumentError(caught);}}}>
+        {taskSupport==='optional'&&<label><input type="checkbox" checked={runAsTask} onChange={event=>setRunAsTask(event.target.checked)}/>Run as a background tool task</label>}
+        {taskSupport==='required'&&<p>This tool runs as a background task. Its status, input requests and cancellation controls appear with the task.</p>}
         {argumentError && <p id="smart-tool-argument-error" role="alert">{argumentError.message}</p>}
         {!rawOnly && !editor.raw ? <SchemaFields schema={toolSchema} values={editor.values} error={argumentError} edit={values => {setArgumentError(null);edit({values});}}/> : <><label htmlFor="smart-tool-json">Tool arguments (JSON)</label><textarea id="smart-tool-json" className="a-json-editor" value={editor.json} spellCheck={false} aria-invalid={!!argumentError||undefined} aria-describedby={argumentError?'smart-tool-argument-error':undefined} data-action="view.update" onChange={event => {setArgumentError(null);edit({json:event.target.value});}}/></>}
         {!rawOnly && <button type="button" className="a-link a-smart-advanced" data-action="view.update" aria-expanded={editor.raw} onClick={() => {try {if(editor.raw){const parsed=collectArguments(toolSchema,{},true,editor.json);edit({raw:false,values:formValues({...toolSchema,required:[]},parsed)});}else {const value=collectArguments({...toolSchema,required:[]},editor.values,false,'{}');edit({raw:true,json:pretty(value)});}setArgumentError(null);} catch(caught){setArgumentError(caught);}}}>{editor.raw ? 'Use form fields' : 'Edit arguments as JSON'}</button>}

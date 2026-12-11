@@ -37,3 +37,13 @@ test('packaged application CSS includes bounded navigation title motion and redu
  assert.match(css,/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^{}]*\[data-scroll-title\][^{}]*\{[^{}]*animation\s*:\s*none\b/);
  assert.ok(css.includes('--title-overflow')&&css.includes('--title-duration'));
 });
+test('isolated MCP proxy is shipped as its original self-contained static entry and relay',()=>{
+ for(const path of ['sandbox.html','assets/sandbox-proxy.js']){
+  assert.equal(readFileSync(join(root,path),'utf8'),readFileSync(new URL('../../public/'+path,import.meta.url),'utf8'));
+ }
+ const html=readFileSync(join(root,'sandbox.html'),'utf8'),js=readFileSync(join(root,'assets/sandbox-proxy.js'),'utf8');
+ assert.match(html,/src="\/assets\/sandbox-proxy\.js"/);
+ assert.doesNotMatch(js,/\bimport\s*(?:\(|\{)|\bfetch\s*\(|document\.cookie|localStorage|sessionStorage/);
+ assert.match(js,/ui\/notifications\/sandbox-proxy-ready/);
+ assert.match(js,/ui\/notifications\/sandbox-resource-ready/);
+});

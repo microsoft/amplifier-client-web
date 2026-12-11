@@ -77,6 +77,48 @@ Synthetic work/media/aging scenarios are disabled in that mode. Use a separate
 explicit owned-target driver for real actions, and preserve existing device state.
 
 
+## Connected tools, Apps and private input
+
+Connection settings retain existing sign-in credentials unless you explicitly
+change the registration. New registration uses a **Sign-in setup URL** or an
+existing **Registered client**; an optional secret field names an environment
+variable, never its value.
+
+An interactive MCP App requires the paired host's isolated sandbox listener.
+The client loads `/api/canvas/{id}/sandbox` using the saved view binding, then
+delivers the saved HTML after the separate-origin proxy's bound ready message.
+`public/sandbox.html` and `public/assets/sandbox-proxy.js` are canonical static
+proxy sources, included by the normal build. They are not authenticated host
+endpoints. Unified owns TLS, separate-hostname routing, response CSP, effective
+permissions and resource validation. Missing configuration has no direct-iframe
+fallback. Hiding an App retains its draft; deliberate document replacement uses
+a bounded teardown exchange.
+
+Tool information requests appear beside their operation, including in the
+conversation. Answers and URL details stay in component memory and use dedicated
+authenticated input endpoints, not messages, shared editor state or browser
+storage. **Open website** requires an explicit click and a matching host consent
+receipt. Opening is not completion. Ambiguous responses stay locked until their
+status can be checked; they are never sent again automatically.
+
+Tool tasks, input continuations and event subscriptions are separate from the
+agent response and the saved conversation task. Cancellation acceptance is not
+terminal cancellation. Status/result reads observe existing work. Events are
+bounded display data, never instructions to run tools. Polling, push and core
+change notifications use host-owned subscriptions; webhook-only events are
+shown as unsupported. Skill sources modify the selected shared skills loader's
+scoped configuration. Discovery reads metadata, while lazy loading and
+content-bound execution grants remain separate.
+
+Focused source checks are `tests/mcp-input*.test.mjs`, `mcp-authority.test.mjs`,
+`mcp-events.test.mjs`, `mcp-skills.test.mjs`, `mcp-app-proxy.test.mjs` and the
+existing App lifecycle/read/teardown suites. `node tests/mcp-input-browser.mjs`
+uses actual components with a synthetic input/task/skills/events peer.
+`node tests/mcp-modern-browser.mjs` uses the official App SDK and two distinct
+loopback hostnames with the canonical static proxy. These fixtures are not
+installed Unified, trusted production TLS, real-account or native-runtime proof;
+the Unified integration owner qualifies that paired boundary separately.
+
 ## Switching between chats
 
 The browser can keep one previously displayed message page in memory on its live

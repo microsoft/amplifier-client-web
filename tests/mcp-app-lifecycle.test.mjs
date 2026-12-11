@@ -6,7 +6,7 @@ import {createServer} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {createPendingView} from '../src/pending-view.js';
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
-globalThis.location={origin:'http://fixture.invalid'};
+globalThis.location={origin:'https://fixture.invalid'};
 globalThis.mcpTestBridges=[];
 const listeners=new Map();
 globalThis.document={visibilityState:'visible',addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name)};
@@ -17,8 +17,40 @@ const {McpContractReview}=await server.ssrLoadModule('/src/mcp-contract-review.j
 const {McpAppVisibilityProvider,MCP_VISIBILITY}=await server.ssrLoadModule('/src/mcp-app-lifecycle.jsx');
 test.after(()=>server.close());
 const response=value=>({ok:true,status:200,text:async()=>JSON.stringify(value)});
+// All component scenarios share the new bootstrap endpoint. Their individual
+// mocks continue to own status/call behavior; actual transport has separate tests.
+let scenarioFetch;
+Object.defineProperty(globalThis,'fetch',{configurable:true,set(value){scenarioFetch=value},get(){return(path,...args)=>{
+ if(/\/sandbox(?:\?|$)/.test(path)){
+  const id=path.split('/')[3],nonce=`fixture-${id}-0123456789abcdef`;
+  return Promise.resolve(response({hostOrigin:location.origin,proxyOrigin:'https://sandbox.invalid',proxyUrl:`https://sandbox.invalid/sandbox.html#${new URLSearchParams({parentOrigin:location.origin,nonce})}`,nonce,html:'<p>saved</p>',csp:{},permissions:{}}));
+ }
+ return scenarioFetch(path,...args);
+}}});
 const available={source:'available',status:'ready',message:'Tool view connected',canReconnect:true,bindingRevision:'saved-binding'};
 test.beforeEach(()=>{globalThis.fetch=async path=>{assert.ok(path.endsWith('/status'));return response(available)}});
+
+test('resource list and template list preserve opaque empty cursors, omitting only nullish ones',async()=>{
+ let component;const requests=[];
+ globalThis.fetch=async path=>{
+  if(path.endsWith('/status'))return response(available);
+  requests.push(new URL(path,'http://fixture.invalid').searchParams);
+  return response({resources:[],resourceTemplates:[]});
+ };
+ await act(async()=>{component=create(React.createElement(McpAppViewer,{canvas:{id:'cursors',open:true},act:async()=>({})}),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null})});
+ const bridge=mcpTestBridges.at(-1);
+ try{
+  for(const [handler,kind] of [[bridge.onlistresources,'list'],[bridge.onlistresourcetemplates,'templates']]){
+   for(const cursor of [undefined,null,'','next:/?=+& token']){
+    await handler({cursor});
+    const params=requests.at(-1);
+    assert.equal(params.get('kind'),kind);
+    assert.equal(params.has('cursor'),cursor!=null);
+    assert.equal(params.get('cursor'),cursor??null);
+   }
+  }
+ }finally{await act(async()=>component.unmount())}
+});
 
 test('late catalog notification failure is confined to its originating bridge',async()=>{
  let component,fail;const pending=new Promise((_,reject)=>fail=reject),reports=[];
@@ -78,9 +110,70 @@ test('canvas, Library and document visibility update context without remounting 
   visible=true;await act(async()=>component.update(render()));assert.equal(bridge.contexts.at(-1)[MCP_VISIBILITY],true);
   document.visibilityState='hidden';await act(async()=>listeners.get('visibilitychange')());assert.equal(bridge.contexts.at(-1)[MCP_VISIBILITY],false);
   document.visibilityState='visible';await act(async()=>listeners.get('visibilitychange')());assert.equal(bridge.contexts.at(-1)[MCP_VISIBILITY],true);
-  assert.equal(mcpTestBridges.length,initialCount);assert.equal(frame.src,initialSrc);assert.equal(frame.draft,'unsaved');assert.equal(bridge.closed,undefined);
+  assert.equal(mcpTestBridges.length,initialCount);assert.equal(frame.src,initialSrc);assert.equal(frame.draft,'unsaved');assert.equal(bridge.closed,undefined);assert.equal(bridge.teardowns,undefined);
  }finally{await act(async()=>component.unmount())}
  assert.equal(bridge.closed,true);assert.equal(listeners.has('visibilitychange'),false);
+ assert.equal(bridge.teardowns,1);
+});
+
+test('replacement waits for old app teardown and fences old callbacks; newer replacement wins',async()=>{
+ let component,finish;const navigation=[],frames=[];
+ const mockFrame=()=>{const frame={contentWindow:{},set src(value){assert.equal(mcpTestBridges.at(-1).transport.target,frame.contentWindow,'transport binds new window before navigation');navigation.push({frame,url:value})}};frames.push(frame);return frame;};
+ const render=(id,reload)=>React.createElement(McpAppViewer,{canvas:{id,open:true,view:{reload}},act:async()=>({})});
+ globalThis.fetch=async path=>{assert.ok(path.includes('/status'));return response(available)};
+ await act(async()=>{component=create(render('old',0),{createNodeMock:node=>node.type==='iframe'?mockFrame():null})});
+ const old=mcpTestBridges.at(-1),count=mcpTestBridges.length;
+ old.teardownResource=()=>new Promise(resolve=>finish=resolve);
+ try{
+  await act(async()=>component.update(render('old',1)));
+  assert.equal(navigation.length,1);assert.equal(frames.length,1);assert.equal(old.closed,undefined);
+  await assert.rejects(old.oncalltool({name:'write'}),/closing/);
+  await assert.rejects(old.onupdatemodelcontext({}),/closing/);
+  await act(async()=>component.update(render('latest',2)));
+  assert.equal(navigation.length,1);assert.equal(frames.length,1);
+  await act(async()=>{finish({});await Promise.resolve()});
+  assert.equal(old.closed,true);assert.equal(mcpTestBridges.length,count+1);
+  assert.equal(navigation.length,2);assert.equal(frames.length,2);assert.match(navigation[1].url,/nonce=fixture-latest-/);
+  assert.notEqual(navigation[0].frame,navigation[1].frame);
+  assert.notEqual(navigation[0].frame.contentWindow,navigation[1].frame.contentWindow);
+ }finally{await act(async()=>component.unmount())}
+});
+
+test('same-resource reload obtains a fresh browsing context even when the proxy URL is unchanged',async()=>{
+ const frames=[],navigation=[];let component,finish,teardowns=0;
+ const render=reload=>React.createElement(McpAppViewer,{canvas:{id:'same-resource',open:true,view:{reload}},act:async()=>({})});
+ const mockFrame=()=>{const frame={contentWindow:{},set src(url){navigation.push({frame,url})}};frames.push(frame);return frame;};
+ await act(async()=>{component=create(render(0),{createNodeMock:node=>node.type==='iframe'?mockFrame():null})});
+ const original=mcpTestBridges.at(-1),count=mcpTestBridges.length;
+ original.teardownResource=()=>{teardowns++;return new Promise(resolve=>finish=resolve);};
+ try{
+  await act(async()=>component.update(render(1)));
+  assert.equal(frames.length,1);assert.equal(navigation.length,1);
+  await act(async()=>component.update(render(2)));
+  assert.equal(frames.length,1);assert.equal(navigation.length,1);assert.equal(teardowns,1);
+  await act(async()=>{finish({});});
+  assert.equal(original.closed,true);assert.equal(frames.length,2);assert.equal(navigation.length,2);
+  assert.equal(mcpTestBridges.length,count+1,'superseded reload cannot connect an intermediate bridge');
+  assert.equal(navigation[1].url,navigation[0].url,'the fixture intentionally repeats the exact proxy URL');
+  assert.notEqual(navigation[1].frame.contentWindow,navigation[0].frame.contentWindow);
+  assert.equal(mcpTestBridges.at(-1).transport.target,frames[1].contentWindow);
+ }finally{await act(async()=>component.unmount());}
+});
+
+test('unmount during retirement cannot create or navigate a replacement frame',async()=>{
+ const frames=[],navigation=[];let component,finish;
+ const render=reload=>React.createElement(McpAppViewer,{canvas:{id:'departed',open:true,view:{reload}},act:async()=>({})});
+ await act(async()=>{component=create(render(0),{createNodeMock:node=>{
+  if(node.type!=='iframe')return null;
+  const frame={contentWindow:{},set src(url){navigation.push(url)}};frames.push(frame);return frame;
+ }});});
+ const original=mcpTestBridges.at(-1),count=mcpTestBridges.length;
+ original.teardownResource=()=>new Promise(resolve=>finish=resolve);
+ await act(async()=>component.update(render(1)));
+ await act(async()=>component.unmount());
+ await act(async()=>{finish({});});
+ assert.equal(frames.length,1);assert.equal(navigation.length,1);
+ assert.equal(mcpTestBridges.length,count);assert.equal(original.closed,true);
 });
 test('optimistic restore pauses MCP reads until acknowledgement and retains the edited iframe on failure',async()=>{
  const pending=createPendingView(),reports=[],sent=[],frame={contentWindow:{},draft:'unsaved'};
@@ -118,11 +211,11 @@ test('optimistic restore pauses MCP reads until acknowledgement and retains the 
   assert.equal(mcpTestBridges.length,initialCount);assert.equal(frame.src,initialSrc);assert.equal(frame.draft,'unsaved');assert.equal(bridge.closed,undefined);
  }finally{await act(async()=>component.unmount())}
 });
-test('only explicitly read-only calls are coalesced; mutations and unknown tools retain separate IDs',async()=>{
+test('only explicitly read-only calls are coalesced; mutations retain separate IDs and App-hidden/unknown tools are refused',async()=>{
  let release;const slow=new Promise(resolve=>release=resolve),sent=[];
  globalThis.fetch=async(path,options)=>{
   if(path.endsWith('/status'))return response(available);
-  if(path.endsWith('/tools'))return response({tools:[{name:'read',annotations:{readOnlyHint:true}},{name:'write',annotations:{readOnlyHint:false}}]});
+  if(path.endsWith('/tools'))return response({tools:[{name:'read',annotations:{readOnlyHint:true}},{name:'write',annotations:{readOnlyHint:false}},{name:'model-only',_meta:{ui:{visibility:['model']}}},{name:'nobody',_meta:{ui:{visibility:[]}}}]});
   const body=JSON.parse(options.body);sent.push(body);if(body.name==='read')await slow;
   return response({status:'completed',result:{content:[]}});
  };
@@ -130,17 +223,18 @@ test('only explicitly read-only calls are coalesced; mutations and unknown tools
  const bridge=mcpTestBridges.at(-1);
  try{
   let calls;await act(async()=>{
-   calls=[bridge.oncalltool({name:'read'}),bridge.oncalltool({name:'read'}),bridge.oncalltool({name:'write'}),bridge.oncalltool({name:'write'}),bridge.oncalltool({name:'unknown'}),bridge.oncalltool({name:'unknown'})];
+   calls=[bridge.oncalltool({name:'read'}),bridge.oncalltool({name:'read'}),bridge.oncalltool({name:'write'}),bridge.oncalltool({name:'write'})];
+   for(const name of ['unknown','model-only','nobody'])await assert.rejects(bridge.oncalltool({name}),/not available to the App/);
    await new Promise(resolve=>setImmediate(resolve));
   });
   assert.equal(sent.filter(row=>row.name==='read').length,1);
   assert.equal(sent.filter(row=>row.name==='write').length,2);
-  assert.equal(sent.filter(row=>row.name==='unknown').length,2);
-  assert.equal(new Set(sent.map(row=>row.id)).size,5);
+  assert.equal(sent.filter(row=>['unknown','model-only','nobody'].includes(row.name)).length,0);
+  assert.equal(new Set(sent.map(row=>row.id)).size,3);
   await act(async()=>{release();await Promise.all(calls)});
  }finally{await act(async()=>component.unmount())}
 });
-test('catalog failure preserves forwarding and request identity for unclassified tools',async()=>{
+test('catalog failure fails closed rather than forwarding an unclassified App tool',async()=>{
  const sent=[];
  globalThis.fetch=async(path,options)=>{
   if(path.endsWith('/status'))return response(available);
@@ -150,8 +244,8 @@ test('catalog failure preserves forwarding and request identity for unclassified
  let component;await act(async()=>{component=create(React.createElement(McpAppViewer,{canvas:{id:'missing-catalog',open:true},act:async()=>({})}),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null})});
  const bridge=mcpTestBridges.at(-1);
  try{
-  await act(async()=>Promise.all([bridge.oncalltool({name:'save'}),bridge.oncalltool({name:'save'})]));
-  assert.equal(sent.length,2);assert.notEqual(sent[0].id,sent[1].id);
+  await act(async()=>assert.rejects(bridge.oncalltool({name:'save'}),/Catalog temporarily unavailable|interrupted/));
+  assert.equal(sent.length,0);
  }finally{await act(async()=>component.unmount())}
 });
 test('expected paused or overloaded reads do not publish host errors or attention',async()=>{

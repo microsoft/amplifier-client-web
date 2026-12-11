@@ -17,7 +17,10 @@ export default defineConfig({
  define:{__AMPLIFIER_BUILD__:JSON.stringify(buildIdentity)},
 
  base:'/',
- plugins:[{name:'bundle-shareable-skin',apply:'build',async closeBundle(){
+ // closeBundle also runs after bundling fails. Publish companion files only
+ // after Rollup has actually written output; otherwise ENOENT here masks the
+ // original diagnostic and could stamp stale assets from an earlier build.
+ plugins:[{name:'bundle-shareable-skin',apply:'build',async writeBundle(){
   // WebKit's file loader does not fetch ES modules. Emit the same Settings
   // component as a classic bundle for this one local entry; no local web server.
   await build({configFile:false,base:'./',publicDir:false,

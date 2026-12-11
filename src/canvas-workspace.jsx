@@ -1,10 +1,11 @@
-import {CanvasControl,CanvasViewControls,useCanvasVersionLoad,canvasLoadSelection,canvasLoadBinding,acceptedCanvasLoad,failedCanvasLoad} from './canvas-controls';
-import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {CanvasControl,CanvasControlsHost,CanvasPrimaryActionsHost,CanvasViewControls,useCanvasVersionLoad,canvasLoadSelection,canvasLoadBinding,acceptedCanvasLoad,failedCanvasLoad} from './canvas-controls';
+import React,{useContext,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {request} from './api';
 import {CanvasAppViewer} from './canvas-app-viewer';
 import {CanvasViewer,GifCanvasViewer} from './canvas-viewer';
 import {BrowserPreview} from './canvas-library';
 import {McpAppViewer} from './mcp-app-viewer';
+import {McpAppVisibilityProvider,useMcpAppVisibility} from './mcp-app-lifecycle';
 import {A2UISurface} from './a2ui';
 import './canvas-workspace.css';
 import {useCanvasReloadGuard} from './canvas-reload-guard.jsx';
@@ -37,7 +38,7 @@ class RendererBoundary extends React.Component{
 }
 function Mounted({report}){useEffect(()=>{report('ready','Renderer mounted')},[report]);return null}
 
-export function Renderer({view,canvas,dispatch,recovery,connectionKey}){
+export function Renderer({view,canvas,dispatch,recovery,connectionKey,lifecycleRef}){
  const reloadGuard=useCanvasReloadGuard();
  const targetKey=JSON.stringify(targetOf(view));
  const target=useMemo(()=>JSON.parse(targetKey),[targetKey]);
@@ -76,15 +77,15 @@ export function Renderer({view,canvas,dispatch,recovery,connectionKey}){
   return()=>{current=false};
  },[selected,choice?.url,report]);
  const fail=message=>{setError(message);report('error',message)};
- const fallback=Default?<Default canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey}/>:<p role="alert">No standard viewer supports this artifact.</p>;
+ const fallback=Default?<Default canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef}/>:<p role="alert">No standard viewer supports this artifact.</p>;
  const Builtin=builtins[selected],Component=external;
  return <>
   {(error||!choice||recovery)&&<div role="status" className="a-renderer-notice">{recovery?'Recovery mode uses standard viewers.':error?`This renderer needs attention: ${error}`:'The saved renderer is unavailable. Showing the standard viewer; your artifact is retained.'}<button type="button" className="a-link" onClick={()=>dispatch('canvas.views.recover',target)}>Use standard viewer</button></div>}
-  {Builtin?<><Builtin canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey}/>{canvas.kind!=='gif'&&<Mounted report={reportMounted}/>}</>:Component?<RendererBoundary onError={fail} fallback={fallback}><Component host={host}/><Mounted report={reportMounted}/></RendererBoundary>:error?fallback:<p role="status">Loading viewer…</p>}
+  {Builtin?<><Builtin canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef}/>{canvas.kind!=='gif'&&<Mounted report={reportMounted}/>}</>:Component?<RendererBoundary onError={fail} fallback={fallback}><Component host={host}/><Mounted report={reportMounted}/></RendererBoundary>:error?fallback:<p role="status">Loading viewer…</p>}
  </>;
 }
 
-function ResourceView({view,state,dispatch,recovery}){
+function ResourceView({view,state,dispatch,recovery,lifecycleRef}){
  const [error,setError]=useState(''),[choice,setChoice]=useState(null),[choosing,setChoosing]=useState(false),choicePending=useRef(false);
  const {state:[load,setLoad],pending:loadPending}=useCanvasVersionLoad();
  const selection=canvasLoadSelection(view),binding=canvasLoadBinding(view);
@@ -135,20 +136,73 @@ function ResourceView({view,state,dispatch,recovery}){
   {view.selectedVersion!=null&&<p role="status" className="a-renderer-notice">{canvas?.kind==='browser'?'Saved address · Website is live':'Saved version · Read only'}{canvas?.kind==='mcp-app'&&<button type="button" className="a-link" onClick={()=>run('canvas.select',{id:view.resourceId})}>Open live view</button>}</p>}
   {error&&<p role="alert" className="a-renderer-notice">{error}</p>}
   {load?.selection===selection&&load.source==='details'&&load.error&&(load.needsCheck||load.binding===binding)&&<CanvasControl><p role="alert" className="a-renderer-notice">{load.error}{load.needsCheck&&' Use Refresh in Canvas details to check the current version.'}</p></CanvasControl>}
-  <div className="a-resource-renderer">{canvas?.app?<CanvasAppViewer key={view.resourceId+':'+(view.selectedVersion??'latest')} canvas={canvas} dispatch={dispatch}/>:canvas?<Renderer key={view.resourceId+':'+(view.renderIdentity||view.resourceRevision+':'+view.generation)} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery} connectionKey={connectionKey}/>:<p role="status">Loading saved artifact…</p>}</div>
+  <div className="a-resource-renderer">{canvas?.app?<CanvasAppViewer key={view.resourceId+':'+(view.selectedVersion??'latest')} canvas={canvas} dispatch={dispatch}/>:canvas?<Renderer key={view.resourceId+':'+(view.renderIdentity||view.resourceRevision+':'+view.generation)} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery} connectionKey={connectionKey} lifecycleRef={lifecycleRef}/>:<p role="status">Loading saved artifact…</p>}</div>
  </section></CanvasViewControls>;
 }
 
+export function canvasResourceIdentity(state,view,recovery=false){
+ const renderer=view&&(recovery||!view.choices?.some(choice=>choice.id===view.renderer)?'builtin.canvas.'+state.canvas?.kind:view.renderer);
+ // Native Canvas Apps already own revision changes and dirty-state recovery.
+ // Their original selected-version key must not be preempted by this MCP slot.
+ const documentIdentity=state.canvas?.app?(view?.selectedVersion??'latest'):view?.renderIdentity||`${view?.resourceRevision}:${view?.generation}`;
+ return view?JSON.stringify([state.client?.hostInstanceId,state.client?.historyScope,state.selectedSessionId,view.viewId,view.resourceId,state.canvas?.kind,!!state.canvas?.app,renderer,documentIdentity]):null;
+}
 export function CanvasWorkspace({state,dispatch,hidden=false}){
- const retained=useRef(new Map()),allViews=(state.canvasWorkspace?.views||[]).filter(view=>view.viewId==='primary'&&!state.canvas?._presentationDisposed);
- // Do not initialize a newly selected hidden artifact. Retain the mounted
- // viewer while Library is open so local edits survive passive navigation.
- for(const id of retained.current.keys())if(!allViews.some(view=>view.viewId===id)||(state.canvas?.kind==='gif'&&!state.canvas.open))retained.current.delete(id);
- const views=allViews.filter(view=>{
-  if(state.canvas?.open)retained.current.set(view.viewId,view.resourceId);
-  return retained.current.get(view.viewId)===view.resourceId;
- });
  const recovery=typeof location!=='undefined'&&new URLSearchParams(location.search).get('shell')==='recovery';
- // Passive Library navigation must not destroy renderer-local edits or frames.
- return <div className="a-canvas-workspace" hidden={hidden} inert={hidden}>{views.map(view=><ResourceView key={view.viewId} view={view} state={state} dispatch={dispatch} recovery={recovery}/>)}</div>;
+ const view=state.canvas?.kind!=='settings'&&!state.canvas?._presentationDisposed&&(state.canvasWorkspace?.views||[]).find(view=>view.viewId==='primary');
+ const identity=canvasResourceIdentity(state,view,recovery);
+ const snapshot=view?{identity,view,state:{canvas:state.canvas,smartTools:{servers:state.smartTools?.servers}},dispatch,recovery,mcp:state.canvas?.kind==='mcp-app'&&!state.canvas?.app}:null;
+ return <RetainedCanvasResource desired={snapshot} open={!!state.canvas?.open} pending={!!state.navigationPending} hidden={hidden}/>;
+}
+
+// One resource slot owns its DOM position across confirmed chat/resource
+// changes. Only outgoing MCP Apps defer removal; no iframe is moved or cloned.
+export function RetainedCanvasResource({desired,open,pending=false,hidden=false,View=ResourceView}){
+ const controls=useContext(CanvasControlsHost),actions=useContext(CanvasPrimaryActionsHost),visible=useMcpAppVisibility(open);
+ const admit=visible&&!hidden&&!pending;
+ const initial=desired&&admit?desired:null;
+ const serial=useRef(0);
+ const [slot,setSlot]=useState(()=>initial?{snapshot:initial,token:0}:null),[retiring,setRetiring]=useState(false);
+ const committed=useRef(initial),next=useRef(null),retirement=useRef(null),lifecycleRef=useRef(null),alive=useRef(true);
+ // Hidden newly selected artifacts are not initialized. A mounted App is kept
+ // when merely hidden; GIF keeps its pre-existing close/disposal behavior.
+ const target=desired&&(admit||slot?.snapshot.identity===desired.identity&&desired.state?.canvas?.kind!=='gif')?desired:null;
+ const same=slot?.snapshot.identity===target?.identity;
+ const shown=!retiring&&!pending&&same?target:committed.current;
+ const concealed=!visible||hidden||pending||retiring||!same;
+ useLayoutEffect(()=>{
+  alive.current=true;
+  return()=>{alive.current=false;};
+ },[]);
+ useLayoutEffect(()=>{
+  next.current={target,pending};
+  if(pending||retirement.current!==null)return;
+  if(same){committed.current=target;return;}
+  const outgoing=slot;
+  const replace=()=>{
+   if(!alive.current)return;
+   const latest=next.current;
+   // A navigation in flight is not a confirmed destination. The old retired
+   // instance is removed now, but nothing for that optimistic chat is mounted.
+   const incoming=latest.pending?null:latest.target;
+   committed.current=incoming;setSlot(incoming?{snapshot:incoming,token:++serial.current}:null);setRetiring(false);
+  };
+  if(outgoing?.snapshot.mcp&&lifecycleRef.current){
+   const token=outgoing.token;retirement.current=token;setRetiring(true);
+   let wait;try{wait=lifecycleRef.current.retire()}catch{wait=Promise.resolve();}
+   Promise.resolve(wait).catch(()=>{}).then(()=>{
+    if(retirement.current!==token)return;
+    retirement.current=null;replace();
+   });
+  }else replace();
+ });
+ // undefined means controls are inline, not a portal waiting for its host.
+ // Preserve that mode when hidden: switching it to null changes the wrapper
+ // tree in CanvasViewControls and remounts the retained iframe. Inline controls
+ // are already hidden/inert with this resource; only external portals need null.
+ return <CanvasControlsHost.Provider value={concealed&&controls!==undefined?null:controls}><CanvasPrimaryActionsHost.Provider value={concealed&&actions!==undefined?null:actions}>
+  <McpAppVisibilityProvider visible={visible&&!concealed}><div className="a-canvas-workspace" hidden={concealed} inert={concealed}>
+   {slot&&shown&&<View key={slot.token} {...shown} lifecycleRef={lifecycleRef}/>}
+  </div></McpAppVisibilityProvider>
+ </CanvasPrimaryActionsHost.Provider></CanvasControlsHost.Provider>;
 }

@@ -25,10 +25,11 @@ const baselineListeners=new Set();
 export function onAuthenticationChange(listener){authenticationListeners.add(listener);return()=>authenticationListeners.delete(listener)}
 export function authenticationBoundary(){return {generation:authenticationGeneration,baseline:authenticationBaseline}}
 const questionActions=new Set(['question.answer','question.cancel','question.dismiss','question.attachment.add','question.attachment.remove','question.attachment.list','question.attachment.status']);
-const reviewMutations=new Set(['session.shareCreate','session.shareRevoke','outputs.attach','outputs.write','outputs.review','outputs.comment','outputs.unlink','outputs.relink',...questionActions]);
+const toolReviewActions=new Set(['smartTools.taskCancel','smartTools.taskUpdate','smartTools.taskRecover','smartTools.taskSubscribe','smartTools.resume','smartTools.skillsSource','smartTools.skillsGrant','smartTools.eventsSubscribe','smartTools.eventsCancel','smartTools.eventsReconnect','smartTools.subscribe']);
+const reviewMutations=new Set(['session.shareCreate','session.shareRevoke','outputs.attach','outputs.write','outputs.review','outputs.comment','outputs.unlink','outputs.relink',...questionActions,...toolReviewActions]);
 export function captureReviewMutation(action,client){
  if(!reviewMutations.has(action))return null;
- return {generation:authenticationGeneration,scope:client?.historyScope,host:client?.hostInstanceId,...(questionActions.has(action)?{
+ return {generation:authenticationGeneration,scope:client?.historyScope,host:client?.hostInstanceId,...(questionActions.has(action)||toolReviewActions.has(action)?{
   requireBaseline:true,readyAtCapture:authenticationBaseline?.generation===authenticationGeneration&&authenticationBaseline.scope===client?.historyScope&&authenticationBaseline.host===client?.hostInstanceId}:{})};
 }
 export function assertReviewMutationCurrent(captured,client){

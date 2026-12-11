@@ -131,6 +131,8 @@ import {resizeComposer,composerPrimaryAction,composerExpanded} from './composer'
 import {ComposerOwnership} from './composer-ownership';
 import {retainedExecution} from './conversation-execution.js';
 import {Questions} from './questions';
+import {McpOperations} from './mcp-tasks.jsx';
+import {McpSubscriptions} from './mcp-events.jsx';
 import {NewChatHandoffs} from './new-chat-handoffs.jsx';
 import {createActionFeedback} from './action-feedback';
 import './action-feedback.css';
@@ -1541,6 +1543,8 @@ function App(){
   ...[...permissions.pending,...permissions.retired].map(approval=>notice(`approval:${session.id}:${approval.id}`,decisionAnchor('approval',approval),<ApprovalPanel session={{...session,approvals:[approval]}} act={act} dispatch={dispatch} canvasDraft={state.view?.canvasDraft} freshnessKey={`${connected}:${session?.interruptionRevision}:${session?.executionRevision}`}/>)),
   notice('permission-history',null,permissions.history.length>0&&<ApprovalPanel key={session?.id} session={{...session,approvals:permissions.history}} act={act} dispatch={dispatch} canvasDraft={state.view?.canvasDraft}/>),
   ...(!historyDisplayPending?session?.questions||[]:[]).map(question=>notice(`question:${session.id}:${question.id}`,decisionAnchor('question',question),<Questions session={{...session,questions:[question]}} state={state} dispatch={dispatch} reviewState={questionReviewState} onAnswerStart={beginAnswerFocus}/>)),
+  notice('tool-input',liveRow,!browsing&&!historyDisplayPending&&session&&<McpOperations key={`${state.client?.hostInstanceId}:${state.client?.historyScope}:${session.id}`} operations={state.smartTools?.operations||[]} servers={state.smartTools?.servers||[]} sessionId={session.id} act={dispatch}/>),
+  notice('tool-events',liveRow,!browsing&&!historyDisplayPending&&session&&<McpSubscriptions key={`${state.client?.hostInstanceId}:${state.client?.historyScope}:${session.id}`} subscriptions={state.smartTools?.subscriptions} operations={state.smartTools?.operations} sessionId={session.id} act={dispatch}/>),
   notice('failure',failureRow,!browsing&&<ConversationError state={state} session={session} act={act} onWriteMessage={()=>composerRef.current?.focus()}/>),
   notice('context',contextRow,<ContextDegradationNotice session={browsing?null:selectedSession} dismissalState={contextDismissalState}/>),
  ]);

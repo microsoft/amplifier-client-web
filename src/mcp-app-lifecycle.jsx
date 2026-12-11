@@ -8,7 +8,7 @@ export function McpAppVisibilityProvider({visible,children}){
 }
 export function useMcpAppVisibility(open){
  const canvasVisible=useContext(VisibilityContext);
- const [documentVisible,setDocumentVisible]=useState(()=>document.visibilityState!=='hidden');
+ const [documentVisible,setDocumentVisible]=useState(()=>typeof document==='undefined'||document.visibilityState!=='hidden');
  useEffect(()=>{
   const change=()=>setDocumentVisible(document.visibilityState!=='hidden');
   document.addEventListener('visibilitychange',change);
