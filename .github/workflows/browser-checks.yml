@@ -1,0 +1,86 @@
+name: Browser checks
+
+# A first hosted measurement of the registered browser checks
+# (tests/browser-checks.json) on a change to this repository. It replaces
+# nothing: Unified's nightly verification still runs every registered entry
+# against the client revision it selects. It is not a required check.
+on:
+  # No path filter: the checks mount src/ through Vite while they run, so any
+  # file here can be an input.
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Unified's supervisor of this registry, read at one exact revision
+  # (v0.142.18) and refused when its bytes differ.
+  SUPERVISOR_REVISION: a7c14797c64c9103acb747ec9a4c60def07e8844
+  SUPERVISOR_SHA256: 544a19f212c4e2d51e248e6696a43a7ee0b366653b11bfd039099eba12180919
+
+jobs:
+  registry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run prepare:inputs
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Read Unified's supervisor at its exact revision
+        run: |
+          curl --fail --silent --show-error --location --max-time 60 \
+            --output "$RUNNER_TEMP/browser_check_runner.py" \
+            "https://raw.githubusercontent.com/microsoft/amplifier-unified/${SUPERVISOR_REVISION}/scripts/browser_check_runner.py"
+          echo "${SUPERVISOR_SHA256}  $RUNNER_TEMP/browser_check_runner.py" | sha256sum --check
+      - name: Controls of the driver, without a browser
+        run: python3 tests/run-browser-checks.test.py --supervisor "$RUNNER_TEMP/browser_check_runner.py"
+      # entry65-safe-entry and history-refresh read dist/ and do not build it.
+      - run: npm run build
+      - name: Run each registered check alone
+        # Two entries are left out because each needs something only Unified
+        # has. They stay in Unified's nightly verification.
+        run: |
+          python3 tests/run-browser-checks.py \
+            --supervisor "$RUNNER_TEMP/browser_check_runner.py" \
+            --supervisor-sha256 "$SUPERVISOR_SHA256" \
+            --supervisor-revision "$SUPERVISOR_REVISION" \
+            --leave-out "appearance-lifecycle=starts Unified's host" \
+            --leave-out "settings-action-spacing=reads Unified's exported appearance rows"
+      - name: Collect the captures that three checks write to fixed paths
+        # message-outbox, activity-feedback and conversation-navigation name
+        # these files themselves. Nothing else is taken from /tmp. Not kept:
+        # conversation-navigation's other screenshots (a temporary folder of
+        # its own) and new-chat-recovery's (written only when its entry
+        # declares AMPLIFIER_TEST_ARTIFACTS, which it does not).
+        if: always()
+        run: |
+          mkdir -p output/browser-checks/fixed-path-captures
+          for name in amplifier-message-retry-mobile amplifier-optimistic-messages amplifier-steering-applied \
+                      amplifier-feedback-failure amplifier-region-feedback amplifier-updates-calm-feedback \
+                      conversation-navigation-failure; do
+            if [ -f "/tmp/$name.png" ]; then cp "/tmp/$name.png" output/browser-checks/fixed-path-captures/; fi
+          done
+      - name: Retain the report, the logs and each check's own evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browser-checks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/browser-checks
+          if-no-files-found: error
+          retention-days: 14

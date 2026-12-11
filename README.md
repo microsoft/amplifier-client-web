@@ -264,6 +264,20 @@ npm run test:artifact-assets
 The build writes `dist/`. See [package.json](package.json) for focused checks and
 [AGENTS.md](AGENTS.md) for source, test, and packaging guidance.
 
+The registered browser checks (`tests/browser-checks.json`) run one at a time
+under the supervisor that Unified uses for them in its nightly verification.
+On Linux, after `npm run build` and with a Unified checkout at hand:
+
+```sh
+python3 tests/run-browser-checks.py \
+  --supervisor /path/to/amplifier-unified/scripts/browser_check_runner.py \
+  --leave-out "appearance-lifecycle=starts Unified's host" \
+  --leave-out "settings-action-spacing=reads Unified's exported appearance rows"
+```
+
+`--only name,name` runs a few of them. The report is
+`output/browser-checks/results.json`; a second run refuses to replace it.
+
 ## Unified delivery
 
 This repository owns the browser source. Unified selects an exact accepted public
