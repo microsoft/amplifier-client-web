@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import React,{act} from 'react';
 import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
+// These mounted components use the browser's private storage, including under Node 22.
+const previousStorage=Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+test.beforeEach(()=>{
+ const values=new Map();
+ Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
+  getItem:key=>values.get(String(key))??null,setItem:(key,value)=>values.set(String(key),String(value)),removeItem:key=>values.delete(String(key)),
+ }});
+});
+test.after(()=>{if(previousStorage)Object.defineProperty(globalThis,'sessionStorage',previousStorage);else delete globalThis.sessionStorage});
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ScheduleControls}=await server.ssrLoadModule('/src/schedules.jsx');
