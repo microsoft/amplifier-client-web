@@ -37,9 +37,10 @@ import {SettingsDraftProvider,useSettingsDrafts} from './settings-drafts';
 import {InstanceBrandingSettings} from './instance-branding.jsx';
 import {useNativeWindowState} from './native-window.jsx';
 import {nativeSettingsEvent} from './native-window.js';
+import {useNativeSettings,NativeSettingsContent,NativeSettingsFeedback,OfflineSettingsNotice} from './native-settings.jsx';
 
 const icons={general:SlidersHorizontal,computers:Monitor,ai:Network,privacy:Archive,appearance:Palette,updates:Download};
-export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError}){
+export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError,offline=false}){
  useEffect(()=>{const legacy=state.view?.settingsExpanded?.find(page=>['conversation','runtime','outputs','publishing','loaded-modules','share-bundle','recall'].includes(page));if(legacy)act('view.update',{patch:{panel:'settings',settingsExpanded:[legacy]}})},[]);
  const shell=useShellContext();
  const extensions=(shell?.data?.resolvedInstances||[]).filter(item=>item.slot==='settings.section');
@@ -56,11 +57,13 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
   return isCurrent()?run(name,args,{...meta,suggestionIsCurrent:isCurrent}):Promise.resolve({accepted:false});
  },[owner,run]);
  const nativeWindow=useNativeWindowState();
- const availableSections=settingsSections.map(section=>({...section,pages:section.pages.filter(([id])=>(keepSuggestionEditors||id!=='suggestion-advanced')&&(!nativeWindow||id!=='install-app'))}));
+ const native=useNativeSettings();
+ const availableSections=settingsSections.map(section=>({...section,pages:offline?[[section.pages[0][0],section.title]]:section.pages.filter(([id])=>(keepSuggestionEditors||id!=='suggestion-advanced')&&(!nativeWindow||id!=='install-app')).map(([id,title])=>[id,native.available&&id==='chat-input'?'General':title])}));
  const sections=availableSections.map(section=>section.id==='ai'?{...section,pages:[...section.pages,...extensions.map(item=>['shell:'+item.id,shell.data.packages[item.package]?.manifest?.label||item.id])]}:section);
  const [query,setQuery]=useState(''),search=useRef(null),searchId=useId(),results=searchSettings(query,sections);
  const {page,section}=settingsLocation(state.view,sections),heading=useRef(null),body=useRef(null),root=useRef(null),[footer,setFooter]=useState(null),[headerTarget,setHeaderTarget]=useState(null);
  useLayoutEffect(()=>{setHeaderTarget(root.current?.closest('.a-dialog')?.querySelector('[data-settings-help]')||null)},[]);
+ useLayoutEffect(()=>{const overlay=root.current?.closest('.a-settings-overlay');if(!native.available||!overlay)return;overlay.classList.add('a-native-settings-surface');return()=>overlay.classList.remove('a-native-settings-surface')},[native.available]);
  const compact=useSettingsCompact(root),trail=settingsTrail(state.view,state,sections),route=trail.at(-1),index=compact&&route.key==='index',detail=compact&&trail.length>(settingsParent(page,sections)?3:2);
  useLayoutEffect(()=>{
   const node=root.current,win=node?.ownerDocument?.defaultView;
@@ -95,7 +98,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
    if(!compact&&body.current)body.current.scrollTop=0;
   }
  },[page,route.key,compact,state.view?.settingsRootVisit]);
- const help=(headerTarget||!state.view?.settingsCanvas)&&<AssistedSettingsButton state={state} dispatch={dispatch||act} disabled={!(state.setup?.providers||[]).some(p=>p.enabled!==false&&p.config?.chat_enabled!==false&&!p.authenticationRequired&&(p.config?.default_model||p.config?.model))} onBeforeStart={drafts.confirmClose} compact={compact} setupRequest={setupRequest} onSetupError={onSetupError}/>;
+ const help=!offline&&(headerTarget||!state.view?.settingsCanvas)&&<AssistedSettingsButton state={state} dispatch={dispatch||act} disabled={!(state.setup?.providers||[]).some(p=>p.enabled!==false&&p.config?.chat_enabled!==false&&!p.authenticationRequired&&(p.config?.default_model||p.config?.model))} onBeforeStart={drafts.confirmClose} compact={compact} setupRequest={setupRequest} onSetupError={onSetupError}/>;
  const props={state,session,act,navigate};
  // Keep visited editors mounted while the dialog is open. Private fields stay
  // in component memory, never in shared view state, when changing sections.
@@ -110,6 +113,8 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
   </fieldset>;
  }
  function renderPage(page){
+ const localGroup=sections.find(section=>section.pages.some(([id])=>id===page))?.id;
+ if(offline)return <><NativeSettingsContent native={native} group={localGroup} offline/><OfflineSettingsNotice native={native} group={localGroup}/></>;
  let content;
  if(['overview','ai-connections','providers','routing','registries'].includes(page))content=<ConfigurationBoundary state={state} act={dispatch||act}>{config=>['overview','ai-connections'].includes(page)?<AIConnections {...config} navigate={navigate} onReturnToChat={navigation.dismiss}/>:page==='providers'?<ProviderSettings {...config} navigate={navigate}/>:page==='routing'?<RoutingSettings {...config}/>:<RegistrySettings {...config}/>}</ConfigurationBoundary>;
  else if(page==='storage')content=active==='storage'?<StorageSettings state={state} act={dispatch||act} onPrivacy={()=>navigate('privacy')} navigate={navigate}/>:null;
@@ -131,18 +136,19 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  else if(page==='defaults')content=<BundleDefaults {...props}/>;
  else if(['app-bundles','add-bundles'].includes(page))content=<BundleSettings {...props}/>;
  else if(['smart-tools','tool-connections'].includes(page))content=<SmartToolsSettings {...props} simple={page==='smart-tools'} navigateSettings={navigate}/>;
- else if(page==='updates')content=<UpdateSettings {...props}/>;
+ else if(page==='updates')content=<UpdateSettings {...props} nativeSettings={native.available&&native.state?.connectedHost?.isLocal===true}/>;
  else if(page==='ready-conversations')content=state.runtime?.retention?<WorkerRetentionSettings {...props}/>:<p>This host does not expose conversation readiness settings.</p>;
  else if(page==='install-app')content=nativeWindow?null:<InstallAppSettings/>;
- else if(page==='computers'||page==='desktop')content=<ComputersSettings {...props}/>;
+ else if(page==='computers'||page==='desktop')content=<><ComputersSettings {...props} integrated={native.available}/><details><summary>Advanced connections</summary><button className="a-link" type="button" onClick={()=>navigate('linked-instances')}>Connections between Amplifiers</button></details></>;
  else content=<MaintenanceSettings {...props}/>;
- return content;
+ const nativePage={general:'chat-input',computers:'computers',appearance:'notifications',updates:'updates',privacy:'privacy'}[localGroup];
+ return <>{native.available&&page===nativePage&&<NativeSettingsContent native={native} group={localGroup}/>} {content}</>;
  }
  return <SettingsDraftProvider value={drafts.context}><div ref={root} onScroll={navigation.rememberScroll} className="a-settings-experience a-settings-everyday" data-part="settings-experience" data-settings-page={page} data-settings-group={index?'':section.id} data-compact={compact} data-settings-index={index} data-settings-detail={detail} data-settings-route={route.key}>
   <header className="a-settings-mobile-head">
    {index?<span/>:<button type="button" className="a-link" data-action="view.update" aria-label={'Back to '+(trail.at(-2)?.title||'Settings')} onClick={navigation.back}><ArrowLeft/><span>{trail.length>2?'Back':'Settings'}</span></button>}
    <h3 ref={compact?heading:undefined} tabIndex={-1}>{route.title}</h3>
-   <div className="a-settings-header-actions">{compact&&help}<button type="button" className="a-icon" data-action="view.update" aria-label="Close settings" onClick={navigation.dismiss}><X/></button></div>
+   <div className="a-settings-header-actions">{compact&&help}{!offline&&<button type="button" className="a-icon" data-action="view.update" aria-label="Close settings" onClick={navigation.dismiss}><X/></button>}</div>
   </header>
   <nav className="a-settings-sidebar" aria-label="Settings sections">
    <div className="a-settings-search"><label htmlFor={searchId}>Find a setting</label><input ref={search} id={searchId} type="search" value={query} autoComplete="off" placeholder="Search settings" onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'&&query){event.preventDefault();event.stopPropagation();setQuery('')}}}/>
@@ -152,14 +158,16 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
   </nav>
   <div ref={body} onScroll={navigation.rememberScroll} className="a-settings-content" role="region" aria-label="Settings content">
    <header className="a-settings-page-heading"><div><h3 ref={!compact?heading:undefined} tabIndex={-1}>{settingsTitle(page,sections)}</h3></div></header>
-   <p className="a-settings-scope-note">{settingsScope(page)}</p>
+   {!offline&&<p className="a-settings-scope-note">{native.available&&page==='computers'?'Choose where to work and what Amplifier can access.':settingsScope(page)}</p>}
+   {native.available&&<NativeSettingsFeedback native={native}/>}
+   {offline&&!native.available&&<p role="alert">Local settings are unavailable. Open Settings from the Amplifier app.</p>}
    {settingsSectionPages(section).length>1&&<>
     <nav className="a-settings-subnav" aria-label={section.title+' pages'}>{settingsSectionPages(section).map(([id,title])=><button key={id} type="button" data-action="view.update" data-settings-destination={id} aria-current={id===page||id===settingsParent(page,sections)||page==='overview'&&id==='ai-connections'?'page':undefined} onClick={()=>navigate(id)}>{title}</button>)}</nav>
     <label className="a-settings-section-picker">{section.title}<select aria-label="Settings page" value={settingsParent(page,sections)||(page==='overview'?'ai-connections':page)} onChange={event=>navigate(event.target.value)}>{settingsSectionPages(section).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label>
    </>}
    {page!=='storage'&&settingsParent(page,sections)&&<button type="button" className="a-link a-settings-breadcrumb" data-action="view.update" onClick={()=>navigate(settingsParent(page,sections))}><ArrowLeft/>Back to {settingsTitle(settingsParent(page,sections),sections)}</button>}
-   {page!=='updates'&&<AttentionReview state={state} act={act} page={page}/>}
-   {page==='ai-connections'&&<SetupJourney state={state} act={act} dispatch={dispatch||act} onBeforeStart={drafts.confirmClose} setupRequest={setupRequest} onSetupError={onSetupError}/>}
+   {!offline&&page!=='updates'&&<AttentionReview state={state} act={act} page={page}/>}
+   {!offline&&page==='ai-connections'&&<SetupJourney state={state} act={act} dispatch={dispatch||act} onBeforeStart={drafts.confirmClose} setupRequest={setupRequest} onSetupError={onSetupError}/>}
    {drafts.count>0&&<p className="a-alert" role="status">You have unsaved settings changes. They are kept while Settings stays open.</p>}
    {state.management?.error&&page!=='add-bundles'&&page!=='updates'&&<div className="a-alert" role="alert">{state.management.error}</div>}
    <>{[...editors.current].map(([key,editorPage])=><SettingsPageContext.Provider key={key} value={editorPage}><SettingsLayoutContext.Provider value={{compact,active:key===active&&!index,footer}}><div className="a-settings-page-content" hidden={key!==active}>{renderPage(editorPage)}</div></SettingsLayoutContext.Provider></SettingsPageContext.Provider>)}</>

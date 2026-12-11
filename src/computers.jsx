@@ -242,16 +242,17 @@ export function ComputerActivity(){
   <Feedback/>
  </section>;
 }
-export function ComputersSettings({state,session,act}){
+export function ComputersSettings({state,session,act,integrated=false}){
  const c=useContext(Computers);
- if(!c)return <ComputersProvider state={state} session={session} act={act}><ComputersSettings/><ComputerDialogs/></ComputersProvider>;
+ if(!c)return <ComputersProvider state={state} session={session} act={act}><ComputersSettings integrated={integrated}/><ComputerDialogs/></ComputersProvider>;
  return <section className="a-computers-settings" aria-label="Computers">
-  <p>Choose the computers Amplifier can use.</p>
-  <button type="button" className="a-primary" onClick={()=>c.show('connect')}>Connect a computer</button>
+  {integrated&&<h4>Screen & apps</h4>}
+  <p>{integrated?"Let Amplifier use a computer’s browser or desktop. This does not change where your chats live.":"Choose the computers Amplifier can use."}</p>
+  <button type="button" className="a-primary" onClick={()=>c.show('connect')}>{integrated?'Set up computer access…':'Connect a computer'}</button>
   {!(c.report.devices||[]).length&&<p>No computers are connected yet.</p>}
-  {(c.report.devices||[]).map(device=><div className="a-computer-setting" key={device.id}><div><h3>{device.name}</h3><p>{stateLabel(device.state)} · {accessLabel(device.accessMode)}</p>{device.state==='offline'&&<p className="a-caption">Reconnect when this computer is available.</p>}</div>
+  {(c.report.devices||[]).map(device=><div className="a-computer-setting" key={device.id}><div><h3>{device.name}</h3><p>{integrated?(device.state==='ready'?'Computer access ready':device.state==='offline'?'Computer access unavailable':'Computer access needs setup'):stateLabel(device.state)} · {accessLabel(device.accessMode)}</p>{device.state==='offline'&&<p className="a-caption">Reconnect when this computer is available.</p>}</div>
    {device.state!=='ready'&&<button type="button" className="a-soft" disabled={!!c.pending} onClick={async()=>{c.show('connect');await c.run('connect',{deviceId:device.id})}}>{device.state==='offline'?'Connect':'Finish setup'}</button>}
-   <button type="button" className="a-soft" disabled={!!c.pending||!device.canManage} onClick={()=>c.run('manage',{deviceId:device.id,section:'settings'})}>Manage in Amplifier Reach <ExternalLink aria-hidden="true"/></button>
+   {(!integrated||device.canManage)&&<button type="button" className="a-soft" disabled={!!c.pending||!device.canManage} onClick={()=>c.run('manage',{deviceId:device.id,section:'settings'})}>{integrated?'Manage access':'Manage in Amplifier Reach'} <ExternalLink aria-hidden="true"/></button>}
   </div>)}
   {!c.dialog&&<Handoff value={c.handoff}/>}<Feedback/>
  </section>;

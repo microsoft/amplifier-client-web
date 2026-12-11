@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
+import {Script} from 'node:vm';
 const root=fileURLToPath(new URL('../../dist/',import.meta.url));
+test('native Settings is a classic bundle with relative local resources',()=>{
+ const html=readFileSync(join(root,'native-settings.html'),'utf8');
+ const resources=[...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(match=>match[1]);
+ assert.ok(resources.some(path=>path.endsWith('.js')));assert.ok(resources.some(path=>path.endsWith('.css')));
+ for(const path of resources){assert.match(path,/^\.\/assets\//);assert.ok(existsSync(join(root,path)),path);if(path.endsWith('.js'))assert.doesNotThrow(()=>new Script(readFileSync(join(root,path),'utf8')))}
+ assert.doesNotMatch(html,/type="module"|modulepreload/);
+ assert.doesNotMatch(html,/https?:|\/api\//);
+});
 test('packaged page loads its real stylesheet without JavaScript boot',()=>{
  const html=readFileSync(join(root,'index.html'),'utf8');
  const link=html.match(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/);

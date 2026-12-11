@@ -1,5 +1,5 @@
-import {defineConfig} from 'vite';
-import {copyFileSync,cpSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {build,defineConfig} from 'vite';
+import {copyFileSync,cpSync,existsSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -20,7 +20,19 @@ export default defineConfig({
  // closeBundle also runs after bundling fails. Publish companion files only
  // after Rollup has actually written output; otherwise ENOENT here masks the
  // original diagnostic and could stamp stale assets from an earlier build.
- plugins:[{name:'bundle-shareable-skin',apply:'build',writeBundle(){
+ plugins:[{name:'bundle-shareable-skin',apply:'build',async writeBundle(){
+  // WebKit's file loader does not fetch ES modules. Emit the same Settings
+  // component as a classic bundle for this one local entry; no local web server.
+  await build({configFile:false,base:'./',publicDir:false,
+   define:{__AMPLIFIER_BUILD__:JSON.stringify(buildIdentity),'process.env.NODE_ENV':'"production"'},
+   build:{outDir:fileURLToPath(new URL('./dist/assets/native-settings/',import.meta.url)),emptyOutDir:true,
+    lib:{entry:fileURLToPath(new URL('./src/native-settings-entry.jsx',import.meta.url)),name:'AmplifierSettings',formats:['iife'],fileName:()=>'native-settings.js',cssFileName:'native-settings'},
+    rollupOptions:{output:{inlineDynamicImports:true}}}});
+  const settingsEntry=fileURLToPath(new URL('./dist/native-settings.html',import.meta.url));
+  const settingsHTML=readFileSync(fileURLToPath(new URL('./native-settings.html',import.meta.url)),'utf8')
+   .replace('</head>','<link rel="stylesheet" href="./assets/native-settings/native-settings.css"></head>')
+   .replace('<script type="module" src="/src/native-settings-entry.jsx"></script>','<script defer src="./assets/native-settings/native-settings.js"></script>');
+  writeFileSync(settingsEntry,settingsHTML);
   writeFileSync(fileURLToPath(new URL('./dist/build.json',import.meta.url)),JSON.stringify(buildIdentity)+'\n');
   copyFileSync(source,destination);
   const vendor=fileURLToPath(new URL('./dist/vendor',import.meta.url));mkdirSync(vendor,{recursive:true});
