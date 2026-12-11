@@ -8,11 +8,20 @@ function fixture(){
  const state={revision:1,sessions:[{id:'saved',title:'Saved chat'}],workspaces:[],view:{},selectedSessionId:null,selectedWorkspaceId:null};
  const shell=createShellHttpFixture(()=>state);
  const request=(path,body)=>({url:()=>`http://fixture${path}`,postDataJSON:()=>body});
- const attach=id=>shell.response(request('/api/clients/attach',{clientId:id}));
+ const attach=(id,resumeClientId)=>shell.response(request('/api/clients/attach',{clientId:id,resumeClientId}));
  const demand=(id=1)=>({clientId:'one',demandId:id,scope:shellScope(state),resources:['recentNavigation']});
  const register=(body=demand())=>shell.response(request('/api/shell/resources',body));
  return {state,shell,request,attach,demand,register};
 }
+test('mock attachment confirms only a new view copied from an observed predecessor',()=>{
+ const f=fixture();
+ assert.equal(f.attach('one').resumedClientId,null);
+ assert.equal(f.attach('two','one').resumedClientId,'one');
+ assert.equal(f.attach('two','one').resumedClientId,null,'reattaching an existing view is not another copy');
+ assert.equal(f.attach('three','unknown').resumedClientId,null,'a requested identity is not an observed predecessor');
+ const other=fixture();
+ assert.equal(other.attach('four','one').resumedClientId,null,'another synthetic host has no predecessor');
+});
 test('explicit per-resource/context producers retain original demand and cannot silently broaden requested coverage',()=>{
  const state={revision:4,view:{navFilter:'literal'},selectedSessionId:'a',selectedWorkspaceId:'w',sessions:[]},seen=[];
  const shell=createShellHttpFixture(()=>state,{

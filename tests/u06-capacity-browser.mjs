@@ -23,6 +23,7 @@ const bundle=await build({
  import {accepted,capacity,machine,backend,execution,runner,runners,environments,evidence,inertPeer} from './tests/u06-capacity-fixtures.mjs';
  const root=createRoot(document.getElementById('root'));let sequence=0,env=environments(),connections=runners(),pending=[];
  window.peer=inertPeer({
+  'testing.sandbox.read':()=>accepted({supported:false,package:{compatible:true},reason:'Inert Sandbox integration unavailable'}),
   'testing.capacity.read':()=>accepted(capacity()),
   'testing.capacity.save':args=>accepted({...capacity(),...args,revision:8}),
   'testing.machine.read':()=>accepted(machine()),

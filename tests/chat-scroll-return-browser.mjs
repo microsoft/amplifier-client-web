@@ -1,8 +1,10 @@
 // Real browser geometry, synthetic history, no application state or model calls.
-import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {buildSync} from 'esbuild';
 import {chromium,expect} from '@playwright/test';
 import assert from 'node:assert/strict';
-const source=await readFile(new URL('../src/chat-scroll.js',import.meta.url),'utf8');
+const source=buildSync({entryPoints:[fileURLToPath(new URL('../src/chat-scroll.js',import.meta.url))],
+ bundle:true,write:false,format:'esm',platform:'browser'}).outputFiles[0].text;
 const browser=await chromium.launch({headless:true});
 try {
  const page=await browser.newPage();
