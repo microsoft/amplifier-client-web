@@ -11,7 +11,7 @@ export const settingsSections=[
 // Navigation groups do not change a preference's owner or editor. Existing page
 // identities remain the deep-link and draft boundary, including saved aliases.
 const parents={
- 'suggestion-advanced':'chat-input','workspace-starters':'workspaces',
+ 'suggestion-advanced':'chat-input','workspace-starters':'workspaces','linked-instances':'computers',
  'access-approvals':'privacy',permissions:'privacy',diagnostics:'privacy',history:'privacy',storage:'privacy',reset:'privacy',
  providers:'advanced',routing:'advanced','model-capacity':'advanced','app-bundles':'advanced','add-bundles':'advanced',defaults:'advanced',registries:'advanced','tool-connections':'advanced','ready-conversations':'advanced',
 };
