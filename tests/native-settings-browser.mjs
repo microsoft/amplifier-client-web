@@ -28,7 +28,7 @@ try{
  await page.getByText('Tempo appearance & notices',{exact:true}).click();await page.getByRole('combobox',{name:'Tempo shape'}).selectOption('d20');
  await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.tempoShape)).toBe('d20');cases.push('Offline shared renderer edits exact native preferences and keeps Tempo details secondary');
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('amplifier-settings-navigate',{detail:{group:'computers'}})));
- await expect(page.getByRole('heading',{name:'Chats & work',exact:true})).toBeVisible();await expect(page.getByText('Workspace available · Opens by default')).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Chats & work',exact:true})).toBeVisible();await expect(page.getByText('Current workspace · Opens by default')).toBeVisible();
  await page.getByText('Connection options',{exact:true}).click();await page.getByRole('button',{name:'Edit connection…'}).click();
  assert.deepEqual(await page.evaluate(()=>Object.keys(window.nativeCalls.at(-1).args).sort()),['id','revision']);cases.push('Native connection edit carries identity only; no address, token or second form');
  await nav.getByRole('button',{name:'Updates & repair',exact:true}).click();await expect(page.getByRole('button',{name:'Check for updates',exact:true})).toHaveCount(1);

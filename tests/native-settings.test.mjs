@@ -11,7 +11,8 @@ test('native settings adapter is unavailable to subframes and ordinary browsers'
 });
 test('native state exposes only display values; addresses and private fields are discarded',()=>{
  const s=snapshot();s.secret='do not forward';s.preferences.token='do not forward';s.connections[0].address='https://user:password@local';s.connections[0].token='private';
- const read=nativeSettingsSnapshot(s);assert.equal(read.deviceName,'This Mac');assert.equal(read.localService.canStop,true);
+ s.connections.push({id:'other',name:'Build PC',status:'saved',isDefault:false,tempoStatus:'Not enabled'});
+ const read=nativeSettingsSnapshot(s);assert.equal(read.connections[1].status,'saved');assert.equal(read.connections[1].tempoStatus,'Not enabled');assert.equal(read.deviceName,'This Mac');assert.equal(read.localService.canStop,true);
  assert.equal(read.secret,undefined);assert.equal(read.preferences.token,undefined);assert.equal(read.connections[0].token,undefined);assert.equal(read.connections[0].address,undefined);
  assert.equal(read.localService.canRemoveHost,false);assert.equal(read.canRemoveApp,false);
 });

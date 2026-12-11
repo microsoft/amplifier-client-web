@@ -49,8 +49,11 @@ idempotent. A snapshot contains `version:1`, a monotonic integer `revision`,
   (`visible|hidden|hover`), `tempoShape` (`relay|accord|d20|crest|meter|clippy`),
   `tempoPalette` (`blue|cyan|amber|crimson|green|purple|cyan-amber|purple-blue`),
   and `tempoFinish` (`clear|dark`).
-- `connections`: saved `{id,name,isDefault,status}` rows, where status is
-  `ready|disconnected|connecting`. They describe workspace connections, not Reach
+- `connections`: saved `{id,name,isDefault,status,tempoStatus?}` rows, where status is
+  `ready|saved|disconnected|connecting`. Ready identifies the current open workspace;
+  a saved registration alone claims no health. The UI labels these Current workspace
+  and Saved connection. Tempo attachment status is labeled
+  separately. They describe workspace connections, not Reach
   control grants. Addresses, access tokens and pairing contents are not exposed.
 - `localService`: `{state,summary,canStart,canStop,canRestart,canRepair,canReset,
   canRemoveHost}`. State is `running|stopped|unknown|busy`; all action flags default
@@ -64,7 +67,9 @@ idempotent. A snapshot contains `version:1`, a monotonic integer `revision`,
 Actions are a closed list, not a schema-driven preference or command API.
 Every request includes the displayed `revision`; native rejects a stale document,
 installation binding or revision before effects. Native supplies a fresh snapshot
-after completion. The web does not retry a mutation after an unconfirmed result.
+after request admission and again through changed events as existing operations
+finish. A returned snapshot is current state, not a claim of completion. The web
+does not retry a mutation after an unconfirmed result.
 
 | Action | Additional arguments |
 | --- | --- |
@@ -75,7 +80,8 @@ after completion. The web does not retry a mutation after an unconfirmed result.
 | `service-start`, `service-stop`, `service-restart`, `update-check`, `update-install`, `repair`, `reset`, `remove-host`, `remove-app` | None |
 
 Native uses its current preference, connection, service and maintenance owners.
-Address/token entry, pending Tempo approval cancellation, OS consent, destructive
+`manage-devices` opens the existing connected-app approval page; it is not Reach
+computer control. Address/token entry, pending Tempo approval cancellation, OS consent, destructive
 confirmation and installation checks remain there. No credential or arbitrary
 URL, file path, script or target host can be supplied by this adapter. Connection
 edit opens a native sheet rather than another permanent form. An active

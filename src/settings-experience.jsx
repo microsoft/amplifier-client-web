@@ -148,7 +148,7 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
   <header className="a-settings-mobile-head">
    {index?<span/>:<button type="button" className="a-link" data-action="view.update" aria-label={'Back to '+(trail.at(-2)?.title||'Settings')} onClick={navigation.back}><ArrowLeft/><span>{trail.length>2?'Back':'Settings'}</span></button>}
    <h3 ref={compact?heading:undefined} tabIndex={-1}>{route.title}</h3>
-   <div className="a-settings-header-actions">{compact&&help}<button type="button" className="a-icon" data-action="view.update" aria-label="Close settings" onClick={navigation.dismiss}><X/></button></div>
+   <div className="a-settings-header-actions">{compact&&help}{!offline&&<button type="button" className="a-icon" data-action="view.update" aria-label="Close settings" onClick={navigation.dismiss}><X/></button>}</div>
   </header>
   <nav className="a-settings-sidebar" aria-label="Settings sections">
    <div className="a-settings-search"><label htmlFor={searchId}>Find a setting</label><input ref={search} id={searchId} type="search" value={query} autoComplete="off" placeholder="Search settings" onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'&&query){event.preventDefault();event.stopPropagation();setQuery('')}}}/>

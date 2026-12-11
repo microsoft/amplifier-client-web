@@ -11,7 +11,7 @@ export function nativeSettingsAdapter(win){
 }
 export function nativeSettingsSnapshot(value){
  if(value?.version!==1||!Number.isSafeInteger(value.revision)||value.revision<0||!label(value.deviceName)||!value.deviceName||!label(value.appVersion)||!['macos','windows','linux'].includes(value.platform)||!value.preferences||typeof value.preferences!=='object'||!Array.isArray(value.connections)||value.connections.length>100)return null;
- if(value.connections.some(row=>!label(row.id)||!row.id||!label(row.name)||typeof row.isDefault!=='boolean'||!['ready','disconnected','connecting'].includes(row.status)))return null;
+ if(value.connections.some(row=>!label(row.id)||!row.id||!label(row.name)||typeof row.isDefault!=='boolean'||!['ready','saved','disconnected','connecting'].includes(row.status)))return null;
  if(value.connectedHost!==null&&value.connectedHost!==undefined&&(!label(value.connectedHost.id)||!label(value.connectedHost.name)||typeof value.connectedHost.isLocal!=='boolean'||typeof value.connectedHost.available!=='boolean'))return null;
  if(!value.localService||!['running','stopped','unknown','busy'].includes(value.localService.state)||!label(value.localService.summary)||!value.updates||!label(value.updates.summary))return null;
  // Copy only presentation values. Credentials and arbitrary native objects never
@@ -19,7 +19,7 @@ export function nativeSettingsSnapshot(value){
  const preferences={};for(const key of nativeSettingKeys)if(typeof value.preferences[key]==='boolean'||typeof value.preferences[key]==='string'&&label(value.preferences[key]))preferences[key]=value.preferences[key];
  const flags=(source,keys)=>Object.fromEntries(keys.map(key=>[key,source[key]===true]));
  return {version:1,revision:value.revision,platform:value.platform,deviceName:value.deviceName,appVersion:value.appVersion,preferences,
-  connections:value.connections.map(row=>({id:row.id,name:row.name,isDefault:row.isDefault,status:row.status})),currentConnectionId:label(value.currentConnectionId)?value.currentConnectionId:null,pairingConnectionId:label(value.pairingConnectionId)?value.pairingConnectionId:null,
+  connections:value.connections.map(row=>({id:row.id,name:row.name,isDefault:row.isDefault,status:row.status,tempoStatus:label(row.tempoStatus)?row.tempoStatus:null})),currentConnectionId:label(value.currentConnectionId)?value.currentConnectionId:null,pairingConnectionId:label(value.pairingConnectionId)?value.pairingConnectionId:null,
   connectedHost:value.connectedHost?{id:value.connectedHost.id,name:value.connectedHost.name,isLocal:value.connectedHost.isLocal,available:value.connectedHost.available}:null,
   localService:{state:value.localService.state,summary:value.localService.summary,...flags(value.localService,['canStart','canStop','canRestart','canRepair','canReset','canRemoveHost'])},
   updates:{summary:value.updates.summary,...flags(value.updates,['canCheck','canUpdate','automatic'])},
