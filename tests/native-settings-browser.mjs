@@ -1,0 +1,46 @@
+// Mounted production Settings, native metadata/actions simulated. No service,
+// accounts, credentials, devices or installers are changed by this fixture.
+import assert from 'node:assert/strict';
+import {createServer,transformWithEsbuild} from 'vite';
+import {chromium,expect} from '@playwright/test';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+const root=fileURLToPath(new URL('../',import.meta.url)),out=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/native-settings';
+const fixture=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{SettingsExperience}from'/src/settings-experience.jsx';import{settingsPatch}from'/src/settings-navigation.js';import'/src/base.css';import'/src/reference.css';import'/src/settings-experience.css';import'/src/settings-mobile.css';
+function Fixture(){const[view,setView]=useState(settingsPatch('computers'));const act=async(name,args={})=>{if(name==='view.update'){setView(v=>({...v,...args.patch}));return{accepted:true}};if(name==='computers.list')return{accepted:true,result:{sessionId:null,devices:[{id:'reach-other',name:'Build PC',state:'offline',accessMode:'none',canManage:false}]}};return{accepted:true,result:{}}};return <main id="amp-one" style={{'--a-accent':'#7040aa'}}><div className="a-overlay a-settings-overlay a-settings-redesign-overlay"><section className="a-dialog wide"><div className="a-dialog-head"><h2>Settings</h2></div><SettingsExperience state={{view,client:{hostInstanceId:'host',historyScope:'account',id:'view'},settings:{},setup:{providers:[]},attention:{items:[]}}} act={act} suggestionsSupported={false}/></section></div></main>};createRoot(document.getElementById('root')).render(<Fixture/>);`;
+const initial={version:1,revision:3,platform:'macos',deviceName:'This Mac',appVersion:'0.1.25',preferences:{openAtLogin:false,tempoEnabled:true,notificationsEnabled:true,includeAllChats:false,tempoOngoingWork:true,tempoGroupByComputer:true,tempoComputerHeadings:true,tempoNoticeVisibility:'visible',tempoShape:'relay',tempoPalette:'blue',tempoFinish:'clear'},connections:[{id:'local',name:'This Mac',status:'ready',isDefault:true}],currentConnectionId:'local',connectedHost:{id:'host',name:'This Mac',isLocal:true,available:false},localService:{state:'stopped',summary:'Stopped',canStart:true,canStop:false,canRestart:false,canRepair:true,canReset:true,canRemoveHost:true},updates:{summary:'Desktop app is up to date',canCheck:true,canUpdate:false,automatic:true},canRemoveApp:true};
+let vite,browser,page;const errors=[],requests=[],cases=[];let failure;
+try{
+ await mkdir(out,{recursive:true});
+ vite=await createServer({configFile:false,root,server:{host:'127.0.0.1',port:0,hmr:false},plugins:[{name:'settings-fixture',resolveId:id=>id==='/settings-fixture.jsx'?id:null,async load(id){if(id==='/settings-fixture.jsx')return(await transformWithEsbuild(fixture,'settings-fixture.jsx',{loader:'jsx',jsx:'automatic'})).code},configureServer(server){server.middlewares.use((req,res,next)=>{if(req.url!=='/settings-fixture')return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="/settings-fixture.jsx"></script>')})}}]});await vite.listen();
+ browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1120,height:800}});page.on('pageerror',e=>errors.push(e.message));page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api'))requests.push(request.url())});
+ await page.addInitScript(initial=>{
+  window.nativeState=structuredClone(initial);window.nativeCalls=[];
+  window.amplifierSettings={version:1,read:async()=>structuredClone(window.nativeState),perform:async(action,args)=>{if(args.revision!==window.nativeState.revision)throw Error('stale');window.nativeCalls.push({action,args});if(action==='preference')window.nativeState.preferences[args.key]=args.value;else if(action==='service-start')window.nativeState.localService={...window.nativeState.localService,state:'running',summary:'Running',canStart:false,canStop:true,canRestart:true};window.nativeState.revision++;return structuredClone(window.nativeState)}};
+ },initial);
+ const base=vite.resolvedUrls.local[0];await page.goto(base+'native-settings.html?settings=general');
+ const nav=page.getByRole('navigation',{name:'Settings sections'});
+ await expect(nav.getByRole('button')).toHaveCount(6);await expect(page.getByRole('checkbox',{name:'Open Amplifier at sign-in'})).toBeVisible();
+ assert.equal(await page.evaluate(()=>window.nativeCalls.length),0,'Opening Settings performs no operation');
+ await page.getByRole('checkbox',{name:'Open Amplifier at sign-in'}).check();await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.openAtLogin)).toBe(true);
+ await nav.getByRole('button',{name:'Appearance & notifications',exact:true}).click();
+ await expect(page.getByRole('checkbox',{name:'Show Tempo',exact:true})).toBeVisible();await expect(page.getByRole('combobox',{name:'Tempo shape'})).toBeHidden();
+ await page.getByText('Tempo appearance & notices',{exact:true}).click();await page.getByRole('combobox',{name:'Tempo shape'}).selectOption('d20');
+ await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.tempoShape)).toBe('d20');cases.push('Offline shared renderer edits exact native preferences and keeps Tempo details secondary');
+ await page.evaluate(()=>window.dispatchEvent(new CustomEvent('amplifier-settings-navigate',{detail:{group:'computers'}})));
+ await expect(page.getByRole('heading',{name:'Chats & work',exact:true})).toBeVisible();await expect(page.getByText('Current workspace · Opens by default')).toBeVisible();
+ await page.getByText('Connection options',{exact:true}).click();await page.getByRole('button',{name:'Edit connection…'}).click();
+ assert.deepEqual(await page.evaluate(()=>Object.keys(window.nativeCalls.at(-1).args).sort()),['id','revision']);cases.push('Native connection edit carries identity only; no address, token or second form');
+ await nav.getByRole('button',{name:'Updates & repair',exact:true}).click();await expect(page.getByRole('button',{name:'Check for updates',exact:true})).toHaveCount(1);
+ await expect(page.getByRole('checkbox',{name:'Check for desktop app updates automatically'})).toBeHidden();cases.push('Offline update status keeps actual desktop check policy in Details');
+ assert.deepEqual(requests,[],'Offline Settings performs no host/API reads');await page.screenshot({path:out+'/offline-updates.png'});
+ await page.goto(base+'settings-fixture');await expect(page.locator('.a-native-settings-surface')).toBeVisible();await expect(page.getByRole('heading',{name:'Chats & work',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Build PC',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Linked instances',exact:true})).toHaveCount(0);
+ const geometry=await page.locator('.a-dialog').boundingBox();assert.equal(geometry.x,0);assert.equal(geometry.y,0);assert.equal(geometry.width,1120);assert.equal(geometry.height,800);
+ assert.equal(await page.locator('#amp-one').evaluate(node=>getComputedStyle(node).getPropertyValue('--a-accent').trim()),'#7040aa');
+ cases.push('Online Settings fills one surface, inherits the selected theme, keeps unrelated computer identities separate');await page.screenshot({path:out+'/online-computers.png'});
+ await page.setViewportSize({width:430,height:850});await expect(page.locator('.a-settings-experience')).toHaveAttribute('data-compact','true');
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Compact Settings stays inside the viewport');cases.push('Compact shared layout has no horizontal overflow');
+ const plain=await browser.newPage({viewport:{width:1120,height:800}});await plain.goto(base+'settings-fixture');await expect(plain.locator('.a-native-settings-surface')).toHaveCount(0);await expect(plain.getByRole('heading',{name:'Chats & work'})).toHaveCount(0);await plain.close();cases.push('Ordinary browser has no native controls or full-window override');
+ assert.deepEqual(errors,[]);
+}catch(error){failure=error.stack;throw error}finally{await browser?.close();await vite?.close();await writeFile(out+'/result.json',JSON.stringify({passed:!failure,cases,errors,requests,failure,scope:'Synthetic native adapter and host; no installed app/service/device effects',cleanup:{browserClosed:true,serverClosed:true}},null,2)+'\n')}

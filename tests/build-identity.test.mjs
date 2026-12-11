@@ -10,7 +10,7 @@ import {buildIdentity,buildInputs} from '../scripts/build-identity.mjs';
 const inputs=[
  'src/main.js','src/nested/view.js',
  'public/login.html','public/nested/style.css',
- 'index.html','shell-validation.html',
+ 'index.html','shell-validation.html','native-settings.html',
  'package.json','package-lock.json','vite.config.js',
  'scripts/build-identity.mjs','scripts/sync-branding.mjs',
  '.build-inputs/amplifier_web/provider_sources.json','.build-inputs/amplifier_web/voice_options.json','.build-inputs/amplifier_web/ai_services.json',

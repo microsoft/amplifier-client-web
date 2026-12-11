@@ -63,8 +63,9 @@ function ComponentSummary({updates,items,busy,results}){
   return <div key={tier}><span>{label}</span><strong>{text}</strong></div>;
  })}</div>;
 }
-export function UpdateSettings({state,act}){
- const nativeMaintenance=useNativeWindowState()?.localMaintenance===true;
+export function UpdateSettings({state,act,nativeSettings=false}){
+ const nativeWindow=useNativeWindowState();
+ const nativeMaintenance=nativeSettings||nativeWindow?.localMaintenance===true;
  const unread=(state.attention?.items||[]).filter(item=>item.page==='updates'&&!item.read),releaseUnread=unread.filter(item=>item.id.startsWith('release-notice:')),componentUnread=unread.filter(item=>!item.id.startsWith('release-notice:'));
  const updates=state.updates||{},options=state.settings?.updates||{},replacement=updates.pendingReplacement!=null;
  const overview=updateOverview(updates,options,state.attention?.items),busy=replacement||overview.active,pending=overview.pending;

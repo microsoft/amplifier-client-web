@@ -11,7 +11,7 @@ export const brandingFiles=[
 ];
 export const generatedPublic=new Set(['branding','licenses','favicon.ico','sw.js']);
 const files=[
- 'index.html','shell-validation.html',
+ 'index.html','shell-validation.html','native-settings.html',
  'package.json','package-lock.json','vite.config.js',
  'scripts/build-identity.mjs','scripts/sync-branding.mjs',
  '.build-inputs/amplifier_web/provider_sources.json','.build-inputs/amplifier_web/voice_options.json',

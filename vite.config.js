@@ -1,5 +1,5 @@
 import {defineConfig} from 'vite';
-import {copyFileSync,cpSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {copyFileSync,cpSync,existsSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -18,6 +18,10 @@ export default defineConfig({
 
  base:'/',
  plugins:[{name:'bundle-shareable-skin',apply:'build',closeBundle(){
+  // Only the local Settings entry is loaded from a native bundle. Its assets
+  // remain the same build's shared chunks; the normal browser base is unchanged.
+  const settingsEntry=fileURLToPath(new URL('./dist/native-settings.html',import.meta.url));
+  writeFileSync(settingsEntry,readFileSync(settingsEntry,'utf8').replaceAll('="/assets/','="./assets/'));
   writeFileSync(fileURLToPath(new URL('./dist/build.json',import.meta.url)),JSON.stringify(buildIdentity)+'\n');
   copyFileSync(source,destination);
   const vendor=fileURLToPath(new URL('./dist/vendor',import.meta.url));mkdirSync(vendor,{recursive:true});
@@ -31,6 +35,6 @@ export default defineConfig({
   copyFileSync(packageFile('pdfjs-dist','LICENSE'),`${licenses}/pdfjs.txt`);
   for(const name of ['mermaid','dompurify','highlight.js','katex'])copyFileSync(packageFile(name,'LICENSE'),`${licenses}/${name}.txt`);
  }}],
- build:{outDir:'./dist',emptyOutDir:true,rollupOptions:{input:{app:fileURLToPath(new URL('./index.html',import.meta.url)),shellValidation:fileURLToPath(new URL('./shell-validation.html',import.meta.url))}}},
+ build:{outDir:'./dist',emptyOutDir:true,rollupOptions:{input:{app:fileURLToPath(new URL('./index.html',import.meta.url)),shellValidation:fileURLToPath(new URL('./shell-validation.html',import.meta.url)),nativeSettings:fileURLToPath(new URL('./native-settings.html',import.meta.url))}}},
  server:{proxy:{'/api':{target:'http://127.0.0.1:8765',ws:true}}},
 });

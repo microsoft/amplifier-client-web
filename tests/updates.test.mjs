@@ -17,6 +17,14 @@ const component={id:'bundle',label:'Community bundle',status:'update',current:'a
 function state(updates={}){return {view:{},settings:{updates:{}},updates:{application,items:[],...updates}};}
 function render(updates={},view={}){return renderToStaticMarkup(React.createElement(UpdateSettings,{state:{...state(updates),view},act:()=>{}}));}
 
+test('integrated native maintenance keeps host update policy and channel with their existing owner',()=>{
+ const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state:state(),act:()=>{},nativeSettings:true}));
+ assert.doesNotMatch(html,/data-action="updates.check"/);
+ assert.match(html,/Keep Amplifier up to date/);
+ assert.match(html,/Automatically check for updates/);
+ assert.match(html,/id="update-channel"/);
+});
+
 test('confirmed app receipt stays in details while the current component failure is primary',()=>{
  const result={attemptId:'a'.repeat(32),phase:'restart-ack',version:application.current,revision:'b'.repeat(40),verifiedAt:10};
  const updates={application:{...application,runningRevision:result.revision},applicationResult:result,

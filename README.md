@@ -118,6 +118,17 @@ omit browser-install instructions. `tests/settings-search-browser.mjs` checks de
 and narrow navigation, focus, search and a real dirty editor using a synthetic
 read-only host; it does not qualify an installed host or configuration changes.
 
+Paired native apps place local preferences inside these same groups, using the
+explicit [native Settings adapter](docs/native-window.md#shared-native-settings).
+There is one full-window Settings surface, without a parallel native form. The
+normal build also emits `native-settings.html` for the app's local bundle; it uses
+the same Settings renderer and local controls when a workspace is unavailable,
+without reading or caching host settings. Workspace connections and computer-use
+access keep their different meanings. Connection address/token entry stays in
+the native app's existing dialogs. `tests/native-settings-browser.mjs` checks
+this paired presentation against synthetic owners; installed app qualification
+also checks the actual local WebView and its native action boundaries.
+
 ## Applying a prepared update
 
 **Settings → Updates & repair → Updates** presents the host-selected update target.

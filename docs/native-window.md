@@ -5,6 +5,95 @@ own window controls, movement, resizing and the saved-computer menu; this client
 owns header layout. Browser/PWA behavior continues through the existing Window
 Controls Overlay owner. This is a presentation capability, not a general bridge.
 
+## Shared native Settings
+
+The native app's local controls render inside the same six-group
+`SettingsExperience` as host settings. An authenticated native Settings adapter
+removes the embedded page's modal margin/backdrop; the native app removes its
+parallel preference pane. Browser-only pages have neither these controls nor the
+full-window treatment. Existing host editors and draft/navigation owners remain
+unchanged.
+
+The same Vite build emits `native-settings.html` and its shared `assets/` chunks.
+The native app bundles that entry and assets for service-independent Settings.
+Asset references in this entry are relative. This entry renders the exact same
+Settings component with host editors unavailable: it makes no host/API request,
+starts no service on mount and keeps no editable copy of host settings. The local
+entry accepts `?settings=<group>` and the native-only DOM event
+`amplifier-settings-navigate`, with `detail: {group}`, using the exact six group
+IDs below. Online Settings retains the selected workspace's appearance; the
+offline page uses the same shared Reference styling and system color scheme.
+
+The following separate adapter is supplied only to the exact bound top-level
+workspace document or the native app's own bundled Settings document:
+
+```js
+window.amplifierSettings = {
+  version: 1,
+  read() { /* Promise<snapshot> */ },
+  perform(action, args) { /* Promise<snapshot> */ }
+};
+```
+
+Native changes dispatch `Event('amplifier-settings-changed')`. Reading is
+idempotent. A snapshot contains `version:1`, a monotonic integer `revision`,
+`platform` (`macos`, `windows`, `linux`), `deviceName`, `appVersion`,
+`currentConnectionId`, `pairingConnectionId` or null, and these explicit values:
+
+- `connectedHost`: null, or `{id,name,isLocal,available}`. The native owner
+  establishes this binding; the browser cannot claim local installation identity.
+- `preferences`: existing local preference values, omitting unsupported entries.
+  Boolean keys are `openAtLogin`, `tempoEnabled`, `notificationsEnabled`,
+  `includeAllChats`, `tempoOngoingWork`, `tempoGroupByComputer`,
+  `tempoComputerHeadings`. String keys are `tempoNoticeVisibility`
+  (`visible|hidden|hover`), `tempoShape` (`relay|accord|d20|crest|meter|clippy`),
+  `tempoPalette` (`blue|cyan|amber|crimson|green|purple|cyan-amber|purple-blue`),
+  and `tempoFinish` (`clear|dark`).
+- `connections`: saved `{id,name,isDefault,status,tempoStatus?}` rows, where status is
+  `ready|saved|disconnected|connecting`. Ready identifies the current open workspace;
+  a saved registration alone claims no health. The UI labels these Current workspace
+  and Saved connection. Tempo attachment status is labeled
+  separately. They describe workspace connections, not Reach
+  control grants. Addresses, access tokens and pairing contents are not exposed.
+- `localService`: `{state,summary,canStart,canStop,canRestart,canRepair,canReset,
+  canRemoveHost}`. State is `running|stopped|unknown|busy`; all action flags default
+  to false. A remote workspace does not grant local maintenance authority.
+- `updates`: `{summary,canCheck,canUpdate,automatic}`. On Mac, `automatic` means
+  Sparkle's automatic desktop-app **checks**, not host auto-install policy. Its
+  distinctly labeled control stays under Desktop update details; the host's
+  existing automatic-update policy stays with its existing owner.
+- Optional `login:{detail,needsApproval}`, `notice`, and `canRemoveApp`.
+
+Actions are a closed list, not a schema-driven preference or command API.
+Every request includes the displayed `revision`; native rejects a stale document,
+installation binding or revision before effects. Native supplies a fresh snapshot
+after request admission and again through changed events as existing operations
+finish. A returned snapshot is current state, not a claim of completion. The web
+does not retry a mutation after an unconfirmed result.
+
+| Action | Additional arguments |
+| --- | --- |
+| `preference` | `key` from the list above, and its typed `value` |
+| `update-automatic` | Boolean `value` |
+| `connection-edit`, `connection-default`, `connection-open`, `connection-disconnect`, `connection-forget`, `connection-tempo` | Saved connection `id` |
+| `connection-add`, `connection-local`, `login-settings`, `manage-devices` | None |
+| `service-start`, `service-stop`, `service-restart`, `update-check`, `update-install`, `repair`, `reset`, `remove-host`, `remove-app` | None |
+
+Native uses its current preference, connection, service and maintenance owners.
+`manage-devices` opens the existing connected-app approval page; it is not Reach
+computer control. Address/token entry, pending Tempo approval cancellation, OS consent, destructive
+confirmation and installation checks remain there. No credential or arbitrary
+URL, file path, script or target host can be supplied by this adapter. Connection
+edit opens a native sheet rather than another permanent form. An active
+`pairingConnectionId` changes its Tempo action to Cancel approval using that same
+operation owner. A page-reported origin or user-gesture flag is not authority:
+native authenticates the actual frame, document and retained registration, resets
+on navigation and exposes no handler to subframes/external documents.
+
+The native app must pair and qualify this adapter with the exact bundled client
+before enabling it. Earlier independently released native apps retain the
+presentation-only wire below; this does not expand that wire's authority.
+
 ## Version 1
 
 For the current, bound top-level workspace origin, the native app supplies:
