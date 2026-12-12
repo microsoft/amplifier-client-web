@@ -202,7 +202,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     <button type="button" aria-label="Link" disabled={!selection.available.link} title="Link (Ctrl/⌘ K)" aria-pressed={selection.link} onMouseDown={e=>e.preventDefault()} onClick={openLink}><Link size={18}/></button>
     <button type="button" aria-label="Bold" disabled={!selection.available.strong} title="Bold (Ctrl/⌘ B)" aria-pressed={selection.bold} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strong')}><Bold size={18}/></button>
     <button type="button" aria-label="Italic" disabled={!selection.available.em} title="Italic (Ctrl/⌘ I)" aria-pressed={selection.italic} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('em')}><Italic size={18}/></button>
-    <button type="button" aria-label="Inline code" disabled={!selection.available.code} title="Inline code (Ctrl/⌘ `)" aria-pressed={selection.code} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('code')}><Code size={18}/></button>
+    <button type="button" aria-label="Inline code" disabled={!selection.available.code} title="Inline code" aria-pressed={selection.code} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('code')}><Code size={18}/></button>
     <button type="button" aria-label="Strikethrough" disabled={!selection.available.strike} title="Strikethrough (Ctrl/⌘ Shift X)" aria-pressed={selection.strike} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strike')}><Strikethrough size={18}/></button>
     <select aria-label="Text style" value={selection.block} onChange={e=>formatComposerBlock(editor.current,e.target.value)}>
      {selection.block==='table'?<option value="table" disabled>Table</option>:<>

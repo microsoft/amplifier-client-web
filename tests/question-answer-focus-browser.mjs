@@ -63,6 +63,13 @@ async function handle(req,res){
  const body=raw?JSON.parse(raw):null;
  const adapter=shell.response({url:()=>url.href,postDataJSON:()=>body});
  if(adapter!==undefined){json(res,url.pathname==='/api/clients/attach'?{...adapter,historyScope}:adapter);return true}
+ // The wide chat rail reads an index even when these fixture chats are empty.
+ if(url.pathname==='/api/conversation/navigation'&&req.method==='GET'&&body===null&&url.searchParams.size===1&&url.searchParams.has('sessionId')){
+  const session=state.sessions.find(row=>row.id===url.searchParams.get('sessionId'));
+  if(Array.isArray(session?.messages)&&session.messages.length===0){
+   json(res,{revision:createHash('sha256').update('').digest('hex'),source:'saved',turns:[],totalMessages:0});return true;
+  }
+ }
  if(url.pathname==='/api/events'&&req.method==='GET'){
   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
   streams.add(res);res.on('close',()=>streams.delete(res));emit();return true;

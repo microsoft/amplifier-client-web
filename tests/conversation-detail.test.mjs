@@ -373,3 +373,131 @@ test('a distant message jump continues automatically in both directions without 
   assert.equal(root.root.findAllByType('button').length,0);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });
+
+const recordingGroup='event-window:requested';
+const recordingPage=(group=recordingGroup)=>({group,revision:'recording-one',before:null,offset:0,total:1,
+ coverage:{kind:'event-window',historyComplete:false},
+ items:[{id:'recorded-request',turnId:group,observationWindow:true,kind:'llm',phase:'recorded'}]});
+const recordingDescriptor=group=>({id:group,turnId:group,observationWindow:true,anchorMessageId:null,detailRevision:'recording-one'});
+
+test('a loaded exact recording opens without reading or falling back to another group',async()=>{
+ let detail,root;const original=globalThis.fetch;
+ const value=source('window');value.execution={nodes:[],turns:[recordingDescriptor(recordingGroup)],segments:[recordingDescriptor(recordingGroup)]};
+ globalThis.fetch=async()=>{throw Error('Unexpected recording read')};
+ function Probe(){detail=useConversationDetail(value);return detail.controls}
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>assert.equal(await detail.recordings(recordingGroup),true));
+  assert.deepEqual(detail.jumpRequest,{sessionId:'window',group:recordingGroup});
+  assert.equal(detail.session.messageWindow,value.messageWindow);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('missing recording uses one exact lookup and preserves the visible message window and work',async()=>{
+ let detail,root;const original=globalThis.fetch,calls=[];
+ const value=source('window'),unrelated=recordingDescriptor('event-window:unrelated');
+ value.execution={nodes:[{id:'live',turnId:'live-turn'}],turns:[unrelated,{id:'live-turn'}],segments:[unrelated]};
+ globalThis.fetch=async url=>{calls.push(new URL(url,'http://test'));return response(recordingPage())};
+ function Probe(){detail=useConversationDetail(value);return detail.controls}
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  const messages=detail.session.messages,window=detail.session.messageWindow;
+  await act(async()=>assert.equal(await detail.recordings(recordingGroup),true));
+  assert.deepEqual(calls.map(url=>Object.fromEntries(url.searchParams)),[{sessionId:'window',part:'nodes',group:recordingGroup}]);
+  assert.equal(detail.session.messages,messages);assert.equal(detail.session.messageWindow,window);
+  assert.equal(detail.session.execution.nodes,value.execution.nodes);
+  assert.equal(detail.session.execution.detailsDeferred,undefined,'loaded work must not become deferred');
+  const group=detail.session.execution.segments.find(row=>row.id===recordingGroup);
+  assert.deepEqual(group.detailPage,recordingPage());assert.equal(group.observationWindow,true);
+  assert.deepEqual(detail.jumpRequest,{sessionId:'window',group:recordingGroup});
+  await act(async()=>detail.recordings(recordingGroup));assert.equal(calls.length,1);
+  await act(async()=>detail.latest(false));
+  assert.equal(detail.session.execution.segments.some(row=>row.id===recordingGroup),false);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+for(const failure of ['expired','different group']){
+ test(`an ${failure} recording keeps messages and retries only the requested group`,async()=>{
+  let detail,root;const original=globalThis.fetch,calls=[];
+  globalThis.fetch=async url=>{calls.push(new URL(url,'http://test'));return calls.length>1?response(recordingPage()):
+   failure==='expired'?new Response('{"error":"This saved work window expired. Open the recent window again."}',{status:409}):response(recordingPage('event-window:other'))};
+  function Probe(){detail=useConversationDetail(source('window'));return detail.controls}
+  try{
+   await act(async()=>{root=create(React.createElement(Probe))});
+   await act(async()=>assert.equal(await detail.recordings(recordingGroup),false));
+   assert.equal(detail.jumpRequest,null);assert.deepEqual(detail.session.execution.segments,[]);
+   assert.deepEqual(detail.session.messages.map(row=>row.id),['window-last']);
+   const retry=root.root.findByType('button');assert.equal(retry.children.join(''),'Try again');
+   await act(async()=>retry.props.onClick());
+   assert.deepEqual(calls.map(url=>[url.searchParams.get('part'),url.searchParams.get('group')]),[['nodes',recordingGroup],['nodes',recordingGroup]]);
+   assert.deepEqual(detail.jumpRequest,{sessionId:'window',group:recordingGroup});
+   assert.equal(root.root.findAllByProps({role:'alert'}).length,0);
+  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+ });
+}
+
+for(const change of ['switch away and return','latest']){
+ test(`late exact recordings cannot replace the view after ${change}`,async()=>{
+  let detail,root,resolve,signal,value=source('one');const original=globalThis.fetch;
+  globalThis.fetch=(url,options)=>{signal=options.signal;return new Promise(done=>{resolve=done})};
+  function Probe(){detail=useConversationDetail(value);return detail.controls}
+  try{
+   await act(async()=>{root=create(React.createElement(Probe))});
+   let pending;await act(async()=>{pending=detail.recordings(recordingGroup)});
+   assert.equal(detail.busy,'recordings');assert.match(JSON.stringify(root.toJSON()),/Loading saved recording/);
+   if(change==='latest')await act(async()=>detail.latest(false));
+   else{value=source('two');await act(async()=>root.update(React.createElement(Probe)));value=source('one');await act(async()=>root.update(React.createElement(Probe)))}
+   assert.equal(signal.aborted,true);
+   await act(async()=>{resolve(response(recordingPage()));assert.equal(await pending,false)});
+   assert.deepEqual(detail.session.execution.segments,[]);assert.equal(detail.jumpRequest,null);
+   assert.equal(detail.busy,'');assert.deepEqual(detail.session.messages.map(row=>row.id),['one-last']);
+  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+ });
+}
+
+for(const mode of ['focus','native']){
+ test(`opening a recording preserves the ${mode} message window and its work`,async()=>{
+  let detail,root;const original=globalThis.fetch,calls=[];
+  const value=source('window'),nodes=[{id:'focused-work',turnId:'turn'}];
+  globalThis.fetch=async url=>{const parsed=new URL(url,'http://test');calls.push(parsed);
+   if(parsed.searchParams.get('group'))return response(recordingPage());
+   return response(mode==='native'?{mode:'cursor',items:[{id:'native-window:one'}],hasEarlier:true,before:'prior'}:
+    {messages:[{id:'older'}],before:'prior',after:'later',execution:{nodes,turns:[{id:'turn'}],segments:[]}});
+  };
+  function Probe(){detail=useConversationDetail(value);return detail.controls}
+  try{
+   await act(async()=>{root=create(React.createElement(Probe))});
+   await act(async()=>detail.around(mode==='native'?'native-window:one':'older',mode==='native'?{reference:{kind:'transcript-window',restoreCursor:'restore'}}:{}));
+   const messages=detail.session.messages,window=detail.session.messageWindow,work=detail.session.execution.nodes;
+   await act(async()=>detail.recordings(recordingGroup));
+   assert.equal(detail.session.messages,messages);assert.equal(detail.session.messageWindow,window);
+   assert.equal(detail.session.execution.nodes,work);assert.equal(detail.focused,true);
+   assert.equal(calls.length,2);assert.equal(calls[1].searchParams.get('group'),recordingGroup);
+   assert.deepEqual(detail.jumpRequest,{sessionId:'window',group:recordingGroup});
+  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+ });
+}
+
+test('exact recording response seeds existing work details without a duplicate read and later revisions refresh normally',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const {splitWork,executionData}=await server.ssrLoadModule('/src/timeline-data.js');
+ let detail,work,root,revision='recording-one';const original=globalThis.fetch,calls=[];
+ globalThis.fetch=async url=>{calls.push(url);return response({...recordingPage(),revision,items:[{...recordingPage().items[0],id:revision}]})};
+ function Work({data,turn}){work=useWorkDetail(data,turn,true);return null}
+ function Probe(){
+  detail=useConversationDetail(source('window'));
+  const data=splitWork(detail.session.messages,executionData(detail.session));
+  const turn=data.turns.find(row=>row.id===recordingGroup);
+  return turn?React.createElement(Work,{data:{...data,detailsDeferred:true},turn:{...turn,detailRevision:revision}}):detail.controls;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>detail.recordings(recordingGroup));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(calls.length,1,'explicit lookup already returned the exact bounded work page');
+  assert.equal(work.busy,false);assert.deepEqual(work.nodes.map(row=>row.id),['recording-one']);
+  revision='recording-two';await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(calls.length,2);assert.deepEqual(work.nodes.map(row=>row.id),['recording-two']);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});

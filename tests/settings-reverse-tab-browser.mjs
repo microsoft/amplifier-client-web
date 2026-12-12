@@ -99,6 +99,12 @@ async function handle(req,res){
  const body=raw?JSON.parse(raw):{};
  const adapted=shell.response({url:()=>url.href,postDataJSON:()=>body});
  if(adapted!==undefined){json(res,adapted);return true}
+ if(url.pathname==='/api/conversation/navigation'&&req.method==='GET'&&!raw&&url.searchParams.size===1){
+  const session=state.sessions.find(row=>row.id===url.searchParams.get('sessionId'));
+  if(Array.isArray(session?.messages)&&session.messages.length===0){
+   json(res,{revision:hash(''),source:'saved',turns:[],totalMessages:0});return true;
+  }
+ }
  if(url.pathname==='/api/events'&&req.method==='GET'){
   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
   streams.add(res);res.on('close',()=>streams.delete(res));emit();return true;

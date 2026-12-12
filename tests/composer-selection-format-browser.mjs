@@ -14,6 +14,38 @@ try{
  await page.goto(vite.resolvedUrls.local[0]+'selection-fixture');
  const editor=page.getByRole('textbox',{name:'Message Amplifier',exact:true});
  async function selectAll(){await editor.focus();await editor.press('Control+a');await editor.press('Alt+F10');await expect(page.getByRole('toolbar',{name:'Format selected text',exact:true})).toBeVisible();}
+ // Exercise the production editor/keymaps on both platform branches. The OS
+ // owns window cycling; the composer must not consume its modified backtick.
+ for(const platform of ['MacIntel','Win32']){
+  const context=await browser.newContext({viewport:{width:1000,height:800}});
+  try{
+   await context.addInitScript(platform=>Object.defineProperty(navigator,'platform',{get:()=>platform}),platform);
+   const target=await context.newPage();target.on('pageerror',error=>errors.push(error.message));
+   await target.route('**/selection-fixture',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><title>Selection fixture</title></head><body><div id="root"></div><script type="module" src="/tests/composer-selection-format-fixture.jsx"></script></body></html>'}));
+   await target.goto(vite.resolvedUrls.local[0]+'selection-fixture');
+   const field=target.getByRole('textbox',{name:'Message Amplifier',exact:true}),mod=platform==='MacIntel'?'Meta':'Control';
+   await expect(field).toBeVisible();await target.evaluate(()=>window.composerProbe.set('ordinary selected words'));
+   await expect(field).toHaveText('ordinary selected words');
+   await target.evaluate(()=>{window.windowKeys=[];document.addEventListener('keydown',event=>{if(event.code==='Backquote')window.windowKeys.push({key:event.key,shift:event.shiftKey,prevented:event.defaultPrevented})});});
+   const snapshot=()=>field.evaluate(element=>{const selection=getSelection();return {markdown:window.composerProbe.markdown(),html:element.innerHTML,anchor:selection.anchorOffset,focus:selection.focusOffset,text:selection.toString(),focused:document.activeElement===element}});
+   for(const selection of ['range','caret']){
+    await field.focus();await field.press(mod+'+a');if(selection==='caret')await field.press('ArrowRight');
+    const before=await snapshot();assert.equal(before.focused,true);
+    for(const modifier of ['Meta','Control'])for(const shifted of [false,true]){
+     await field.press(modifier+(shifted?'+Shift':'')+'+Backquote');
+     const observed=await target.evaluate(()=>window.windowKeys.at(-1));
+     assert.deepEqual(observed,{key:shifted?'~':'`',shift:shifted,prevented:false},`${platform} ${selection}: ${modifier} backtick remains native`);
+     assert.deepEqual(await snapshot(),before,'Window shortcut leaves the focused draft and selection unchanged');
+    }
+   }
+   await field.press(mod+'+a');await field.press('Alt+F10');
+   const inline=target.getByRole('button',{name:'Inline code',exact:true});
+   await expect(inline).toHaveAttribute('title','Inline code');await inline.click();
+   await expect(field.locator('p code')).toHaveText('ordinary selected words');
+   assert.equal(await target.evaluate(()=>window.composerProbe.markdown()),'`ordinary selected words`');
+   cases.push(`${platform}: Cmd/Ctrl backtick and shifted tilde stay unconsumed with a selection or caret; inline-code toolbar still works.`);
+  }finally{await context.close()}
+ }
  for(const [name,source,style] of [['code','```text\nliteral words\n```','code_block'],['source','<details>Literal **source**</details>','markdown_source']]){
   await page.evaluate(source=>window.composerProbe.set(source),source);await expect(editor).toContainText(name==='code'?'literal words':'Literal **source**');
   await selectAll();

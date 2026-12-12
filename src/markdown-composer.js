@@ -424,7 +424,7 @@ export function composerState(text,document){
   }}),
   composerRules(),history(),keymap({
    'Mod-z':undo,'Shift-Mod-z':redo,'Mod-y':redo,
-   'Mod-b':(state,dispatch,view)=>toggleComposerMark(view,'strong'),'Mod-i':(state,dispatch,view)=>toggleComposerMark(view,'em'),'Mod-`':(state,dispatch,view)=>toggleComposerMark(view,'code'),
+   'Mod-b':(state,dispatch,view)=>toggleComposerMark(view,'strong'),'Mod-i':(state,dispatch,view)=>toggleComposerMark(view,'em'),
    'Mod-Shift-x':(state,dispatch,view)=>toggleComposerMark(view,'strike'),
    'Backspace':chainCommands(state=>besideQuote(state,-1),undoInputRule,emptyComposerCode,(state,dispatch)=>state.selection.empty&&state.selection.$from.parentOffset===0&&liftListItem(nodes.list_item)(state,dispatch)),
    'Delete':state=>besideQuote(state,1),
