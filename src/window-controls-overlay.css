@@ -102,6 +102,9 @@
   top:max(var(--wco-safe-top),var(--a-settings-viewport-top,0px))!important;
   height:calc(var(--a-settings-viewport-height,100dvh) - max(0px,var(--wco-safe-top) - var(--a-settings-viewport-top,0px)))!important;
 }
+/* Full-panel Settings uses all space below the native controls, without the
+   floating dialog's 40px margin. Compact Settings uses the same rule. */
+#amp-one[data-window-controls-overlay=true] .a-native-settings-surface>.a-dialog.wide,
 #amp-one[data-window-controls-overlay=true] .a-settings-redesign-overlay:has(.a-settings-experience[data-compact=true])>.a-dialog.wide{
   height:100%!important;max-height:100%!important;
 }
