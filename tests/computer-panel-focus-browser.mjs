@@ -41,6 +41,11 @@ try{
    if(url.origin!==origin){report.unexpected.push('External request');return route.abort()}
    if(!url.pathname.startsWith('/api/'))return route.continue();
    const response=shell.response(req);if(response!==undefined)return route.fulfill({json:response});
+   if(url.pathname==='/api/conversation/navigation'&&req.method()==='GET'&&req.postData()===null&&url.searchParams.size===1){
+    const session=state.sessions.find(row=>row.id===url.searchParams.get('sessionId'));
+    if(Array.isArray(session?.messages)&&session.messages.length===0)
+     return route.fulfill({json:{revision:createHash('sha256').update('').digest('hex'),source:'saved',turns:[],totalMessages:0}});
+   }
    if(url.pathname==='/api/state')return route.fulfill({json:snapshot()});
    if(url.pathname==='/api/actions'&&req.method()==='GET')return route.fulfill({json:[]});
    if(url.pathname==='/api/view')return route.fulfill({json:{accepted:true}});

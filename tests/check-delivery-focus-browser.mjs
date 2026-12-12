@@ -92,6 +92,13 @@ async function journey(name,width,key='Enter'){
    if(!url.pathname.startsWith('/api/')){await route.continue();return}
    const response=shell.response(request);
    if(response!==undefined){await route.fulfill({json:response});return}
+   if(url.pathname==='/api/conversation/navigation'&&request.method()==='GET'&&request.postData()===null&&url.searchParams.size===1){
+    const session=state.sessions.find(row=>row.id===url.searchParams.get('sessionId'));
+    if(session){
+     const [saved]=session.messages;assert.equal(session.messages.length,1);assert.equal(saved.role,'user');
+     await route.fulfill({json:{revision:createHash('sha256').update(saved.id).digest('hex'),source:'saved',turns:[{id:saved.id,position:0}],totalMessages:1}});return;
+    }
+   }
    if(url.pathname==='/api/state'&&request.method()==='GET'){await route.fulfill({json:shell.state()});return}
    if(url.pathname==='/api/actions'&&request.method()==='GET'){await route.fulfill({json:[]});return}
    if(url.pathname==='/api/view'&&request.method()==='POST'){await route.fulfill({json:{accepted:true}});return}

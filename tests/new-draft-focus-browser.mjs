@@ -46,6 +46,10 @@ async function handle(req,res){
  const body=raw?JSON.parse(raw):null;
  const adapted=shell.response({url:()=>url.href,postDataJSON:()=>body});
  if(adapted!==undefined){json(res,adapted);return true}
+ if(path==='/api/conversation/navigation'&&req.method==='GET'&&body===null&&url.searchParams.size===1&&url.searchParams.get('sessionId')===saved.id){
+  // This saved chat has one assistant reply and no human message to index.
+  json(res,{revision:createHash('sha256').update(saved.messages[0].id).digest('hex'),source:'saved',turns:[],totalMessages:1});return true;
+ }
  if(path==='/api/state'&&req.method==='GET'){json(res,shell.state());return true}
  if(path==='/api/actions'&&req.method==='GET'){json(res,[]);return true}
  if(path==='/api/view'&&req.method==='POST'){json(res,{accepted:true});return true}
