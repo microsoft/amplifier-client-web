@@ -275,7 +275,7 @@
 #amp-one .a-helper-model-trigger:hover{background:var(--a-tint)}
 #amp-one .a-helper-model-trigger>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #amp-one .a-helper-model-trigger>svg{flex:none;color:var(--a-muted)}
-#amp-one .a-helper-model-popover{position:fixed;right:auto;bottom:auto;z-index:30;padding:16px;background:var(--a-surface);border:1px solid var(--a-line);border-radius:16px;box-shadow:0 15px 50px #17244426;color:var(--a-ink);overflow:auto;box-sizing:border-box;font-size:var(--a-text-base,14px)}
+#amp-one.a-chat-shell .a-model-popover.a-helper-model-popover,#amp-one .a-helper-model-popover{position:fixed;right:auto;bottom:auto;z-index:200;padding:16px;background:var(--a-surface);border:1px solid var(--a-line);border-radius:16px;box-shadow:0 15px 50px #17244426;color:var(--a-ink);overflow:auto;box-sizing:border-box;font-size:var(--a-text-base,14px)}
 #amp-one .a-helper-model-popover label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0 6px;font-size:var(--a-text-base,14px)}
 #amp-one .a-helper-model-popover select,#amp-one .a-helper-model-popover input{width:100%;min-width:0}
 #amp-one .a-helper-auto-option{display:flex;align-items:center;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--a-line);border-radius:10px;background:transparent;color:var(--a-ink);cursor:pointer;min-height:44px}

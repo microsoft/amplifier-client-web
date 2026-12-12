@@ -7,7 +7,11 @@ export function useComposerPopover(open,ref,{preferBelow=false}={}){
  // On a restored open menu, the shell root may not exist during render yet.
  // Never fall back to an inline fixed child of the conversation container:
  // those viewport coordinates would be interpreted relative to that container.
- useLayoutEffect(()=>{if(open&&typeof document!=='undefined')setHost(document.getElementById('amp-one')||document.body)},[open]);
+ useLayoutEffect(()=>{
+  if(!open||typeof document==='undefined')return;
+  const modal=ref.current?.closest('.a-overlay > [role="dialog"]');
+  setHost(modal||document.getElementById('amp-one')||document.body);
+ },[open,ref]);
  useLayoutEffect(()=>{
   if(!open||!host)return;
   const panel=panelRef.current,anchor=ref.current?.querySelector('button'),header=host.querySelector('.a-work-header');
