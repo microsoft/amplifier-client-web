@@ -27,12 +27,12 @@ export function DetailText({text,reference,markdown=false,automatic=false,writin
 }
 const unique=rows=>[...new Map(rows.map(row=>[row.id,row])).values()];
 export function useConversationDetail(source,beforeApply){
- const [saved,setSaved]=useState(null),[busy,setBusy]=useState(''),[error,setError]=useState(''),[focused,setFocused]=useState(null),[jumpTarget,setJumpTarget]=useState(null),[nativeView,setNativeView]=useState(null);
+ const [saved,setSaved]=useState(null),[busy,setBusy]=useState(''),[error,setError]=useState(''),[focused,setFocused]=useState(null),[jumpTarget,setJumpTarget]=useState(null),[nativeView,setNativeView]=useState(null),[recordingPages,setRecordingPages]=useState(null);
  const current=useRef(null);
  const sourceKey=source?.id;
  if(current.current?.key!==sourceKey)current.current={key:sourceKey};
  const paging=useRef(null),[frozen,setFrozen]=useState(null);
- const reads=useRef(new Set());
+ const reads=useRef(new Set()),retryRecording=useRef(null);
  // A read belongs to the visible chat. Releasing it never cancels an accepted
  // command. Saved-history paging is a disposable read only.
  useEffect(()=>()=>{for(const token of reads.current)if(token.id===sourceKey)token.abort.abort()},[sourceKey]);
@@ -45,7 +45,7 @@ export function useConversationDetail(source,beforeApply){
   workProjection:frozen.workProjection?{...frozen.workProjection,current:false}:undefined};
  const previous=useRef(source?.messageWindow?.total);
  useEffect(()=>{if(paging.current?.id===originalSource?.id)return;setSaved(null);setError('');setBusy('');setFrozen(null);setNativeView(null)},[originalSource?.id]);
- useEffect(()=>{setFocused(null);setJumpTarget(null)},[originalSource?.id]);
+ useEffect(()=>{setFocused(null);setJumpTarget(null);setRecordingPages(null);retryRecording.current=null},[originalSource?.id]);
  useEffect(()=>{if(source?.messageWindow?.total<previous.current)setSaved(null);previous.current=source?.messageWindow?.total},[source?.messageWindow?.total]);
  const extra=saved?.id===source?.id?saved:null;
  // Browser deltas preserve unchanged branches. Keep that identity through the
@@ -68,13 +68,24 @@ export function useConversationDetail(source,beforeApply){
   executionWindow:{...source.executionWindow,...extra.groupWindow,...(extra.nodes.length?{offset:extra.nodeOffset,before:extra.nodes[0].id}:{})}}:projected,[source,extra,projected,expandedMessages,messageWindow]);
  const focusedHere=focused?.sessionId===source?.id?focused:null;
  const nativeHere=nativeView?.id===source?.id?nativeView:null;
- const windowSession=useMemo(()=>nativeHere?{...projected,messages:nativeHere.messages,historyLoading:false,historyError:null,messageWindow:nativeHere.window,workProjection:undefined,streaming:'',execution:{nodes:[],turns:[],segments:[]},executionWindow:null}:focusedHere?{...projected,messages:focusedHere.messages,historyLoading:false,historyError:null,workProjection:undefined,streaming:'',execution:focusedHere.execution,
+ const readingSession=useMemo(()=>nativeHere?{...projected,messages:nativeHere.messages,historyLoading:false,historyError:null,messageWindow:nativeHere.window,workProjection:undefined,streaming:'',execution:{nodes:[],turns:[],segments:[]},executionWindow:null}:focusedHere?{...projected,messages:focusedHere.messages,historyLoading:false,historyError:null,workProjection:undefined,streaming:'',execution:focusedHere.execution,
   sharedHistoryOffset:0,navigationOffset:focusedHere.sourceOffset??focusedHere.offset,sharedHistoryUserTurnOffset:focusedHere.userOffset,messageWindow:{mode:'focus',status:'ready'},executionWindow:undefined}:regular,[nativeHere,focusedHere,projected,regular]);
+ // An explicitly addressed recording adds only its bounded work page. It does
+ // not replace the person's message window or search earlier event pages.
+ const recordingsHere=recordingPages&&recordingPages.id===source?.id?recordingPages.pages:null;
+ const windowSession=useMemo(()=>{
+  if(!readingSession||!recordingsHere?.length)return readingSession;
+  const groups=recordingsHere.map(page=>({id:page.group,turnId:page.group,anchorMessageId:null,
+   observationWindow:true,phase:'recorded',detailRevision:page.revision,coverage:page.coverage,detailPage:page}));
+  return {...readingSession,execution:{...readingSession.execution,
+   turns:unique([...groups,...(readingSession.execution?.turns||[])]),
+   segments:unique([...groups,...(readingSession.execution?.segments||[])])}};
+ },[readingSession,recordingsHere]);
  const annotations=useVisibleMessageAnnotations(windowSession,!nativeHere&&!!(focusedHere||frozen||extra));
  const session=useMemo(()=>windowSession?{...windowSession,messages:annotations.messages}:windowSession,[windowSession,annotations.messages]);
  async function around(messageId,{jump=true,isCurrent=()=>true,reference,extend}={}){
   if(paging.current||!originalSource)return false;
-  const id=originalSource.id,token=beginRead(id);setBusy('conversation');setError('');
+  const id=originalSource.id,token=beginRead(id);retryRecording.current=null;setBusy('conversation');setError('');
   try{
    // Native display IDs belong to a bounded page, not the canonical navigation
    // index. Reopen the signed page directly, even after its cache was evicted.
@@ -104,13 +115,32 @@ export function useConversationDetail(source,beforeApply){
   }catch(error){if(!token.abort.signal.aborted&&originalId.current===id&&paging.current===token&&isCurrent())setError(error.message);return false}
   finally{finishRead(token);if(paging.current===token){paging.current=null;setBusy('')}}
  }
- function latest(jump=true){paging.current?.abort.abort();paging.current=null;setNativeView(null);setFrozen(null);setFocused(null);setSaved(null);setError('');setBusy('');setJumpTarget(jump?{id:'latest'}:null)}
+ function latest(jump=true){paging.current?.abort.abort();paging.current=null;retryRecording.current=null;setNativeView(null);setFrozen(null);setFocused(null);setSaved(null);setRecordingPages(null);setError('');setBusy('');setJumpTarget(jump?{id:'latest'}:null)}
+ async function recordings(group){
+  if(paging.current||!session)return false;
+  const id=session.id;
+  retryRecording.current=group;setError('');
+  if(session.execution?.segments?.some(row=>row.id===group&&row.observationWindow)){
+   setJumpTarget({sessionId:id,group});return true;
+  }
+  const token=beginRead(id);setBusy('recordings');setJumpTarget(null);
+  try{
+   if(typeof group!=='string'||!group.startsWith('event-window:'))throw Error('This saved recording is no longer available. Open the call again.');
+   const page=await request('/api/conversation/detail?'+new URLSearchParams({sessionId:id,part:'nodes',group}),{signal:token.abort.signal});
+   if(page?.group!==group||page.revision==null||!Array.isArray(page.items))
+    throw Error('This saved recording could not be read. Try again.');
+   if(token.abort.signal.aborted||paging.current!==token||originalId.current!==id)return false;
+   setRecordingPages(old=>({id,pages:[...(old?.id===id?old.pages:[]).filter(row=>row.group!==group),page]}));
+   setJumpTarget({sessionId:id,group});return true;
+  }catch(e){if(!token.abort.signal.aborted&&paging.current===token&&originalId.current===id)setError(e.message);return false}
+  finally{finishRead(token);if(paging.current===token){paging.current=null;setBusy('')}}
+ }
  async function earlier(part){
   if(paging.current||!session)return;
   if(focusedHere)return focusedHere.before?around(focusedHere.before,{jump:false,extend:'earlier'}):undefined;
   const id=session.id,token=beginRead(id);
   const key=current.current;
-  setBusy('conversation');setError('');setFrozen(session);
+  retryRecording.current=null;setBusy('conversation');setError('');setFrozen(session);
   const parts=nativeHere?['messages']:part==='all'?['messages','nodes']:[part||'messages'];
   const windows=parts.map(part=>({part,window:part==='messages'?session.messageWindow:session.executionWindow})).filter(({window})=>hasEarlierWindow(window));
   try{
@@ -144,11 +174,11 @@ export function useConversationDetail(source,beforeApply){
  // Conversation history has one scrolling surface. Alternate runtime snapshots
  // and page-navigation modes are diagnostics, not another consumer workflow.
  const controls=<>
-  {busy&&<p className="a-caption" role="status">Loading messages…</p>}
+  {busy&&<p className="a-caption" role="status">{busy==='recordings'?'Loading saved recording…':'Loading messages…'}</p>}
   {!!gaps&&<p role="status">Some saved messages could not be shown. You can keep scrolling to earlier messages.</p>}
-  {error&&<p role="alert">{error} <button className="a-link" type="button" disabled={!!busy} onClick={()=>earlier()}>Try again</button></p>}
+  {error&&<p role="alert">{error} <button className="a-link" type="button" disabled={!!busy} onClick={()=>retryRecording.current?recordings(retryRecording.current):earlier()}>Try again</button></p>}
  </>;
 
  const readControls=<>{controls}{annotations.error&&<p role="status">Could not refresh message reactions. <button type="button" className="a-link" onClick={annotations.retry}>Retry reactions</button></p>}</>;
- return {session,controls:readControls,earlier,later,hasEarlier,hasLater,busy,around,latest,focused:!!focusedHere||!!nativeHere||!!frozen,jumpRequest:jumpTarget};
+ return {session,controls:readControls,earlier,later,hasEarlier,hasLater,busy,around,latest,recordings,focused:!!focusedHere||!!nativeHere||!!frozen,jumpRequest:jumpTarget};
 }

@@ -889,7 +889,7 @@ function App(){
  useEffect(()=>{const v=state?.view;if(!v)return;if(v.workerDraft!==undefined)setWorkerDraft(v.workerDraft);if(v.agentAction!==undefined)setAgentAction(v.agentAction);if(v.agentArgs!==undefined)setAgentArgs(v.agentArgs)},[state?.view?.workerDraft,state?.view?.agentAction,state?.view?.agentArgs]);
  const selectedSession=state?.sessions?.find(s=>s.id===state.selectedSessionId);
  const detail=useConversationDetail(selectedSession,()=>{stickToBottom.current=false;historyScrollAnchor.current=chatScroll.current?.captureLayout()},dispatch);
- useEffect(()=>{if(detail.jumpRequest){const frame=requestAnimationFrame(()=>detail.jumpRequest.id==='latest'?chatScroll.current?.reveal():chatScroll.current?.jump(detail.jumpRequest.id));return()=>cancelAnimationFrame(frame)}},[detail.jumpRequest]);
+ useEffect(()=>{if(detail.jumpRequest?.id){const frame=requestAnimationFrame(()=>detail.jumpRequest.id==='latest'?chatScroll.current?.reveal():chatScroll.current?.jump(detail.jumpRequest.id));return()=>cancelAnimationFrame(frame)}},[detail.jumpRequest]);
  const [preparation,setPreparation]=useState(null);
  const session=detail.session,view=state?.view||{},mode=view.mode||'chat',activity=sessionStatus(session),working=activity.busy;
  useEffect(()=>{setSuggestionComposing(false);setDictating(false)},[session?.id]);
@@ -947,25 +947,28 @@ function App(){
  const conversationRows=useMemo(()=>peerRuns(interim.rows,artifactBoundaries,execution.turns),[interim.rows,artifactBoundaries,execution.turns]);
  const groupedTurns=useMemo(()=>new Map(execution.turns.map(turn=>[turn.id,turn])),[execution.turns]);
  const ensureMessageVisible=useActivityFocus(conversationRows,session?.id,state?.view,peerOpen,setPeerOpen,act,interim.ensureVisible);
- const [recordingTarget,setRecordingTarget]=useState(null);
+ const [recordingTarget,setRecordingTarget]=useState(null),openedRecording=useRef(null);
  useLayoutEffect(()=>{
   if(!recordingTarget)return;
   if(recordingTarget.sessionId!==session?.id){setRecordingTarget(null);return}
   const element=document.getElementById('work-'+recordingTarget.group);
   if(element){element.scrollIntoView({block:'center'});setRecordingTarget(null)}
  },[recordingTarget,session?.id,state?.view?.executionExpanded]);
- const openRecordings=async requested=>{
-  const observations=new Set(execution.turns.filter(turn=>turn.observationWindow).map(turn=>turn.id));
-  const candidates=conversationRows.filter(row=>row.kind==='work'&&row.items.some(item=>observations.has(item.turnId)));
-  const row=candidates.find(row=>row.items.some(item=>item.turnId===requested))||candidates.at(-1);
-  if(!row)return;
+ const recordingRow=detail.jumpRequest?.group?conversationRows.find(row=>row.kind==='work'&&row.items.some(item=>item.turnId===detail.jumpRequest.group)):null;
+ const recordingSummary=recordingRow?(recordingRow.summaryId||(recordingRow.interim?recordingRow.id:'work:'+recordingRow.items[0].turnId)):null;
+ useEffect(()=>{
+  const requested=detail.jumpRequest?.group;
+  if(!requested||!recordingSummary||openedRecording.current===detail.jumpRequest||detail.jumpRequest.sessionId!==session?.id)return;
   stepInspector.clear();
-  const group=row.items.some(item=>item.turnId===requested)?requested:row.items.filter(item=>observations.has(item.turnId)).at(-1).turnId;
   const expanded=new Set(state.view?.executionExpanded||[]);
-  for(const key of [row.summaryId||(row.interim?row.id:'work:'+row.items[0].turnId),'turn:'+group]){expanded.delete('closed:'+key);expanded.add(key)}
-  await act('view.update',{patch:{executionExpanded:[...expanded]}});
-  setRecordingTarget({sessionId:session?.id,group});
- };
+  for(const key of [recordingSummary,'turn:'+requested]){expanded.delete('closed:'+key);expanded.add(key)}
+  let current=true;
+  Promise.resolve(act('view.update',{patch:{executionExpanded:[...expanded]}})).then(()=>{
+   if(current){openedRecording.current=detail.jumpRequest;setRecordingTarget({sessionId:session.id,group:requested})}
+  }).catch(reportError);
+  return()=>{current=false};
+ },[detail.jumpRequest,session?.id,recordingSummary]);
+ const openRecordings=requested=>detail.recordings(requested);
 
  const readingWindowLoader=useRef(null),readingReference=useRef(null),revealLoadedMessage=useRef(null),readingContext=useRef(null);
  revealLoadedMessage.current=ensureMessageVisible;

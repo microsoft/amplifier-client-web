@@ -14,8 +14,10 @@ function read(path,signal,options={}){return new Promise((resolve,reject)=>{wait
 export function useWorkDetail(data,turn,open,automatic=false){
  const element=useRef(null),run=useRef(null),[visible,setVisible]=useState(false),[saved,setSaved]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const key=JSON.stringify([data.sessionId,turn.id,turn.windowMessageId]),current=useRef(key);current.current=key;
- const enabled=!!data.detailsDeferred&&open&&(visible||!automatic)&&turn.detailRevision!=null;
- const page=saved?.key===key?saved:null;
+ const supplied=turn.detailPage?.group===turn.id&&turn.detailPage.revision===turn.detailRevision?turn.detailPage:null;
+ const deferred=!!data.detailsDeferred||!!supplied;
+ const enabled=deferred&&open&&(visible||!automatic)&&turn.detailRevision!=null;
+ const page=saved?.key===key?saved:supplied?{key,...supplied}:null;
  const latest=useRef(turn.detailRevision);latest.current=turn.detailRevision;
  useEffect(()=>{
   if(!open||!automatic){setVisible(false);return}
@@ -24,7 +26,7 @@ export function useWorkDetail(data,turn,open,automatic=false){
   if(element.current)observer.observe(element.current);return()=>observer.disconnect();
  },[open,automatic]);
  useEffect(()=>{
-  const state={abort:new AbortController(),page:page||null,busy:false,wanted:latest.current,handled:null,timer:null};run.current=state;
+  const state={abort:new AbortController(),page:page||null,busy:false,wanted:latest.current,handled:supplied&&page?.revision===latest.current?latest.current:null,timer:null};run.current=state;
   if(!open){state.page=null;setSaved(null)}
   setError('');setBusy(false);
   const live=()=>!state.abort.signal.aborted&&current.current===key;
@@ -46,11 +48,11 @@ export function useWorkDetail(data,turn,open,automatic=false){
    }catch(e){if(live()){setError(e.message);state.handled=state.wanted}}
    finally{state.busy=false;if(live()){setBusy(false);if(state.handled!==state.wanted)state.schedule()}}
   };
-  if(enabled)state.schedule();
+  if(enabled&&state.handled!==state.wanted)state.schedule();
   return()=>{clearTimeout(state.timer);state.abort.abort()};
- },[enabled,key,open]);
+ },[enabled,key,open,supplied]);
  useEffect(()=>{const state=run.current;if(state){state.wanted=turn.detailRevision;if(state.handled!==state.wanted)state.schedule()}},[turn.detailRevision]);
- const nodes=data.detailsDeferred?(page?.items||[]).map(node=>({...node,turnId:turn.id})):data.nodes;
+ const nodes=deferred?(page?.items||[]).map(node=>({...node,turnId:turn.id})):data.nodes;
  return {element,nodes,busy:enabled&&(!page&&!error||busy),initialLoading:enabled&&!page&&!error,error,before:page?.before,
   reload:()=>run.current?.schedule(),earlier:()=>{if(page?.before)run.current?.load(page.before)}};
 }
