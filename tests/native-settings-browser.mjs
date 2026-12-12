@@ -6,8 +6,8 @@ import {chromium,expect} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url)),out=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/native-settings';
-const fixture=`import React,{useState} from 'react';import{createRoot}from'react-dom/client';import{SettingsExperience}from'/src/settings-experience.jsx';import{settingsPatch}from'/src/settings-navigation.js';import'/src/base.css';import'/src/reference.css';import'/src/settings-experience.css';import'/src/settings-mobile.css';
-function Fixture(){const[view,setView]=useState(settingsPatch('computers'));const act=async(name,args={})=>{if(name==='view.update'){setView(v=>({...v,...args.patch}));return{accepted:true}};if(name==='computers.list')return{accepted:true,result:{sessionId:null,devices:[{id:'reach-other',name:'Build PC',state:'offline',accessMode:'none',canManage:false}]}};return{accepted:true,result:{}}};return <main id="amp-one" style={{'--a-accent':'#7040aa'}}><div className="a-overlay a-settings-overlay a-settings-redesign-overlay"><section className="a-dialog wide"><div className="a-dialog-head"><h2>Settings</h2></div><SettingsExperience state={{view,client:{hostInstanceId:'host',historyScope:'account',id:'view'},settings:{},setup:{providers:[]},attention:{items:[]}}} act={act} suggestionsSupported={false}/></section></div></main>};createRoot(document.getElementById('root')).render(<Fixture/>);`;
+const fixture=`import React,{useState,useRef,useLayoutEffect} from 'react';import{createRoot}from'react-dom/client';import{SettingsExperience}from'/src/settings-experience.jsx';import{settingsPatch}from'/src/settings-navigation.js';import{bindWindowControlsOverlay}from'/src/window-controls-overlay.js';import'/src/window-controls-overlay.css';import'/src/base.css';import'/src/reference.css';import'/src/settings-experience.css';import'/src/settings-mobile.css';
+function Fixture(){const root=useRef();useLayoutEffect(()=>bindWindowControlsOverlay(root.current),[]);const[view,setView]=useState(settingsPatch('computers'));const act=async(name,args={})=>{if(name==='view.update'){setView(v=>({...v,...args.patch}));return{accepted:true}};if(name==='computers.list')return{accepted:true,result:{sessionId:null,devices:[{id:'reach-other',name:'Build PC',state:'offline',accessMode:'none',canManage:false}]}};return{accepted:true,result:{}}};return <main ref={root} id="amp-one" style={{'--a-accent':'#7040aa'}}><div className="a-overlay a-settings-overlay a-settings-redesign-overlay"><section className="a-dialog wide"><div className="a-dialog-head"><h2>Settings</h2></div><SettingsExperience state={{view,client:{hostInstanceId:'host',historyScope:'account',id:'view'},settings:{},setup:{providers:[]},attention:{items:[]}}} act={act} suggestionsSupported={false}/></section></div></main>};createRoot(document.getElementById('root')).render(<Fixture/>);`;
 const initial={version:1,revision:3,platform:'macos',deviceName:'This Mac',appVersion:'0.1.25',preferences:{openAtLogin:false,tempoEnabled:true,notificationsEnabled:true,includeAllChats:false,tempoOngoingWork:true,tempoGroupByComputer:true,tempoComputerHeadings:true,tempoNoticeVisibility:'visible',tempoShape:'relay',tempoPalette:'blue',tempoFinish:'clear'},connections:[{id:'local',name:'This Mac',status:'ready',isDefault:true}],currentConnectionId:'local',connectedHost:{id:'host',name:'This Mac',isLocal:true,available:false},localService:{state:'stopped',summary:'Stopped',canStart:true,canStop:false,canRestart:false,canRepair:true,canReset:true,canRemoveHost:true},updates:{summary:'Desktop app is up to date',canCheck:true,canUpdate:false,automatic:true},canRemoveApp:true};
 let vite,browser,page;const errors=[],requests=[],cases=[];let failure;
 try{
@@ -43,8 +43,43 @@ try{
  const geometry=await page.locator('.a-dialog').boundingBox();assert.equal(geometry.x,0);assert.equal(geometry.y,0);assert.equal(geometry.width,1120);assert.equal(geometry.height,800);
  assert.equal(await page.locator('#amp-one').evaluate(node=>getComputedStyle(node).getPropertyValue('--a-accent').trim()),'#7040aa');
  cases.push('Online Settings fills one surface, inherits the selected theme, keeps unrelated computer identities separate');await page.screenshot({path:out+'/online-computers.png'});
+ // The installed app supplies both adapters. The titlebar's ordinary dialog
+ // spacing must not leave a strip below full-window Settings.
+ await page.evaluate(()=>{
+  window.amplifierWindow={version:1,getState:()=>({version:1,revision:1,origin:location.origin,visible:true,
+   rect:{x:80,y:0,width:innerWidth-180,height:32},scale:1,computerName:'This Mac'}),postMessage:()=>{}};
+  window.dispatchEvent(new Event('amplifier-window-changed'));
+ });
+ await expect(page.locator('#amp-one')).toHaveAttribute('data-window-controls-overlay','true');
+ for(const viewport of [{width:1728,height:1052},{width:1120,height:800},{width:940,height:520},{width:430,height:850}]){
+  await page.setViewportSize(viewport);
+  await expect(page.locator('.a-settings-experience')).toHaveAttribute('data-compact',String(viewport.width<960));
+  if(viewport.width<960)await expect.poll(()=>page.locator('.a-settings-overlay').evaluate(node=>node.style.getPropertyValue('--a-settings-viewport-height'))).toBe(viewport.height+'px');
+  const layout=await page.evaluate(()=>{
+   const box=selector=>{const {x,y,width,height,bottom}=document.querySelector(selector).getBoundingClientRect();return{x,y,width,height,bottom}};
+   return {viewport:{width:innerWidth,height:innerHeight},dialog:box('.a-dialog'),content:box('.a-settings-content'),sidebar:box('.a-settings-sidebar')};
+  });
+  await writeFile(out+'/native-geometry-'+viewport.width+'.json',JSON.stringify(layout,null,2)+'\n');
+  await page.screenshot({path:out+'/native-settings-'+viewport.width+'.png'});
+  assert.equal(layout.dialog.y,32,'Settings stays below the native titlebar');
+  assert.equal(layout.dialog.bottom,viewport.height,'Settings reaches the bottom without a modal margin');
+  assert.equal(layout.content.bottom,viewport.height,'The content scrollport fills the available height');
+  if(viewport.width>=960)assert.equal(layout.sidebar.bottom,viewport.height,'The sidebar fills the available height');
+ }
+ cases.push('Native Settings fills the height below the titlebar on large, ordinary and compact windows');
+ await page.setViewportSize({width:1120,height:800});
+ const floating=await page.evaluate(()=>{
+  const overlay=document.createElement('div');overlay.className='a-overlay';
+  const dialog=document.createElement('section');dialog.className='a-dialog wide';overlay.append(dialog);
+  document.getElementById('amp-one').append(overlay);
+  const maxHeight=getComputedStyle(dialog).maxHeight;overlay.remove();return maxHeight;
+ });
+ assert.equal(floating,'728px','Unrelated floating dialogs retain their titlebar clearance and 40px margin');
+
  await page.setViewportSize({width:430,height:850});await expect(page.locator('.a-settings-experience')).toHaveAttribute('data-compact','true');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Compact Settings stays inside the viewport');cases.push('Compact shared layout has no horizontal overflow');
- const plain=await browser.newPage({viewport:{width:1120,height:800}});await plain.goto(base+'settings-fixture');await expect(plain.locator('.a-native-settings-surface')).toHaveCount(0);await expect(plain.getByRole('heading',{name:'Chats & work'})).toHaveCount(0);await plain.close();cases.push('Ordinary browser has no native controls or full-window override');
+ const plain=await browser.newPage({viewport:{width:1120,height:800}});await plain.goto(base+'settings-fixture');await expect(plain.locator('.a-native-settings-surface')).toHaveCount(0);await expect(plain.getByRole('heading',{name:'Chats & work'})).toHaveCount(0);
+ const modal=await plain.locator('.a-dialog').boundingBox();assert.equal(modal.y,16);assert.equal(modal.height,768);
+ await plain.close();cases.push('Ordinary browser has no native controls or full-window override');
  assert.deepEqual(errors,[]);
 }catch(error){failure=error.stack;throw error}finally{await browser?.close();await vite?.close();await writeFile(out+'/result.json',JSON.stringify({passed:!failure,cases,errors,requests,failure,scope:'Synthetic native adapter and host; no installed app/service/device effects',cleanup:{browserClosed:true,serverClosed:true}},null,2)+'\n')}
