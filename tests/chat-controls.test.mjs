@@ -1219,3 +1219,67 @@ test('a model marker has optional accessible secondary text only for a supported
   assert.equal(root.toJSON(),null);
  }finally{await renderAct(async()=>root?.unmount())}
 });
+
+test('inline model refresh icon dispatches providers.models with busy input state and no extra text lines',async()=>{
+ const calls=[],session={id:'chat',status:'idle',nextMessageRevision:2};
+ let resolveRefresh;
+ const act=async(name,args)=>{
+  calls.push({name,args});
+  if(name==='providers.models')return new Promise(resolve=>{resolveRefresh=()=>resolve({accepted:true})});
+  return {accepted:true};
+ };
+ const state={
+  view:{composerModel:{open:true,sessionId:'chat',instance:'sol',model:'gpt-6.2-astra',effort:''}},
+  modelCatalogs:{'openai-key':{phase:'ready',refreshing:false,models:['gpt-6.2-astra','gpt-6.2-sol']}},
+  runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,nextMessageRevision:2,
+   providers:[{id:'sol',displayName:'OpenAI API',sharedCatalogKey:'openai-key'}],
+   effective:{instance:'sol',model:'gpt-6.2-astra'}}}},
+ };
+ let root;
+ try{
+  await renderAct(async()=>root=create(React.createElement(ModelControl,{state,session,act,working:false})));
+  const beforeText=renderedText(root.toJSON());
+  const button=()=>root.root.findByProps({'aria-label':'Refresh models'});
+  assert.equal(button().props.className,'a-icon a-model-refresh');
+  assert.equal(button().props.disabled,false);
+  assert.equal(button().props['aria-busy'],undefined);
+  assert.equal(field(root,'chat-model').props['aria-busy'],undefined);
+  await renderAct(async()=>{button().props.onClick();await Promise.resolve()});
+  assert.deepEqual(calls.filter(c=>c.name==='providers.models'),[{name:'providers.models',args:{id:'sol',refresh:true,sessionId:'chat'}}]);
+  assert.equal(button().props.disabled,true);
+  assert.equal(button().props['aria-busy'],true);
+  assert.equal(field(root,'chat-model').props['aria-busy'],true);
+  assert.equal(field(root,'chat-model').props['data-action-pending'],true);
+  assert.equal(renderedText(root.toJSON()),beforeText,'Refreshing adds no new text lines to the popover');
+  await renderAct(async()=>{resolveRefresh();await Promise.resolve()});
+  assert.equal(button().props.disabled,false);
+  assert.equal(button().props['aria-busy'],undefined);
+  assert.equal(field(root,'chat-model').props['aria-busy'],undefined);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('inline model refresh icon scopes draft chats and stays hidden when connection is unavailable',async()=>{
+ const calls=[];
+ const draftState={
+  settings:{workspace:'/ws'},
+  view:{newSessionDraft:{workspace:'/ws',location:{kind:'managed'}},composerModel:{open:true,sessionId:null,instance:'sol',model:'gpt-6.2-astra',effort:''}},
+  setup:{providersRequestedWorkspace:'/ws',providersLocation:{kind:'managed'},providers:[{id:'sol',displayName:'OpenAI API',sharedCatalogKey:'openai-key'}]},
+  draftDefaults:{'managed|/ws|':{phase:'ready',effective:{instance:'sol',model:'gpt-6.2-astra'}}},
+  modelCatalogs:{'openai-key':{phase:'ready',models:['gpt-6.2-astra']}},
+ };
+ let root;
+ try{
+  await renderAct(async()=>root=create(React.createElement(ModelControl,{state:draftState,session:null,act:record(calls),working:false})));
+  await renderAct(async()=>root.root.findByProps({'aria-label':'Refresh models'}).props.onClick());
+  assert.deepEqual(calls.filter(c=>c.name==='providers.models'),[{name:'providers.models',args:{id:'sol',refresh:true,location:{kind:'managed'}}}]);
+  const ineligibleState={
+   view:{composerModel:{open:true,sessionId:'chat',instance:'sol',model:'gpt-6.2-astra',effort:''}},
+   modelCatalogs:{'openai-key':{phase:'ready',models:['gpt-6.2-astra']}},
+   runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,nextMessageRevision:0,
+    providers:[{id:'sol',displayName:'OpenAI API',sharedCatalogKey:'openai-key'}],
+    connectionBindings:{sol:{eligible:false,reason:'Saved settings differ.'}}}}},
+  };
+  await renderAct(async()=>root.update(React.createElement(ModelControl,{state:ineligibleState,session:{id:'chat',status:'idle'},act:record(calls),working:false})));
+  assert.equal(root.root.findAllByProps({'aria-label':'Refresh models'}).length,0);
+ }finally{await renderAct(async()=>root?.unmount())}
+});

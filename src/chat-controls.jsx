@@ -4,7 +4,7 @@ import {ownershipState} from './ownership.js';
 import {modelCatalogFor} from './model-catalog.js';
 import {useOutsideDismiss} from './use-outside-dismiss';
 import React,{useEffect,useState,useRef,useId} from 'react';
-import {X,Paperclip,Download} from 'lucide-react';
+import {X,Paperclip,Download,RefreshCw} from 'lucide-react';
 import {providerFields} from './setup-data';
 import {ModelSelect} from './model-select';
 import {NextMessageImpact,bundleToolsMayChange,selectionImpact} from './next-message-impact';
@@ -128,7 +128,7 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
  const checkingDefaults=isDraft&&defaults.phase!=='ready'&&defaults.phase!=='error';
  const unavailable=!!state.navigationPending||session?.workspaceAvailable===false||!!session?.historyReadOnlyReason||conversationHistoryPending(session);
  const blocked=unavailable||nextMessageBlocked(session,working)||nextMessage.pending;
- const shared=state.view?.composerModel||EMPTY,[draft,setDraft]=useState(shared),[error,setError]=useState(''),effortPending=useRef(null);
+ const shared=state.view?.composerModel||EMPTY,[draft,setDraft]=useState(shared),[error,setError]=useState(''),[refreshingCatalog,setRefreshingCatalog]=useState(null),effortPending=useRef(null);
  useEffect(()=>{
   const pending=effortPending.current;
   // A poll can replace an equal view object during a slider gesture. Preserve
@@ -316,6 +316,18 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
   </details>}
   {needsConnectionHelp&&manageConnections}
  </>;
+ const canRefreshModels=!rosterPending&&!missingConnection&&binding?.eligible!==false&&!!selected;
+ const refreshingModels=canRefreshModels&&(!!entry?.refreshing||refreshingCatalog===(selected.sharedCatalogKey||selected.id));
+ async function refreshModels(){
+  if(!canRefreshModels||blocked||refreshingModels)return;
+  const key=selected.sharedCatalogKey||selected.id;
+  setRefreshingCatalog(key);setError('');
+  try{
+   const scope=isDraft?(managed?{location:{kind:'managed'}}:{workspace:setup.workspace}):{sessionId};
+   await act('providers.models',{id:selected.id,refresh:true,...scope});
+  }catch(e){setError(e.message)}
+  finally{setRefreshingCatalog(current=>current===key?null:current)}
+ }
  const renderPanel=embedded?content=>content:renderPopover;
  return <div className="a-model-control" ref={popover}>
   {!embedded&&<button type="button" className="a-model-trigger" aria-label="Model and reasoning settings" aria-haspopup={compact?'dialog':undefined} disabled={unavailable} aria-expanded={!!open} aria-busy={checkingDefaults||undefined} title={checkingDefaults?`${modelLabel} · Checking bundle settings…`:modelLabel} data-action="view.update" onClick={show}><span>{!effective.model&&(delayed||failure)?'Model settings unavailable':compact?modelAndEffort:modelLabel}</span>{(session?.pendingModelSelection||pendingBundle)&&<small>Next message</small>}</button>}
@@ -329,7 +341,7 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
    {missingConnection&&<small>Saved connection {draft.instance} is not available.</small>}
    </div>
    <div data-composer-page="model">
-   <label htmlFor="chat-model">Model</label>{rosterPending||missingConnection?<><input id="chat-model" aria-label="Conversation model" value={draft.model||''} disabled readOnly/>{modelPending&&!failure&&<small role="status">Loading model settings…</small>}{renderModelOptions(null,true)}</>:binding?.eligible===false?<><input id="chat-model" aria-label="Conversation model" value={draft.model||''} disabled readOnly/><p className="a-caption">The configured connection’s model list cannot be used for this chat until its saved connection settings match. This does not mean the model is unavailable. Choose a different connection above or review the saved configuration.</p></>:<ModelSelect key={draft.instance} id="chat-model" label="Conversation model" value={draft.model||''} entry={entry} catalogKey={selected?.sharedCatalogKey} pending={modelPending} state={state} act={act} disabled={blocked||!selected} onChange={model=>{touched.current=true;edit({model,...(model!==draft.model?{effort:''}:{})})}} onCommit={model=>apply({model,effort:draft.model===model?draft.effort:''})} renderOptions={options=>renderModelOptions(options,modelPending)}/>}
+   <div className="a-model-label-row"><label htmlFor="chat-model">Model</label>{canRefreshModels&&<button type="button" className="a-icon a-model-refresh" aria-label="Refresh models" title="Refresh models" data-action="providers.models" disabled={blocked||refreshingModels} aria-busy={refreshingModels||undefined} onClick={refreshModels}><RefreshCw/></button>}</div>{rosterPending||missingConnection?<><input id="chat-model" aria-label="Conversation model" value={draft.model||''} disabled readOnly/>{modelPending&&!failure&&<small role="status">Loading model settings…</small>}{renderModelOptions(null,true)}</>:binding?.eligible===false?<><input id="chat-model" aria-label="Conversation model" value={draft.model||''} disabled readOnly/><p className="a-caption">The configured connection’s model list cannot be used for this chat until its saved connection settings match. This does not mean the model is unavailable. Choose a different connection above or review the saved configuration.</p></>:<ModelSelect key={draft.instance} id="chat-model" label="Conversation model" value={draft.model||''} entry={entry} catalogKey={selected?.sharedCatalogKey} pending={modelPending} refreshing={refreshingModels} state={state} act={act} disabled={blocked||!selected} onChange={model=>{touched.current=true;edit({model,...(model!==draft.model?{effort:''}:{})})}} onCommit={model=>apply({model,effort:draft.model===model?draft.effort:''})} renderOptions={options=>renderModelOptions(options,modelPending)}/>}
    </div>
    {binding?.eligible===false&&renderModelOptions(null)}
    {embedded&&session?.failure?.code==='transition_intent_required'&&<button type="button" className="a-soft" disabled={blocked||!selected||!draft.model||binding?.eligible===false} onClick={()=>apply({model:draft.model})}>Use this model for my next message</button>}
