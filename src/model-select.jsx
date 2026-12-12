@@ -12,9 +12,10 @@ export function ModelOriginNotice({entry}){
 
 // Only the host's exact connection entry supplies options. Saved/default IDs
 // are displayed separately and never promoted into discovery results.
-export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,catalogKey,pending=false,models:provided,state,act,disabled=false,placeholder='Enter an exact model or deployment ID',editable=false,renderOptions,presentation='full',allowManual=true}){
+export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,catalogKey,pending=false,refreshing=false,models:provided,state,act,disabled=false,placeholder='Enter an exact model or deployment ID',editable=false,renderOptions,presentation='full',allowManual=true}){
  const key=catalogKey??entry?.sharedCatalogKey;
- const loading=pending||entry?.refreshing||entry?.phase==='working'||entry?.phase==='queued',region=useRef(null),edited=useRef(false),identity=useRef(key);
+ const isRefreshing=!!(refreshing||entry?.refreshing);
+ const loading=pending||isRefreshing||entry?.phase==='working'||entry?.phase==='queued',region=useRef(null),edited=useRef(false),identity=useRef(key);
  const [exactScope,setExactScope]=useState(null),scope=id+':'+(key??'');
  if(identity.current!==key){edited.current=false;identity.current=key}
  const models=modelOptions(entry?.models??provided??[]);
@@ -29,7 +30,7 @@ export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,c
  // not silently hide their choices. Chat's Advanced wrapper keeps its own rule.
  const visibleModels=compact&&models.length<=12?models:shown;
  const showFilter=compact?models.length>12:!renderOptions||models.length>8||query;
- const input = <><label htmlFor={id}>Exact model ID</label><input id={id} aria-label={label} value={value} disabled={disabled} placeholder={placeholder} data-action="view.update" onChange={e=>{edited.current=true;onChange(e.target.value)}} onBlur={e=>{if(edited.current&&e.target.value.trim()){edited.current=false;onCommit?.(e.target.value.trim())}}} onKeyDown={e=>{if(e.key==='Enter'&&e.currentTarget.value.trim()){e.preventDefault();edited.current=false;onCommit?.(e.currentTarget.value.trim())}}}/><small>Manual ID — not verified by discovery. The connection checks it when you send.</small></>;
+ const input = <><label htmlFor={id}>Exact model ID</label><input id={id} aria-label={label} value={value} disabled={disabled} aria-busy={isRefreshing||undefined} data-action-pending={isRefreshing||undefined} placeholder={placeholder} data-action="view.update" onChange={e=>{edited.current=true;onChange(e.target.value)}} onBlur={e=>{if(edited.current&&e.target.value.trim()){edited.current=false;onCommit?.(e.target.value.trim())}}} onKeyDown={e=>{if(e.key==='Enter'&&e.currentTarget.value.trim()){e.preventDefault();edited.current=false;onCommit?.(e.currentTarget.value.trim())}}}/><small>Manual ID — not verified by discovery. The connection checks it when you send.</small></>;
  // Failed discovery can retain stale options. Keep the editable recovery path visible.
  // Explicit chat entry stays in Advanced as discovery arrives, so a late list
  // cannot move the focused input or turn its typed value back into a selection.
@@ -44,7 +45,7 @@ export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,c
   {!compact&&<ModelOriginNotice entry={entry}/>}
   {value&&!listed&&!pending&&<small role="status">Saved selection: {value} (not in the {listName})</small>}
   {pending&&!manual&&<input id={id} aria-label={label} value={value} disabled readOnly/>}
-  {models.length>0&&<>{showFilter&&filter}<select id={manual?id+'-catalog':id} aria-label={manual?'Choose '+label.toLowerCase()+' from catalog':label} value={visibleModels.some(row=>row.id===value)?value:''} disabled={disabled} data-action="view.update" onChange={e=>{if(e.target.value){onChange(e.target.value);onCommit?.(e.target.value)}}}>
+  {models.length>0&&<>{showFilter&&filter}<select id={manual?id+'-catalog':id} aria-label={manual?'Choose '+label.toLowerCase()+' from catalog':label} value={visibleModels.some(row=>row.id===value)?value:''} disabled={disabled} aria-busy={isRefreshing||undefined} data-action-pending={isRefreshing||undefined} data-action="view.update" onChange={e=>{if(e.target.value){onChange(e.target.value);onCommit?.(e.target.value)}}}>
    <option value="">{compact||originNotice?'Choose a model…':'Choose a discovered model…'}</option>{visibleModels.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
   </select></>}
   {allowManual&&manualFallback?input:!models.length&&<small role="status">{pending?'Loading model settings…':loading?'Loading provider models…':'Choose an available model, or review Advanced settings for an unverified exact ID.'}</small>}
