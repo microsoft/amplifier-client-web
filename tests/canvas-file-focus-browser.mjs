@@ -55,6 +55,13 @@ async function handle(req,res){
  const body=raw?JSON.parse(raw):null;
  const adapted=shell.response({url:()=>url.href,postDataJSON:()=>body});
  if(adapted!==undefined){json(res,adapted);return true}
+ // The wide chat rail reads an index even when these fixture chats are empty.
+ if(path==='/api/conversation/navigation'&&req.method==='GET'&&body===null&&url.searchParams.size===1&&url.searchParams.has('sessionId')){
+  const session=state.sessions.find(row=>row.id===url.searchParams.get('sessionId'));
+  if(Array.isArray(session?.messages)&&session.messages.length===0){
+   json(res,{revision:hash(''),source:'saved',turns:[],totalMessages:0});return true;
+  }
+ }
  if(path==='/api/state'&&req.method==='GET'){json(res,shell.state());return true}
  if(path==='/api/actions'&&req.method==='GET'){json(res,[]);return true}
  if(path==='/api/view'&&req.method==='POST'){json(res,{accepted:true});return true}
