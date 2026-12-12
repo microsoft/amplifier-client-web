@@ -61,26 +61,6 @@ test('the same follow control prioritizes pending questions without sending or c
   assert.equal(ends,0);assert.deepEqual(visited,[['scroll',{block:'start'}],['focus',{preventScroll:true}],['scroll',{block:'start'}],['focus',{preventScroll:true}]]);
  }finally{await act(async()=>root?.unmount())}
 });
-test('follow control surfaces pending approvals and combined waiting counts',async()=>{
- let root,ends=0;const queries=[];
- const target={scrollIntoView:()=>{},focus:()=>{}};
- const event={currentTarget:{closest:()=>({querySelector:query=>{queries.push(query);return target;}})}};
- try{
-  await act(async()=>{root=create(React.createElement(TranscriptViewport,{away:false,active:true,pendingApprovals:1,onEnd:()=>ends++}))});
-  let button=root.root.findByType('button');
-  assert.equal(button.props['aria-label'],'1 approval waiting');
-  await act(async()=>button.props.onClick(event));
-  await act(async()=>{root.update(React.createElement(TranscriptViewport,{away:false,active:true,pendingQuestions:1,pendingApprovals:1,onEnd:()=>ends++}))});
-  button=root.root.findByType('button');
-  assert.equal(button.props['aria-label'],'2 items waiting');
-  await act(async()=>button.props.onClick(event));
-  assert.equal(ends,0);
-  assert.deepEqual(queries,[
-   '[data-part="approvals"][data-pending]',
-   '[data-part="approvals"][data-pending],[data-part="questions"][data-pending]',
-  ]);
- }finally{await act(async()=>root?.unmount())}
-});
 test('a flat record-keyed notice retains local editor state and mount identity when its row changes',async()=>{
  let root,mounts=0,unmounts=0;
  function Editor(){const [text,setText]=useState('');useEffect(()=>{mounts++;return()=>unmounts++},[]);return React.createElement('textarea',{value:text,onChange:event=>setText(event.target.value)})}

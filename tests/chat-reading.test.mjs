@@ -123,7 +123,7 @@ test('source integration retains scroll owner, removes pinned cluster and dedupl
  const viewportSource=await readFile(new URL('../src/transcript-viewport.jsx',import.meta.url),'utf8');
  assert.match(viewportSource,/away\|\|focused/);assert.match(viewportSource,/active\?<Ellipsis/);
  assert.match(viewportSource,/onClick=\{reveal\}/);assert.doesNotMatch(viewportSource,/aria-live|animation/);
- assert.match(viewportSource,/\{navigation\}\s*<\/div>\s*\{\((?:pendingQuestions|waitingCount)>0\|\|away\|\|focused\)&&<div className="a-chat-jump"/,'End & follow belongs in a sibling row after the transcript, outside its scroll owner');
+ assert.match(viewportSource,/\{navigation\}\s*<\/div>\s*\{\(pendingQuestions>0\|\|away\|\|focused\)&&<div className="a-chat-jump"/,'End & follow belongs in a sibling row after the transcript, outside its scroll owner');
  const css=await readFile(new URL('../src/work-shell.css',import.meta.url),'utf8');
  const jumpRule=css.match(/\.a-chat-jump\{([^}]*)\}/)?.[1];
  assert.ok(jumpRule);assert.match(jumpRule,/(?:^|;)flex:none(?:;|$)/);assert.match(jumpRule,/(?:^|;)display:flex(?:;|$)/);
