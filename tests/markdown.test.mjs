@@ -132,3 +132,39 @@ test('overflow focusability follows resize and replacement, cleans observers, an
   if(original)Object.defineProperty(globalThis,'navigator',original);else delete globalThis.navigator;
  }
 });
+
+test('table cells render <br> and HTML bullet/ordered lists cleanly while blocking unsafe HTML',()=>{
+ const html=render('| Aspect | Details | List |\n|---|---|---|\n| Triggers | • **Initial:** Turn 1<br>• **Refresh:** Every 5 turns<br/>• **Manual:** Button | <ul><li>**Scan:** 15s</li><li>**Batch:** `2`</li></ul> |\n| Steps | <ol><li>First</li><li>Second</li></ol> | <script>alert(1)</script><sup onclick="x()">nope</sup> |');
+ assert.equal((html.match(/<br\/>/g)||[]).length,2);
+ assert.match(html,/<ul><li><strong>Scan:<\/strong> 15s<\/li><li><strong>Batch:<\/strong> <code>2<\/code><\/li><\/ul>/);
+ assert.match(html,/<ol><li>First<\/li><li>Second<\/li><\/ol>/);
+ assert.ok(!html.includes('<script'));assert.ok(!html.includes('onclick'));
+});
+
+test('safe inline HTML, non-HTML generics, single-tilde ranges, and unique footnote IDs render cleanly',()=>{
+ const html=render('2<sup>10</sup> H<sub>2</sub>O <kbd>Cmd</kbd>+<kbd>K</kbd> <mark>note</mark>\n\n<details><summary>Details</summary>\n\nInside **bold**.\n\n</details>\n\nUse Vec<T>, Map<K, V>, and <session_id> (~50ms to ~200ms, ~~removed~~).');
+ assert.ok(html.includes('2<sup>10</sup>'));
+ assert.ok(html.includes('H<sub>2</sub>O'));
+ assert.ok(html.includes('<kbd>Cmd</kbd>+<kbd>K</kbd>'));
+ assert.ok(html.includes('<mark>note</mark>'));
+ assert.match(html,/<details><summary>Details<\/summary><p>Inside <strong>bold<\/strong>\.<\/p><\/details>/);
+ assert.ok(html.includes('Vec&lt;T&gt;'));
+ assert.ok(html.includes('&lt;session_id&gt;'));
+ assert.ok(html.includes('~50ms to ~200ms'));
+ assert.ok(!html.includes('<del>50ms to </del>'));
+ assert.ok(html.includes('<del>removed</del>'));
+ const twoMessages=renderToStaticMarkup(React.createElement(React.Fragment,null,
+  React.createElement(Markdown,{text:'First[^1]\n\n[^1]: Note one'}),
+  React.createElement(Markdown,{text:'Second[^1]\n\n[^1]: Note two'})));
+ const fnIds=[...twoMessages.matchAll(/id="([^"]*fn-1)"/g)].map(m=>m[1]);
+ assert.equal(fnIds.length,2);
+ assert.notEqual(fnIds[0],fnIds[1],'separate messages must not share footnote DOM IDs');
+});
+
+test('formatted copy shares safe inline HTML and single-tilde rules with the viewer',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const formattedCopySource=readFileSync(new URL('../src/formatted-copy.jsx',import.meta.url),'utf8');
+ assert.match(formattedCopySource,/from '\.\/markdown-plugins\.js'/);
+ assert.match(formattedCopySource,/\[remarkGfm,GFM_OPTIONS\],remarkSafeHtml/);
+ assert.match(formattedCopySource,/'sup','sub','kbd','details','summary'/);
+});

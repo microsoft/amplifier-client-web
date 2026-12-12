@@ -1,5 +1,18 @@
 import React,{useRef,useState} from 'react';
 
+// Common file extensions for bare filenames without a directory separator so
+// dotted identifiers (`session.naming.backfill`, `obj.method`, `v1.2.3`) do not
+// turn into broken Canvas file links while `run.py:42` and `README.md` still do.
+const BARE_FILE_EXTENSIONS=new Set([
+ 'md','mdx','txt','rst','adoc','pdf','csv','tsv','svg','png','jpg','jpeg','gif','webp',
+ 'py','pyi','js','mjs','cjs','jsx','ts','tsx','json','jsonl','yaml','yml','toml','ini','cfg','conf','env','lock',
+ 'html','htm','css','scss','sass','less','xml','sql','graphql','gql','proto','dot','mmd',
+ 'sh','bash','zsh','fish','ps1','bat','cmd',
+ 'rs','go','java','kt','kts','swift','c','h','cc','cpp','cxx','hpp','cs','rb','php','lua','r','ex','exs','zig','tf','hcl',
+ 'dockerfile','makefile',
+]);
+const BARE_COMPOUND_RE=/\.(?:test|spec|d|config|module|min|stories|story|e2e|integration|unit|dev|prod|local|example|sample)\.[a-z][a-z\d]{0,10}$/i;
+
 // Recognition is deliberately narrower than URL recognition. The server owns
 // workspace, symlink, existence and preview-size checks on an explicit click.
 export function localFilePath(value){
@@ -12,7 +25,14 @@ export function localFilePath(value){
  try{path=decodeURIComponent(path)}catch{return null}
  if(/[\x00-\x1f\x7f\\]/.test(path)||path.startsWith('//')||/^www\./i.test(path)||/^[a-z][a-z\d+.-]*:/i.test(path))return null;
  path=path.replace(/:\d+(?::\d+)?$/,'');
- if(!/[^/]\.[a-z\d_-]{1,20}$/i.test(path))return null;
+ const extMatch=/[^/]\.([a-z\d_-]{1,20})$/i.exec(path);
+ if(!extMatch||!/[a-z]/i.test(extMatch[1]))return null;
+ if(!path.includes('/')){
+  const ext=extMatch[1].toLowerCase();
+  if(!BARE_FILE_EXTENSIONS.has(ext))return null;
+  const dotCount=(path.match(/\./g)||[]).length;
+  if(dotCount>1&&!BARE_COMPOUND_RE.test(path))return null;
+ }
  return path;
 }
 

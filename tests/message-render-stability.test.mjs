@@ -8,9 +8,9 @@ import {createServer} from 'vite';
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false},appType:'custom',
  optimizeDeps:{noDiscovery:true,include:[]},plugins:[{name:'count-message-parses',enforce:'pre',transform(code,id){
   if(!id.endsWith('/src/markdown.js'))return;
-  const needle='remarkPlugins:[remarkGfm,';
+  const needle='remarkPlugins:[';
   assert.equal(code.split(needle).length,2);
-  return code.replace(needle,'remarkPlugins:[()=>()=>{globalThis.messageParseVisits.push(original)},remarkGfm,');
+  return code.replace(needle,'remarkPlugins:[()=>()=>{globalThis.messageParseVisits.push(original)},');
  }}]});
 const {MessageEntry}=await server.ssrLoadModule('/src/message-actions.jsx');
 const {InlineMedia}=await server.ssrLoadModule('/src/inline-media.jsx');

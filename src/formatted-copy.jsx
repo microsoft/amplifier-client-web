@@ -5,14 +5,16 @@ import remarkGfm from 'remark-gfm';
 import DOMPurify from 'dompurify';
 import {Copy} from 'lucide-react';
 import {writeClipboardText,clipboardNotice} from './clipboard-copy';
+import {GFM_OPTIONS,remarkSafeHtml} from './markdown-plugins.js';
 
 // Render the frozen Markdown source, never the live viewer DOM or its controls.
-// No HTML from the document, remote images, executable SVG, or embedded apps.
+// Only the shared safe inline/table HTML allowlist is preserved; remote images,
+// scripts, executable SVG, and embedded apps remain blocked.
 export function formattedMarkdown(source){
- const html=renderToStaticMarkup(<ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
+ const html=renderToStaticMarkup(<ReactMarkdown remarkPlugins={[[remarkGfm,GFM_OPTIONS],remarkSafeHtml]} skipHtml components={{
   img:({alt})=><span>{alt?`Image: ${alt}`:'Image'}</span>,
  }}>{source}</ReactMarkdown>);
- return DOMPurify.sanitize(html,{ALLOWED_TAGS:['p','br','h1','h2','h3','h4','h5','h6','strong','em','del','blockquote','pre','code','ul','ol','li','table','thead','tbody','tr','th','td','a','hr','span'],ALLOWED_ATTR:['href','title','start','align']});
+ return DOMPurify.sanitize(html,{ALLOWED_TAGS:['p','br','h1','h2','h3','h4','h5','h6','strong','em','del','blockquote','pre','code','ul','ol','li','table','thead','tbody','tr','th','td','a','hr','span','sup','sub','kbd','details','summary','u','small','mark'],ALLOWED_ATTR:['href','title','start','align','open']});
 }
 export function FormattedCopy({source,identity,sourceUrl}){return <CopyButton key={identity} source={source} sourceUrl={sourceUrl}/>}
 function CopyButton({source,sourceUrl}){

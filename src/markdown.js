@@ -1,32 +1,167 @@
-import React, {createContext,memo,useContext,useEffect,useRef,useState} from 'react';
+import React, {Children,createContext,isValidElement,memo,useContext,useEffect,useId,useMemo,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import ReactMarkdown, {defaultUrlTransform} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import {LayoutList,Maximize2,Table2,X} from 'lucide-react';
 import {sourceSpans} from './canvas-reference.js';
 import {bindQuoteSource,quoteSourceSpans} from './message-quote-selection.js';
 import {writingParts} from './writing-blocks.js';
 import {WritingBlock} from './writing-block.js';
 import {canvasReference,CanvasReferenceLink} from './canvas-links.js';
 import {localFilePath,LocalFileLink,remarkLocalFiles} from './local-file-links.js';
-import {BlockCopy,copySourceBlocks} from './block-copy.js';
+import {BlockCopy,CopyControl,copySourceBlocks} from './block-copy.js';
+import {GFM_OPTIONS,remarkSafeHtml} from './markdown-plugins.js';
 
-function MarkdownTable({node,children,...props}){
- const ref=useRef(null),[overflow,setOverflow]=useState(false);
+function elementTag(child){
+ if(!isValidElement(child))return '';
+ return typeof child.type==='string'?child.type.toLowerCase():child.props?.node?.tagName?.toLowerCase()||'';
+}
+
+function extractTableData(children){
+ const headers=[],rows=[];
+ for(const section of Children.toArray(children)){
+  const tag=elementTag(section);
+  if(tag==='thead'){
+   const firstRow=Children.toArray(section.props?.children).find(row=>elementTag(row)==='tr');
+   if(firstRow){
+    for(const cell of Children.toArray(firstRow.props?.children)){
+     if(['th','td'].includes(elementTag(cell)))headers.push(cell.props?.children);
+    }
+   }
+  }else if(tag==='tbody'){
+   for(const row of Children.toArray(section.props?.children)){
+    if(elementTag(row)!=='tr')continue;
+    const cells=[];
+    for(const cell of Children.toArray(row.props?.children)){
+     if(['td','th'].includes(elementTag(cell)))cells.push(cell.props?.children);
+    }
+    if(cells.length)rows.push(cells);
+   }
+  }
+ }
+ return {headers,rows};
+}
+
+function ExpandedTableDialog({children,tableProps,copyPayload,onClose}){
+ const [view,setView]=useState('table');
+ const closeRef=useRef(null);
+ const titleId=useId();
+ const {headers,rows}=useMemo(()=>extractTableData(children),[children]);
+ const canShowCards=headers.length>=2&&rows.length>0;
+ const summaryParts=[];
+ if(headers.length)summaryParts.push(`${headers.length} ${headers.length===1?'column':'columns'}`);
+ if(rows.length)summaryParts.push(`${rows.length} ${rows.length===1?'row':'rows'}`);
+
  useEffect(()=>{
-  const element=ref.current,view=element?.ownerDocument?.defaultView;
+  closeRef.current?.focus();
+  const onKeyDown=event=>{
+   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();onClose()}
+  };
+  document.addEventListener('keydown',onKeyDown,true);
+  return()=>document.removeEventListener('keydown',onKeyDown,true);
+ },[onClose]);
+
+ const target=typeof document!=='undefined'?(document.getElementById('amp-one')||document.body):null;
+ if(!target)return null;
+
+ return createPortal(
+  React.createElement('div',{className:'a-overlay a-table-overlay',onMouseDown:event=>{if(event.target===event.currentTarget)onClose()}},
+   React.createElement('div',{className:'a-dialog a-table-dialog',role:'dialog','aria-modal':true,'aria-labelledby':titleId},
+    React.createElement('div',{className:'a-table-dialog-head'},
+     React.createElement('div',{className:'a-table-dialog-title'},
+      React.createElement('h2',{id:titleId},'Table'),
+      summaryParts.length>0&&React.createElement('span',{className:'a-table-dialog-meta'},summaryParts.join(' · '))),
+     React.createElement('div',{className:'a-table-dialog-actions'},
+      canShowCards&&React.createElement('div',{className:'a-table-view-switch',role:'group','aria-label':'Table view'},
+       React.createElement('button',{type:'button',className:'a-soft'+(view==='table'?' is-active':''),'aria-pressed':view==='table',onClick:()=>setView('table')},
+        React.createElement(Table2,{'aria-hidden':true}),'Table'),
+       React.createElement('button',{type:'button',className:'a-soft'+(view==='cards'?' is-active':''),'aria-pressed':view==='cards',onClick:()=>setView('cards')},
+        React.createElement(LayoutList,{'aria-hidden':true}),'Cards')),
+      copyPayload&&React.createElement(CopyControl,{...copyPayload,label:'Copy Markdown source',compact:true}),
+      React.createElement('button',{ref:closeRef,type:'button',className:'a-icon a-table-close','aria-label':'Close expanded table',title:'Close (Esc)',onClick:onClose},
+       React.createElement(X,{'aria-hidden':true})))),
+    React.createElement('div',{className:'a-table-dialog-body a-markdown'},
+     view==='cards'&&canShowCards
+      ?React.createElement('div',{className:'a-table-cards'},
+        rows.map((cells,rowIndex)=>React.createElement('article',{key:rowIndex,className:'a-table-card'},
+         React.createElement('dl',{className:'a-table-card-list'},
+          cells.map((cell,colIndex)=>React.createElement('div',{key:colIndex,className:'a-table-card-row'},
+           React.createElement('dt',null,headers[colIndex]??`Column ${colIndex+1}`),
+           React.createElement('dd',null,cell)))))))
+      :React.createElement('div',{className:'a-table-dialog-scroll'},
+        React.createElement('table',tableProps,children))))),
+  target
+ );
+}
+
+function MarkdownTable({node,children,copyPayload,...props}){
+ const scrollRef=useRef(null),expandRef=useRef(null);
+ const [metrics,setMetrics]=useState({overflow:false,wide:false,stickyFirst:false,scrollStart:false,scrollEnd:false});
+ const [expanded,setExpanded]=useState(false);
+
+ useEffect(()=>{
+  const element=scrollRef.current,view=element?.ownerDocument?.defaultView;
   if(!element)return;
-  const measure=()=>setOverflow(element.scrollWidth>element.clientWidth+1);
-  measure();
-  const observer=view?.ResizeObserver?new view.ResizeObserver(measure):null;
+  const update=()=>{
+   const clientWidth=element.clientWidth||0,scrollWidth=element.scrollWidth||0;
+   const overflow=scrollWidth>clientWidth+1;
+   const offset=Math.abs(element.scrollLeft||0);
+   const scrollStart=overflow&&offset>1;
+   const scrollEnd=overflow&&offset+clientWidth<scrollWidth-1;
+   const tableEl=element.firstElementChild;
+   const colCount=element.querySelectorAll?.('thead tr:first-child th, tbody tr:first-child > *').length||0;
+   const firstCellWidth=element.querySelector?.('thead tr:first-child th, tbody tr:first-child > *')?.getBoundingClientRect?.().width||0;
+   const stickyFirst=overflow&&colCount>=2&&firstCellWidth>0&&firstCellWidth<=clientWidth*0.38;
+   const frame=element.closest?.('.a-table-frame');
+   const proseWidth=frame?.parentElement?.clientWidth||0;
+   const tableWidth=tableEl?.scrollWidth||scrollWidth;
+   const wide=proseWidth>0&&(tableWidth>proseWidth+1||(colCount>=3&&tableWidth>=proseWidth-24));
+   setMetrics(prev=>prev.overflow===overflow&&prev.wide===wide&&prev.stickyFirst===stickyFirst&&prev.scrollStart===scrollStart&&prev.scrollEnd===scrollEnd
+    ?prev:{overflow,wide,stickyFirst,scrollStart,scrollEnd});
+  };
+  update();
+  const observer=view?.ResizeObserver?new view.ResizeObserver(update):null;
   observer?.observe(element);
   if(element.firstElementChild)observer?.observe(element.firstElementChild);
-  view?.addEventListener('resize',measure);
-  return()=>{observer?.disconnect();view?.removeEventListener('resize',measure)};
+  element.addEventListener?.('scroll',update,{passive:true});
+  view?.addEventListener('resize',update);
+  return()=>{
+   observer?.disconnect();
+   element.removeEventListener?.('scroll',update);
+   view?.removeEventListener('resize',update);
+  };
  },[children]);
+
+ const closeExpanded=()=>{
+  setExpanded(false);
+  expandRef.current?.focus();
+ };
+
  // Only an overflowing viewport joins the tab order. Native Arrow scrolling
  // remains untouched; a fitting table must not gain an extra browser tab stop.
- return React.createElement('div',{ref,className:'a-table-scroll',tabIndex:overflow?0:-1,role:overflow?'region':undefined,'aria-label':overflow?'Scrollable table':undefined},
-  React.createElement('table',props,children));
+ const viewport=React.createElement('div',{className:'a-table-scroll-shell'},
+  React.createElement('div',{ref:scrollRef,className:'a-table-scroll',tabIndex:metrics.overflow?0:-1,role:metrics.overflow?'region':undefined,'aria-label':metrics.overflow?'Scrollable table':undefined},
+   React.createElement('table',props,children)));
+
+ if(!copyPayload)return viewport;
+
+ return React.createElement('div',{
+  className:'a-block-copy a-copy-frame a-table-frame',
+  'data-copy-block':true,
+  'data-overflow':metrics.overflow?'true':undefined,
+  'data-wide':metrics.wide?'true':undefined,
+  'data-sticky-first':metrics.stickyFirst?'true':undefined,
+  'data-scroll-start':metrics.scrollStart?'true':undefined,
+  'data-scroll-end':metrics.scrollEnd?'true':undefined,
+ },
+  React.createElement('div',{className:'a-table-toolbar'},
+   React.createElement('button',{ref:expandRef,type:'button',className:'a-icon a-table-expand','aria-label':'Expand table',title:'Expand table',onClick:()=>setExpanded(true)},
+    React.createElement(Maximize2,{'aria-hidden':true})),
+   React.createElement(CopyControl,{...copyPayload,label:'Copy Markdown source',compact:true})),
+  viewport,
+  expanded&&React.createElement(ExpandedTableDialog,{tableProps:props,copyPayload,onClose:closeExpanded},children));
 }
+
 const components={
  a:({node,href,children,...props})=>React.createElement('a',{...props,href,target:href?.startsWith('#')?undefined:'_blank',rel:'noopener noreferrer'},children),
  // Loading remote images can disclose the reader's address. Offer an explicit link instead.
@@ -39,6 +174,9 @@ const BlockContext=createContext(null);
 function CopyableMarkdownBlock({tag,node,...props}){
  const {payloads,overrides}=useContext(BlockContext);
  const payload=payloads.get(node?.position?.start?.offset)||{unavailable:'Exact block source is unavailable.'};
+ if(tag==='table'&&!overrides.table){
+  return React.createElement(MarkdownTable,{node,copyPayload:payload,...props});
+ }
  const renderer=overrides[tag]||components[tag];
  const body=renderer?React.createElement(renderer,{node,...props}):React.createElement(tag,props);
  return React.createElement(BlockCopy,{...payload,label:tag==='pre'?'Copy code block':tag==='table'?'Copy Markdown source':'Copy quote block'},body);
@@ -52,12 +190,19 @@ function FileAnchor({node,href,children,...props}){
  return path?React.createElement(LocalFileLink,{key:JSON.stringify([context.sessionId,context.workspace,path]),path,context},children):React.createElement(components.a,{href,...props},children);
 }
 export const Markdown=memo(function Markdown({text,className='',overrides={},writingContext,fileContext,mapSource=false,userContent=false}){
+ const instanceId=useId().replace(/[^a-zA-Z0-9_-]/g,'');
  const canvasActions=!!(fileContext?.sessionId&&fileContext?.act),fileActions=!!(canvasActions&&fileContext.workspace);
  const original=String(text||'');
  const quoteMap={source:original,leaves:[],flow:[]};
  const render=(value,offset,copySource=value)=>{
   const payloads=new Map();
-  return React.createElement(BlockContext.Provider,{value:{payloads,overrides}},React.createElement(ReactMarkdown,{remarkPlugins:[remarkGfm,copySourceBlocks(copySource,payloads),...(mapSource&&Number.isInteger(offset)?[sourceSpans(value,offset),quoteSourceSpans(value,offset,quoteMap)]:[]),...(fileActions?[remarkLocalFiles]:[])],skipHtml:!userContent,urlTransform:url=>canvasActions&&canvasReference(url)||fileActions&&localFilePath(url)?url:defaultUrlTransform(url),components:{...components,...(canvasActions?{a:FileAnchor}:{}),...overrides,pre:CopyPre,blockquote:CopyQuote,table:CopyTable}},value));
+  return React.createElement(BlockContext.Provider,{value:{payloads,overrides}},React.createElement(ReactMarkdown,{
+   remarkPlugins:[[remarkGfm,GFM_OPTIONS],...(!userContent?[remarkSafeHtml]:[]),copySourceBlocks(copySource,payloads),...(mapSource&&Number.isInteger(offset)?[sourceSpans(value,offset),quoteSourceSpans(value,offset,quoteMap)]:[]),...(fileActions?[remarkLocalFiles]:[])],
+   remarkRehypeOptions:{clobberPrefix:`md-${instanceId}-`},
+   skipHtml:!userContent,
+   urlTransform:url=>canvasActions&&canvasReference(url)||fileActions&&localFilePath(url)?url:defaultUrlTransform(url),
+   components:{...components,...(canvasActions?{a:FileAnchor}:{}),...overrides,pre:CopyPre,blockquote:CopyQuote,table:CopyTable},
+  },value));
  };
  return React.createElement(FileContext.Provider,{value:canvasActions?fileContext:null},React.createElement('div',{className:`a-markdown ${userContent?'a-markdown-user-content ':''}${className}`.trim(),...(mapSource?{'data-message-quote-source':'',ref:node=>bindQuoteSource(node,quoteMap)}:{})},
   ...(userContent?[{type:'text',text:original,sourceOffset:0}]:writingParts(original,{offsets:true})).map((part,index)=>{
