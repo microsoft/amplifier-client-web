@@ -191,3 +191,11 @@ test('Advanced disclosure starts collapsed and supports reasoning effort and cus
   assert.equal(h.calls.filter(c=>c.action==='providers.configureChatHelpers').at(-1).args.suggestionPrompt,null);
  }finally{await h.close();}
 });
+
+test('Helper model popover portals inside the modal dialog and stacks above Settings overlays',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const css=readFileSync(new URL('../src/settings-everyday.css',import.meta.url),'utf8');
+ assert.match(css,/#amp-one\.a-chat-shell\s+\.a-model-popover\.a-helper-model-popover[^{]*\{[^}]*z-index\s*:\s*200\b/);
+ const popoverSrc=readFileSync(new URL('../src/composer-popover.js',import.meta.url),'utf8');
+ assert.match(popoverSrc,/closest\(['"]\.a-overlay > \[role="dialog"\]['"]\)/);
+});
