@@ -63,7 +63,6 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  const [query,setQuery]=useState(''),search=useRef(null),searchId=useId(),results=searchSettings(query,sections);
  const {page,section}=settingsLocation(state.view,sections),heading=useRef(null),body=useRef(null),root=useRef(null),[footer,setFooter]=useState(null),[headerTarget,setHeaderTarget]=useState(null);
  useLayoutEffect(()=>{setHeaderTarget(root.current?.closest('.a-dialog')?.querySelector('[data-settings-help]')||null)},[]);
- useLayoutEffect(()=>{const overlay=root.current?.closest('.a-settings-overlay');if(!native.available||!overlay)return;overlay.classList.add('a-native-settings-surface');return()=>overlay.classList.remove('a-native-settings-surface')},[native.available]);
  const compact=useSettingsCompact(root),trail=settingsTrail(state.view,state,sections),route=trail.at(-1),index=compact&&route.key==='index',detail=compact&&trail.length>(settingsParent(page,sections)?3:2);
  useLayoutEffect(()=>{
   const node=root.current,win=node?.ownerDocument?.defaultView;

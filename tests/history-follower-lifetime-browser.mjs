@@ -124,19 +124,20 @@ try{
    if(sourceMode)await page.evaluate(()=>import('/__history_follower_sync__.js'));
    await expect(page.locator('#amp-one')).toBeVisible();
    await expect(page.locator('[data-message-id="one-29"]')).toBeVisible();
-   await page.getByRole('button',{name:'Load earlier conversation',exact:true}).click();
+   await page.locator('.a-messages').evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'))});
+ await page.locator('.a-messages').hover();await page.mouse.wheel(0,-180);
    await expect(page.locator('[data-message-id="one-0"]')).toBeAttached();
    const pane=page.locator('.a-messages');await expect(pane).toHaveAttribute('aria-busy','false');
    await paint();
    if(kind==='window-change'){
-    await page.getByRole('button',{name:'Return to latest',exact:true}).click();
+    await page.getByRole('button',{name:'End & follow',exact:true}).click();
     await expect(page.locator('[data-message-id="one-0"]')).toHaveCount(0);await paint();
    }
    await pane.evaluate(node=>{if(node.scrollHeight-node.clientHeight<=300)throw Error('Fixture requires real scrollable content');node.scrollTop=200;node.dispatchEvent(new Event('scroll'))});
    await paint();
    const before=await pane.evaluate(node=>({ids:window.historyFollowerIds(node),top:node.scrollTop,reads:window.historyDetailFetches.length}));
-   assert.equal(before.ids.length,1,'Exactly one actual App history input listener');assert.equal(before.top,200);assert.equal(before.reads,1);
-   result.before=before;result.checkpoints.push('first page accepted; real pane and one App follower observed');
+   assert.equal(before.ids.length,2,'One actual App history input listener per direction');assert.equal(before.top,200);assert.equal(before.reads,1);
+   result.before=before;result.checkpoints.push('first page accepted; real pane and both directional App followers observed');
    state={...state,revision:state.revision+1};
    if(kind==='draft')state={...state,view:{...state.view,draft:'Private unsent test draft'}};
    if(kind==='status')state={...state,sessions:state.sessions.map(row=>row.id==='one'?{...row,status:'working'}:row)};
@@ -183,8 +184,8 @@ try{
    assertCommit(interleave.commit);
    result.preTransactionBindingChanged=sourceMode&&JSON.stringify(interleave.before)!==JSON.stringify(before.ids);
    const transactionBefore=sourceMode?interleave.before:before.ids;
-   assert.equal(transactionBefore.length,1);
-   assert.equal(interleave.after.length,1);
+   assert.equal(transactionBefore.length,2);
+   assert.equal(interleave.after.length,2);
    if(replacement){assert.notDeepEqual(interleave.after,transactionBefore,'Genuine chat/window replacement must replace the follower')}
    else assert.deepEqual(interleave.after,transactionBefore,'No-op/draft/status render must preserve the existing follower');
    if(!sourceMode||!replacement){

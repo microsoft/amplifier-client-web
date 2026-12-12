@@ -14,7 +14,7 @@ import {DependencyWaiting} from './dependency-waiting';
 import {WorkProjectionStatus} from './work-projection-status';
 import {voiceWorkRows,voiceWorkStream} from './voice-work-rows.js';
 import {workProjectionReceipt} from './work-projection-receipt.js';
-import {hasEarlierWindow,conversationHistoryPending} from './history-window.js';
+import {conversationHistoryPending} from './history-window.js';
 import {ChatPages,chatPageTitles} from './chat-pages';
 import {MarkdownComposer} from './markdown-composer.jsx';
 import {useTranscriptSuggestion} from './use-transcript-suggestion.jsx';
@@ -137,7 +137,7 @@ import {NewChatHandoffs} from './new-chat-handoffs.jsx';
 import {createActionFeedback} from './action-feedback';
 import './action-feedback.css';
 import {createChatScroll,visibleMessage} from './chat-scroll';
-import {followEarlierHistory} from './history-scroll';
+import {followEarlierHistory,followLaterHistory} from './history-scroll';
 import {isTopLevelChat} from './chat-navigation';
 import {SubagentHistory} from './subagent-history';
 import {McpAppThemeProvider} from './mcp-app-theme';
@@ -1000,11 +1000,13 @@ function App(){
  },[voice.id,voice.status,state?.voice?.id,state?.voice?.status,state?.voice?.sessionId,!!state,shell.ready]);
  useEffect(()=>{
   const pane=messagesPane.current;if(!pane||!session)return;
-  return followEarlierHistory(pane,()=>!detail.busy&&!session.historyLoading&&(hasEarlierWindow(session.messageWindow)||(session.messageWindow?.mode!=='cursor'&&session.sharedHistoryOffset>0)),()=>{
+  const earlier=followEarlierHistory(pane,()=>!detail.busy&&!session.historyLoading&&detail.hasEarlier,()=>{
    stickToBottom.current=false;
    return detail.earlier();
   });
- },[session?.id,session?.messageWindow,session?.sharedHistoryOffset,session?.historyLoading,detail.busy,act,shell.ready]);
+  const later=followLaterHistory(pane,()=>!detail.busy&&!session.historyLoading&&detail.hasLater,()=>detail.later());
+  return()=>{earlier();later.dispose()};
+ },[session?.id,session?.messageWindow,session?.sharedHistoryOffset,session?.historyLoading,detail.busy,detail.hasEarlier,detail.hasLater,act,shell.ready]);
  useLayoutEffect(()=>{const saved=historyScrollAnchor.current;historyScrollAnchor.current=null;if(saved)chatScroll.current?.restoreLayout(saved)},[session?.id,session?.sharedHistoryOffset,session?.messageWindow,session?.executionWindow,shell.ready]);
  // Initial Work and genuine retry notices occupy space above the transcript.
  // Preserve reading intent in the same commit when those notices change.
@@ -1567,8 +1569,8 @@ function App(){
   <WorkspaceLayout appearanceScheme={themeScheme} appearanceCss={activeCss} state={layoutState} act={act} presentation={presentation}><WorkspaceRail footer={<AppFooter state={state} act={act} connected={connected} open={open}/>} shell={shell} state={state} session={session} act={act} selectSession={id=>act('session.select',{id})} newSession={newChat}/><section ref={conversationElement} data-chat-width={layoutPreference.value.widthMode} className={`a-conversation ${messages.length||historyDisplayPending||session?.historyError||executionUnavailable?'has-messages':'is-empty'}`} data-part="conversation" aria-label="Shared conversation" {...chatDrop.handlers}>{chatDrop.active&&<div className="a-chat-file-overlay" data-part="chat-file-drop" role="status"><div><strong>Drop to attach to {session?.title||'this draft'}</strong><p>Files join this draft. Nothing is sent.</p></div></div>}<WorkSurface shell={shell} state={state} act={act} dispatch={dispatch} navigationRef={workspaceSettingsNavigation}/>
    <MessageFocus session={session} scope={state.client?.historyScope||state.client?.hostInstanceId} focus={state.view?.messageFocus} detail={detail} ensureVisible={ensureMessageVisible}/>
    <ReadingSettleBoundary scroll={chatScroll} sessionId={session?.id} status={session?.workProjection?.status}/>
-   <TranscriptViewport away={awayFromBottom} focused={detail.focused} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()}
-    navigation={session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={messages} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}>
+   <TranscriptViewport away={awayFromBottom} focused={detail.focused} pendingQuestions={session?.questions?.filter(row=>row.status==='pending').length||0} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()}
+    navigation={session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={messages} liveTail={selectedSession?.messages?.at(-1)?.id} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}>
     <div className="a-messages" ref={messagesPane} data-part="messages" data-view-source={session?"conversation":undefined} data-session-id={session?.id??undefined} data-host-instance-id={state.client?.hostInstanceId} data-work-projection={workProjectionReceipt(session,state.client?.hostInstanceId)} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={historyDisplayPending||!!detail.busy}>
      {historyDisplayPending?<SessionHistoryControls session={{...session,historyLoading:!session?.historyError,messages:[],sharedHistoryOffset:0,historyActivity:null}} act={act}/>:<>
       <div className="a-session-history">{detail.controls}</div>

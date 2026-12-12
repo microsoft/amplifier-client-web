@@ -68,7 +68,8 @@ export function TurnTimeline({data,turnId,state,act,embedded=false,automatic=fal
  const presentation=shell?.composition?.presentation||{},show=metricsVisible(presentation,'turn'),fields=selectedMetrics(presentation);
  const turn=data.turns.find(turn=>turn.id===turnId)||{id:turnId,label:'Execution'};
  const expanded=new Set(state.view?.executionExpanded||[]),summaryId=`turn:${turnId}`;
- const open=embedded||detailOpen(expanded,summaryId,detail),loaded=useWorkDetail(data,turn,open,embedded?automatic:detail==='detailed'&&!expanded.has(summaryId));
+ const hidden=turn.observationWindow&&!embedded&&!expanded.has(summaryId)&&detail!=='full';
+ const open=!hidden&&(embedded||detailOpen(expanded,summaryId,detail)),loaded=useWorkDetail(data,turn,open,!hidden&&(embedded?automatic:detail==='detailed'&&!expanded.has(summaryId)));
  const {entries,tree}=workStream({...data,nodes:loaded.nodes},turnId),nodes=loaded.nodes.filter(node=>node.turnId===turnId),ticking=isRunning(turn)||nodes.some(isRunning);
  const [now,setNow]=useState(()=>hostNow());
  useEffect(()=>{if(!ticking)return;setNow(hostNow());const timer=setInterval(()=>setNow(hostNow()),1000);return()=>clearInterval(timer)},[ticking]);
@@ -76,7 +77,8 @@ export function TurnTimeline({data,turnId,state,act,embedded=false,automatic=fal
  const toggle=id=>{const defaulted=id===summaryId||id.startsWith('activity:');const next=defaulted?toggleDetail(expanded,id,detail):new Set(expanded);if(!defaulted){next.has(id)?next.delete(id):next.add(id)}act('view.update',{patch:{executionExpanded:[...next]}})};
  const tools=turn.nodeCounts?.tools??nodes.filter(node=>node.kind==='tool').length,models=turn.nodeCounts?.models??nodes.filter(node=>node.kind==='llm').length;
  const observation=turn.observationWindow===true,partial=observation||turn.partialWindow===true;
- const elapsed=show&&fields.includes('elapsedSeconds')?elapsedLabel(turn,now):null,label=observation?'Recent saved work':workLabel(turn.status||turn.phase,elapsed,isRunning(turn));
+ if(hidden)return null;
+ const elapsed=show&&fields.includes('elapsedSeconds')?elapsedLabel(turn,now):null,label=observation?'Recorded activity':workLabel(turn.status||turn.phase,elapsed,isRunning(turn));
  const stepTimes=metricsVisible(presentation,'step')&&fields.includes('elapsedSeconds');
  // The host already owns execution timing. Keep automatic interface reports
  // stable while the visible elapsed label ticks, retaining real outcome changes.
@@ -112,13 +114,14 @@ export function WorkTimeline({items,data,state,act,row,renderMessage}){
  useEffect(()=>{if(!ticking)return;setNow(hostNow());const timer=setInterval(()=>setNow(hostNow()),1000);return()=>clearInterval(timer)},[ticking]);
  if(items.length===1&&!row?.interim&&!row?.voiceWork&&!row?.groupedLocal)return <TurnTimeline data={data} turnId={firstTurn} state={state} act={act}/>;
  const observation=turns.some(turn=>turn.observationWindow===true),partial=turns.some(turn=>turn.observationWindow||turn.partialWindow);
+ if(!items.some(item=>item.message)&&turns.length&&turns.every(turn=>turn.observationWindow)&&!expanded.has(summaryId)&&detail!=='full')return null;
  const summary=turns.length?combinedWork(turns,now):{phase:'recorded',running:false,usage:{calls:0}};
  const counts=row?.groupedLocal&&!partial&&show&&fields.includes('calls')?['tools','models'].flatMap(kind=>{
   if(!turns.every(turn=>Number.isFinite(turn.nodeCounts?.[kind])))return [];
   const n=turns.reduce((sum,turn)=>sum+turn.nodeCounts[kind],0);
   return n?[`${n} ${kind==='tools'?'tool':'model'} ${n===1?'call':'calls'}`]:[];
  }):[];
- const label=row?.groupedLocal?counts.join(' · ')||'Local work':observation?'Saved work pages':workLabel(summary.phase,show&&fields.includes('elapsedSeconds')?summary.elapsed:null,summary.running);
+ const label=row?.groupedLocal?counts.join(' · ')||'Local work':observation?'Recorded activity':workLabel(summary.phase,show&&fields.includes('elapsedSeconds')?summary.elapsed:null,summary.running);
  const reportLabel=summary.running&&!observation?workLabel(summary.phase,null,true):label;
  const updates=items.filter(item=>item.message).length;
  const toggle=()=>{

@@ -8,11 +8,12 @@ Controls Overlay owner. This is a presentation capability, not a general bridge.
 ## Shared native Settings
 
 The native app's local controls render inside the same six-group
-`SettingsExperience` as host settings. An authenticated native Settings adapter
-removes the embedded page's modal margin/backdrop; the native app removes its
-parallel preference pane. Browser-only pages have neither these controls nor the
-full-window treatment. Existing host editors and draft/navigation owners remain
-unchanged.
+`SettingsExperience` as host settings, without a parallel native preference pane.
+Wide windows use the ordinary modal dialog; compact windows fill the available
+space below the native controls. The header and connected computer stay visible
+for orientation, with background controls inactive while the modal is open.
+Browser-only pages omit native controls. Existing host editors and
+draft/navigation owners remain unchanged.
 
 The same Vite build emits `native-settings.html` and a classic script/CSS bundle
 under `assets/native-settings/`. The native app bundles that entry and assets for

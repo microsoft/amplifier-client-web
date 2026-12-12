@@ -62,7 +62,7 @@ test('persistent feedback status reserves layout space instead of covering the c
  // Structural regression only: native geometry/hit checks own visible acceptance.
 });
 
-test('short conversation areas can shrink the transcript below its decorative block spacing',async()=>{
+test('short conversation areas shrink the transcript while keeping the frame fixed and controls scrollable',async()=>{
  const css=await readFile(new URL('../src/main-refresh.css',import.meta.url),'utf8');
  const messages=css.match(/#amp-one\.a-chat-shell\.a-approachable-shell \.a-messages\{([^}]+)\}/)?.[1];
  assert.ok(messages,'Host-owned transcript geometry must override saved skins and empty-chat padding');
@@ -71,8 +71,12 @@ test('short conversation areas can shrink the transcript below its decorative bl
  assert.match(css,/\.a-messages::before\{margin-bottom:calc\(-1 \* var\(--_a-message-gap\)\)/);
  assert.match(css,/\.a-messages::after\{margin-top:calc\(-1 \* var\(--_a-message-gap\)\)/);
  const conversation=css.match(/#amp-one\.a-approachable-shell \.a-conversation\{([^}]+)\}/)?.[1];
- assert.match(conversation,/overflow-y:auto/,'Oversized non-transcript controls retain a local scroll path');
+ assert.match(conversation,/overflow:clip/,'The surrounding frame cannot scroll the footer out of place');
+ const reference=await readFile(new URL('../src/reference.css',import.meta.url),'utf8');
+ assert.match(reference,/#amp-one\.a-chat-shell \.a-messages\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*auto;/,'The transcript keeps its own shrinkable scroll region');
  const controls=await readFile(new URL('../src/compact-composer.css',import.meta.url),'utf8');
+ assert.match(controls,/#amp-one\.a-chat-shell \.a-composer\.a-compact-composer\{[^}]*min-height:0;overflow-y:auto;overscroll-behavior:contain/,'Oversized composer controls scroll inside the bounded footer');
+ assert.match(controls,/\.a-compact-composer \.a-markdown-composer\{[^}]*overflow-y:auto/,'Long drafts retain local editor scrolling');
  assert.match(controls,/\.a-compose-configuration\{[^}]*min-height:32px/);
  // The configuration container is not itself a target; the trigger keeps
  // the 44px minimum except in the explicit fine-pointer compact layout.

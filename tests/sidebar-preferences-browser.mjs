@@ -23,7 +23,7 @@ try{
  const origin=new URL(vite.resolvedUrls.local[0]).origin;
  browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   ?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
- async function open(context,{principal=account,defaultPinned=false,runtimeHost=host,appOrigin=origin,restoreFailure=false}={}){
+ async function open(context,{principal=account,defaultPinned=false,runtimeHost=host,appOrigin=origin,restoreFailure=false,home=false}={}){
   const page=await context.newPage(),calls=[],attachments=[],confirmation={fail:false,reads:0};
   const runtime=value=>{
    if(Array.isArray(value))return value.map(runtime);
@@ -33,7 +33,7 @@ try{
   const chats=['a','b','c','d'].map(id=>({id,title:'Sidebar '+id.toUpperCase(),sessionKind:'root',status:'idle',
    historyManaged:true,historyLoaded:true,workspace:'/fixture',workspaceId:'project',workspaceName:'Fixture',
    messages:[],workers:[],recentActivityAt:Date.now()/1000}));
-  const defaults=()=>({setupJourney:'done',workSurface:'chat',navPinned:defaultPinned,navExpanded:false,navMode:'browse',navAge:'all'});
+  const defaults=()=>({setupJourney:'done',workSurface:home?'home':'chat',navPinned:defaultPinned,navExpanded:false,navMode:'browse',navAge:'all'});
   const state={revision:1,settings:{workspace:'/fixture',suggestedMessages:false},runtime:{available:true},view:defaults(),
    instanceBranding:{name:'Amplifier - fixture:8765'},sessions:chats,selectedSessionId:'a',selectedWorkspaceId:'project',
    workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],canvas:{open:false},
@@ -122,6 +122,19 @@ try{
  // A bounded dwell beyond the 200ms close timer proves delayed non-dismissal;
  // appearance/disappearance itself always uses retrying DOM assertions.
  const dwell=page=>page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,450)));
+ const homeLaunch=await browser.newContext({viewport:{width:1280,height:900}});
+ try{
+  currentCase='fresh Home restores sidebar';
+  const expected={navPinned:true,navMode:'browse',navSectionsCollapsed:['pinned','recent']};
+  await homeLaunch.addInitScript(({storageKey,expected})=>localStorage.setItem(storageKey,JSON.stringify(expected)),{storageKey,expected});
+  const {page}=await open(homeLaunch,{home:true});
+  await expect.poll(()=>page.evaluate(()=>window.amplifier.getState().view.workHomeView)).toBe('brief');
+  await visibleRail(page.locator('#workspace-navigation'));
+  await expect(page.getByRole('button',{name:'Recent chats',exact:true})).toHaveAttribute('aria-expanded','false');
+  assert.deepEqual(await saved(page),expected,'Home initialization preserves restored pin and disclosure choices');
+  report.cases.push('fresh Home initializes its display without overwriting restored sidebar choices');
+ }finally{await homeLaunch.close()}
+ currentCase='initial launch';
  const context=await browser.newContext({viewport:{width:1280,height:900}});
  try{
   const {page,calls,attachments}=await open(context),toggle=page.locator('#navigation-toggle'),nav=page.locator('#workspace-navigation');
@@ -194,7 +207,10 @@ try{
   await expect(age).toHaveAttribute('aria-valuetext','Within the last 14 days');
   assert.deepEqual(await saved(page),expected);
   currentCase='runtime restart restore';
-  const restarted=await open(context,{runtimeHost:'new-runtime-after-update'});
+  // A fresh real host attachment opens Home without workHomeView. Its Home
+  // initialization must not overwrite the sidebar restored before mounting.
+  const restarted=await open(context,{runtimeHost:'new-runtime-after-update',home:true});
+  await expect.poll(()=>restarted.page.evaluate(()=>window.amplifier.getState().view.workHomeView)).toBe('brief');
   await visibleRail(restarted.page.locator('#workspace-navigation'));
   await expect(restarted.page.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
   assert.equal(await restarted.page.evaluate(()=>window.amplifier.getState().client.hostInstanceId),'new-runtime-after-update');
@@ -224,7 +240,8 @@ try{
   await nav.getByRole('button',{name:'Workspaces',exact:true}).click();
   await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{navFilter:'private search'}}));
   await expect.poll(async()=> (await saved(page))?.navSectionsCollapsed).toEqual(['pinned','recent']);
-  const fresh=await open(context);
+  const fresh=await open(context,{home:true});
+  await expect.poll(()=>fresh.page.evaluate(()=>window.amplifier.getState().view.workHomeView)).toBe('brief');
   assert.equal(fresh.attachments[0].resumeClientId,undefined,'a new page has no sessionStorage predecessor');
   await visibleRail(fresh.page.locator('#workspace-navigation'));
   assert.equal(await fresh.page.evaluate(()=>window.amplifier.getState().view.navFilter),undefined);

@@ -161,14 +161,15 @@ try{
  evidence.checks.push('retained text survives canonical hydration');
  await publish({historyLoaded:true,historyLoading:false,workProjection:{status:'ready',current:true,receipt},
   messageWindow:{mode:'cursor',hasEarlier:true,before:'fixture-earlier'}});
- await page.getByRole('button',{name:'Load earlier conversation',exact:true}).click();
+ await page.locator('.a-messages').evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'))});
+ await page.locator('.a-messages').hover();await page.mouse.wheel(0,-180);
  await expect.poll(()=>earlierReads).toBe(1);
- await expect(page.getByRole('button',{name:'Loading earlier conversation…',exact:true})).toBeDisabled();
+ await expect(page.getByText('Loading messages…',{exact:true})).toBeVisible();
  await expect(page.locator('[data-message-id="visible-message"]')).toBeVisible();
  releaseEarlier();await expect(page.locator('[data-message-id="older-message"]')).toBeVisible();
- await expect(page.getByRole('button',{name:'Return to latest',exact:true})).toBeEnabled();
+ await expect(page.getByRole('button',{name:'End & follow',exact:true})).toBeEnabled();
  assert.equal(earlierReads,1);evidence.checks.push('intentional older history retains loading feedback and completes once');
- await page.getByRole('button',{name:'Return to latest',exact:true}).click();
+ await page.getByRole('button',{name:'End & follow',exact:true}).click();
  // A stream or an optimistic outgoing message can be the only readable text.
  await publish({messages:[],streaming:'First streamed reply.',historyLoading:true,
   messageWindow:{mode:'cursor',hasEarlier:false,before:null},workProjection:{status:'loading',current:false}});

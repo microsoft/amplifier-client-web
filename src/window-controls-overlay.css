@@ -60,11 +60,8 @@
 }
 /* Focused Canvas retains the actual header visibility toggle. Other background
    header controls remain inert; native window-button clearance is unchanged. */
-/* Main panels reserve the native strip but cannot leave live background
-   controls exposed above an aria-modal dialog. Keep only blank drag space. */
-#amp-one[data-window-controls-overlay=true] .a-work-header[inert]>*{
-  visibility:hidden!important;pointer-events:none!important;
-}
+/* Modal panels keep the header visible for orientation. Its existing inert
+   owner keeps background controls out of pointer and keyboard interaction. */
 #amp-one[data-window-controls-overlay=true][data-window-controls-overlay-stacked=true]::before{
   content:"";position:fixed;top:var(--wco-y);left:var(--wco-x);width:var(--wco-width);height:var(--wco-height);
   -webkit-app-region:drag;
@@ -102,9 +99,8 @@
   top:max(var(--wco-safe-top),var(--a-settings-viewport-top,0px))!important;
   height:calc(var(--a-settings-viewport-height,100dvh) - max(0px,var(--wco-safe-top) - var(--a-settings-viewport-top,0px)))!important;
 }
-/* Full-panel Settings uses all space below the native controls, without the
-   floating dialog's 40px margin. Compact Settings uses the same rule. */
-#amp-one[data-window-controls-overlay=true] .a-native-settings-surface>.a-dialog.wide,
+/* Compact Settings uses all space below the native controls. Wide Settings
+   keeps the ordinary floating dialog's margin. */
 #amp-one[data-window-controls-overlay=true] .a-settings-redesign-overlay:has(.a-settings-experience[data-compact=true])>.a-dialog.wide{
   height:100%!important;max-height:100%!important;
 }

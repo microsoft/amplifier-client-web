@@ -38,20 +38,20 @@ try{
  await page.goto(new URL('../dist/native-settings.html?settings=general',import.meta.url).href);await expect(page.getByRole('checkbox',{name:'Open Amplifier at sign-in'})).toBeVisible();
  await page.getByRole('checkbox',{name:'Open Amplifier at sign-in'}).check();await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.openAtLogin)).toBe(true);
  await expect(nav.getByRole('button')).toHaveCount(6);assert.deepEqual(requests,[]);cases.push('Built file entry renders the shared Settings and dispatches its native action without a web server');await page.screenshot({path:out+'/offline-file-settings.png'});
- await page.goto(base+'settings-fixture');await expect(page.locator('.a-native-settings-surface')).toBeVisible();await expect(page.getByRole('heading',{name:'Chats & work',exact:true})).toBeVisible();
+ await page.goto(base+'settings-fixture');await expect(page.locator('.a-settings-overlay')).toBeVisible();await expect(page.getByRole('heading',{name:'Chats & work',exact:true})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Build PC',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Linked instances',exact:true})).toHaveCount(0);
- const geometry=await page.locator('.a-dialog').boundingBox();assert.equal(geometry.x,0);assert.equal(geometry.y,0);assert.equal(geometry.width,1120);assert.equal(geometry.height,800);
+ const geometry=await page.locator('.a-dialog').boundingBox();assert.equal(geometry.x,16);assert.equal(geometry.y,16);assert.equal(geometry.width,1088);assert.equal(geometry.height,768);
  assert.equal(await page.locator('#amp-one').evaluate(node=>getComputedStyle(node).getPropertyValue('--a-accent').trim()),'#7040aa');
- cases.push('Online Settings fills one surface, inherits the selected theme, keeps unrelated computer identities separate');await page.screenshot({path:out+'/online-computers.png'});
- // The installed app supplies both adapters. The titlebar's ordinary dialog
- // spacing must not leave a strip below full-window Settings.
+ cases.push('Online native settings share the wide browser modal, inherit the selected theme and keep unrelated computer identities separate');await page.screenshot({path:out+'/online-computers.png'});
+ // Native controls do not choose a different Settings layout. The ordinary
+ // breakpoint owns a wide modal or a compact full-height page in both clients.
  await page.evaluate(()=>{
   window.amplifierWindow={version:1,getState:()=>({version:1,revision:1,origin:location.origin,visible:true,
    rect:{x:80,y:0,width:innerWidth-180,height:32},scale:1,computerName:'This Mac'}),postMessage:()=>{}};
   window.dispatchEvent(new Event('amplifier-window-changed'));
  });
  await expect(page.locator('#amp-one')).toHaveAttribute('data-window-controls-overlay','true');
- for(const viewport of [{width:1728,height:1052},{width:1120,height:800},{width:940,height:520},{width:430,height:850}]){
+ for(const viewport of [{width:1728,height:1052},{width:1120,height:800},{width:960,height:800},{width:959,height:800},{width:940,height:520},{width:430,height:850}]){
   await page.setViewportSize(viewport);
   await expect(page.locator('.a-settings-experience')).toHaveAttribute('data-compact',String(viewport.width<960));
   if(viewport.width<960)await expect.poll(()=>page.locator('.a-settings-overlay').evaluate(node=>node.style.getPropertyValue('--a-settings-viewport-height'))).toBe(viewport.height+'px');
@@ -61,12 +61,19 @@ try{
   });
   await writeFile(out+'/native-geometry-'+viewport.width+'.json',JSON.stringify(layout,null,2)+'\n');
   await page.screenshot({path:out+'/native-settings-'+viewport.width+'.png'});
-  assert.equal(layout.dialog.y,32,'Settings stays below the native titlebar');
-  assert.equal(layout.dialog.bottom,viewport.height,'Settings reaches the bottom without a modal margin');
-  assert.equal(layout.content.bottom,viewport.height,'The content scrollport fills the available height');
-  if(viewport.width>=960)assert.equal(layout.sidebar.bottom,viewport.height,'The sidebar fills the available height');
+  if(viewport.width>=960){
+   assert.ok(layout.dialog.y>=48,'Wide Settings retains a margin below the native titlebar');
+   assert.ok(layout.dialog.x>=16&&layout.dialog.width<=1120,'Wide Settings remains a centered modal');
+   assert.ok(layout.dialog.bottom<=viewport.height-16,'Wide Settings retains its lower modal margin');
+   assert.ok(Math.abs(layout.content.bottom-layout.dialog.bottom)<=1,'The content scrollport reaches the modal border');
+   assert.ok(Math.abs(layout.sidebar.bottom-layout.dialog.bottom)<=1,'The sidebar reaches the modal border');
+  }else{
+   assert.equal(layout.dialog.y,32,'Compact Settings stays below the native titlebar');
+   assert.equal(layout.dialog.bottom,viewport.height,'Compact Settings reaches the bottom without a modal margin');
+   assert.equal(layout.content.bottom,viewport.height,'The compact content scrollport fills the available height');
+  }
  }
- cases.push('Native Settings fills the height below the titlebar on large, ordinary and compact windows');
+ cases.push('Native Settings uses the existing modal at 960px and above, and fills the available height below it');
  await page.setViewportSize({width:1120,height:800});
  const floating=await page.evaluate(()=>{
   const overlay=document.createElement('div');overlay.className='a-overlay';
@@ -78,7 +85,7 @@ try{
 
  await page.setViewportSize({width:430,height:850});await expect(page.locator('.a-settings-experience')).toHaveAttribute('data-compact','true');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Compact Settings stays inside the viewport');cases.push('Compact shared layout has no horizontal overflow');
- const plain=await browser.newPage({viewport:{width:1120,height:800}});await plain.goto(base+'settings-fixture');await expect(plain.locator('.a-native-settings-surface')).toHaveCount(0);await expect(plain.getByRole('heading',{name:'Chats & work'})).toHaveCount(0);
+ const plain=await browser.newPage({viewport:{width:1120,height:800}});await plain.goto(base+'settings-fixture');await expect(plain.getByRole('heading',{name:'Chats & work'})).toHaveCount(0);
  const modal=await plain.locator('.a-dialog').boundingBox();assert.equal(modal.y,16);assert.equal(modal.height,768);
  await plain.close();cases.push('Ordinary browser has no native controls or full-window override');
  assert.deepEqual(errors,[]);

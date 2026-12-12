@@ -69,7 +69,7 @@ try{
    return route.fulfill({json:{items:[],ok:true}});
   });
   await page.goto(vite.resolvedUrls.local[0]);
-  const pane=page.locator('.a-messages'),jump=page.getByRole('button',{name:'End & follow',exact:true});
+  const pane=page.locator('.a-messages'),jump=page.locator('.a-chat-jump button');
   await expect(pane).toBeVisible();
   await expect(page.locator('#amp-one')).toHaveAttribute('data-interface-detail',detail);
   if(removalErrors){
@@ -153,8 +153,10 @@ try{
   assert.equal(await page.locator('.a-composer').evaluate(el=>!!el.closest('.a-transcript-viewport')),false);
   await pane.evaluate(el=>{el.scrollTop=200;el.dispatchEvent(new Event('scroll'))});
   await expect(jump).toBeVisible();
-  const tailGuidance=/Pending cards may appear below the latest message\./;
-  await expect(jump).toHaveAccessibleDescription(tailGuidance);
+  await expect(jump).toHaveAccessibleName('1 question waiting');
+  await expect(jump).toHaveText('1 question waiting');
+  await expect(jump).toHaveAccessibleDescription('Go to the first question waiting for your answer.');
+  await expect(page.getByText('Question context',{exact:true})).toHaveCount(0);
   const geometry=await jump.evaluate(el=>{
    const button=el.getBoundingClientRect(),conversation=el.closest('.a-conversation'),viewport=conversation.querySelector('.a-messages').getBoundingClientRect(),composer=conversation.querySelector('.a-composer').getBoundingClientRect();
    return {width:button.width,height:button.height,outside:button.top>=viewport.bottom&&button.bottom<=composer.top,
@@ -163,35 +165,40 @@ try{
   assert.ok(geometry.width>=44&&geometry.height>=44&&geometry.outside&&geometry.hit);assert.equal(geometry.position,'static');
   await jump.focus();await expect(jump).toBeFocused();
   assert.notEqual(await jump.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
-  const tooltip=page.getByRole('tooltip');
-  await expect(tooltip).toContainText('End & follow');
-  await expect(tooltip).toContainText(tailGuidance);
-  await expect(jump).toHaveAccessibleDescription(tailGuidance);
+  await expect(page.getByRole('tooltip')).toContainText('1 question waiting');
   if(size.width<=640)await page.keyboard.press('Enter');else await jump.click();
-  await expect(jump).toHaveCount(0);
+  const question=pane.locator('[data-part="questions"]');
+  await expect(question).toBeInViewport();await expect(question).toBeFocused();
+  assert.ok(!calls.some(action=>action.startsWith('question.')),'Question navigation never submits an answer');
+  // The existing button returns to its ordinary active/idle role when the host
+  // confirms the question ended. No second banner or local dismissal is needed.
+  state={...state,revision:state.revision+1,sessions:state.sessions.map(row=>({...row,questions:[]}))};
+  await page.evaluate(value=>window.emitState(value),shell.state());
+  await expect(question).toHaveCount(0);
+  await pane.evaluate(el=>{el.scrollTop=200;el.dispatchEvent(new Event('scroll'))});
+  await expect(jump).toHaveAccessibleName('End & follow');
+  await expect(jump.locator('.lucide-ellipsis')).toHaveCount(1);
+  await jump.click();
   const remaining=()=>pane.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
   await expect.poll(remaining).toBeLessThan(2);
+  await expect(jump).toHaveCount(0);
   const reply=pane.locator('[data-message-id="m19"]');
-  const question=pane.locator('[data-part="questions"]');
-  await expect(question).toBeInViewport();
-  await expect(reply).not.toBeInViewport();
-  const box=await pane.boundingBox();
-  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
-  const wheelDelta=Math.floor(box.height/3);
-  const pixelsUntilReply=await reply.evaluate(el=>el.closest('.a-messages').getBoundingClientRect().top-el.getBoundingClientRect().bottom);
-  const maxWheelSteps=Math.ceil(pixelsUntilReply/wheelDelta)+3;
-  assert.ok(pixelsUntilReply>0&&maxWheelSteps<=64,`Expected a bounded tail, got ${pixelsUntilReply}px at ${size.width}px`);
-  let wheelSteps=0;
-  for(;wheelSteps<maxWheelSteps;wheelSteps++){
-   const before=await remaining();
-   if(await reply.evaluate(el=>el.getBoundingClientRect().bottom>el.closest('.a-messages').getBoundingClientRect().top))break;
-   await page.mouse.wheel(0,-wheelDelta);
-   await expect.poll(remaining).toBeGreaterThan(before);
-  }
-  await expect(reply).toBeInViewport();
-  console.log('TAIL-GUIDANCE',JSON.stringify({...size,detail,activation:size.width<=640?'Enter':'click',pixelsUntilReply,wheelDelta,wheelSteps}));
-  await jump.click();
-  await expect.poll(remaining).toBeLessThan(2);
+  // Wheel outside the footer must not move the entire chat. Before this fix the
+  // conversation had >13,000 px of outer overflow and a single 700px wheel
+  // moved the composer upward by the same amount, leaving a blank panel.
+  const outer=page.locator('.a-conversation'),form=page.getByRole('form',{name:'Message composer',exact:true});
+  const footerBefore=await form.boundingBox(),outerBox=await outer.boundingBox();
+  await page.mouse.move(outerBox.x+outerBox.width-4,outerBox.y+outerBox.height-10);
+  await page.mouse.wheel(0,700);await frames(page);
+  const footerAfter=await form.boundingBox();
+  assert.equal(await outer.evaluate(el=>el.scrollTop),0,'The frame is not another scroll owner');
+  assert.ok(Math.abs(footerAfter.y-footerBefore.y)<=1,'Wheel beside the composer keeps the footer fixed');
+  await outer.evaluate(el=>el.scrollTop=1000000);
+  assert.equal(await outer.evaluate(el=>el.scrollTop),0,'Focus/scrollIntoView cannot move the fixed frame either');
+  await pane.hover();await page.mouse.wheel(0,-300);
+  await expect(jump).toBeVisible();await expect.poll(remaining).toBeGreaterThan(2);
+  await jump.click();await expect.poll(remaining).toBeLessThan(2);
+  console.log('QUESTION-AND-FOOTER',JSON.stringify({...size,detail,questionNavigation:true,outerScrollTop:0,footerBefore,footerAfter}));
   if(detail!=='standard'){await page.close();continue}
   const append=async(id,text)=>{state={...state,revision:state.revision+1,sessions:state.sessions.map(row=>({...row,messages:[...row.messages,{id,role:'assistant',inputId:id,text}]}))};await page.evaluate(value=>window.emitState(value),shell.state())};
   const readEnd=async id=>{
@@ -246,7 +253,7 @@ try{
   whitespaceReport.spacingFailures=whitespaceReport.cases.filter(row=>row.gap>36);
   assert.ok(whitespaceReport.spacingFailures.length===0,`One transcript tail inset: ${JSON.stringify(whitespaceReport.cases)}`);
  }
- console.log('PASS synthetic client: tail guidance and native scrollback in six cases; inline controls, 44px hit/focus, follow append and hidden/unseen head. Not actual-host/provider/OS/AT acceptance.');
+ console.log('PASS synthetic client: pending-question priority/navigation and fixed footer in six cases; inline controls, 44px hit/focus, follow append and hidden/unseen head. Not actual-host/provider/OS/AT acceptance.');
  whitespaceReport.status='passed';
 }catch(error){whitespaceReport.status='failed';whitespaceReport.failure=error.message;console.error('Fixture page errors:',errors);throw error}
 finally{

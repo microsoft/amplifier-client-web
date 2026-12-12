@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
-const full=Array.from({length:791},(_,i)=>({id:'m'+i,role:i%10===0?'user':'assistant',text:'Message '+i,createdAt:1000+i}));
+const full=Array.from({length:791},(_,i)=>({id:'m'+i,role:i%5===0?'user':'assistant',text:'Message '+i,createdAt:1000+i}));
 const messageWindow={mode:'cursor',offset:null,total:null,before:'older-731',hasEarlier:true,windowKey:'latest-731',coverage:{kind:'saved-web',historyComplete:false}};
 // Navigation must exercise a usable model selector, not an unavailable exact-ID
 // field. This deterministic catalog is synthetic; no provider is contacted.
@@ -17,7 +17,7 @@ const configurationCatalog={configurationRevision:0,nextMessageRevision:0,pinned
 let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{setupJourney:'done',navPinned:true},sessions:[{id:'chat',sessionKind:'root',title:'Long chat',workspace:'/fixture',workspaceId:'project',status:'idle',historyManaged:false,historyLoaded:false,historyLoading:false,messages:full.slice(-60),messageWindow,execution:{nodes:[],turns:[]}}],workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],selectedSessionId:'chat',selectedWorkspaceId:'project',canvas:{open:false}};
 state={...state,runtimeControl:{chat:{'configuration.catalog':configurationCatalog}},
  modelCatalogs:{'fixture-models':{phase:'ready',modelsSupported:true,models:[{id:'fixture-model',name:'Fixture model'}]}}};
-const previews=[],indexes=[],windows=[],earlier=[];let restoring=false;
+const previews=[],indexes=[],windows=[],earlier=[];let restoring=false,nativeMode=false;
 let browser,vite,page;const errors=[],calls=[];
 const shell=createShellHttpFixture(()=>state);
 const evidence=process.env.AMPLIFIER_TEST_ARTIFACTS||await mkdtemp(join(tmpdir(),'conversation-navigation-'));
@@ -31,14 +31,14 @@ try{
   const shellResponse=shell.response(route.request());
   if(shellResponse!==undefined)return route.fulfill({json:shellResponse});
   if(path==='/api/conversation/navigation'){
-   const query=new URL(route.request().url()).searchParams,id=query.get('messageId');
-   if(!id){indexes.push(query.toString());return route.fulfill({status:500,json:{error:'The loaded-window rail must not request a whole-history index.'}})}
+   const query=new URL(route.request().url()).searchParams,id=query.get('messageId')?.replace(/^canonical-/, '');
+   if(!id){indexes.push(query.toString());return route.fulfill({json:{source:nativeMode?'native':'saved',turns:full.filter(row=>row.role==='user').map(row=>({id:(nativeMode?'canonical-':'')+row.id,position:full.indexOf(row),...(nativeMode?{byteOffset:full.indexOf(row)*100}:{})})),totalMessages:full.length}})}
    const index=full.findIndex(row=>row.id===id);
    if(query.get('window')==='true'){
     windows.push({id,restoring});const start=Math.max(0,index-5);
-    return route.fulfill({json:{messages:full.slice(start,start+60),offset:start,total:full.length,before:start?'m'+Math.max(0,start-55):null,after:'m'+(start+60),execution:{nodes:[],turns:[]}}});
+    return route.fulfill({json:{messages:full.slice(start,start+60),offset:start,total:full.length,before:start?'m'+Math.max(0,start-55):null,after:start+60<full.length?'m'+(start+60):null,execution:{nodes:[],turns:[]}}});
    }
-   previews.push(id);return route.fulfill({status:500,json:{error:'Hover must use text already in the loaded window.'}});
+   previews.push(id);return route.fulfill({json:{id,text:full[index].text,reply:full[index+1]?.text||''}});
   }
   if(path==='/api/conversation/detail'){
    const query=new URL(route.request().url()).searchParams,before=query.get('before');
@@ -48,6 +48,10 @@ try{
    return route.fulfill({json:{items:full.slice(start,end),mode:'cursor',offset:null,total:null,
     before:start?'older-'+start:null,hasEarlier:start>0,windowKey:'page-'+start,
     coverage:{kind:'saved-web',historyComplete:false}}});
+  }
+  if(path==='/api/conversation/annotations'){
+   const {sessionId,messageIds}=route.request().postDataJSON();
+   return route.fulfill({json:{sessionId,revision:0,items:Object.fromEntries(messageIds.map(id=>[id,{reactions:[],assistantReactions:[]}]))}});
   }
   if(path==='/api/state')return route.fulfill({json:shell.state()});
   if(path==='/api/outputs/media'&&route.request().method()==='GET')
@@ -65,78 +69,81 @@ try{
   return route.fulfill({json:{ok:true}});
  });
  await page.goto(vite.resolvedUrls.local[0]);
- const marks=page.locator('.a-rail-mark');await expect(marks).toHaveCount(6);
- const assertLoadedMarks=async()=>{
-  const visible=await page.locator('[data-message-id]').evaluateAll(rows=>rows.map(row=>row.dataset.messageId));
-  const ids=await marks.evaluateAll(rows=>rows.map(row=>row.dataset.turnId));
-  assert.deepEqual(ids,visible.filter(id=>full.find(row=>row.id===id)?.role==='user').slice(-100));
- };
- await assertLoadedMarks();assert.deepEqual({indexes,previews,windows,earlier},{indexes:[],previews:[],windows:[],earlier:[]});
- await expect(marks.last()).toHaveAttribute('data-visible','true');
- await marks.nth(3).hover();await expect(page.locator('.a-rail-preview-jump')).toHaveText('Message 770');
- await expect(page.locator('.a-rail-preview p')).toHaveText('Message 771');
- assert.deepEqual(previews,[]);
- // Only an explicit earlier-page action broadens the reading window. Its
- // unknown total is not permission to preload the remaining 631 messages.
- await page.getByRole('button',{name:'Load earlier conversation',exact:true}).click();
- await expect(page.locator('[data-message-id]')).toHaveCount(160);
- await expect(marks).toHaveCount(16);await assertLoadedMarks();
- assert.deepEqual(earlier,['older-731']);assert.deepEqual(windows,[]);
- const bookmarked=page.locator('.a-rail-mark[data-turn-id="m670"]');
- await bookmarked.hover();await expect(page.locator('.a-rail-preview-jump')).toHaveText('Message 670');
- const firstMark=await bookmarked.boundingBox(),firstLine=await bookmarked.locator('span').boundingBox();
- assert.ok(firstLine.x-firstMark.x<5,'Marks must start at the rail edge, leaving room for magnification.');
- const bookmark=page.getByRole('button',{name:'Bookmark message',exact:true});
- const bookmarkBox=await bookmark.boundingBox();
- await page.mouse.move(bookmarkBox.x+8,bookmarkBox.y+8,{steps:20});
- await bookmark.click();await expect(bookmark).toHaveCount(0);
+ const marks=page.locator('.a-rail-mark'),pane=page.locator('.a-messages'),markScroll=page.locator('.a-rail-marks');
+ await expect.poll(()=>indexes.length).toBe(1);
+ await expect(page.locator('.a-rail-mark[data-turn-id="m790"]')).toBeAttached();
+ assert.ok(await marks.count()<159,'only the visible rail ticks are mounted');
+ assert.equal(await page.locator('[data-message-id]').count(),60,'the index never loads old bodies');
+ assert.deepEqual(previews,[]);assert.deepEqual(windows,[]);assert.deepEqual(earlier,[]);
+ await expect(markScroll).toHaveAttribute('data-overflow-above','true');
+ await page.locator('.a-rail-mark[data-turn-id="m770"]').hover();
+ await expect(page.locator('.a-rail-preview-jump')).toHaveText('Message 770');
+ await expect(page.locator('.a-rail-preview p')).toHaveText('Message 771');assert.deepEqual(previews,[]);
+ // The first old turn is reachable without fetching each intervening page.
+ await page.mouse.move(700,60);
+ await markScroll.evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'))});
+ await expect(page.locator('.a-rail-mark[data-turn-id="m10"]')).toBeAttached();
+ await expect(markScroll).toHaveAttribute('data-overflow-below','true');
+ await page.locator('.a-rail-mark[data-turn-id="m10"]').hover();
+ await expect(page.locator('.a-rail-preview-jump')).toHaveText('Message 10');
+ assert.deepEqual(previews,['m10']);assert.equal(await page.locator('[data-message-id]').count(),60);
+ const bookmark=page.getByRole('button',{name:'Bookmark message',exact:true});await bookmark.click();
  await expect(page.getByRole('button',{name:'Remove message bookmark',exact:true})).toBeVisible();
- await page.mouse.move(600,80);await bookmarked.hover();await expect(page.locator('.a-rail-preview-jump')).toHaveText('Message 670');
- assert.deepEqual(previews,[]);
- await bookmarked.click();await expect(page.locator('[data-message-id="m670"]')).toBeVisible();
- assert.deepEqual(windows,[]);assert.equal(await page.locator('[data-message-id]').count(),160);
- // A publication while reading older messages must not repeat the jump.
- const pane=page.locator('.a-messages');
+ await page.locator('.a-rail-mark[data-turn-id="m10"]').click();
+ await expect(page.locator('[data-message-id="m10"]')).toBeInViewport();
+ assert.deepEqual(windows,[{id:'m10',restoring:false}]);
+ assert.equal(await page.getByRole('button',{name:'Return to latest',exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'Load earlier conversation',exact:true}).count(),0);
+ // Ordinary upward scrolling near the top prepends only one message page.
+ await expect(pane).toHaveAttribute('aria-busy','false');
+ await pane.evaluate(async()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ await pane.evaluate(el=>{el.scrollTop=80;el.dispatchEvent(new Event('scroll'))});
+ await pane.hover();await page.mouse.wheel(0,-200);
+ await expect(page.locator('[data-message-id="m0"]')).toBeAttached();
+ assert.deepEqual(windows.map(row=>row.id),['m10','m0']);
+ assert.equal(indexes.length,1,'reading old pages does not rescan the navigator');
+ // Live publication cannot take away the page being read. Let the accepted
+ // prepend finish its existing two-frame anchor restoration before relocating.
+ await expect(pane).toHaveAttribute('aria-busy','false');
+ await pane.evaluate(async()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  await pane.evaluate(el=>{el.scrollTop=250;el.dispatchEvent(new Event('scroll'))});
  const readingTop=await pane.evaluate(el=>el.scrollTop);
  state={...state,revision:state.revision+1,sessions:state.sessions.map(s=>({...s,messages:[...s.messages,{id:'m791',role:'assistant',text:'New live reply'}]}))};
  await page.evaluate(value=>window.emitState(value),shell.state());
  await expect(page.locator('[data-message-id="m791"]')).not.toBeInViewport();
  await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBe(readingTop);
- assert.deepEqual(earlier,['older-731']);assert.deepEqual(windows,[]);
- // A reload initially gets only the live tail. Fetch the saved reading window
- // through the same bounded API and retain the offset within its anchor row.
  const reading=await pane.evaluate(el=>{const top=el.getBoundingClientRect().top,node=[...el.querySelectorAll('[data-message-id]')].find(node=>node.getBoundingClientRect().bottom>top);return {id:node.dataset.messageId,offset:node.getBoundingClientRect().top-top}});
  restoring=true;await page.reload();
  await expect(page.locator(`[data-message-id="${reading.id}"]`)).toBeVisible();
  await expect.poll(()=>pane.evaluate((el,id)=>el.querySelector(`[data-message-id="${id}"]`).getBoundingClientRect().top-el.getBoundingClientRect().top,reading.id)).toBeCloseTo(reading.offset,0);
- restoring=false;assert.deepEqual(windows,[{id:reading.id,restoring:true}]);
- assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('amplifier.message-bookmarks.v1')).chat),['m670']);
+ restoring=false;
+ assert.ok(windows.some(row=>row.id===reading.id&&row.restoring));
+ assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('amplifier.message-bookmarks.v1')).chat),['m10']);
  assert.ok(await page.locator('[data-message-id]').count()<=60);
- await page.evaluate(value=>window.emitState(value),shell.state());
- await page.getByRole('button',{name:'Return to latest',exact:true}).click();
+ await page.getByRole('button',{name:'End & follow',exact:true}).click();
  await expect(page.locator('[data-message-id="m791"]')).toBeVisible();
  assert.ok(await page.locator('[data-message-id]').count()<=61);
- await expect(marks).toHaveCount(6);await assertLoadedMarks();
- await marks.nth(4).hover();await expect(page.locator('.a-rail-preview-jump')).toHaveText('Message 780');
+ await markScroll.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
+ const penultimate=page.locator('.a-rail-mark[data-turn-id="m780"]');
+ await penultimate.hover();await expect(page.locator('.a-rail-preview-jump')).toHaveText('Message 780');
  // The current/last turn must use the same fisheye width as any other turn.
  const preview=page.locator('.a-rail-preview');
  const expandedWidth=async mark=>(await mark.locator('span').boundingBox()).width;
- await expect.poll(()=>expandedWidth(marks.nth(4))).toBeCloseTo(37.8,1);
- const ordinaryWidth=await expandedWidth(marks.nth(4));
+ await expect.poll(()=>expandedWidth(penultimate)).toBeCloseTo(37.8,1);
+ const ordinaryWidth=await expandedWidth(penultimate);
  const assertPreviewGap=async mark=>{
   const line=await mark.locator('span').boundingBox(),card=await preview.boundingBox();
   assert.ok(card.x-line.x-line.width>=6&&card.x-line.x-line.width<=10,'Preview should stay close to the expanded mark without overlapping it.');
  };
- await assertPreviewGap(marks.nth(4));
+ await assertPreviewGap(penultimate);
  await page.screenshot({path:join(evidence,'conversation-navigation.png')});
  await marks.last().hover();await expect(preview.locator('.a-rail-preview-jump')).toHaveText('Message 790');
  await expect.poll(()=>expandedWidth(marks.last())).toBeCloseTo(ordinaryWidth,1);
  await assertPreviewGap(marks.last());
  await page.screenshot({path:join(evidence,'conversation-navigation-last.png')});
- await marks.nth(4).hover();await expect(preview.locator('.a-rail-preview-jump')).toHaveText('Message 780');
+ await penultimate.hover();await expect(preview.locator('.a-rail-preview-jump')).toHaveText('Message 780');
  await page.emulateMedia({reducedMotion:'reduce'});
- assert.equal(await marks.nth(4).locator('span').evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+ assert.equal(await penultimate.locator('span').evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
  assert.equal(await page.locator('.a-messages').getAttribute('data-overflow-above'),'true');
  assert.notEqual(await page.locator('.a-messages').evaluate(el=>getComputedStyle(el).maskImage),'none');
  await page.emulateMedia({forcedColors:'active'});
@@ -203,16 +210,23 @@ try{
  await page.getByRole('button',{name:'Close chat options',exact:true}).click();
  await page.setViewportSize({width:1440,height:900});await expect(rail).toBeVisible();
  // New input leaves an older reading window; arrival alone did not.
- await page.getByRole('button',{name:'Load earlier conversation',exact:true}).click();
- await expect(page.locator('[data-message-id="m670"]')).toHaveCount(1);
- await page.locator('.a-rail-mark[data-turn-id="m670"]').click();
- await expect(page.locator('[data-message-id="m670"]')).toBeInViewport();
- assert.deepEqual(earlier,['older-731','older-731']);
- restoring=true;await page.reload();
- await expect(page.getByRole('button',{name:'Return to latest',exact:true})).toBeVisible();restoring=false;
+ await markScroll.evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'))});
+ await page.locator('.a-rail-mark[data-turn-id="m10"]').click();
+ await expect(page.locator('[data-message-id="m10"]')).toBeInViewport();
  await page.locator('.ProseMirror').fill('A new question');await page.locator('.ProseMirror').press('Enter');
- await expect(page.getByRole('button',{name:'Return to latest',exact:true})).toHaveCount(0);
  await expect(page.locator('[data-message-id="m791"]')).toHaveCount(1);
- assert.deepEqual(indexes,[]);assert.deepEqual(previews,[]);assert.ok(windows.every(row=>row.restoring));
- assert.deepEqual(errors,[]);console.log('Loaded-window rail, zero index/hover requests, explicit earlier paging, local jumps, reading restoration, and return to latest passed.');
+ // A native saved page has different display IDs. Match the exact source
+ // offsets without merging it with the app-owned history or duplicating ticks.
+ nativeMode=true;
+ state={...state,revision:state.revision+1,sessions:state.sessions.map(s=>({...s,messages:full.slice(-60).map((row,i)=>({...row,id:'native-window:'+row.id,source:'native',sourceReference:{kind:'transcript-window',byteOffset:(731+i)*100}}))}))};
+ await page.evaluate(value=>window.emitState(value),shell.state());
+ const nativeMark=page.locator('.a-rail-mark[data-turn-id="canonical-m790"]');
+ await markScroll.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
+ await expect(nativeMark).toBeAttached();await expect(nativeMark).toHaveAttribute('data-visible','true');
+ assert.equal(await page.locator('.a-rail-mark[data-turn-id^="native-window:"]').count(),0,'native page aliases do not add duplicate ticks');
+ const readsBefore={previews:previews.length,windows:windows.length};
+ await nativeMark.hover();await expect(page.locator('.a-rail-preview-jump')).toHaveText('Message 790');
+ await nativeMark.click();await expect(page.locator('[data-message-id="native-window:m790"]')).toBeInViewport();
+ assert.deepEqual({previews:previews.length,windows:windows.length},readsBefore,'loaded native target uses its exact current page row');
+ assert.deepEqual(errors,[]);console.log('Compact whole-chat rail, lazy previews, bounded old-message jumps, automatic paging, reading restoration, and one End & follow passed.');
 }catch(error){console.error(JSON.stringify({errors,calls:calls.slice(-8),indexes,previews,windows,earlier}));await page?.screenshot({path:'/tmp/conversation-navigation-failure.png'});throw error;}finally{await browser?.close();await vite?.close();}
