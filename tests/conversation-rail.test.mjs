@@ -23,3 +23,29 @@ test('opening, previewing and switching conversations never requests a complete 
   assert.deepEqual(requests,[]);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });
+
+test('scrolling measures the viewport without rescanning a long transcript',async()=>{
+ const {observeVisibleTurns}=await import('../src/conversation-rail-viewport.js');
+ let scroll,mutation,frame,offset=0,visible,scans=0,reads=0;
+ const view={
+  requestAnimationFrame(fn){frame=fn;return 1},cancelAnimationFrame(){},
+  ResizeObserver:class{observe(){}unobserve(){}disconnect(){}},
+  MutationObserver:class{constructor(fn){mutation=fn}observe(){}disconnect(){}}
+ };
+ const ids=Array.from({length:10000},(_,i)=>String(i));
+ const pane={ownerDocument:{defaultView:view},children:[],scrollHeight:400000,scrollTop:0,
+  getBoundingClientRect:()=>({top:0,bottom:100}),
+  querySelectorAll(){scans++;return this.children},
+  addEventListener(_,fn){scroll=fn},removeEventListener(){}};
+ // Only the newest 4,000 turns are loaded. Other messages are not rail stops.
+ pane.children=ids.slice(-4000).map((id,i)=>({parentElement:pane,dataset:{messageId:id},
+  getBoundingClientRect(){reads++;return {top:i*100-offset}}}));
+ const stop=observeVisibleTurns(pane,ids,x=>visible=x);
+ frame();assert.deepEqual(visible,['6000']);
+ scans=reads=0;
+ offset=pane.scrollTop=399850;scroll();frame();
+ assert.deepEqual(visible,['9998','9999']);
+ assert.ok(reads<=18&&scans===0,JSON.stringify({reads,scans}));
+ pane.children.pop();mutation([{type:'childList',target:pane}]);frame();
+ assert.deepEqual(visible,['9998']);stop();
+});
