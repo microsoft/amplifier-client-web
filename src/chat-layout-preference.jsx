@@ -50,10 +50,12 @@ export function useChatColumn(rootRef,preferenceValue,ready){
   const messages=root.querySelector('.a-messages');
   const measure=()=>{
    const available=Math.min(root.clientWidth,messages?.clientWidth||root.clientWidth);
+   const edge=root.clientWidth<=520?14:24;
    root.style.setProperty('--a-chat-column-width',chatColumnWidth(latest.current,available)+'px');
-   root.style.setProperty('--a-chat-column-edge',root.clientWidth<=520?'14px':'24px');
+   root.style.setProperty('--a-chat-column-edge',edge+'px');
+   root.style.setProperty('--a-chat-available-width',Math.max(0,available-edge*2)+'px');
   };
   measure();const resize=new ResizeObserver(measure);resize.observe(root);if(messages)resize.observe(messages);
-  return()=>{resize.disconnect();root.style.removeProperty('--a-chat-column-width');root.style.removeProperty('--a-chat-column-edge')};
+  return()=>{resize.disconnect();root.style.removeProperty('--a-chat-column-width');root.style.removeProperty('--a-chat-column-edge');root.style.removeProperty('--a-chat-available-width')};
  },[ready,rootRef,preferenceValue.widthMode,preferenceValue.width,preferenceValue.percentage]);
 }

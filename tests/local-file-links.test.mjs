@@ -9,9 +9,9 @@ import {localFilePath,LocalFileLink} from '../src/local-file-links.js';
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
 const context={sessionId:'original',workspace:'/project',act:()=>{throw Error('Rendering must not perform actions')}};
-test('file references decode paths and strip location suffixes without accepting remote URLs',()=>{
- for(const [value,path] of [['docs/plan.md','docs/plan.md'],['./Plan%20one.md','./Plan one.md'],['/project/run.py:42:3','/project/run.py'],['file:///project/a.md','/project/a.md'],['run.py:42','run.py']])assert.equal(localFilePath(value),path);
- for(const value of ['https://a/b.md','javascript:bad.md','//server/a.md','file://server/a.md','#section','www.example.com','data:text/a.md','a%00.md','command','mailto:a@b.md'])assert.equal(localFilePath(value),null,value);
+test('file references decode paths and strip location suffixes without accepting remote URLs or dotted identifiers',()=>{
+ for(const [value,path] of [['docs/plan.md','docs/plan.md'],['./Plan%20one.md','./Plan one.md'],['/project/run.py:42:3','/project/run.py'],['file:///project/a.md','/project/a.md'],['run.py:42','run.py'],['README.md','README.md'],['foo.test.mjs','foo.test.mjs']])assert.equal(localFilePath(value),path);
+ for(const value of ['https://a/b.md','javascript:bad.md','//server/a.md','file://server/a.md','#section','www.example.com','data:text/a.md','a%00.md','command','mailto:a@b.md','session.naming.backfill','v1.2.3','0.143.2','obj.method','foo.bar','React.Fragment'])assert.equal(localFilePath(value),null,value);
 });
 test('chat links, inline-code paths and bare paths become explicit Canvas buttons only',()=>{
  const html=renderToStaticMarkup(React.createElement(Markdown,{fileContext:context,text:'[Plan](docs/plan.md) and `src/run.py:42` plus docs/notes.md.\n\n[Web](https://example.com/a.md) [Section](#here)\n\n```sh\ncat docs/secret.md\n```'}));

@@ -14,16 +14,17 @@ test('table word boundaries and automatic natural columns are explicit, scoped s
  assert.match(content,/\.a-markdown \.a-table-scroll :is\(th,td\)\{[^}]*white-space:normal;overflow-wrap:normal;word-break:normal;vertical-align:top/);
  assert.doesNotMatch(content,/table-layout:fixed|word-break:break-all|white-space:nowrap|(?:th|td):first-child/);
 });
-test('copy reservation belongs outside table intrinsic sizing, with logical touch geometry',()=>{
+test('table controls sit in a top toolbar outside table intrinsic sizing, with touch geometry',()=>{
  assert.doesNotMatch(copy,/\.a-table-scroll th:last-child/);
- assert.match(copy,/:has\(>\.a-table-scroll\)\{width:fit-content;padding-inline-end:56px/);
- assert.match(copy,/:has\(>\.a-table-scroll\)>\.a-block-copy-control button\{[^}]*width:44px;height:44px;min-width:44px;min-height:44px/);
- assert.match(copy,/:has\(>\.a-table-scroll\)>\.a-block-copy-control\{position:static\}/);
- assert.match(copy,/\.a-block-copy-notice\{right:auto;inset-inline-end:0;top:100%;max-width:100%\}/);
+ assert.match(copy,/\.a-copy-frame\.a-table-frame\{display:flex;flex-direction:column;width:fit-content;max-width:100%/);
+ assert.match(copy,/\.a-table-toolbar \.a-icon\{width:36px;height:36px/);
+ assert.match(copy,/@media\(pointer:coarse\)\{[^}]*\.a-table-toolbar \.a-icon\{width:44px;height:44px;min-width:44px;min-height:44px\}/);
+ assert.match(copy,/\.a-table-toolbar \.a-block-copy-control\.is-compact \.a-block-copy-notice\{position:static/);
 });
-test('overflow-only focus, name, native table and observer cleanup are retained',()=>{
- assert.match(renderer,/tabIndex:overflow\?0:-1/);
- assert.match(renderer,/'aria-label':overflow\?'Scrollable table':undefined/);
+test('overflow-only focus, name, native table, popout dialog and observer cleanup are retained',()=>{
+ assert.match(renderer,/tabIndex:metrics\.overflow\?0:-1/);
+ assert.match(renderer,/'aria-label':metrics\.overflow\?'Scrollable table':undefined/);
+ assert.match(renderer,/'aria-label':'Expand table'/);
  assert.match(renderer,/observer\?\.observe\(element\.firstElementChild\)/);
  assert.match(renderer,/observer\?\.disconnect\(\)/);
  assert.match(renderer,/scope:'col'/);

@@ -275,6 +275,9 @@
 #amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width]{--a-reading-width:var(--a-chat-column-width,820px);--a-chat-column-edge:24px}
 #amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width] .a-messages{padding-inline:max(var(--a-chat-column-edge),calc((100% - var(--a-reading-width))/2))}
 #amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width] .a-messages>*{max-width:min(100%,var(--a-reading-width))}
+/* Wide top-level assistant tables can expand symmetrically into unused chat
+   margins up to 1240px while surrounding prose stays at --a-reading-width. */
+#amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width] .a-message.a-assistant .a-markdown>.a-table-frame[data-wide="true"]{--a-table-breakout-width:max(100%,min(calc(var(--a-chat-available-width,var(--a-reading-width)) - 28px),1240px));width:var(--a-table-breakout-width);max-width:var(--a-table-breakout-width);margin-inline:calc((100% - var(--a-table-breakout-width))/2);padding:4px 12px 10px;border:1px solid var(--a-line);border-radius:var(--a-card-radius);background:var(--a-surface)}
 #amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width]>.a-composer{width:min(calc(100% - var(--a-chat-column-edge)*2),var(--a-reading-width));max-width:var(--a-reading-width);margin-inline:auto}
 #amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width] .a-messages :is(.a-approvals,.a-permission-history-entry,.a-chat-plan,.a-questions,.a-live-activity,.a-dependency-waiting){width:100%;max-width:100%;margin-inline:0;box-sizing:border-box}
 #amp-one .a-chat-layout-settings .a-appearance-option{align-items:start}

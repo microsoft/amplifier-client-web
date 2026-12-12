@@ -19,5 +19,6 @@ export const tableSources={
  twenty:columns(20),
  aligned:'| Left | Center | Right |\r\n| :--- | :---: | ---: |\r\n| a\\|b | **α😀** | `code` |\r\n',
  empty:'| | |\n|---|---|\n| Value | Content |\n',
+ bullets:'| Aspect | Live path | Idle path |\n|---|---|---|\n| Triggers | • **Initial:** After Turn 1<br>• **Refresh:** Every 5 turns<br>• **Manual:** Regenerate | <ul><li>**Scan:** Every 15s</li><li>**Batch:** Up to 2 chats</li></ul> |\n| Scope | Uses `model_role` (~50ms to ~200ms) with `Map<K, V>` | Calls `default_provider()` for `Vec<T>` |\n',
 };
 export const readingSource='# Heading one\n\n## Heading two\n\n### Heading three\n\n#### Heading four\n\n##### Heading five\n\n###### Heading six\n\nA [safe link](https://example.test), **strong**, *emphasis* and `inline code`.\n\n- First\n  - Nested\n- [x] Finished\n- [ ] Not yet\n\n> A short quoted paragraph.\n\n---\n\n```text\n'+ 'unbroken_code_'.repeat(40)+'\n```\n';
