@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/suggestion-readiness.yml'
       - 'src/*suggestion*'
+      - 'src/chat-helpers-settings.jsx'
       - 'src/*queue*'
       - 'src/*catalog*'
       - 'src/*model*'
@@ -25,6 +26,7 @@ on:
       - 'tests/composer.test.mjs'
       - 'tests/reorder-focus.test.mjs'
       - 'tests/*suggestion*'
+      - 'tests/chat-helpers-settings.test.mjs'
       - 'tests/fixtures/transcript-suggestion-mounted.jsx'
       - 'package.json'
       - 'package-lock.json'
@@ -60,7 +62,7 @@ jobs:
           sha256sum package-lock.json build-inputs.lock.json > output/suggestion-readiness/inputs.sha256
       - name: Controller and React readiness regressions
         run: |
-          node --test --test-reporter=spec tests/suggestion-readiness.test.mjs tests/transcript-suggestion.test.mjs tests/transcript-suggestion-hook.test.mjs 2>&1 | tee output/suggestion-readiness/unit.log
+          node --test --test-reporter=spec tests/chat-helpers-settings.test.mjs tests/transcript-suggestion.test.mjs tests/transcript-suggestion-hook.test.mjs 2>&1 | tee output/suggestion-readiness/unit.log
       - name: Mounted suggestion journey
         env:
           AMPLIFIER_TEST_ARTIFACTS: output/suggestion-readiness/browser
@@ -95,7 +97,7 @@ jobs:
           sha256sum package-lock.json build-inputs.lock.json > output/catalog-message-queue/inputs.sha256
       - name: Catalog, queue and composer regressions
         run: |
-          node --test tests/queued-messages.test.mjs tests/chat-controls.test.mjs tests/provider-interactions.test.mjs tests/ai-connection-actions.test.mjs tests/suggestion-model-settings.test.mjs tests/conversation-send.test.mjs tests/composer.test.mjs tests/routing-order.test.mjs tests/reorder-focus.test.mjs 2>&1 | tee output/catalog-message-queue/unit.log
+          node --test tests/queued-messages.test.mjs tests/chat-controls.test.mjs tests/provider-interactions.test.mjs tests/ai-connection-actions.test.mjs tests/chat-helpers-settings.test.mjs tests/conversation-send.test.mjs tests/composer.test.mjs tests/routing-order.test.mjs tests/reorder-focus.test.mjs 2>&1 | tee output/catalog-message-queue/unit.log
       - name: Mounted queue, composer and shared picker
         env:
           AMPLIFIER_TEST_ARTIFACTS: output/catalog-message-queue/browser

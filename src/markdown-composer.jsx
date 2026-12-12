@@ -8,7 +8,7 @@ import {composerReturnEvents,composingReturn} from './composer-return.js';
 import {ComposerReturnHelp,useComposerReturn} from './composer-return-preference.jsx';
 import {quoteNodeView,refreshQuoteControls} from './composer-quote-view.js';
 import {clipboardPaste} from './clipboard-paste';
-import {resizeComposer,observeComposerLayout,observeComposerToolbar} from './composer';
+import {resizeComposer,observeComposerLayout,observeComposerToolbar,focusComposerFromSurface} from './composer';
 import './composer-formatting.css';
 import {insertComposerSuggestion} from './markdown-composer.js';
 import {suggestionText,suggestionEditorEmpty,plainSuggestionTab} from './transcript-suggestion.js';
@@ -20,32 +20,15 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  const host=useRef(null),editor=useRef(null),latest=useRef(null),published=useRef(value),publishedDocument=useRef(documentValue);
  const toolbar=useRef(null),refresh=useRef(()=>{}),dismissed=useRef(null),toolbarFocusRequested=useRef(null);
  const insertionMode=useRef('caret');
- const composing=useRef(false),epoch=useRef(0),[editorEpoch,setEditorEpoch]=useState(0),previewId=useId(),suggestionPreview=useRef(null),acceptance=useRef(null),[validatingSuggestion,setValidatingSuggestion]=useState(false);
- const suggestionVisible=()=>{
-  const node=suggestionPreview.current;if(document.hidden||!node?.getClientRects().length)return false;
-  for(let parent=node;parent;parent=parent.parentElement){const style=getComputedStyle(parent);if(style.visibility==='hidden'||style.visibility==='collapse'||style.opacity==='0')return false}
-  return true;
- };
- const invalidateSuggestion=reason=>{epoch.current++;setEditorEpoch(epoch.current);latest.current.onSuggestionSupersede?.(reason)};
- const acceptSuggestion=(candidate,expectedEpoch)=>{
+ const composing=useRef(false),previewId=useId(),suggestionPreview=useRef(null);
+ const invalidateSuggestion=reason=>{latest.current.onSuggestionSupersede?.(reason)};
+ const acceptSuggestion=candidate=>{
   const view=editor.current;
-  if(acceptance.current)return true;
-  const editableCurrent=()=>editor.current===view&&view&&candidate&&candidate===latest.current.suggestion&&epoch.current===expectedEpoch&&!composing.current&&!view.composing&&!latest.current.disabled&&!latest.current.readOnly&&suggestionVisible()&&suggestionEditorEmpty(view.state.doc)&&!!suggestionText(candidate.text);
-  if(!editableCurrent()||!candidate.available())return false;
-  const token={view,focus:document.activeElement};acceptance.current=token;setValidatingSuggestion(true);
-  void (async()=>{
-   try{
-    const claim=await candidate.validate();
-    if(acceptance.current!==token||!editableCurrent()||document.activeElement!==token.focus||!claim)return;
-    // Recheck every local/editor fence after the host read. No await is allowed
-    // between this one-use claim and the literal, undoable insertion.
-    if(claim())insertComposerSuggestion(view,candidate.text);
-   }finally{
-    if(acceptance.current===token){acceptance.current=null;setValidatingSuggestion(false)}
-    if(editor.current===view){candidate.suspend?.();setEditorEpoch(epoch.current)}
-   }
-  })();
-  return true;
+  if(!view||!candidate||composing.current||view.composing||latest.current.disabled||latest.current.readOnly)return false;
+  if(!suggestionEditorEmpty(view.state.doc)||!suggestionText(candidate.text))return false;
+  const inserted=insertComposerSuggestion(view,candidate.text);
+  if(inserted)candidate.accept?.();
+  return inserted;
  };
  const {mode:returnMode}=useComposerReturn(),ownReturnHelpId=useId(),returnHelpId=providedReturnHelpId??ownReturnHelpId;
  const [selection,setSelection]=useState(null),[linkOpen,setLinkOpen]=useState(false),[link,setLink]=useState(''),[linkError,setLinkError]=useState('');
@@ -84,12 +67,10 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    handleKeyDown(view,event){
     if(!editable()||composingReturn(view,event))return false;
     if(!(event.altKey&&event.key==='F10'))toolbarFocusRequested.current=null;
-    if(acceptance.current&&(plainSuggestionTab(event)||event.key==='Enter')){event.preventDefault();return true}
     const candidate=latest.current.suggestion;
-    if(candidate&&suggestionEditorEmpty(view.state.doc)&&candidate.available()){
-     if(plainSuggestionTab(event)&&view.hasFocus()&&view.dom.getClientRects().length&&acceptSuggestion(candidate,epoch.current)){event.preventDefault();return true}
-     if(event.key==='Enter'&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&suggestionVisible()){event.preventDefault();return true}
-     if(event.key==='Escape'){event.preventDefault();candidate.dismiss();invalidateSuggestion();return true}
+    if(candidate&&suggestionEditorEmpty(view.state.doc)&&suggestionText(candidate.text)){
+     if(plainSuggestionTab(event)&&view.hasFocus()&&acceptSuggestion(candidate)){event.preventDefault();return true}
+     if(event.key==='Escape'){event.preventDefault();candidate.dismiss?.();invalidateSuggestion('dismiss');return true}
     }
     if(moveComposerBoundary(view,event)){event.preventDefault();return true;}
     if(event.key==='Escape'&&!view.state.selection.empty){dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);return true;}
@@ -107,11 +88,9 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     // keymaps (whose Enter binding would otherwise split a paragraph).
     // DOM handlers do not prevent the native default merely by returning true.
     keydown(view,event){
-     if(acceptance.current&&!composingReturn(view,event)&&(plainSuggestionTab(event)||event.key==='Enter')){event.preventDefault();return true}
      return returnEvents.observeKeyDown(view,event);
     },
     beforeinput(view,event){
-     if(acceptance.current&&!composingReturn(view,event)&&event.cancelable&&['insertParagraph','insertLineBreak'].includes(event.inputType)){event.preventDefault();return true}
      invalidateSuggestion('editor-input');
      // Bare editing events are never consent to send, even on desktop.
      return returnEvents.beforeInput(view,event);
@@ -153,7 +132,6 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const remember=()=>{usedCaret=true;};
   view.dom.addEventListener('focus',remember);
   if(quoteApi)quoteApi.current={
-   suggestionValidating:()=>!!acceptance.current,
    capture:()=>({doc:view.state.doc,mode:insertionMode.current,pos:usedCaret&&insertionMode.current==='caret'?view.state.selection.to:view.state.doc.content.size}),
    insert:(quote,target)=>{if(!alive||!editable())throw Error('The composer changed. Add the quote again.');insertQuote(view,quote,target);usedCaret=true;},
    document:()=>composerSendDocument(view.state.doc,!!publishedDocument.current),
@@ -179,8 +157,9 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   view.dom.dataset.empty=String(!latest.current.value);
   resizeComposer(view.dom);
   const stopLayout=observeComposerLayout(view.dom);
-  return()=>{alive=false;acceptance.current=null;latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
+  return()=>{alive=false;latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
  },[]);
+ const ghost=suggestion&&!disabled&&!readOnly&&!composing.current&&(editor.current?suggestionEditorEmpty(editor.current.state.doc):!value)&&suggestionText(suggestion.text)?suggestion:null;
  useLayoutEffect(()=>{
   const view=editor.current;if(!view)return;
   if(disabled||readOnly)invalidateSuggestion('editor-uneditable');
@@ -193,10 +172,14 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   }
   refresh.current();
  },[value,documentValue,disabled,readOnly,returnHelpId,ariaLabel]);
+ useLayoutEffect(()=>{
+  const view=editor.current;if(!view)return;
+  if(ghost)view.dom.setAttribute('aria-description',`Suggested message: ${ghost.text}. Press Tab to use.`);
+  else view.dom.removeAttribute('aria-description');
+ },[ghost]);
  const dismiss=()=>{const view=editor.current;dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);view.focus();};
  const mark=name=>toggleComposerMark(editor.current,name);
- const ghost=suggestion&&suggestion.available()&&!disabled&&!readOnly&&!composing.current&&editor.current&&suggestionEditorEmpty(editor.current.state.doc)&&suggestionText(suggestion.text)?suggestion:null;
- return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} data-suggestion-validating={validatingSuggestion}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-label">Suggested message · not sent</span><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span><button type="button" className="a-link" aria-label="Use suggested message" aria-describedby={previewId} aria-busy={validatingSuggestion} aria-disabled={validatingSuggestion} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost,editorEpoch)}>{validatingSuggestion?'Checking suggestion…':<>Use suggestion <kbd>Tab</kbd></>}</button></div>}</div>{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{selection&&!disabled&&!readOnly&&createPortal(
+ return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom)}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span>{' '}<button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>Tab</kbd></button></div>}</div>{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{selection&&!disabled&&!readOnly&&createPortal(
   <div className="a-composer-format" ref={toolbar} style={{left:selection.left,top:selection.top}} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dismiss();}}}>
    <div role="toolbar" aria-label="Format selected text" className="a-composer-format-row">
     <button type="button" aria-label="Link" disabled={!selection.available.link} title="Link (Ctrl/⌘ K)" aria-pressed={selection.link} onMouseDown={e=>e.preventDefault()} onClick={openLink}><Link size={18}/></button>
