@@ -13,7 +13,7 @@ test('every destination round-trips through the existing public view action',()=
   assert.equal(settingsLocation(patch).page,page);
   assert.equal(settingsLocation(patch).section.id,section.id);
  }
- assert.equal(seen.size,36);assert.ok(seen.has('chat-input'));assert.ok(seen.has('suggestion-advanced'));assert.ok(seen.has('instance-branding'));assert.ok(seen.has('external-agents'));assert.ok(seen.has('linked-instances'));assert.ok(seen.has('storage'));assert.ok(seen.has('testing'));assert.ok(seen.has('model-capacity'));
+ assert.equal(seen.size,35);assert.ok(seen.has('chat-input'));assert.ok(!seen.has('suggestion-advanced'));assert.ok(seen.has('instance-branding'));assert.ok(seen.has('external-agents'));assert.ok(seen.has('linked-instances'));assert.ok(seen.has('storage'));assert.ok(seen.has('testing'));assert.ok(seen.has('model-capacity'));
  assert.ok(!seen.has('browser-appearance'));assert.ok(!seen.has('custom-appearance'));
  assert.ok(seen.has('computers'));assert.ok(!seen.has('desktop'));assert.ok(!seen.has('publishing'));assert.ok(seen.has('workspaces'));
  assert.throws(()=>settingsPatch('not-a-page'),/Unknown settings page/);
@@ -36,22 +36,18 @@ test('opening Settings preserves the selected editor on desktop and uses the ord
  assert.deepEqual({...view,...settingsOpenPatch(true)},{...view,panel:'settings',toolbarMenuOpen:false,settingsSection:'index',settingsExpanded:[]});
  assert.deepEqual(view,before);
 });
-test('one suggested-messages Advanced destination belongs to Chat & input and links from global Advanced',()=>{
- assert.equal(settingsParent('suggestion-advanced'),'chat-input');
- assert.deepEqual(settingsTrail(settingsPatch('suggestion-advanced')).map(row=>row.key),['index','chat-input','suggestion-advanced']);
- assert.equal(advancedGroups.find(group=>group.title==='AI configuration').pages.includes('suggestion-advanced'),true);
+test('Chat helpers lives in Chat & input without a separate suggestion-advanced page',()=>{
+ assert.equal(settingsParent('suggestion-advanced'),null);
+ assert.equal(advancedGroups.find(group=>group.title==='AI configuration').pages.includes('suggestion-advanced'),false);
+ assert.ok(searchSettings('chat helpers').some(row=>row.page==='chat-input'));
+ assert.ok(searchSettings('suggestions').some(row=>row.page==='chat-input'));
  const experience=readFileSync(new URL('../src/settings-experience.jsx',import.meta.url),'utf8');
- assert.match(experience,/page==='chat-input'.*ComposerReturnSettings/);
- assert.doesNotMatch(experience,/page==='privacy'.*SuggestionSettings|page==='advanced'.*SuggestionPromptSettings/);
+ assert.match(experience,/page==='chat-input'.*ChatHelpersSettings.*ComposerReturnSettings/);
+ assert.doesNotMatch(experience,/suggestion-advanced|SuggestionSettings|SuggestionPromptSettings/);
  const main=readFileSync(new URL('../src/main.jsx',import.meta.url),'utf8');
- assert.doesNotMatch(main,/ComposerReturnSettings/);
-});
-test('Privacy suggested-messages shortcut does not describe the synced choice as browser-local',()=>{
- const source=readFileSync(new URL('../src/settings-everyday.jsx',import.meta.url),'utf8');
- const shortcut=source.match(/<SettingsLink page="chat-input" title="Suggested messages & conversation text" description="([^"]+)"/);
- assert.ok(shortcut,'Privacy keeps its suggested-messages shortcut to Chat & input.');
- assert.doesNotMatch(shortcut[1],/\bbrowser\b/i);
- assert.equal(shortcut[1],'Review suggested messages, text sharing, and provider charges in Chat & input.');
+ assert.doesNotMatch(main,/ComposerReturnSettings|SuggestionStatus/);
+ const everyday=readFileSync(new URL('../src/settings-everyday.jsx',import.meta.url),'utf8');
+ assert.doesNotMatch(everyday,/suggestion-advanced|Suggested messages & conversation text/);
 });
 test('Reset names both scopes without changing its route',()=>{
  assert.equal(settingsTitle('reset'),'Reset');

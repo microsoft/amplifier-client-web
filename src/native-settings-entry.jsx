@@ -19,6 +19,6 @@ function NativeSettings(){
  // Offline navigation is presentation only. Host settings are never cached,
  // edited or submitted here, and mounting this entry starts no service.
  const act=async(name,args)=>{if(name!=='view.update')return {accepted:false};setView(current=>({...current,...args.patch}));return {accepted:true}};
- return <div id="amp-one" data-native-settings-offline="true"><header className="a-native-settings-title"><h1>Settings</h1></header><SettingsExperience offline state={{view,client:{},attention:{pages:{}}}} suggestionsSupported={false} act={act} close={()=>{}}/></div>;
+ return <div id="amp-one" data-native-settings-offline="true"><header className="a-native-settings-title"><h1>Settings</h1></header><SettingsExperience offline state={{view,client:{},attention:{pages:{}}}} chatHelpersSupported={false} act={act} close={()=>{}}/></div>;
 }
 createRoot(document.getElementById('root')).render(<NativeSettings/>);

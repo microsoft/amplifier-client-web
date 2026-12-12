@@ -74,7 +74,7 @@ jobs:
             # transcript component they were written for. Old styles with the
             # current component put End & follow under the composer. Keep the
             # old entry component's link receiver on its matching interface too.
-            git restore --source="$baseline" -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/transcript-viewport.jsx src/chat-deep-link.js
+            git restore --source="$baseline" -- src/composer.js src/compact-composer.css src/chat-controls.jsx src/work-shell.css src/main.jsx src/markdown-composer.jsx src/transcript-viewport.jsx src/chat-deep-link.js src/suggestion-status.jsx src/suggestion-model-settings.jsx src/suggestion-preference.jsx src/transcript-suggestion.js src/use-transcript-suggestion.jsx
             printf '%s\n' "$baseline" > "$AMPLIFIER_TEST_ARTIFACTS/baseline.txt"
           fi
           sha256sum --check "$AMPLIFIER_TEST_ARTIFACTS/tests.sha256"

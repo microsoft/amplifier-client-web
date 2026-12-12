@@ -18,12 +18,11 @@ import {conversationHistoryPending} from './history-window.js';
 import {ChatPages,chatPageTitles} from './chat-pages';
 import {MarkdownComposer} from './markdown-composer.jsx';
 import {useTranscriptSuggestion} from './use-transcript-suggestion.jsx';
-import {SuggestionStatus} from './suggestion-status.jsx';
 import {settingsPatch,settingsOpenPatch} from './settings-navigation.js';
 import {UpdateActionContext,useUpdateAction} from './update-restart.jsx';
 import {createActionCatalogReader} from './action-catalog.js';
-import {suggestionScope,suggestionOutboxPending,supportsTranscriptSuggestions,suggestionSettingsState} from './transcript-suggestion.js';
-import {clearSuggestionModels} from './suggestion-model-settings.jsx';
+import {suggestionScope,suggestionOutboxPending,chatHelpersSupported,suggestionSettingsState} from './transcript-suggestion.js';
+import {clearChatHelpers} from './chat-helpers-settings.jsx';
 import {ComposerReturnHelp} from './composer-return-preference.jsx';
 import {automaticReturnMode} from './composer-return.js';
 import {ReadingSettings,useReadingPreference} from './chat-reading-preference.jsx';
@@ -127,7 +126,7 @@ import {ConversationWork,useInterimReplies} from './interim-replies.jsx';
 import {executionData,turnPlacements,splitWork,conversationWorkRows,withModelChanges} from './timeline-data';
 import {ModelChange} from './model-change';
 import {LiveActivity} from './live-activity';
-import {resizeComposer,composerPrimaryAction,composerExpanded} from './composer';
+import {resizeComposer,composerPrimaryAction,composerExpanded,focusComposerFromSurface} from './composer';
 import {ComposerOwnership} from './composer-ownership';
 import {retainedExecution} from './conversation-execution.js';
 import {Questions} from './questions';
@@ -184,7 +183,7 @@ function App(){
  const deliveryAuthentication=useRef(0);
  const setupRequest=useRef(null);
  const agentOperation=useRef({});
- useEffect(()=>onAuthenticationChange(scope=>{setAuthenticationRequired(scope===null);suggestionFence.current?.reset();clearSuggestionModels();actionCatalog.clear();deliveryAuthentication.current++;layoutStarts.current?.invalidate();setupRequest.current=null;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();setBootAttempt(value=>value+1)}),[]);
+ useEffect(()=>onAuthenticationChange(scope=>{setAuthenticationRequired(scope===null);suggestionFence.current?.reset();clearChatHelpers();actionCatalog.clear();deliveryAuthentication.current++;layoutStarts.current?.invalidate();setupRequest.current=null;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();setBootAttempt(value=>value+1)}),[]);
  const [state,setState]=useState(null),[hostCatalog,setHostCatalog]=useState(null),[error,setError]=useState(''),[authenticationRequired,setAuthenticationRequired]=useState(false),[connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[bootAttempt,setBootAttempt]=useState(0),[draft,setDraft]=useState(''),[workerDraft,setWorkerDraft]=useState(''),[agentAction,setAgentAction]=useState('view.update'),[agentArgs,setAgentArgs]=useState('{"patch":{"mode":"chat"}}'),[voice,setVoice]=useState({status:'idle'}),[uploading,setUploading]=useState(false);
  const [appearancePreferenceStatus,setAppearancePreferenceStatus]=useState({status:'idle'});
  const [sidebarRestoreNotice,setSidebarRestoreNotice]=useState('');
@@ -316,7 +315,7 @@ function App(){
   }
   if(action==='session.archive')suggestionFence.current?.forgetSession(args.id??latest.current?.selectedSessionId);
   if(['session.select','session.draft','session.create'].includes(action))suggestionFence.current?.suspend();
-  else if(['conversation.send','conversation.stop','conversation.queue.sendNow','conversation.queue.edit','conversation.queue.resume','message.edit','message.reply','attachment.add','providers.configureSuggestions'].includes(action))suggestionFence.current?.invalidate();
+  else if(['conversation.send','conversation.stop','conversation.queue.sendNow','conversation.queue.edit','conversation.queue.resume','message.edit','message.reply','attachment.add','providers.configureChatHelpers'].includes(action))suggestionFence.current?.invalidate();
   layoutStarts.current.resume(serverState.current,clientResume());
   const layoutIntent=layoutStarts.current.begin(action,args,pendingView.current.apply(latest.current),layoutChoice.current,{automatic:meta.layoutAutomatic});
   const sidebarCommand=!meta.layoutAutomatic&&layoutCommand(action,args,latest.current);
@@ -531,7 +530,7 @@ function App(){
      // Exact annotation, preview, delivery and handoff receipts settle locally,
      // even when newer than the stream. Ordinary creation and navigation still
      // wait for their authoritative state.
-    else if(!action.startsWith('session.suggestion.')&&!['providers.suggestionModels','providers.configureSuggestions','message.reaction','peer.preview','context.inspect','conversation.delivery','session.handoff.read','session.handoff.confirm','session.handoff.cancel'].includes(action))await awaitState(result);
+    else if(!action.startsWith('session.suggestion.')&&!['providers.chatHelpers','providers.configureChatHelpers','message.reaction','peer.preview','context.inspect','conversation.delivery','session.handoff.read','session.handoff.confirm','session.handoff.cancel'].includes(action))await awaitState(result);
     }catch(error){
      // An accepted reset is not a refusal when only its following read fails.
      // Keep the exact receipt; the Canvas owner offers a read, never a replay.
@@ -560,7 +559,7 @@ function App(){
   const appearanceRead=isAppearanceRead(action,meta);
   // Optional plan summaries have their own exact read result; they must not
   // hold up browsing or ordered mutations while canonical files are read.
-  const planRead=action==='session.plans'||action==='context.inspect'||action.startsWith('session.suggestion.')||action==='providers.suggestionModels';
+  const planRead=action==='session.plans'||action==='context.inspect'||action.startsWith('session.suggestion.')||action==='providers.chatHelpers';
   // Reveal joins document ordering AND visibility ordering without merging their
   // queues globally. Capture the prior visibility tail before publishing this one.
   const after=permissionHistory?canvasVisibilityQueue.current:(catalogRead&&!choiceRead||appearanceRead)?commandQueue.current:null;
@@ -1234,7 +1233,6 @@ function App(){
   await deliver(next,resume);
  }
  async function send(e,deliveryMode='now'){
-  if(quoteApi.current?.suggestionValidating?.()){e?.preventDefault();return}
   dictationControl.current?.cancel();
   e?.preventDefault();if(referenceDraftLock.current)return;if((!draft.trim()&&!availableAttachments.length)||uploadCount.current||busy||newChatPending||historyPending||executionUnavailable)return;
   preserveOtherDraft(session?.id??null);
@@ -1364,8 +1362,8 @@ function App(){
   return settingsAct('view.update',{patch},{...meta,settingsNavigation:patch});
  };
  const suggestionOwner=suggestionScope(state);
- const suggestionsSupported=useMemo(()=>suggestionOwner&&suggestionOwner===hostCatalog?.scope?supportsTranscriptSuggestions(hostCatalog.rows):null,[hostCatalog,suggestionOwner]);
- const settingsSurface=<SettingsExperience suggestionsSupported={suggestionsSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><ReadingSettings/><LayoutSettings/></>}/>;
+ const helpersSupported=useMemo(()=>suggestionOwner&&suggestionOwner===hostCatalog?.scope?chatHelpersSupported(state,hostCatalog.rows):chatHelpersSupported(state),[hostCatalog,suggestionOwner,state]);
+ const settingsSurface=<SettingsExperience chatHelpersSupported={helpersSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><ReadingSettings/><LayoutSettings/></>}/>;
  const browsing=workSurface(state)!=='chat';
  const beginAnswerFocus=(form,args,scope)=>{
   const pane=messagesPane.current,origin=document.activeElement,section=form?.closest('[data-part="questions"]');
@@ -1410,8 +1408,7 @@ function App(){
  // may retain READY privately. Actual history loading and safety blockers clear it.
  const suggestionBlocked=!!(!shell.ready||!hasAppearanceIdentity(state?.appearance)||state?.appearance?.availability==='failed'||busy||uploading||availableAttachments.length||referencingDraft||dictating||callActive||voiceStarting||conversationHistoryPending(session,false,messages)||executionUnavailable||detail.focused||!connected||
   suggestionOutboxPending(outbox.entries,outboxSource,session?.id));
- const suggestion=useTranscriptSuggestion({state:suggestionSettingsState(state,settingsRoute),suggestionsSupported,readState:()=>suggestionSettingsState(pendingView.current.apply(latest.current),settingsRoute),act:dispatch,blocked:suggestionBlocked,connected,composing:suggestionComposing,
-  recipient:recipientAgentId,canUse:()=>!lastDraft.current&&!uploadCount.current&&!referenceDraftLock.current&&!dictationControl.current?.current&&!suggestionOutboxPending(outbox.current.current,deliveryScope(latest.current,session),session?.id)&&!pendingView.current.apply(latest.current)?.draftNavigationPending});
+ const suggestion=useTranscriptSuggestion({state:suggestionSettingsState(state,settingsRoute),supported:helpersSupported,act:dispatch,blocked:suggestionBlocked,connected,composing:suggestionComposing});
  suggestionFence.current=suggestion.owner;
  useLayoutEffect(()=>{
   const editor=composerRef.current;
@@ -1600,7 +1597,7 @@ function App(){
     {outbox.storageError&&outbox.entries.length>0&&<p role="alert" className="a-upload-status">This browser could not save the pending message. Keep this tab open until delivery is confirmed.</p>}
     <ComposerOwnership session={session} runtimeAvailable={state.runtime?.available!==false} dispatch={dispatch}>
     {!session&&<><ComposerWorkspace state={state} act={act}/><ExternalAgentPicker state={state} act={dispatch} refreshKey={settingsRoute} disabled={newChatPending||busy}/></>}
-    <div className="a-compose-surface" data-part="composer-surface" data-expanded={composerExpanded({draft,attachments:availableAttachments,quote:state.view?.messageReply||state.view?.draftDocument?.segments?.some(part=>part.type==='quote')})}>
+    <div className="a-compose-surface" data-part="composer-surface" data-expanded={composerExpanded({draft,attachments:availableAttachments,quote:state.view?.messageReply||state.view?.draftDocument?.segments?.some(part=>part.type==='quote')})} onMouseDown={event=>focusComposerFromSurface(event,composerRef.current)}>
     <div className="a-compose-writing">
     {/* act reports rejected/unconfirmed requests and resolves undefined. Release
         only the local pending UI fence; this never repeats or settles a request. */}
@@ -1624,7 +1621,6 @@ function App(){
      const digest=[...new Uint8Array(bytes)].map(n=>n.toString(16).padStart(2,'0')).join('');
      return digest===quote.sourceDigest?'Original revealed. Saved quotation is unchanged.':'Source changed since quoting. The earlier snapshot is retained.';
     }} onFiles={addFiles} disabled={executionUnavailable} readOnly={referencingDraft||!!state?.draftNavigationPending} pasteDisabled={historyPending}/>
-    <SuggestionStatus disposition={suggestion.disposition} onReview={()=>act('view.update',{patch:{...settingsPatch('chat-input'),toolbarMenuOpen:false}})}/>
     {visibleQuoteNotice(quoteNotice,session?.id)&&<small role="status">{visibleQuoteNotice(quoteNotice,session?.id)}</small>}
     {quoteReturn&&quoteReturn.sid===session?.id&&<button type="button" className="a-link" onClick={()=>{if(messagesPane.current)messagesPane.current.scrollTop=quoteReturn.top;const button=quoteReturn.button;setQuoteReturn(null);if(button?.isConnected&&button.getClientRects().length)button.focus({preventScroll:true});else composerRef.current?.focus({preventScroll:true});}}>Return to reading position</button>}
     </div>

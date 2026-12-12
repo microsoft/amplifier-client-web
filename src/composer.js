@@ -226,3 +226,19 @@ export function composerPrimaryAction({draft='',attachments=[],uploading=false,w
  if(newChatPending||sending||!voiceAvailable)return {action:'conversation.send',label:'Send message',icon:'send',disabled:true};
  return {action:'call.start',label:'Start voice call',icon:'voice',disabled:busy||voiceStarting||historyPending||executionUnavailable};
 }
+
+const COMPOSER_INTERACTIVE_SELECTOR='button, a, input, select, textarea, label, summary, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], .a-attachment, .a-composer-format, .a-model-popover, .a-composer-options-panel';
+
+/** Focus the composer editor when clicking anywhere inside the composer borders
+ * outside interactive controls and outside ProseMirror itself.
+ */
+export function focusComposerFromSurface(event,editor){
+ if(!editor||(event?.button!==undefined&&event.button!==0))return false;
+ if(editor.getAttribute?.('aria-disabled')==='true'||editor.getAttribute?.('aria-readonly')==='true')return false;
+ const raw=event?.target,target=raw?.nodeType===3?raw.parentElement:raw;
+ if(!target||typeof target.closest!=='function')return false;
+ if(target.closest('.a-markdown-composer')||target.closest(COMPOSER_INTERACTIVE_SELECTOR))return false;
+ event.preventDefault?.();
+ editor.focus?.();
+ return true;
+}

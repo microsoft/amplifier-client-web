@@ -1,7 +1,7 @@
 export const chatSettingsPages={"conversation": "session-details", "runtime": "chat-advanced", "loaded-modules": "chat-models", "share-bundle": "chat-models", "recall": "chat-memory"};
 // Unknown or retired saved destinations fall back without migrating configuration.
 export const settingsSections=[
- {id:'general',title:'General',pages:[['chat-input','Chat & input'],['workspaces','Workspaces'],['workspace-starters','Workspace starters'],['instance-branding','App name & icon'],['voice','Voice'],['automation','Terminal & automation'],['install-app','Install app'],['suggestion-advanced','Suggested messages · Advanced settings']]},
+ {id:'general',title:'General',pages:[['chat-input','Chat & input'],['workspaces','Workspaces'],['workspace-starters','Workspace starters'],['instance-branding','App name & icon'],['voice','Voice'],['automation','Terminal & automation'],['install-app','Install app']]},
  {id:'ai',title:'AI & tools',pages:[['ai-connections','AI connections'],['overview','AI connections'],['testing','Environments'],['smart-tools','Smart Tools'],['external-agents','External agents'],['advanced','Advanced'],['model-capacity','Model capacity'],['providers','Provider configuration'],['routing','Model rules'],['app-bundles','Configured bundles'],['add-bundles','Discover bundles'],['defaults','Conversation defaults'],['registries','Module & source registries'],['tool-connections','Tool connections'],['ready-conversations','Ready conversations']]},
  {id:'computers',title:'Computers & connections',pages:[['computers','Computers'],['linked-instances','Linked instances']]},
  {id:'appearance',title:'Appearance & notifications',pages:[['appearance','Appearance'],['notifications','Notifications']]},
@@ -11,7 +11,7 @@ export const settingsSections=[
 // Navigation groups do not change a preference's owner or editor. Existing page
 // identities remain the deep-link and draft boundary, including saved aliases.
 const parents={
- 'suggestion-advanced':'chat-input','workspace-starters':'workspaces','linked-instances':'computers',
+ 'workspace-starters':'workspaces','linked-instances':'computers',
  'access-approvals':'privacy',permissions:'privacy',diagnostics:'privacy',history:'privacy',storage:'privacy',reset:'privacy',
  providers:'advanced',routing:'advanced','model-capacity':'advanced','app-bundles':'advanced','add-bundles':'advanced',defaults:'advanced',registries:'advanced','tool-connections':'advanced','ready-conversations':'advanced',
 };
@@ -20,7 +20,6 @@ const scopes={
  computers:'Computers connected through Amplifier Reach','linked-instances':'Connections between Amplifiers',
  'external-agents':'Connections on this Amplifier','smart-tools':'This Amplifier',
  'chat-input':'Each option names whether it affects this browser or this Amplifier',
- 'suggestion-advanced':'Suggested messages on this Amplifier',
  appearance:'Global and This browser profiles remain separate','instance-branding':'Everyone using this server and port',
  workspaces:'New workspaces on this host','workspace-starters':'New workspaces on this host',voice:'Future voice connections',
  notifications:'This app',privacy:'Your work and access choices','access-approvals':'App defaults for new work',
@@ -34,10 +33,10 @@ const aliases={
  'smart-tools':['tools','MCP'],computers:['desktop','Reach','computer use','browser use'],
  testing:['Sandbox','isolated work','testing','resources','starting image'],
  'linked-instances':['link computer','remote','Tempo'],
- 'chat-input':['Enter','Return','send','keyboard','suggestions'],
+ 'chat-input':['Enter','Return','send','keyboard','chat helpers','auto name','automatic chat names','suggestions','suggested messages'],
  'instance-branding':['name','icon','identity'],appearance:['theme','color','font','readability'],
  notifications:['sound','alerts'],updates:['version','channel','automatic updates'],
- repair:['fix','reinstall','recovery','backup'],reset:['reset preferences','start fresh','connections','access','defaults','global appearance','suggested messages','notification presentation'],
+ repair:['fix','reinstall','recovery','backup'],reset:['reset preferences','start fresh','connections','access','defaults','global appearance','chat helpers','notification presentation'],
  storage:['disk','files','cleanup'],privacy:['privacy & files','access'],
 };
 export function settingsScope(page){return scopes[page]||'The options below show what each change affects';}
@@ -48,7 +47,7 @@ export function searchSettings(query,sections=settingsSections){
   .filter(row=>{const terms=[row.title,row.section,...(aliases[row.page]||[])].join(' ').toLocaleLowerCase();return words.every(word=>terms.includes(word))});
 }
 export const advancedGroups=[
- {title:'AI configuration',pages:['providers','routing','suggestion-advanced']},
+ {title:'AI configuration',pages:['providers','routing']},
  {title:'Bundles & modules',pages:['app-bundles','add-bundles','defaults','registries']},
  {title:'Tools',pages:['tool-connections']},
  {title:'Performance & support',pages:['ready-conversations','repair','reset','automation','install-app']},

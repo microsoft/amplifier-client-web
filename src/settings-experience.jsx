@@ -15,8 +15,7 @@ import {SlidersHorizontal,Palette,Network,Layers,Download,Archive,ArrowLeft,X,Mo
 import {settingsSections,settingsLocation,settingsUnread,settingsTitle,settingsParent,settingsScope,settingsSectionPages,searchSettings} from './settings-navigation';
 import {AIConnections} from './ai-connections';
 import {PrivacySettings,AdvancedSettings} from './settings-everyday';
-import {SuggestionSettings,SuggestionAdvancedSettings} from './suggestion-model-settings.jsx';
-import {suggestionScope} from './transcript-suggestion.js';
+import {ChatHelpersSettings} from './chat-helpers-settings.jsx';
 import {ComposerReturnSettings} from './composer-return-preference.jsx';
 import {SettingsPageContext} from './settings-ui';
 import {AttentionBadge,AttentionReview} from './attention';
@@ -40,25 +39,13 @@ import {nativeSettingsEvent} from './native-window.js';
 import {useNativeSettings,NativeSettingsContent,NativeSettingsFeedback,OfflineSettingsNotice} from './native-settings.jsx';
 
 const icons={general:SlidersHorizontal,computers:Monitor,ai:Network,privacy:Archive,appearance:Palette,updates:Download};
-export function SettingsExperience({state,suggestionsSupported,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError,offline=false}){
+export function SettingsExperience({state,chatHelpersSupported=true,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError,offline=false}){
  useEffect(()=>{const legacy=state.view?.settingsExpanded?.find(page=>['conversation','runtime','outputs','publishing','loaded-modules','share-bundle','recall'].includes(page));if(legacy)act('view.update',{patch:{panel:'settings',settingsExpanded:[legacy]}})},[]);
  const shell=useShellContext();
  const extensions=(shell?.data?.resolvedInstances||[]).filter(item=>item.slot==='settings.section');
- const owner=suggestionScope(state),lastSupported=useRef(null),confirmed=useRef(null);
- const keepSuggestionEditors=suggestionsSupported===true||!!owner&&suggestionsSupported===null&&lastSupported.current===owner;
- useLayoutEffect(()=>{
-  if(suggestionsSupported!==null||lastSupported.current!==owner)lastSupported.current=suggestionsSupported?owner:null;
-  confirmed.current=suggestionsSupported?owner:null;
-  return()=>{confirmed.current=null};
- },[owner,suggestionsSupported]);
- const run=dispatch||act;
- const suggestionAct=useCallback((name,args,meta={})=>{
-  const isCurrent=()=>!!owner&&confirmed.current===owner&&(!meta.suggestionIsCurrent||meta.suggestionIsCurrent());
-  return isCurrent()?run(name,args,{...meta,suggestionIsCurrent:isCurrent}):Promise.resolve({accepted:false});
- },[owner,run]);
  const nativeWindow=useNativeWindowState();
  const native=useNativeSettings();
- const availableSections=settingsSections.map(section=>({...section,pages:offline?[[section.pages[0][0],section.title]]:section.pages.filter(([id])=>(keepSuggestionEditors||id!=='suggestion-advanced')&&(!nativeWindow||id!=='install-app')).map(([id,title])=>[id,native.available&&id==='chat-input'?'General':title])}));
+ const availableSections=settingsSections.map(section=>({...section,pages:offline?[[section.pages[0][0],section.title]]:section.pages.filter(([id])=>!nativeWindow||id!=='install-app').map(([id,title])=>[id,native.available&&id==='chat-input'?'General':title])}));
  const sections=availableSections.map(section=>section.id==='ai'?{...section,pages:[...section.pages,...extensions.map(item=>['shell:'+item.id,shell.data.packages[item.package]?.manifest?.label||item.id])]}:section);
  const [query,setQuery]=useState(''),search=useRef(null),searchId=useId(),results=searchSettings(query,sections);
  const {page,section}=settingsLocation(state.view,sections),heading=useRef(null),body=useRef(null),root=useRef(null),[footer,setFooter]=useState(null),[headerTarget,setHeaderTarget]=useState(null);
@@ -104,13 +91,6 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  const editors=useRef(new Map());
  const family=page=>['ai-connections','overview'].includes(page)?'ai-connections':page==='appearance'?'appearance':['smart-tools','tool-connections'].includes(page)?'smart-tools':['app-bundles','add-bundles','loaded-modules','share-bundle','registries'].includes(page)?'bundles':['notifications','diagnostics','history','permissions','automation','repair','reset'].includes(page)?'maintenance':page;
  const active=family(page);if(!index)editors.current.set(active,page);
- function suggestionEditor(Editor){
-  if(!keepSuggestionEditors)return null;
-  return <fieldset key={owner} className="a-suggestion-settings-fieldset" disabled={!suggestionsSupported}>
-   {!suggestionsSupported&&<p role="status">Reconnecting to suggestion settings…</p>}
-   <Editor state={state} act={suggestionAct} navigate={navigate} verified={suggestionsSupported===true}/>
-  </fieldset>;
- }
  function renderPage(page){
  const localGroup=sections.find(section=>section.pages.some(([id])=>id===page))?.id;
  if(offline)return <><NativeSettingsContent native={native} group={localGroup} offline/><OfflineSettingsNotice native={native} group={localGroup}/></>;
@@ -119,13 +99,12 @@ export function SettingsExperience({state,suggestionsSupported,session,act,dispa
  else if(page==='storage')content=active==='storage'?<StorageSettings state={state} act={dispatch||act} onPrivacy={()=>navigate('privacy')} navigate={navigate}/>:null;
  else if(page==='testing')content=<TestingSettings act={dispatch||act} navigate={navigate}/>;
  else if(page==='access-approvals')content=<AccessMode globalOnly act={dispatch||act}/>;
- else if(page==='privacy')content=<PrivacySettings suggestionsSupported={suggestionsSupported} state={state} navigate={navigate}/>;
- else if(page==='chat-input')content=<>{suggestionEditor(SuggestionSettings)}<ComposerReturnSettings/></>;
- else if(page==='suggestion-advanced')content=suggestionEditor(SuggestionAdvancedSettings);
+ else if(page==='privacy')content=<PrivacySettings state={state} navigate={navigate}/>;
+ else if(page==='chat-input')content=<>{chatHelpersSupported!==false&&<ChatHelpersSettings state={state} act={dispatch||act}/>}<ComposerReturnSettings/></>;
  else if(page==='model-capacity')content=<ModelCapacitySettings act={dispatch||act} navigate={navigate}/>;
  else if(page==='external-agents')content=<ExternalAgentSettings act={dispatch||act} navigate={navigate}/>;
  else if(page==='linked-instances')content=<LinkedInstancesSettings active={active===page&&!index} key={JSON.stringify([state.client?.hostInstanceId,state.client?.historyScope])}/>;
- else if(page==='advanced')content=<AdvancedSettings suggestionsSupported={suggestionsSupported} {...props} sections={sections} navigate={navigate}/>;
+ else if(page==='advanced')content=<AdvancedSettings {...props} sections={sections} navigate={navigate}/>;
  else if(page==='appearance')content=<ShellSlot name="settings.appearance">{appearance}</ShellSlot>;
  else if(page==='instance-branding')content=<InstanceBrandingSettings {...props} act={dispatch||act} instanceAccent={instanceAccent}/>;
  else if(page.startsWith('shell:'))content=<ShellSlot name="settings.section" instanceId={page.slice(6)}/>;
