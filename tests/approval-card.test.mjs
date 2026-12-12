@@ -207,7 +207,7 @@ test('capability card keeps default pending copy minimal and exposes Access sett
   }))});
   const text=JSON.stringify(root.toJSON());
   assert.match(text,/Allow configuration changes\?/);
-  assert.match(text,/Global/);
+  assert.match(text,/Global settings/);
   assert.match(text,/Change saved model and routing defaults/);
   assert.doesNotMatch(text,/No time-based expiry was specified|Reviewing it does not start work|until Stop, revocation/);
   const accessBtn=root.root.findAllByType('button').find(b=>b.children.join('')==='Access settings');

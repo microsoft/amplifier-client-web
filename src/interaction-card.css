@@ -108,7 +108,7 @@
   box-sizing: border-box;
   margin-top: 12px;
   padding: 8px 11px;
-  min-height: 36px;
+  min-height: 40px;
   border: 1px solid var(--a-line);
   border-radius: 8px;
   background: var(--a-soft);
@@ -117,7 +117,6 @@
   font-size: var(--a-text-sm, 13px);
   line-height: 1.45;
   resize: vertical;
-  transition: min-height 120ms ease, border-color 120ms ease;
 }
 
 #amp-one .a-interaction-note::placeholder {
@@ -128,7 +127,6 @@
 #amp-one .a-interaction-note:focus {
   outline: 2px solid var(--a-accent);
   outline-offset: 1px;
-  min-height: 64px;
 }
 
 #amp-one .a-interaction-status {

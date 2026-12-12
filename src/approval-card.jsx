@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Check} from 'lucide-react';
 import {InteractionCard,InteractionNote} from './interaction-card.jsx';
 
-const SCOPE_LABELS={global:'Global',project:'Project',local:'Workspace',session:'This chat'};
+const SCOPE_LABELS={global:'Global settings',project:'Project settings',local:'Workspace settings',session:'This chat'};
 const formatScopes=scopes=>(scopes||[]).map(scope=>SCOPE_LABELS[scope]||scope).join(', ');
 
 // Private bundled scheduling hint, not permission. Only this exact card path
@@ -197,7 +197,7 @@ export function ApprovalPanel({session,act,dispatch,freshnessKey,canvasDraft,onO
  const items=[...pending,...retired];
  const heading=pending.length?'Needs your attention':'Previous permission requests';
  return <>
- {(pending.length>0||retired.length>0)&&<section className="a-approvals" data-part="approvals" data-pending={pending.length>0||undefined} tabIndex={pending.length>0?-1:undefined}>
+ {(pending.length>0||retired.length>0)&&<section className="a-approvals" data-part="approvals" aria-label={heading} data-pending={pending.length>0||undefined} tabIndex={pending.length>0?-1:undefined}>
   {items.map((approval,index)=><ApprovalCard key={`${session.id}:${approval.id}`} approval={approval} sessionId={session.id} act={act} dispatch={dispatch} freshnessKey={freshnessKey} eyebrow={index===0?heading:undefined} onOpenAccess={onOpenAccess}/>)}
  </section>}
  {history.length>0&&<div className="a-permission-history-entry"><button type="button" className="a-link" aria-controls="workspace-canvas" disabled={opening} onClick={openHistory}>Permissions history ({history.length})</button>{error&&<p role="alert">{error}</p>}</div>}
