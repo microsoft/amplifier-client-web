@@ -1239,7 +1239,9 @@ test('inline model refresh icon dispatches providers.models with busy input stat
  try{
   await renderAct(async()=>root=create(React.createElement(ModelControl,{state,session,act,working:false})));
   const beforeText=renderedText(root.toJSON());
-  const button=()=>root.root.findByProps({'aria-label':'Refresh models'});
+  const headActions=root.root.findByProps({className:'a-model-head-actions'});
+  const button=()=>headActions.findByProps({'aria-label':'Refresh models'});
+  assert.equal(headActions.findAllByProps({'aria-label':'Close model settings'}).length,1);
   assert.equal(button().props.className,'a-icon a-model-refresh');
   assert.equal(button().props.disabled,false);
   assert.equal(button().props['aria-busy'],undefined);
