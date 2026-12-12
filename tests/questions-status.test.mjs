@@ -39,7 +39,7 @@ test.beforeEach(t=>{
 const question=(status,patch={})=>({id:'question-one',revision:3,contentRevision:1,status:'answered',prompt:'Choose a path',dependency:'',required:true,options:[],allowFreeText:true,answer:{text:'Keep the saved answer',questionRevision:1},delivery:{status,inputId:'answer-input',message:'Startup detail'},...patch});
 const session=q=>({id:'chat-one',questions:Array.isArray(q)?q:[q]});
 const render=q=>renderToStaticMarkup(React.createElement(Questions,{session:session(q),dispatch:()=>{}}));
-const button=(root,text)=>root.root.findAllByType('button').find(row=>row.children.join('')===text);
+const button=(root,text)=>root.root.findAllByType('button').find(row=>row.children.join('')===text||row.props['aria-label']===text);
 
 test('alternative and original disclosures own child bodies without answering or changing delivery',async()=>{
  const calls=[];let root;
