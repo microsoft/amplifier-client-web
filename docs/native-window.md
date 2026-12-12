@@ -51,21 +51,28 @@ idempotent. A snapshot contains `version:1`, a monotonic integer `revision`,
   `tempoComputerHeadings`. String keys are `tempoNoticeVisibility`
   (`visible|hidden|hover`), `tempoShape` (`relay|accord|d20|crest|meter|clippy`),
   `tempoPalette` (`blue|cyan|amber|crimson|green|purple|cyan-amber|purple-blue`),
-  and `tempoFinish` (`clear|dark`).
+  `tempoFinish` (`clear|dark`), and `tempoNoticeSize` (`compact|comfortable|large`).
 - `connections`: saved `{id,name,isDefault,status,tempoStatus?}` rows, where status is
   `ready|saved|disconnected|connecting`. Ready identifies the current open workspace;
   a saved registration alone claims no health. The UI labels these Current workspace
   and Saved connection. Tempo attachment status is labeled
   separately. They describe workspace connections, not Reach
   control grants. Addresses, access tokens and pairing contents are not exposed.
+  Row flags `canTempo` and `canDisconnect` and the top-level `canManageDevices`
+  default to true only on macOS. With `tempoPaired`, disconnect toggles
+  Tempo pause (`tempoPaused`) independently of opening that workspace.
 - `localService`: `{state,summary,canStart,canStop,canRestart,canRepair,canReset,
   canRemoveHost}`. State is `running|stopped|unknown|busy`; all action flags default
   to false. A remote workspace does not grant local maintenance authority.
+  The optional `setupLabel` selects Check setup, Install Amplifier or Use this
+  computer. `canSetupCertificate` opens the native secure connection dialog.
 - `updates`: `{summary,canCheck,canUpdate,automatic}`. On Mac, `automatic` means
   Sparkle's automatic desktop-app **checks**, not host auto-install policy; null
   means this desktop updater is unavailable and hides that control. Its
   distinctly labeled control stays under Desktop update details; the host's
   existing automatic-update policy stays with its existing owner.
+  When `canFinish` or `canRefresh` is true, the same install or check action
+  respectively finishes a pending update or refreshes its status.
 - Optional `login:{detail,needsApproval}`, `notice`, and `canRemoveApp`.
 
 Actions are a closed list, not a schema-driven preference or command API.
@@ -80,7 +87,7 @@ does not retry a mutation after an unconfirmed result.
 | `preference` | `key` from the list above, and its typed `value` |
 | `update-automatic` | Boolean `value` |
 | `connection-edit`, `connection-default`, `connection-open`, `connection-disconnect`, `connection-forget`, `connection-tempo` | Saved connection `id` |
-| `connection-add`, `connection-local`, `login-settings`, `manage-devices` | None |
+| `connection-add`, `connection-local`, `certificate-setup`, `login-settings`, `manage-devices` | None |
 | `service-start`, `service-stop`, `service-restart`, `update-check`, `update-install`, `repair`, `reset`, `remove-host`, `remove-app` | None |
 
 Native uses its current preference, connection, service and maintenance owners.

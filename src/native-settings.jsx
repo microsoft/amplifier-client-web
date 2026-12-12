@@ -38,33 +38,38 @@ export function NativeSettingsContent({native,group,offline=false}){
   <Row title="About Amplifier" detail={s.appVersion}/>
  </section>;
  if(group==='computers')return <section className="a-native-settings-block" aria-label="Chats and work"><h4>Chats & work</h4><p>Open the Amplifier where your conversations live. Computer access is managed separately below.</p>
-  {s.connections.map(row=><div className="a-native-computer-card" key={row.id}><Row title={row.name} detail={`${row.status==='ready'?'Current workspace':row.status==='saved'?'Saved connection':row.status==='connecting'?'Connecting…':'Connection paused'}${row.isDefault?' · Opens by default':''}`}><Action native={native} action={row.status==='disconnected'?'connection-disconnect':'connection-open'} args={{id:row.id}}>{row.status==='disconnected'?'Reconnect':'Open'}</Action></Row>
-   <details><summary>Connection options</summary>{row.tempoStatus&&<p>Tempo: {row.tempoStatus}</p>}<div className="a-native-setting-controls"><Action native={native} action="connection-edit" args={{id:row.id}}>Edit connection…</Action>{!row.isDefault&&<Action native={native} action="connection-default" args={{id:row.id}}>Open by default</Action>}<Action native={native} action="connection-tempo" args={{id:row.id}}>{s.pairingConnectionId===row.id?'Cancel approval':'Connect Tempo…'}</Action>{row.status!=='disconnected'&&<Action native={native} action="connection-disconnect" args={{id:row.id}}>Disconnect</Action>}<Action native={native} action="connection-forget" args={{id:row.id}}>Forget…</Action></div></details>
+  {s.connections.map(row=><div className="a-native-computer-card" key={row.id}><Row title={row.name} detail={`${row.status==='ready'?'Current workspace':row.status==='saved'?'Saved connection':row.status==='connecting'?'Connecting…':'Connection paused'}${row.isDefault?' · Opens by default':''}`}><Action native={native} action={row.status==='disconnected'&&row.canDisconnect&&!row.tempoPaired?'connection-disconnect':'connection-open'} args={{id:row.id}}>{row.status==='disconnected'&&!row.tempoPaired?'Reconnect':'Open'}</Action></Row>
+   <details><summary>Connection options</summary>{row.tempoStatus&&<p>Tempo: {row.tempoStatus}</p>}<div className="a-native-setting-controls"><Action native={native} action="connection-edit" args={{id:row.id}}>Edit connection…</Action>{!row.isDefault&&<Action native={native} action="connection-default" args={{id:row.id}}>Open by default</Action>}{row.canTempo&&<Action native={native} action="connection-tempo" args={{id:row.id}}>{s.pairingConnectionId===row.id?'Cancel approval':'Connect Tempo…'}</Action>}{row.canDisconnect&&(row.tempoPaired||row.status!=='disconnected')&&<Action native={native} action="connection-disconnect" args={{id:row.id}}>{row.tempoPaired?(row.tempoPaused?'Resume Tempo':'Pause Tempo'):'Disconnect'}</Action>}<Action native={native} action="connection-forget" args={{id:row.id}}>Forget…</Action></div></details>
   </div>)}
-  <div className="a-native-setting-controls"><Action native={native} action="connection-add">Add computer…</Action><Action native={native} action="connection-local">Use this computer</Action></div>
-  {offline&&s.currentConnectionId&&<Row title="Connected apps" detail="Review apps approved to connect to this Amplifier."><Action native={native} action="manage-devices">Manage connected apps…</Action></Row>}
+  <div className="a-native-setting-controls"><Action native={native} action="connection-add">Add computer…</Action><Action native={native} action="connection-local">{service.setupLabel}</Action>
+   {service.canSetupCertificate&&<Action native={native} action="certificate-setup">Set up secure connection…</Action>}</div>
+  {offline&&s.canManageDevices&&s.currentConnectionId&&<Row title="Connected apps" detail="Review apps approved to connect to this Amplifier."><Action native={native} action="manage-devices">Manage connected apps…</Action></Row>}
  </section>;
+ if(group==='appearance'&&!Object.keys(s.preferences).some(key=>key!=='openAtLogin'))return null;
  if(group==='appearance')return <section className="a-native-settings-block" aria-label="Notifications and Tempo"><h4>Notifications & Tempo</h4>{scope}
   <Toggle native={native} name="notificationsEnabled" title="Show notifications"/>
   <Toggle native={native} name="includeAllChats" title="Include all chats"/>
   <Toggle native={native} name="tempoEnabled" title="Show Tempo" detail="Keep quick messages and work notices close at hand."/>
-  <details><summary>Tempo appearance & notices</summary>
+  {Object.keys(s.preferences).some(key=>key.startsWith('tempo')&&key!=='tempoEnabled')&&<details><summary>Tempo appearance & notices</summary>
   <Toggle native={native} name="tempoOngoingWork" title="Show ongoing work in Tempo"/>
   <Toggle native={native} name="tempoGroupByComputer" title="Group notices by computer"/>
   <Toggle native={native} name="tempoComputerHeadings" title="Show computer names"/>
   <Choice native={native} name="tempoNoticeVisibility" title="Show notices" choices={[['visible','Visible'],['hidden','Hidden'],['hover','On hover']]}/>
+  <Choice native={native} name="tempoNoticeSize" title="Notice size" choices={[['compact','Compact'],['comfortable','Comfortable'],['large','Large']]}/>
   <Choice native={native} name="tempoShape" title="Tempo shape" choices={[['relay','Relay'],['accord','Accord'],['d20','D20'],['crest','Crest'],['meter','Meter'],['clippy','Clippy']]}/>
   <Choice native={native} name="tempoPalette" title="Tempo color" choices={[['blue','Blue'],['cyan','Cyan'],['amber','Amber'],['crimson','Crimson'],['green','Green'],['purple','Purple'],['cyan-amber','Cyan & amber'],['purple-blue','Purple & blue']]}/>
   <Choice native={native} name="tempoFinish" title="Tempo finish" choices={[['clear','Clear'],['dark','Dark']]}/>
-  </details>
+  </details>}
  </section>;
  if(group==='updates')return <section className="a-native-settings-block" aria-label="Installation updates"><h4>Amplifier on {s.deviceName}</h4>
-  <p role="status">{s.updates.summary}</p><div className="a-native-setting-controls"><Action native={native} action="update-check" disabled={!s.updates.canCheck}>{s.connectedHost?.isLocal===true?'Check for updates':'Check desktop app updates'}</Action>{s.updates.canUpdate&&<Action native={native} action="update-install">Update Amplifier</Action>}</div>
+  <p role="status">{s.updates.summary}</p><div className="a-native-setting-controls"><Action native={native} action="update-check" disabled={!s.updates.canCheck&&!s.updates.canRefresh}>{s.updates.canRefresh?'Refresh status':s.connectedHost?.isLocal===true?'Check for updates':'Check desktop app updates'}</Action>{(s.updates.canUpdate||s.updates.canFinish)&&<Action native={native} action="update-install">{s.updates.canFinish?'Reopen to finish':'Update Amplifier'}</Action>}</div>
   {typeof s.updates.automatic==='boolean'&&<details><summary>Desktop update details</summary><Row title="Check for desktop app updates automatically"><input type="checkbox" aria-label="Check for desktop app updates automatically" checked={s.updates.automatic} disabled={!!native.pending} onChange={event=>native.perform('update-automatic',{value:event.target.checked})}/></Row></details>}
   {service.canRepair&&<details><summary>Repair this installation</summary><p>Repair keeps your chats and settings.</p><Action native={native} action="repair">Open repair…</Action></details>}
  </section>;
- if(group==='privacy')return <section className="a-native-settings-block" aria-label="Local access and installation"><h4>Connected app access</h4>{scope}{s.currentConnectionId?<Action native={native} action="manage-devices">Manage connected apps…</Action>:<p>Open a saved workspace to review its connected apps.</p>}
-  <details><summary>Reset or remove</summary>{service.canReset&&<Action native={native} action="reset">Reset preferences…</Action>}{service.canRemoveHost&&<Action native={native} action="remove-host">Remove local service…</Action>}{s.canRemoveApp&&<Action native={native} action="remove-app">Remove Amplifier app…</Action>}</details>
+ const removable=service.canReset||service.canRemoveHost||s.canRemoveApp;
+ if(group==='privacy'&&!s.canManageDevices&&!removable)return null;
+ if(group==='privacy')return <section className="a-native-settings-block" aria-label="Local access and installation"><h4>{s.canManageDevices?'Connected app access':'Installation'}</h4>{scope}{s.canManageDevices&&(s.currentConnectionId?<Action native={native} action="manage-devices">Manage connected apps…</Action>:<p>Open a saved workspace to review its connected apps.</p>)}
+  {removable&&<details><summary>Reset or remove</summary>{service.canReset&&<Action native={native} action="reset">Reset preferences…</Action>}{service.canRemoveHost&&<Action native={native} action="remove-host">Remove local service…</Action>}{s.canRemoveApp&&<Action native={native} action="remove-app">Remove Amplifier app…</Action>}</details>}
  </section>;
  return null;
 }
