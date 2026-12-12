@@ -1,6 +1,7 @@
 import React,{useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Paperclip} from 'lucide-react';
 import {MarkdownComposer} from './markdown-composer.jsx';
+import {DictationButton} from './dictation-controls.jsx';
 import {AttachmentStrip,readAttachment} from './chat-controls';
 import {dropFiles,isFileDrag} from './chat-file-drop.js';
 import {authenticationBoundary,onAuthenticationChange,onAuthenticationBaseline,assertReviewMutationCurrent,captureReviewMutation} from './api.js';
@@ -30,7 +31,7 @@ export function useQuestionAuthentication(){
 }
 
 export function QuestionCompose({label,text,document,onChange,onSend,busy,locked,unavailable=false,media}){
- const editorRef=useRef(null),inputRef=useRef(null);
+ const editorRef=useRef(null),inputRef=useRef(null),dictationControl=useRef(null);
  const [fileNotice,setFileNotice]=useState('');
  // A null media binding is the explicit external-agent text-only path, not a
  // successful native file read. Native readiness and recovery remain unchanged.
@@ -67,6 +68,7 @@ export function QuestionCompose({label,text,document,onChange,onSend,busy,locked
   <div className="a-question-compose-actions">
    {media&&<><input ref={inputRef} type="file" multiple hidden onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';if(!disabled)media.controller.add(files)}}/>
    <button type="button" className="a-soft" disabled={disabled||!media.ready||pending} onClick={()=>inputRef.current?.click()}><Paperclip size={16}/>Attach files</button></>}
+   <DictationButton draft={text} onChange={value=>onChange(value,null)} controlRef={dictationControl} disabled={disabled}/>
    <small className="a-caption" role={length>QUESTION_TEXT_LIMIT?'alert':undefined}>{length} / {QUESTION_TEXT_LIMIT}</small>
    <button type="submit" className="a-primary" data-action="question.answer" disabled={!canSubmit}>{busy?'Saving answer…':locked?'Confirm saved answer':'Submit answer'}</button>
   </div>
