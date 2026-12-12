@@ -1,6 +1,7 @@
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {request,authenticationBoundary,onAuthenticationChange} from './api';
 import {elicitationFields,initialElicitationValues,collectElicitation,elicitationLink,elicitationIdentity,urlConsentMatches} from './mcp-input.js';
+import './interaction-card.css';
 import './mcp-input.css';
 
 const inputPath=id=>`/api/smart-tools/operations/${encodeURIComponent(id)}/input`;
@@ -144,7 +145,7 @@ function Input({operation,input,serverName,requestInput}){
   return <div className="a-mcp-input-field" key={field.name}><label id={`${id}-label`} htmlFor={field.schema.type==='array'?undefined:id}>{field.label}{field.required&&<small>Required</small>}</label>{hint&&<p id={hint}>{field.description}</p>}{control}{message&&<p id={`${id}-error`} role="alert">{message}</p>}</div>;
  };
  const statusText=authChanged?'Sign in again before opening this request. Private input has been cleared.':['opened','pendingexternal'].includes(status)?(openedHere?'Website opened with your consent. Completion has not yet been confirmed.':'Website consent recorded. Completion has not yet been confirmed.'):status==='submitted'?'Response submitted to the task. Waiting for the provider’s next update.':status==='accepted'?(operation.task?'Response recorded. Continue tool work to send the answered inputs.':'Response sent to the tool. Waiting for its next update.'):status==='declined'?'Request declined. No answer was sent.':status==='cancelled'?'Information request cancelled. This does not confirm that tool work stopped.':status==='expired'?'This information request expired.':status==='completed'?'The provider confirmed this step is complete.':null;
- return <section className="a-mcp-input" aria-label="Tool information request" data-operation-id={operation.id} data-input-id={input.id} data-private="true">
+ return <section className="a-mcp-input a-interaction-card" data-attention={!statusText?'pending':undefined} aria-label="Tool information request" data-operation-id={operation.id} data-input-id={input.id} data-private="true">
   <p className="a-caption">Requested by <strong>{serverName||operation.serverId||'Connected tool'}</strong></p>
   <p className="a-mcp-input-origin">{input.serverOrigin}{input.requestOrigin&&input.requestOrigin!==input.serverOrigin&&<> · Request origin: {input.requestOrigin}</>}</p>
   {statusText?<p ref={statusTarget} tabIndex={-1} role="status">{statusText}</p>:!details?<button ref={trigger} type="button" className="a-primary" disabled={busy||authChanged} onClick={inspect}>{busy?'Loading request…':'Provide information'}</button>:<>

@@ -179,3 +179,43 @@ test('history entry uses the rendered chat and retains an unconfirmed opening er
  assert.equal(root.root.findByType('button').props.disabled,false);
  await act(async()=>root.unmount());
 });
+
+test('capability card keeps default pending copy minimal and exposes Access settings when provided',async()=>{
+ let root,openedAccess=0;
+ const dispatch=async action=>{
+  if(action==='capability.read')return {
+   accepted:true,
+   result:{
+    accessMode:'ask',
+    effects:{model_defaults:'Change saved model and routing defaults'},
+    grants:[],
+    request:{
+     id:'capability:one',status:'pending',canDecide:true,canDismiss:false,
+     reason:'Update global provider default models',
+     detail:'This request is current and awaiting your decision. Reviewing it does not start work.',
+     effects:['model_defaults'],scopes:['global'],requestHash:'hash-1',revision:1,expiresAt:null,
+     scopeCovered:false,
+    },
+   },
+  };
+  return {accepted:true};
+ };
+ try{
+  await act(async()=>{root=create(React.createElement(ApprovalPanel,{
+   session:{id:'chat-1',approvals:[{id:'capability:one',status:'pending',prompt:'Update global provider default models'}]},
+   dispatch,onOpenAccess:()=>{openedAccess++},
+  }))});
+  const text=JSON.stringify(root.toJSON());
+  assert.match(text,/Allow configuration changes\?/);
+  assert.match(text,/Global settings/);
+  assert.match(text,/Change saved model and routing defaults/);
+  assert.doesNotMatch(text,/No time-based expiry was specified|Reviewing it does not start work|until Stop, revocation/);
+  const accessBtn=root.root.findAllByType('button').find(b=>b.children.join('')==='Access settings');
+  assert.ok(accessBtn,'Access settings button should be rendered when onOpenAccess is provided');
+  await act(async()=>accessBtn.props.onClick());
+  assert.equal(openedAccess,1);
+  const scopeBtn=root.root.findAllByType('button').find(b=>b.children.join('')==='Review current scope');
+  await act(async()=>scopeBtn.props.onClick());
+  assert.match(JSON.stringify(root.toJSON()),/Current configuration scope.*Scopes:.*global/);
+ }finally{await act(async()=>root?.unmount())}
+});

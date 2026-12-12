@@ -1,5 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Check} from 'lucide-react';
+import {InteractionCard,InteractionNote} from './interaction-card.jsx';
+
+const SCOPE_LABELS={global:'Global settings',project:'Project settings',local:'Workspace settings',session:'This chat'};
+const formatScopes=scopes=>(scopes||[]).map(scope=>SCOPE_LABELS[scope]||scope).join(', ');
 
 // Private bundled scheduling hint, not permission. Only this exact card path
 // leaves the document queue; grant administration keeps its existing ordering.
@@ -78,7 +82,7 @@ export function createCapabilityStopFence({request,clientId,timeoutMs=5000}={}){
 export const stopFailureOutcome=(error,postStarted)=>!postStarted||
  (error?.code==='session_busy'&&error.status===409)?'not-applied':'unknown';
 
-function CapabilityApprovalCard({approval,sessionId,dispatch,freshnessKey}){
+function CapabilityApprovalCard({approval,sessionId,dispatch,freshnessKey,eyebrow,onOpenAccess}){
  const [snapshot,setSnapshot]=useState(null),[comment,setComment]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[review,setReview]=useState(false);
  const sequence=useRef(0),locked=useRef(false),mounted=useRef(true);
  const cardDispatch=(action,args,readToken)=>dispatch(action,args,{capabilityCard:true,...(readToken?{capabilityRead:readToken}:{})});
@@ -92,8 +96,8 @@ function CapabilityApprovalCard({approval,sessionId,dispatch,freshnessKey}){
  useEffect(()=>{
   mounted.current=true;
   const refresh=()=>read().catch(e=>mounted.current&&setError(e.message));
-  refresh();window.addEventListener('focus',refresh);
-  return()=>{mounted.current=false;sequence.current++;window.removeEventListener('focus',refresh)};
+  refresh();if(typeof window!=='undefined')window.addEventListener('focus',refresh);
+  return()=>{mounted.current=false;sequence.current++;if(typeof window!=='undefined')window.removeEventListener('focus',refresh)};
  },[sessionId,approval.id,approval.status,approval.dismissedAt,freshnessKey]);
  const request=snapshot?.request;
  useEffect(()=>{
@@ -126,33 +130,38 @@ function CapabilityApprovalCard({approval,sessionId,dispatch,freshnessKey}){
    try{await read()}catch{}
   }finally{locked.current=false;if(mounted.current)setBusy(false)}
  };
- return <div data-approval-id={approval.id}>
-  <strong>{request?.canDecide?'Allow configuration changes?':'Configuration request'}</strong>
-  <p>{request?.reason||approval.prompt||approval.description}</p>
-  <p role="status">{request?.detail||approval.detail||'Checking current permission…'}</p>
-  {approval.deliveryError&&<p role="status">{approval.deliveryError}</p>}
-  {request?.effects?.length>0?<div><ul>{request.effects.map(effect=><li key={effect}>{snapshot.effects[effect]||effect}</li>)}</ul><p>Scopes: {request.scopes.join(', ')}. This conversation only, until Stop, revocation, or expiry.</p></div>:approval.details&&<pre>{typeof approval.details==='string'?approval.details:JSON.stringify(approval.details,null,2)}</pre>}
-  {request&&request.status!=='unavailable'&&<p>{request.expiresAt?`Expires: ${new Date(request.expiresAt*1000).toLocaleString()}`:'No time-based expiry was specified.'}</p>}
-  {(request?.canDecide||comment)&&<label className="a-field">Note to Amplifier (optional)
-   <textarea aria-label="Note to Amplifier (optional)" maxLength={4000} rows={3} value={comment} disabled={busy}
-    onChange={e=>setComment(e.target.value)}/>
-  </label>}
-  {!request?.canDecide&&comment&&<p className="a-caption">Dismissal keeps this note in permission history only. It is not sent to Amplifier.</p>}
-  {error&&<p role="alert">{error}</p>}
-  <div className="a-dialog-actions">
-   {request?.canDecide&&<><button className="a-primary" data-action="approval.respond" disabled={busy} onClick={()=>perform('approve')}><Check/>Allow</button><button className="a-soft" data-action="approval.respond" disabled={busy} onClick={()=>perform('deny')}>Deny</button></>}
-   {request?.canDismiss&&<button className="a-soft" data-action="capability.revoke" disabled={busy} onClick={()=>perform('dismiss')}>Dismiss old request</button>}
-   <button className="a-link" data-action="capability.read" disabled={busy} onClick={async()=>{setReview(true);try{await read();setError('')}catch(e){setError(e.message)}}}>Review current scope</button>
-  </div>
-  {review&&snapshot&&<section aria-label="Current configuration scope">
-   <h3>Current configuration scope</h3>
-   <p>{snapshot.accessMode==='full'?'Full access is selected for this chat. An expired request does not turn it off.':snapshot.request.scopeCovered==null?'Coverage cannot be confirmed from the available scope and permission records.':snapshot.request.scopeCovered?'Existing permission covers the changes listed in this request. No new permission is needed for that scope.':'No current permission covers all changes listed in this request.'}</p>
-   <p>This review does not request permission, start work, or repeat an earlier operation. Dismissal does not undo any earlier effects.</p>
-   <ul>{snapshot.grants.filter(grant=>grant.usable).map(grant=><li key={grant.id}>{grant.effects.map(effect=>snapshot.effects[effect]||effect).join('; ')} — {grant.scopes.join(', ')}</li>)}</ul>
-   {snapshot.truncated&&<p>Showing the newest {snapshot.limit} saved grants. Coverage checks current applicable grants separately; an incomplete check stays unconfirmed.</p>}
-   <button className="a-link" onClick={()=>setReview(false)}>Close scope review</button>
-  </section>}
- </div>;
+ const statusMessage=!request?(approval.detail||'Checking permission…'):(!request.canDecide?(request.detail||approval.detail):'');
+ const badge=request?.scopes?.length?formatScopes(request.scopes):undefined;
+ const primaryActions=<>
+  {request?.canDecide&&<><button type="button" className="a-primary" data-action="approval.respond" disabled={busy} onClick={()=>perform('approve')}><Check/>Allow</button><button type="button" className="a-soft" data-action="approval.respond" disabled={busy} onClick={()=>perform('deny')}>Deny</button></>}
+  {request?.canDismiss&&<button type="button" className="a-soft" data-action="capability.revoke" disabled={busy} onClick={()=>perform('dismiss')}>Dismiss old request</button>}
+ </>;
+ const secondaryActions=<>
+  <button type="button" className="a-link" data-action="capability.read" disabled={busy} onClick={async()=>{setReview(true);try{await read();setError('')}catch(e){setError(e.message)}}}>Review current scope</button>
+  {onOpenAccess&&<button type="button" className="a-link" disabled={busy} onClick={onOpenAccess}>Access settings</button>}
+ </>;
+ const scopeReview=review&&snapshot&&<section className="a-interaction-details" aria-label="Current configuration scope">
+  <h3>Current configuration scope</h3>
+  <p>{snapshot.accessMode==='full'?'Full access is selected for this chat. An expired request does not turn it off.':snapshot.request.scopeCovered==null?'Coverage cannot be confirmed from the available scope and permission records.':snapshot.request.scopeCovered?'Existing permission covers the changes listed in this request. No new permission is needed for that scope.':'No current permission covers all changes listed in this request.'}</p>
+  {request?.scopes?.length>0&&<p>Scopes: {request.scopes.join(', ')}. Applies to this conversation until stopped, revoked, or expired.</p>}
+  <p>This review does not request permission, start work, or repeat an earlier operation. Dismissal does not undo any earlier effects.</p>
+  {snapshot.grants.filter(grant=>grant.usable).length>0&&<ul>{snapshot.grants.filter(grant=>grant.usable).map(grant=><li key={grant.id}>{grant.effects.map(effect=>snapshot.effects[effect]||effect).join('; ')} — {grant.scopes.join(', ')}</li>)}</ul>}
+  {snapshot.truncated&&<p>Showing the newest {snapshot.limit} saved grants. Coverage checks current applicable grants separately; an incomplete check stays unconfirmed.</p>}
+  <button type="button" className="a-link" onClick={()=>setReview(false)}>Close scope review</button>
+ </section>;
+ return <InteractionCard as="div" data-approval-id={approval.id} attention={request?.canDecide?'pending':undefined}
+  kind={eyebrow} kindHeading={!!eyebrow} badge={badge}
+  title={request?.canDecide?'Allow configuration changes?':'Configuration request'}
+  actions={primaryActions} secondaryActions={secondaryActions} extra={scopeReview}>
+  <p className="a-interaction-body">{request?.reason||approval.prompt||approval.description}</p>
+  {request?.effects?.length>0?<ul className="a-interaction-effects">{request.effects.map(effect=><li key={effect}>{snapshot.effects[effect]||effect}</li>)}</ul>:approval.details&&<pre>{typeof approval.details==='string'?approval.details:JSON.stringify(approval.details,null,2)}</pre>}
+  {request?.expiresAt&&<p className="a-interaction-meta">Expires {new Date(request.expiresAt*1000).toLocaleString()}</p>}
+  {statusMessage&&<p className="a-interaction-status" role="status">{statusMessage}</p>}
+  {approval.deliveryError&&<p className="a-interaction-status" role="status">{approval.deliveryError}</p>}
+  {(request?.canDecide||comment)&&<InteractionNote value={comment} onChange={setComment} disabled={busy}/>}
+  {!request?.canDecide&&comment&&<p className="a-interaction-meta">Dismissal keeps this note in permission history only. It is not sent to Amplifier.</p>}
+  {error&&<p className="a-interaction-error" role="alert">{error}</p>}
+ </InteractionCard>;
 }
 
 export function approvalGroups(session){
@@ -174,7 +183,7 @@ export function PermissionHistory({session}){
  </div>;
 }
 
-export function ApprovalPanel({session,act,dispatch,freshnessKey,canvasDraft}){
+export function ApprovalPanel({session,act,dispatch,freshnessKey,canvasDraft,onOpenAccess}){
  const {pending,retired,history}=approvalGroups(session);
  const [error,setError]=useState(''),[opening,setOpening]=useState(false);
  const openHistory=async()=>{
@@ -185,22 +194,23 @@ export function ApprovalPanel({session,act,dispatch,freshnessKey,canvasDraft}){
   }catch(e){setError(e.message)}finally{setOpening(false)}
  };
  if(!pending.length&&!retired.length&&!history.length)return null;
+ const items=[...pending,...retired];
+ const heading=pending.length?'Needs your attention':'Previous permission requests';
  return <>
- {(pending.length>0||retired.length>0)&&<section className="a-card a-approvals" data-part="approvals">
-  <div className="a-card-header"><h2>{pending.length?'Needs your attention':'Previous permission requests'}</h2></div>
-  {[...pending,...retired].map(approval=><ApprovalCard key={`${session.id}:${approval.id}`} approval={approval} sessionId={session.id} act={act} dispatch={dispatch} freshnessKey={freshnessKey}/>)}
+ {(pending.length>0||retired.length>0)&&<section className="a-approvals" data-part="approvals" aria-label={heading} data-pending={pending.length>0||undefined} tabIndex={pending.length>0?-1:undefined}>
+  {items.map((approval,index)=><ApprovalCard key={`${session.id}:${approval.id}`} approval={approval} sessionId={session.id} act={act} dispatch={dispatch} freshnessKey={freshnessKey} eyebrow={index===0?heading:undefined} onOpenAccess={onOpenAccess}/>)}
  </section>}
  {history.length>0&&<div className="a-permission-history-entry"><button type="button" className="a-link" aria-controls="workspace-canvas" disabled={opening} onClick={openHistory}>Permissions history ({history.length})</button>{error&&<p role="alert">{error}</p>}</div>}
  </>;
 }
 
-export function ApprovalCard({approval,sessionId,act,dispatch,freshnessKey}){
- if(approval.source==='external')return <ExternalApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash])} {...{approval,sessionId,act}}/>;
- if(approval.id?.startsWith('capability:'))return <CapabilityApprovalCard {...{approval,sessionId,dispatch,freshnessKey}}/>;
- return <NativeApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act}}/>;
+export function ApprovalCard({approval,sessionId,act,dispatch,freshnessKey,eyebrow,onOpenAccess}){
+ if(approval.source==='external')return <ExternalApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
+ if(approval.id?.startsWith('capability:'))return <CapabilityApprovalCard {...{approval,sessionId,dispatch,freshnessKey,eyebrow,onOpenAccess}}/>;
+ return <NativeApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
 }
 
-function ExternalApprovalCard({approval,sessionId,act}){
+function ExternalApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
  const [busy,setBusy]=useState(false),[submitted,setSubmitted]=useState(false),[error,setError]=useState('');
  const mounted=useRef(true),locked=useRef(false),current=useRef(null);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
@@ -221,28 +231,31 @@ function ExternalApprovalCard({approval,sessionId,act}){
   finally{if(mounted.current)setBusy(false)}
  };
  const remembered=valid&&options.some(option=>option.kind.endsWith('_always'));
- return <div data-approval-id={approval.id} aria-busy={busy||undefined}>
-  <strong>{approval.title||'Approval requested'}</strong>
-  <p>Requested by {approval.agentLabel||'the external agent'}.</p>
-  <p>{approval.prompt||approval.message||approval.description}</p>
+ const primaryActions=valid&&options.map(option=><button key={option.optionId} type="button"
+  className={option.kind==='allow_once'?'a-primary':'a-soft'} data-action="approval.respond"
+  disabled={!pending||busy||submitted} onClick={()=>respond(option)}>{option.name}</button>);
+ const secondaryActions=onOpenAccess&&<button type="button" className="a-link" disabled={busy} onClick={onOpenAccess}>Access settings</button>;
+ return <InteractionCard as="div" data-approval-id={approval.id} aria-busy={busy||undefined}
+  attention={pending?'pending':undefined} kind={eyebrow} kindHeading={!!eyebrow}
+  badge={`Requested by ${approval.agentLabel||'the external agent'}`}
+  title={approval.title||'Approval requested'}
+  actions={primaryActions} secondaryActions={secondaryActions}>
+  <p className="a-interaction-body">{approval.prompt||approval.message||approval.description}</p>
   {approval.details!=null&&<pre>{typeof approval.details==='string'?approval.details:JSON.stringify(approval.details,null,2)}</pre>}
-  {approval.policyDescription&&<p>{approval.policyDescription}</p>}
-  {remembered&&<p className="a-caption">{approval.policyDescription
+  {approval.policyDescription&&<p className="a-interaction-meta">{approval.policyDescription}</p>}
+  {remembered&&<p className="a-interaction-meta">{approval.policyDescription
    ?'Always choices apply to matching requests for this agent across chats. Review or revoke them in the agent’s approval settings.'
    :'The agent controls how an Always choice is remembered.'}</p>}
-  {approval.authorityLifetime==='conversation'&&<p className="a-caption">An allowed operation remains subject to this conversation’s Stop, revocation and expiry.</p>}
-  {approval.deliveryError&&<p role="status">{approval.deliveryError}</p>}
-  {error&&<p role="alert">{error}</p>}
-  {!valid&&<p role="status">The agent’s approval choices are unavailable. No decision was sent.</p>}
-  {!pending&&<p role="status">This request is no longer awaiting a decision.</p>}
-  {submitted&&!error&&<p role="status">{busy?'Sending your decision…':'Decision sent. Waiting for the agent to continue…'}</p>}
-  <div className="a-dialog-actions">{valid&&options.map(option=><button key={option.optionId}
-   className={option.kind==='allow_once'?'a-primary':'a-soft'} data-action="approval.respond"
-   disabled={!pending||busy||submitted} onClick={()=>respond(option)}>{option.name}</button>)}</div>
- </div>;
+  {approval.authorityLifetime==='conversation'&&<p className="a-interaction-meta">An allowed operation remains subject to this conversation’s Stop, revocation and expiry.</p>}
+  {approval.deliveryError&&<p className="a-interaction-status" role="status">{approval.deliveryError}</p>}
+  {error&&<p className="a-interaction-error" role="alert">{error}</p>}
+  {!valid&&<p className="a-interaction-status" role="status">The agent’s approval choices are unavailable. No decision was sent.</p>}
+  {!pending&&<p className="a-interaction-status" role="status">This request is no longer awaiting a decision.</p>}
+  {submitted&&!error&&<p className="a-interaction-status" role="status">{busy?'Sending your decision…':'Decision sent. Waiting for the agent to continue…'}</p>}
+ </InteractionCard>;
 }
 
-function NativeApprovalCard({approval,sessionId,act}){
+function NativeApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
  const [comment,setComment]=useState(''),[busy,setBusy]=useState(false),[submitted,setSubmitted]=useState(false),[error,setError]=useState('');
  const locked=useRef(false),mounted=useRef(true),current=useRef(null);
  const rendered={approval,sessionId,comment};current.current=rendered;
@@ -256,19 +269,18 @@ function NativeApprovalCard({approval,sessionId,act}){
    if(result?.accepted!==true||result.decisionApplied===false)throw Error(result?.error||'No confirmed decision receipt was returned.');
   }catch(e){if(mounted.current)setError('Decision not confirmed. Check the chat’s current request before deciding again. Your note is kept; nothing was resent. '+e.message)}finally{if(mounted.current)setBusy(false)}
  };
- return <div data-approval-id={approval.id}>
-  <strong>{approval.title||approval.tool||'Approval requested'}</strong>
-  <p>{approval.prompt||approval.message||approval.description}</p>
-  {approval.deliveryError&&<p role="status">{approval.deliveryError}</p>}
+ const primaryActions=<><button type="button" className="a-primary" data-action="approval.respond" disabled={!awaiting||busy||submitted} onClick={()=>respond('approve')}><Check/>Allow</button><button type="button" className="a-soft" data-action="approval.respond" disabled={!awaiting||busy||submitted} onClick={()=>respond('deny')}>Deny</button></>;
+ const secondaryActions=onOpenAccess&&<button type="button" className="a-link" disabled={busy} onClick={onOpenAccess}>Access settings</button>;
+ return <InteractionCard as="div" data-approval-id={approval.id} attention={awaiting?'pending':undefined}
+  kind={eyebrow} kindHeading={!!eyebrow}
+  title={approval.title||approval.tool||'Approval requested'}
+  actions={primaryActions} secondaryActions={secondaryActions}>
+  <p className="a-interaction-body">{approval.prompt||approval.message||approval.description}</p>
+  {approval.deliveryError&&<p className="a-interaction-status" role="status">{approval.deliveryError}</p>}
   {approval.details&&<pre>{typeof approval.details==='string'?approval.details:JSON.stringify(approval.details,null,2)}</pre>}
-  <label className="a-field">Note to Amplifier (optional)
-   <textarea aria-label="Note to Amplifier (optional)" maxLength={4000} rows={3} value={comment} disabled={busy||submitted}
-    onChange={e=>setComment(e.target.value)} placeholder="Explain your decision or suggest what to do next…"/>
-  </label>
-  <p className="a-caption">Your note goes with either decision. Choose Deny if the proposed action needs to change.</p>
-  {error&&<p role="alert">{error}</p>}
-  {!awaiting&&<p role="status">This request is no longer awaiting a decision.</p>}
-  {submitted&&!error&&<p role="status">{busy?'Sending your decision…':'Decision sent. Waiting for the chat to update…'}</p>}
-  <div className="a-dialog-actions"><button className="a-primary" data-action="approval.respond" disabled={!awaiting||busy||submitted} onClick={()=>respond('approve')}><Check/>Allow</button><button className="a-soft" data-action="approval.respond" disabled={!awaiting||busy||submitted} onClick={()=>respond('deny')}>Deny</button></div>
- </div>;
+  <InteractionNote value={comment} onChange={setComment} disabled={busy||submitted} placeholder="Add a note or suggest a different approach (optional)…"/>
+  {error&&<p className="a-interaction-error" role="alert">{error}</p>}
+  {!awaiting&&<p className="a-interaction-status" role="status">This request is no longer awaiting a decision.</p>}
+  {submitted&&!error&&<p className="a-interaction-status" role="status">{busy?'Sending your decision…':'Decision sent. Waiting for the chat to update…'}</p>}
+ </InteractionCard>;
 }

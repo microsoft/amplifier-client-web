@@ -6,6 +6,7 @@ import {AttachmentStrip} from './chat-controls';
 import {clientResume,captureReviewMutation,assertReviewMutationCurrent,authenticationBoundary} from './api';
 import {QuestionCompose,useQuestionMedia,useQuestionAuthentication} from './question-compose.jsx';
 import {questionComposeScope,questionComposeKey,readQuestionDraft,readQuestionAnswer,writeQuestionDraft,questionDraftStorage,questionActionRefused,questionTextLength,QUESTION_TEXT_LIMIT} from './question-compose.js';
+import './interaction-card.css';
 import './questions.css';
 import {DisclosureRail} from './disclosure-rail.jsx';
 
@@ -133,8 +134,8 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
    <strong>{q.status==='answered'?'Answered':'Closed question'}</strong>
    <span><ReactMarkdown allowedElements={['strong','em','del','code','br']} unwrapDisallowed skipHtml>{q.answer?.text||q.prompt}</ReactMarkdown></span>
   </summary>
-  <article className="a-question" aria-label={`Question ${q.id}`} data-question-id={q.id}>
-  <div className="a-question-kind">{q.status==='pending'?(q.required?'Your answer is needed':'Optional question'):q.status==='answered'?'Answered':'Closed question'}</div>
+  <article className="a-question a-interaction-card" data-attention={q.status==='pending'?'pending':undefined} aria-label={`Question ${q.id}`} data-question-id={q.id}>
+  <div className="a-question-kind a-interaction-kind">{q.status==='pending'?(q.required?'Your answer is needed':'Optional question'):q.status==='answered'?'Answered':'Closed question'}</div>
   {q.status==='pending'?<div key="prompt">{original}</div>:<div key="answer" className="a-question-result" role="status">
    {q.status==='answered'?<><strong>Your answer:</strong><Markdown text={q.answer.text} userContent fileContext={fileContext}/><AttachmentStrip items={q.answer.attachments} act={dispatch} sessionId={sessionId}/><small>{delivery==='accepted'?'Answer saved and delivered to Amplifier.':delivery==='sending'?'Answer saved. Confirming delivery…':delivery==='rejected'?'Answer saved; not delivered.': 'Answer saved. Delivery is unconfirmed; it has not been sent again.'}</small>{q.delivery?.message&&delivery!=='accepted'&&<p>{q.delivery.message}</p>}</>:<small>{q.status==='superseded'?'Replaced by a newer question.':'Question cancelled without an answer.'}</small>}
    {reminderDismissed(q)&&<p className="a-caption">Reminder cleared. The saved answer and delivery status are kept.</p>}
