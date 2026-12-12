@@ -117,7 +117,7 @@ export function SettingsExperience({state,chatHelpersSupported=true,session,act,
  else if(page==='updates')content=<UpdateSettings {...props} nativeSettings={native.available&&native.state?.connectedHost?.isLocal===true}/>;
  else if(page==='ready-conversations')content=state.runtime?.retention?<WorkerRetentionSettings {...props}/>:<p>This host does not expose conversation readiness settings.</p>;
  else if(page==='install-app')content=nativeWindow?null:<InstallAppSettings/>;
- else if(page==='computers'||page==='desktop')content=<><ComputersSettings {...props} integrated={native.available}/><details><summary>Advanced connections</summary><button className="a-link" type="button" onClick={()=>navigate('linked-instances')}>Connections between Amplifiers</button></details></>;
+ else if(page==='computers'||page==='desktop')content=<><ComputersSettings {...props} integrated={native.available}/><details><summary>Advanced connections</summary><button className="a-link" type="button" data-settings-destination="linked-instances" onClick={()=>navigate('linked-instances')}>Connections between Amplifiers</button></details></>;
  else content=<MaintenanceSettings {...props}/>;
  const nativePage={general:'chat-input',computers:'computers',appearance:'notifications',updates:'updates',privacy:'privacy'}[localGroup];
  return <>{native.available&&page===nativePage&&<NativeSettingsContent native={native} group={localGroup}/>} {content}</>;
