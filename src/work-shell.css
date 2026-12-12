@@ -262,6 +262,7 @@
 #amp-one .a-transcript-viewport>.a-conversation-rail{inset:16px auto 16px 4px;max-height:calc(100% - 32px)}
 #amp-one .a-chat-jump{flex:none;display:flex;justify-content:center;padding:4px 0 8px}
 #amp-one .a-chat-jump button{pointer-events:auto;position:static;display:inline-flex;align-items:center;justify-content:center;min-width:44px;width:44px;min-height:44px;height:44px;padding:0;border:1px solid var(--a-line);background:var(--a-surface);color:var(--a-ink);box-shadow:0 2px 8px #0003;border-radius:50%}
+#amp-one .a-chat-jump[data-question] button{width:auto;gap:8px;padding-inline:14px;border-radius:24px}
 #amp-one .a-chat-jump button:focus-visible{outline:2px solid var(--a-accent);outline-offset:3px}
 #amp-one .a-chat-jump svg{width:22px;height:22px}
 #amp-one .a-messages .a-timeline-notices:empty{display:none}

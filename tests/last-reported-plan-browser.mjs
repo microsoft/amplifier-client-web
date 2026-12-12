@@ -32,11 +32,13 @@ try{
   try{
    const value=shell.response(req);if(value!==undefined)return await route.fulfill({json:value});
    if(path==='/api/state')return await route.fulfill({json:shell.state()});
+   if(path==='/api/conversation/navigation')return await route.fulfill({json:{turns:[],totalMessages:1}});
    if(path==='/api/view')return await route.fulfill({json:{accepted:true}});
    if(path==='/api/outputs/media')return await route.fulfill({json:{items:[],overflow:false,mediaRevision:0}});
    if(path==='/api/actions'&&req.method()==='GET')return await route.fulfill({json:[]});
    if(path==='/api/actions'){
     const envelope=req.postDataJSON(),body=envelope.action==='shell.command'?envelope.args:envelope;calls.push(body);
+    if(body.action==='computers.list')return await route.fulfill({json:{accepted:true,result:{items:[]}}});
     if(body.action==='theme.list'){assert.deepEqual(body.args,{});return await route.fulfill({json:{accepted:true,result:{items:[],errors:[]}}})}
     assert.ok(['view.update','shell.report'].includes(body.action),'Unexpected action '+body.action);
     if(body.action==='view.update')state={...state,view:{...state.view,...body.args.patch}};
@@ -71,9 +73,10 @@ try{
  await expect(plan()).toHaveText(before,{useInnerText:true});
  await expect(plan()).not.toContainText('Failed');await expect(plan()).not.toContainText('Runtime claim');
  checkpoints.push('Reported statuses and collapsed summary do not infer execution state');
- // Only the explicit older-page action reads history. It must not freeze the
+ // Only an upward scroll requests older history. It must not freeze the
  // selected chat checklist, remount the composer, or start Plan work.
- await page.getByRole('button',{name:'Load earlier conversation',exact:true}).click();await expect.poll(()=>reads.length).toBe(1);
+ await page.locator('.a-messages').evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'))});
+ await page.locator('.a-messages').hover();await page.mouse.wheel(0,-180);await expect.poll(()=>reads.length).toBe(1);
  await setPlan(report('Updated list'));
  await expect(plan()).toContainText('Updated list active');await expect(plan()).not.toContainText('Reported list active');
  releaseHistory();await expect(page.locator('[data-message-id="older"]')).toBeVisible();
@@ -105,7 +108,7 @@ try{
  const bounds=await plan().boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);
  checkpoints.push('Narrow layout retains Plan within the viewport');
  assert.deepEqual(errors,[]);assert.deepEqual(routeErrors,[]);assert.equal(reads.length,1);
- assert.ok(calls.every(row=>['theme.list','view.update','shell.report'].includes(row.action)));
+ assert.ok(calls.every(row=>['theme.list','computers.list','view.update','shell.report'].includes(row.action)));
 }catch(error){failure=error;throw error}
 finally{
  closing=true;releaseHistory?.();

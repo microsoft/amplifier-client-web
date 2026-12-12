@@ -95,7 +95,7 @@ try{
    const branches=grouped.locator('.a-work-group-body>[data-part=execution]');await expect(branches).toHaveCount(2);
    await expect(branches.locator(':scope>.a-execution-turn-line')).toHaveCount(0);
    const questions=page.getByRole('region',{name:'Questions',exact:true});
-   for(const selector of ['.a-question-alternative','.a-question-context']){
+   for(const selector of ['.a-question-alternative']){
     const disclosure=questions.locator(selector);await disclosure.locator('summary').click();metrics.push({label,selector,geometry:await assertDisclosureBody(disclosure,'.a-question-disclosure-body',label+selector)});
     if(selector==='.a-question-alternative')assert.equal(await disclosure.getByRole('textbox').count(),1);
    }

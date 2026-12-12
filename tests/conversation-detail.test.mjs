@@ -187,14 +187,14 @@ test('paired history failure preserves both windows and a retry commits them tog
  function Probe(){detail=useConversationDetail(value);return detail.controls}
  try{
   await act(async()=>{root=create(React.createElement(Probe))});
-  let loading;await act(async()=>{loading=detail.earlier()});
+  let loading;await act(async()=>{loading=detail.earlier('all')});
   assert.equal(pending.length,2);
   await act(async()=>pending[1](response({items:[{id:'g-first'}],turns:[],offset:0,before:null})));
   assert.equal(detail.session.execution.segments.length,0);
   await act(async()=>{pending[0](new Response(JSON.stringify({error:'Unavailable'}),{status:503}));await loading});
   assert.equal(detail.session.messages.length,1);assert.equal(detail.session.execution.segments.length,0);
   assert.equal(root.root.findAllByProps({role:'alert'}).length,1);
-  pending=[];await act(async()=>{loading=detail.earlier()});
+  pending=[];await act(async()=>{loading=detail.earlier('all')});
   await act(async()=>{pending[0](response({items:[{id:'one-first'}],offset:0}));pending[1](response({items:[{id:'g-first'}],turns:[],offset:0,before:null}));await loading});
   assert.deepEqual(detail.session.messages.map(row=>row.id),['one-first','one-last']);
   assert.equal(detail.session.execution.segments.length,1);assert.equal(detail.session.executionWindow.offset,0);
@@ -206,7 +206,7 @@ test('late history cannot attach to a chat after leaving and returning',async()=
  function Probe(){detail=useConversationDetail(value);return detail.controls}
  try{
   await act(async()=>{root=create(React.createElement(Probe))});
-  let loading;await act(async()=>{loading=detail.earlier()});
+  let loading;await act(async()=>{loading=detail.earlier('all')});
   value=source('two');await act(async()=>root.update(React.createElement(Probe)));
   value=source('one');await act(async()=>root.update(React.createElement(Probe)));
   await act(async()=>{pending[0](response({items:[{id:'stale'}],offset:0}));pending[1](response({items:[],turns:[],offset:0}));await loading});
@@ -243,7 +243,7 @@ test('unknown history totals page only on demand and consume opaque cursors with
  try{
   await act(async()=>{root=create(React.createElement(Probe))});
   assert.equal(calls.length,0,'mounting must not request old pages');
-  let loading;await act(async()=>{loading=detail.earlier()});
+  let loading;await act(async()=>{loading=detail.earlier('all')});
   assert.equal(calls.length,1);assert.equal(calls[0].searchParams.get('before'),'opaque-first');
   await act(async()=>{pending.shift()(response({mode:'cursor',items:[{id:'prior'}],hasEarlier:true,before:'opaque-second',offset:null,total:null}));await loading});
   assert.deepEqual(detail.session.messages.map(row=>row.id),['prior','window-last']);
@@ -306,18 +306,16 @@ test('frozen earlier history receives exact status correction without unfreezing
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });
 
-test('runtime history is explicit, separately paged, and never merged with saved web messages',async()=>{
- let detail,root,calls=[];const original=globalThis.fetch;
+test('ordinary chat keeps saved messages and exposes no alternate runtime-history mode',async()=>{
+ let detail,root;const original=globalThis.fetch;let calls=0;
  const value={...source('window'),nativeContinuation:{status:'available'},executionWindow:null};
- globalThis.fetch=async url=>{calls.push(new URL(url,'http://test'));return response({mode:'cursor',items:[{id:calls.length===1?'native-latest':'native-prior',displayOnly:true}],hasEarlier:calls.length===1,before:calls.length===1?'native-cursor':null})};
+ globalThis.fetch=async()=>{calls++;throw Error('Unexpected read')};
  function Probe(){detail=useConversationDetail(value);return detail.controls}
  try{
-  await act(async()=>{root=create(React.createElement(Probe))});assert.equal(calls.length,0);
-  await act(async()=>detail.openNativeHistory());assert.deepEqual(detail.session.messages.map(row=>row.id),['native-latest']);
-  await act(async()=>detail.earlier());assert.deepEqual(detail.session.messages.map(row=>row.id),['native-prior','native-latest']);
-  assert.ok(calls.every(url=>url.searchParams.get('native')==='true'));
-  assert.equal(calls[1].searchParams.get('before'),'native-cursor');
-  await act(async()=>detail.latest());assert.deepEqual(detail.session.messages.map(row=>row.id),['window-last']);
+  await act(async()=>{root=create(React.createElement(Probe))});
+  assert.equal(calls,0);assert.equal(detail.openNativeHistory,undefined);
+  assert.deepEqual(detail.session.messages.map(row=>row.id),['window-last']);
+  assert.equal(root.root.findAllByType('button').length,0);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });
 
@@ -341,4 +339,37 @@ test('booting without a selected session does not dereference an absent history 
   value=null;await act(async()=>root.update(React.createElement(Probe)));assert.equal(detail.session,null);
   value=source('loaded');await act(async()=>root.update(React.createElement(Probe)));assert.equal(detail.session.id,'loaded');
  }finally{await act(async()=>root?.unmount())}
+});
+
+
+test('ordinary earlier scrolling requests messages without saved execution pages',async()=>{
+ let detail,root;const original=globalThis.fetch,calls=[];
+ globalThis.fetch=async url=>{calls.push(new URL(url,'http://test'));return response({items:[{id:'prior'}],offset:0})};
+ function Probe(){detail=useConversationDetail(source('window'));return detail.controls}
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});await act(async()=>detail.earlier());
+  assert.deepEqual(calls.map(url=>url.searchParams.get('part')),['messages']);
+  assert.deepEqual(detail.session.messages.map(row=>row.id),['prior','window-last']);
+  assert.equal(root.root.findAllByType('button').length,0);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('a distant message jump continues automatically in both directions without a reading-mode toolbar',async()=>{
+ let detail,root;const original=globalThis.fetch,calls=[];let anchored=0;
+ const pages={middle:{messages:[{id:'middle'},{id:'newer'}],before:'older',after:'later'},
+  older:{messages:[{id:'older'},{id:'middle'}],before:null,after:'newer'},
+  later:{messages:[{id:'newer'},{id:'later'}],before:'middle',after:null}};
+ globalThis.fetch=async url=>{const id=new URL(url,'http://test').searchParams.get('messageId');calls.push(id);return response({...pages[id],execution:{nodes:[],turns:[],segments:[]}})};
+ function Probe(){detail=useConversationDetail(source('window'),()=>anchored++);return detail.controls}
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});await act(async()=>detail.around('middle'));
+  assert.equal(detail.hasEarlier,true);assert.equal(detail.hasLater,true);
+  await act(async()=>detail.earlier());
+  assert.equal(detail.hasEarlier,false);assert.equal(detail.hasLater,true);
+  assert.deepEqual(detail.session.messages.map(row=>row.id),['older','middle','newer']);
+  await act(async()=>detail.later());
+  assert.equal(detail.hasLater,false);assert.deepEqual(detail.session.messages.map(row=>row.id),['older','middle','newer','later']);
+  assert.deepEqual(calls,['middle','older','later']);assert.equal(anchored,2);
+  assert.equal(root.root.findAllByType('button').length,0);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });

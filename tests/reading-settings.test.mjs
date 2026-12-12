@@ -25,7 +25,7 @@ test('reading settings have exactly one local choice with three options and no s
   assert.deepEqual([...values],[['amplifier.chat.return.v1','follow']]);
  }finally{await act(async()=>root?.unmount());if(old)Object.defineProperty(globalThis,'localStorage',old);else delete globalThis.localStorage}
 });
-test('floating control is conditional, labelled, and its invariant action is explicit',async()=>{
+test('follow control is conditional, labelled, and follows when no question is pending',async()=>{
  let root,calls=0;
  try{
   const render=props=>React.createElement(TranscriptViewport,{onEnd:()=>calls++,...props},React.createElement('div',{className:'a-messages'}));
@@ -34,15 +34,31 @@ test('floating control is conditional, labelled, and its invariant action is exp
   await act(async()=>root.update(render({away:true,active:true})));
   const button=root.root.findByType('button');
   assert.equal(button.props['aria-label'],'End & follow');
-  assert.match(button.props['aria-description'],/^Agent activity or attention\./);
-  assert.match(button.props['aria-description'],/Pending cards may appear below the latest message\./);
+  assert.match(button.props['aria-description'],/^Agent activity\./);
+  assert.match(button.props['aria-description'],/Jump to the end and keep following new messages\./);
   assert.equal(button.props['data-tooltip'],`End & follow. ${button.props['aria-description']}`);
   assert.equal(button.props['aria-live'],undefined);
   await act(async()=>button.props.onClick());assert.equal(calls,1);
   await act(async()=>root.update(render({away:false,focused:true,active:false})));
   assert.equal(button.props['aria-label'],'End & follow');
-  assert.doesNotMatch(button.props['aria-description'],/Agent activity or attention/);
-  assert.match(button.props['aria-description'],/Pending cards may appear below the latest message\./);
+  assert.doesNotMatch(button.props['aria-description'],/Agent activity/);
+  assert.match(button.props['aria-description'],/Jump to the end and keep following new messages\./);
+ }finally{await act(async()=>root?.unmount())}
+});
+test('the same follow control prioritizes pending questions without sending or changing them',async()=>{
+ let root,ends=0;const visited=[];
+ const question={scrollIntoView:options=>visited.push(['scroll',options]),focus:options=>visited.push(['focus',options])};
+ const event={currentTarget:{closest:selector=>{assert.equal(selector,'.a-conversation');return {querySelector:query=>{assert.equal(query,'[data-part="questions"][data-pending]');return question;}}}}};
+ try{
+  for(const count of [1,2]){
+   const render=React.createElement(TranscriptViewport,{away:false,active:true,pendingQuestions:count,onEnd:()=>ends++});
+   await act(async()=>{if(root)root.update(render);else root=create(render)});
+   const buttons=root.root.findAllByType('button');assert.equal(buttons.length,1);
+   assert.equal(buttons[0].props['aria-label'],`${count} ${count===1?'question':'questions'} waiting`);
+   assert.equal(buttons[0].props['aria-description'],'Go to the first question waiting for your answer.');
+   await act(async()=>buttons[0].props.onClick(event));
+  }
+  assert.equal(ends,0);assert.deepEqual(visited,[['scroll',{block:'start'}],['focus',{preventScroll:true}],['scroll',{block:'start'}],['focus',{preventScroll:true}]]);
  }finally{await act(async()=>root?.unmount())}
 });
 test('a flat record-keyed notice retains local editor state and mount identity when its row changes',async()=>{

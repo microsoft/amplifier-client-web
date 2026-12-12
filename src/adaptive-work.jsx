@@ -77,7 +77,7 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
   const scrollPane=workspaceId?pane.current?.closest('.a-adaptive-home'):pane.current;
   if(ready&&scrollPane)return rememberHomeScroll(scrollPane,readingKey,workspaceId?'amplifier.work-reading.v1:'+identity:undefined);
  },[ready,readingKey,identity]);
- useEffect(()=>{if(!view.workHomeView)patch({workHomeView:mode,...(!workspaceId?{navPinned:level==='detailed'}:{})})},[view.workHomeView]);
+ useEffect(()=>{if(!view.workHomeView)patch({workHomeView:mode})},[view.workHomeView]);
  const flushSearch=()=>{clearTimeout(timer.current);const value=pendingSearch.current;pendingSearch.current=null;if(value!==null)patch({workHomeQuery:value,workHomePages:{}})};
  flush.current=flushSearch;
  const chooseScope=scope=>{if(pinnedScope)return;clearTimeout(timer.current);pendingSearch.current=null;setSearch('');patch({workHomeScope:scope,workHomeQuery:'',workHomePages:{}})};

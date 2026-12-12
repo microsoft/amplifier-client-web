@@ -192,7 +192,8 @@ test('saved observation windows and partial live tails do not invent whole-turn 
   const data={turns:[turn],nodes:[{id:'entry',kind:'tool',turnId:'window',label:'Recorded tool',phase:'recorded'}]};
   const html=renderToStaticMarkup(React.createElement(TurnTimeline,{data,turnId:'window',state:{view:{}},act}));
   assert.doesNotMatch(html,/a-execution-call-counts|a-execution-usage/);
-  assert.match(html,flags.observationWindow?/Recent saved work/:/Working/);
+  if(flags.observationWindow)assert.equal(html,'','unanchored saved activity is not a consumer history mode');
+  else assert.match(html,/Working/);
  }
 });
 

@@ -85,7 +85,10 @@ function followHistory(pane,canLoad,load,direction){
   const top=pane.scrollTop,forward=(top-previous)*direction>0;previous=top;
   const intended=armed;disarm();
   const distance=direction===1?pane.scrollHeight-pane.clientHeight-top:top;
-  if(disposed||busy||!intended||!forward||distance>120||!canLoad())return;
+  // At the physical boundary there may be no pixels left to move. A new
+  // directional gesture still asks for one page; mounting/restoration do not.
+  const boundary=direction===-1?top===0:top===Math.max(0,pane.scrollHeight-pane.clientHeight);
+  if(disposed||busy||!intended||(!forward&&!boundary)||distance>120||!canLoad())return;
   busy=true;Promise.resolve().then(()=>{if(!disposed&&canLoad())return load()})
    .catch(()=>{}).finally(()=>{busy=false;reset()});
  };

@@ -72,22 +72,34 @@ export function useConversationDetail(source,beforeApply){
   sharedHistoryOffset:0,navigationOffset:focusedHere.sourceOffset??focusedHere.offset,sharedHistoryUserTurnOffset:focusedHere.userOffset,messageWindow:{mode:'focus',status:'ready'},executionWindow:undefined}:regular,[nativeHere,focusedHere,projected,regular]);
  const annotations=useVisibleMessageAnnotations(windowSession,!nativeHere&&!!(focusedHere||frozen||extra));
  const session=useMemo(()=>windowSession?{...windowSession,messages:annotations.messages}:windowSession,[windowSession,annotations.messages]);
- async function around(messageId,{jump=true,isCurrent=()=>true,reference}={}){
+ async function around(messageId,{jump=true,isCurrent=()=>true,reference,extend}={}){
   if(paging.current||!originalSource)return false;
   const id=originalSource.id,token=beginRead(id);setBusy('conversation');setError('');
   try{
    // Native display IDs belong to a bounded page, not the canonical navigation
    // index. Reopen the signed page directly, even after its cache was evicted.
    if(messageId.startsWith('native-window:')){
-    if(reference?.kind!=='transcript-window'||typeof reference.restoreCursor!=='string'||!reference.restoreCursor)throw Error('This saved reading position is no longer available. Return to latest and load earlier messages.');
+    if(reference?.kind!=='transcript-window'||typeof reference.restoreCursor!=='string'||!reference.restoreCursor)throw Error('This saved reading position is no longer available. Scroll to the end, then load this message again.');
     const result=validateHistoryPage(await request('/api/conversation/detail?'+new URLSearchParams({sessionId:id,part:'messages',native:'true',before:reference.restoreCursor}),{signal:token.abort.signal}),{mode:'cursor'});
-    if(!result.items.some(row=>row.id===messageId))throw Error('This saved reading position is no longer available. Return to latest and load earlier messages.');
+    if(!result.items.some(row=>row.id===messageId))throw Error('This saved reading position is no longer available. Scroll to the end, then load this message again.');
     if(originalId.current===id&&paging.current===token&&isCurrent()){setFocused(null);setNativeView({id,messages:result.items,window:returnedWindow(result)});if(jump)setJumpTarget({id:messageId});return true}
     return false;
    }
    const result=await request('/api/conversation/navigation?'+new URLSearchParams({sessionId:id,messageId,window:'true'}),{signal:token.abort.signal});
    if(!Array.isArray(result?.messages)||!result.messages.some(row=>row.id===messageId))throw Error('This message could not be loaded. Try again.');
-   if(originalId.current===id&&paging.current===token&&isCurrent()){setFocused({...result,sessionId:id});if(jump)setJumpTarget({id:messageId});return true}
+   if(originalId.current===id&&paging.current===token&&isCurrent()){
+    if(extend)beforeApply?.();
+    setFocused(previous=>{
+     if(!extend||previous?.sessionId!==id)return {...result,sessionId:id};
+     const early=extend==='earlier',left=early?result:previous,right=early?previous:result;
+     return {...previous,messages:unique([...left.messages,...right.messages]),
+      before:left.before,after:right.after,offset:left.offset,sourceOffset:left.sourceOffset,userOffset:left.userOffset,
+      execution:{nodes:unique([...(left.execution?.nodes||[]),...(right.execution?.nodes||[])]),
+       turns:unique([...(left.execution?.turns||[]),...(right.execution?.turns||[])]),
+       segments:unique([...(left.execution?.segments||[]),...(right.execution?.segments||[])])}};
+    });
+    if(jump)setJumpTarget({id:messageId});return true;
+   }
    return false;
   }catch(error){if(!token.abort.signal.aborted&&originalId.current===id&&paging.current===token&&isCurrent())setError(error.message);return false}
   finally{finishRead(token);if(paging.current===token){paging.current=null;setBusy('')}}
@@ -95,10 +107,11 @@ export function useConversationDetail(source,beforeApply){
  function latest(jump=true){paging.current?.abort.abort();paging.current=null;setNativeView(null);setFrozen(null);setFocused(null);setSaved(null);setError('');setBusy('');setJumpTarget(jump?{id:'latest'}:null)}
  async function earlier(part){
   if(paging.current||!session)return;
+  if(focusedHere)return focusedHere.before?around(focusedHere.before,{jump:false,extend:'earlier'}):undefined;
   const id=session.id,token=beginRead(id);
   const key=current.current;
   setBusy('conversation');setError('');setFrozen(session);
-  const parts=nativeHere?['messages']:part?[part]:['messages','nodes'];
+  const parts=nativeHere?['messages']:part==='all'?['messages','nodes']:[part||'messages'];
   const windows=parts.map(part=>({part,window:part==='messages'?session.messageWindow:session.executionWindow})).filter(({window})=>hasEarlierWindow(window));
   try{
    // Commit the paired pages once, after both requests succeed. Current text
@@ -122,27 +135,20 @@ export function useConversationDetail(source,beforeApply){
    });
   }catch(e){if(!token.abort.signal.aborted&&originalId.current===id)setError(e.message)}finally{finishRead(token);if(paging.current===token){paging.current=null;setBusy('')}}
  }
- async function openNativeHistory(){
-  if(paging.current||!originalSource)return;
-  const id=originalSource.id,owner=current.current,token=beginRead(id);setBusy('conversation');setError('');
-  try{
-   const result=validateHistoryPage(await request('/api/conversation/detail?'+new URLSearchParams({sessionId:id,part:'messages',native:'true'}),{signal:token.abort.signal}),{mode:'cursor'});
-   if(current.current===owner&&paging.current===token){beforeApply?.();setFocused(null);setNativeView({id,messages:result.items,window:returnedWindow(result)});setJumpTarget({id:'latest'})}
-  }catch(e){if(!token.abort.signal.aborted&&current.current===owner)setError(e.message)}
-  finally{finishRead(token);if(paging.current===token){paging.current=null;setBusy('')}}
- }
+ async function later(){if(focusedHere?.after)return around(focusedHere.after,{jump:false,extend:'later'})}
  const originalId=useRef(originalSource?.id);
  if(originalId.current!==originalSource?.id){originalId.current=originalSource?.id;paging.current=null}
- const hasEarlier=hasEarlierWindow(session?.messageWindow)||hasEarlierWindow(session?.executionWindow);
- const gaps=session?.messageWindow?.unavailableRanges?.length||session?.executionWindow?.unavailableRanges?.length;
- const controls=focusedHere?<><div className="a-history-window-controls"><button className="a-soft" disabled={!!busy||!focusedHere.before} onClick={()=>around(focusedHere.before)}>Earlier messages</button><button className="a-soft" disabled={!!busy||!focusedHere.after} onClick={()=>around(focusedHere.after)}>Later messages</button><button className="a-link" disabled={!!busy} onClick={()=>latest()}>Return to latest</button></div>{busy&&<p role="status">Loading conversation…</p>}{error&&<p role="alert">{error}</p>}</>:<>
-  {(nativeHere||frozen||extra||error)&&<button className="a-link" type="button" disabled={!!busy} onClick={()=>latest()}>Return to latest</button>}
-  {!nativeHere&&originalSource?.nativeContinuation?.status==='available'&&<button className="a-link" type="button" disabled={!!busy} onClick={openNativeHistory}>View saved runtime history</button>}
-  {hasEarlier&&<button className="a-soft" type="button" disabled={!!busy} onClick={()=>earlier()}>{busy?'Loading earlier conversation…':'Load earlier conversation'}</button>}
-  {!!gaps&&<p role="status">Some saved records could not be shown in this page. Earlier pages remain available.</p>}
-  {busy&&!hasEarlier&&<p role="status">Loading conversation…</p>}{error&&<p role="alert">{error}</p>}
+ const hasEarlier=focusedHere?!!focusedHere.before:hasEarlierWindow(session?.messageWindow);
+ const hasLater=!!focusedHere?.after;
+ const gaps=session?.messageWindow?.unavailableRanges?.length;
+ // Conversation history has one scrolling surface. Alternate runtime snapshots
+ // and page-navigation modes are diagnostics, not another consumer workflow.
+ const controls=<>
+  {busy&&<p className="a-caption" role="status">Loading messages…</p>}
+  {!!gaps&&<p role="status">Some saved messages could not be shown. You can keep scrolling to earlier messages.</p>}
+  {error&&<p role="alert">{error} <button className="a-link" type="button" disabled={!!busy} onClick={()=>earlier()}>Try again</button></p>}
  </>;
 
  const readControls=<>{controls}{annotations.error&&<p role="status">Could not refresh message reactions. <button type="button" className="a-link" onClick={annotations.retry}>Retry reactions</button></p>}</>;
- return {session,controls:readControls,earlier,busy,around,latest,openNativeHistory,focused:!!focusedHere||!!nativeHere||!!frozen,jumpRequest:jumpTarget};
+ return {session,controls:readControls,earlier,later,hasEarlier,hasLater,busy,around,latest,focused:!!focusedHere||!!nativeHere||!!frozen,jumpRequest:jumpTarget};
 }

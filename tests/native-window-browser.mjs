@@ -142,7 +142,7 @@ try{
  }
  assert.ok(focusedControls>=5);report.measurements.native.focusedControls=focusedControls;
  report.cases.push('every exposed header control retains its complete keyboard focus ring');
- await native({computerName:'Spark — '+ 'a very long saved name '.repeat(5)});await expect(computer).toContainText('Spark');
+ await native({computerName:'Spark — '+ 'a very long saved name '.repeat(5)});await expect(computer).toContainText('Spark');await expect(computer).toBeVisible();
  await expect(page.locator('#draft')).toHaveValue('Keep this unfinished draft');
  await page.evaluate(()=>document.querySelector('.a-work-header').style.backgroundColor='rgb(12, 34, 56)');
  await expect.poll(()=>page.evaluate(()=>window.messages.filter(x=>x.type==='layout').at(-1)?.background)).toBe('#0C2238');
@@ -168,8 +168,16 @@ try{
  await expect(root).not.toHaveAttribute('data-window-controls-overlay','true');report.cases.push('wrong-origin state restores ordinary layout');
  await page.setViewportSize({width:1280,height:800});await native();await settled();
  await page.evaluate(()=>document.querySelector('.a-work-header').setAttribute('inert',''));await settled();
- assert.deepEqual((await geometry()).last.dragRegions,[]);report.cases.push('modal/inert header clears native drag regions');
+ await expect(computer).toBeVisible();await expect(header.locator('.a-work-heading')).toBeVisible();
+ const menusBefore=await page.evaluate(()=>window.messages.filter(x=>x.type==='computers').length);
+ await page.locator('#draft').focus();await computer.evaluate(node=>node.focus());await expect(page.locator('#draft')).toBeFocused();
+ const inactive=await computer.boundingBox();await page.mouse.click(inactive.x+inactive.width/2,inactive.y+inactive.height/2);
+ assert.equal(await page.evaluate(()=>window.messages.filter(x=>x.type==='computers').length),menusBefore);
+ assert.deepEqual((await geometry()).last.dragRegions,[]);report.cases.push('modal header retains visible computer identity and title without background focus, actions or drag regions');
  await page.evaluate(()=>document.querySelector('.a-work-header').removeAttribute('inert'));await settled();
+ await computer.focus();await page.keyboard.press('Enter');
+ await expect.poll(()=>page.evaluate(()=>window.messages.filter(x=>x.type==='computers').length)).toBe(menusBefore+1);
+ report.cases.push('computer menu remains usable after the modal closes');
  const stable=await page.evaluate(()=>window.messages.length);await page.waitForTimeout(150);
  assert.equal(await page.evaluate(()=>window.messages.length),stable,'No layout/observer feedback loop');
  await expect(page.locator('#draft')).toHaveValue('Keep this unfinished draft');assert.deepEqual(report.errors,[]);

@@ -162,7 +162,9 @@ read-only host; it does not qualify an installed host or configuration changes.
 
 Paired native apps place local preferences inside these same groups, using the
 explicit [native Settings adapter](docs/native-window.md#shared-native-settings).
-There is one full-window Settings surface, without a parallel native form. The
+Settings uses the same floating dialog on wide windows and fills narrow windows,
+without a parallel native form. The header and connected computer remain visible
+while background controls are inactive. The
 normal build also emits `native-settings.html` for the app's local bundle; it uses
 the same Settings renderer and local controls when a workspace is unavailable,
 without reading or caching host settings. Workspace connections and computer-use

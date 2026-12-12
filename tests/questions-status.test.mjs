@@ -19,7 +19,7 @@ const server=await createServer({configFile:false,server:{middlewareMode:true,hm
   if(id==='\0question-status-auth')return `export const clientResume=()=>null;export const authenticationBoundary=()=>({generation:0,baseline:{generation:0,scope:'fixture-history',host:'fixture-host'}});export const captureReviewMutation=()=>({});export const assertReviewMutationCurrent=()=>{};export const onAuthenticationChange=()=>()=>{};export const onAuthenticationBaseline=()=>()=>{};`;
  }
 }]});
-const {Questions:ProductionQuestions,QuestionNotice,activeQuestions}=await server.ssrLoadModule('/src/questions.jsx');
+const {Questions:ProductionQuestions,activeQuestions}=await server.ssrLoadModule('/src/questions.jsx');
 const Questions=props=>React.createElement(ProductionQuestions,{...props,state:{client:{id:'fixture-client',hostInstanceId:'fixture-host',historyScope:'fixture-history'}},dispatch:(...call)=>call[0]==='question.attachment.list'
  ?Promise.resolve({accepted:true,result:{...call[1],attachments:[]}}):props.dispatch(...call)});
 test.after(()=>server.close());
@@ -39,18 +39,19 @@ test.beforeEach(t=>{
 const question=(status,patch={})=>({id:'question-one',revision:3,contentRevision:1,status:'answered',prompt:'Choose a path',dependency:'',required:true,options:[],allowFreeText:true,answer:{text:'Keep the saved answer',questionRevision:1},delivery:{status,inputId:'answer-input',message:'Startup detail'},...patch});
 const session=q=>({id:'chat-one',questions:Array.isArray(q)?q:[q]});
 const render=q=>renderToStaticMarkup(React.createElement(Questions,{session:session(q),dispatch:()=>{}}));
-const notice=q=>renderToStaticMarkup(React.createElement(QuestionNotice,{session:session(q),paneRef:{current:null}}));
 const button=(root,text)=>root.root.findAllByType('button').find(row=>row.children.join('')===text);
 
-test('alternative, context and original disclosures own child bodies without answering or changing delivery',async()=>{
+test('alternative and original disclosures own child bodies without answering or changing delivery',async()=>{
  const calls=[];let root;
- const pending=question(undefined,{status:'pending',answer:undefined,options:[{id:'keep',label:'Keep'}]});
+ const pending=question(undefined,{status:'pending',answer:undefined,dependency:'Choose where to save the report.',options:[{id:'keep',label:'Keep'}]});
  try{
   await act(async()=>{root=create(React.createElement(Questions,{session:session(pending),dispatch:(...args)=>calls.push(args)}))});
-  for(const className of ['a-question-alternative','a-question-context']){
+  for(const className of ['a-question-alternative']){
    const disclosure=root.root.findByProps({className});
    assert.equal(disclosure.findByProps({className:'a-question-disclosure-body a-disclosure-with-rail'}).parent,disclosure);
   }
+  assert.equal(root.root.findAllByProps({className:'a-question-context'}).length,0);
+  assert.match(render(pending),/Choose where to save the report/);
   const alternative=root.root.findByProps({className:'a-question-alternative'});
   await act(async()=>alternative.props.onToggle({currentTarget:{open:true}}));
   await act(async()=>root.root.findByType('textarea').props.onChange({target:{value:'Retained private draft'}}));
@@ -69,18 +70,13 @@ test('known rejected answer is saved but not delivered; unknown and absent recei
  assert.match(html,/Answer saved; not delivered\./);
  assert.match(html,/Keep the saved answer/);assert.match(html,/Startup detail/);
  assert.doesNotMatch(html,/Check delivery|Retry|Send again|Delivery is unconfirmed/);
- assert.match(notice(rejected),/An answer was saved but not delivered/);
  assert.deepEqual(rejected,before);
  for(const status of ['unknown',undefined,'unrecognized']){
   const q=question(status);
   assert.match(render(q),/Answer saved\. Delivery is unconfirmed; it has not been sent again\./);
   assert.doesNotMatch(render(q),/Answer saved; not delivered/);
-  assert.match(notice(q),/An answer needs delivery confirmation/);
   assert.equal(render(q).includes('Check delivery'),status==='unknown');
  }
- assert.match(notice([rejected,question('unknown',{id:'other'})]),/Saved answers need delivery review/);
- assert.match(notice([rejected,question('rejected',{id:'other'})]),/2 answers were saved but not delivered/);
- assert.match(notice([rejected,question(undefined,{id:'pending',status:'pending'})]),/A question needs your answer/);
 });
 
 test('accepted moves to history, sending remains confirming, and rendering never dispatches',async()=>{
@@ -90,7 +86,7 @@ test('accepted moves to history, sending remains confirming, and rendering never
   assert.deepEqual(calls,[]);assert.deepEqual(q,before);
   assert.equal(activeQuestions(session(q)).length,status==='accepted'?0:1);
   if(status==='accepted'){
-   assert.equal(root.toJSON(),null);assert.equal(notice(q),'');
+   assert.equal(root.toJSON(),null);
    await act(async()=>root.update(React.createElement(Questions,{session:session(q),history:true,dispatch:(...args)=>calls.push(args)})));
    assert.match(JSON.stringify(root.toJSON()),/Answer saved and delivered to Amplifier/);
    assert.doesNotMatch(JSON.stringify(root.toJSON()),/Startup detail/);
@@ -162,7 +158,6 @@ for(const status of ['unknown','rejected'])test(`${status} reminder clearance is
  const saved={...q,revision:4,reminderDismissal:{inputId:'answer-input',dismissedAt:123,origin:'ui',clientId:'fixture'}};
  await act(async()=>root.update(React.createElement(Questions,{session:session(saved),dispatch})));
  assert.equal(root.toJSON(),null);
- assert.equal(notice(saved),'');
  assert.deepEqual(activeQuestions(session(saved)),[]);
  await act(async()=>root.unmount());
  // Fresh rendering from the saved host projection, not browser session storage.
@@ -182,13 +177,10 @@ test('only answered unknown/rejected with an exact input can clear; pending requ
  for(const patch of [{inputId:'wrong'},{}]){
   const q=question('unknown',{reminderDismissal:patch});
   assert.equal(activeQuestions(session(q)).length,1);
-  assert.match(notice(q),/delivery confirmation/);
  }
  const pending=question('unknown',{status:'pending',reminderDismissal:{inputId:'answer-input'}});
  assert.equal(activeQuestions(session(pending)).length,1);
- assert.match(notice(pending),/needs your answer/);
  const laterAccepted=question('accepted',{reminderDismissal:{inputId:'answer-input'}});
- assert.equal(notice(laterAccepted),'');
  const html=renderToStaticMarkup(React.createElement(Questions,{session:session(laterAccepted),dispatch:()=>{},history:true}));
  assert.match(html,/saved and delivered/);assert.match(html,/Reminder cleared/);
 });

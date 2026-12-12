@@ -18,7 +18,7 @@ export function validateHistoryPage(result,window){
   throw Error('The saved history page could not be read. Try again.');
  if(window?.mode==='cursor'&&(result.mode!=='cursor'||typeof result.hasEarlier!=='boolean'||
   result.hasEarlier&&(typeof result.before!=='string'||!result.before||result.before===window.before)))
-  throw Error('The saved history page did not advance. Return to latest and try again.');
+  throw Error('The saved history page did not advance. Scroll to the end and try again.');
  return result;
 }
 

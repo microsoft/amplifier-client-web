@@ -162,7 +162,6 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
     {locked&&(!q.allowFreeText||!alternativeOpen&&q.options.length>0)&&<button type="button" className="a-primary" onClick={()=>submit()}>Confirm saved answer</button>}
    </fieldset>
    {!q.required&&<div className="a-dialog-actions"><button className="a-soft" type="button" data-action="question.cancel" disabled={busy||locked||mediaPending} onClick={skip}>Skip question</button></div>}
-   {q.required&&<details className="a-question-context"><summary>Question context</summary><div className="a-question-disclosure-body a-disclosure-with-rail"><DisclosureRail/><p className="a-caption">This step waits for your answer. Other work can continue.</p></div></details>}
   </form>:<details key="original" className="a-question-original">
    <summary>Original question &amp; provenance</summary><div className="a-question-disclosure-body a-disclosure-with-rail"><DisclosureRail/>{original}
    {q.answer&&<p className="a-caption">Answer to question revision {q.answer.questionRevision}.</p>}
@@ -177,17 +176,6 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
 
 export function activeQuestions(session){
  return (session?.questions||[]).filter(q=>q.status==='pending'||q.status==='answered'&&q.delivery?.status!=='accepted'&&!reminderDismissed(q));
-}
-
-export function QuestionNotice({session,paneRef}){
- const active=activeQuestions(session);
- if(!active.length)return null;
- const pending=active.filter(q=>q.status==='pending').length;
- const rejected=active.filter(q=>q.status==='answered'&&q.delivery?.status==='rejected').length;
- const notice=pending?`${pending===1?'A question needs':pending+' questions need'} your answer`
-  :rejected===active.length?`${rejected===1?'An answer was':rejected+' answers were'} saved but not delivered`
-  :rejected?'Saved answers need delivery review':'An answer needs delivery confirmation';
- return <div className="a-question-notice" role="status"><span>{notice}</span><button type="button" className="a-link" onClick={()=>{const target=paneRef.current?.querySelector('[data-part="questions"]');if(target){target.scrollIntoView({block:'start'});target.focus({preventScroll:true})}}}>Review {pending?'questions':'answer'}</button></div>;
 }
 
 export function Questions({session,state={},dispatch,history=false,reviewState,onAnswerStart}){

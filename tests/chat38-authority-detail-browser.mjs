@@ -148,7 +148,7 @@ add('questions.context',['long-Unicode-context','8000-boundary','over-limit-8001
  }
  if(variant.includes('800'))assert.equal((await answer.inputValue()).length,8000);
  if(variant==='replaced-content-while-typing'){await fixture('remount/new data').click();await expect(answer).toHaveValue('');assert.equal((await effects('question.answer')).length,0);return}
- if(variant==='long-Unicode-context'){await native(summary('Question context'));await expect(root()).toContainText('Other work can continue')}
+ if(variant==='long-Unicode-context')await expect(summary('Question context')).toHaveCount(0);
  await native(button('Submit answer'));await expect(root().getByRole('alert')).toContainText('stale question revision');
  await expect(answer).not.toHaveValue('');assert.equal((await effects('question.answer'))[0].args.expectedRevision,2);
 });

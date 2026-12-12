@@ -287,6 +287,7 @@ for(const direction of [-1,1]){
   try{
    input(pane,'keydown',{key:direction===-1?'PageUp':'PageDown'});nextFrame();pane.scrollTop=end;input(pane,'scroll');
    await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,1);
+   pane.scrollTop=start;input(pane,'scroll');
    input(pane,'keydown',{key:direction===-1?'PageUp':'PageDown'});nextFrame();nextFrame();
    pane.scrollTop=end+direction;input(pane,'scroll');
    await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,1,'and no longer');
@@ -350,5 +351,16 @@ test('explicit restoration suppresses already-moved input before its frame',asyn
  try{
   wheel(pane);pane.scrollTop=650;follow.suppress(()=>{pane.scrollTop=660});
   nextFrame();input(pane,'scroll');await Promise.resolve();assert.equal(calls,0);
+ }finally{follow.dispose()}
+});
+
+for(const direction of [-1,1])test(`a real ${direction<0?'earlier':'later'} gesture can load from an already reached boundary`,async()=>{
+ const {pane,nextFrame}=laterPane();pane.scrollHeight=200;pane.clientHeight=300;let calls=0;
+ const follow=direction<0?{dispose:followEarlierHistory(pane,()=>true,()=>calls++)}:followLaterHistory(pane,()=>true,()=>calls++);
+ try{
+  input(pane,'scroll');nextFrame();await Promise.resolve();assert.equal(calls,0);
+  input(pane,'wheel',{deltaY:direction*100});nextFrame();nextFrame();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,1,'a short page is not stranded because its scroll offset cannot change');
+  nextFrame();input(pane,'scroll');await Promise.resolve();assert.equal(calls,1,'one gesture never recursively fills history');
  }finally{follow.dispose()}
 });

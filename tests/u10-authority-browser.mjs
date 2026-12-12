@@ -46,10 +46,10 @@ try{
   await click('Continue here');await expect(root().getByRole('alert')).toContainText(state==='refused'?'refused':'unconfirmed');
   assert.equal((await effects('session.takeover')).length,1);
  });
- add('question-required','U10.questions.required-choice',['Two choices','Required context','No optional Skip','Answer history'],async()=>{
+ add('question-required','U10.questions.required-choice',['Two choices','Required question','No optional Skip','Answer history'],async()=>{
   await expect(root()).toContainText('Your answer is needed');
   await expect(root().getByRole('button',{name:'Skip question'})).toHaveCount(0);
-  await summary('Question context').click();await expect(root()).toContainText('Other work can continue');
+  await expect(summary('Question context')).toHaveCount(0);
   await root().getByRole('button',{name:'Keep the plan',exact:true}).click();
   await summary('Answers and closed questions').click();await root().locator('summary[aria-label^="Answered question:"]').click();
   await expect(root()).toContainText('Answer saved and delivered');
