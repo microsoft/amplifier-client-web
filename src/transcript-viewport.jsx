@@ -18,22 +18,34 @@ export class ReadingSettleBoundary extends React.Component{
 
 // The scroll owner stays native .a-messages. The follow control gets its own
 // layout row, outside the transcript, so it cannot cover text or its controls.
-export function TranscriptViewport({children,navigation,away,focused,active,pendingQuestions=0,onEnd}){
- const questionLabel=pendingQuestions===1?'1 question waiting':`${pendingQuestions} questions waiting`;
- const label=pendingQuestions?questionLabel:'End & follow';
- const description=pendingQuestions?'Go to the first question waiting for your answer.':`${active?'Agent activity. ':''}Jump to the end and keep following new messages.`;
+export function TranscriptViewport({children,navigation,away,focused,active,pendingQuestions=0,pendingApprovals=0,onEnd}){
+ const waitingCount=pendingQuestions+pendingApprovals;
+ const waitingLabel=pendingQuestions&&pendingApprovals
+  ?`${waitingCount} items waiting`
+  :pendingQuestions
+   ?(pendingQuestions===1?'1 question waiting':`${pendingQuestions} questions waiting`)
+   :(pendingApprovals===1?'1 approval waiting':`${pendingApprovals} approvals waiting`);
+ const label=waitingCount?waitingLabel:'End & follow';
+ const description=waitingCount
+  ?(pendingQuestions&&!pendingApprovals?'Go to the first question waiting for your answer.':'Go to the first item waiting for your response.')
+  :`${active?'Agent activity. ':''}Jump to the end and keep following new messages.`;
  const reveal=event=>{
-  const question=pendingQuestions&&event.currentTarget.closest('.a-conversation')?.querySelector('[data-part="questions"][data-pending]');
-  if(question){question.scrollIntoView({block:'start'});question.focus({preventScroll:true});}
+  const selector=pendingApprovals&&pendingQuestions
+   ?'[data-part="approvals"][data-pending],[data-part="questions"][data-pending]'
+   :pendingApprovals
+    ?'[data-part="approvals"][data-pending]'
+    :'[data-part="questions"][data-pending]';
+  const target=waitingCount&&event.currentTarget.closest('.a-conversation')?.querySelector(selector);
+  if(target){target.scrollIntoView({block:'start'});target.focus({preventScroll:true});}
   else onEnd();
  };
  return <><div className="a-transcript-viewport" data-part="transcript-viewport">
   {children}
   {navigation}
  </div>
-  {(pendingQuestions>0||away||focused)&&<div className="a-chat-jump" data-question={pendingQuestions>0||undefined}>
+  {(waitingCount>0||away||focused)&&<div className="a-chat-jump" data-question={waitingCount>0||undefined}>
    <button type="button" className="a-soft" aria-label={label} aria-description={description} data-tooltip={`${label}. ${description}`} onClick={reveal}>
-    {pendingQuestions?<><ArrowDown aria-hidden="true"/><span>{questionLabel}</span></>:active?<Ellipsis aria-hidden="true"/>:<ArrowDown aria-hidden="true"/>}
+    {waitingCount?<><ArrowDown aria-hidden="true"/><span>{waitingLabel}</span></>:active?<Ellipsis aria-hidden="true"/>:<ArrowDown aria-hidden="true"/>}
    </button>
   </div>}
  </>;
