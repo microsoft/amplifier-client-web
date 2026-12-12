@@ -34,6 +34,35 @@ try{
  await nav.getByRole('button',{name:'Updates & repair',exact:true}).click();await expect(page.getByRole('button',{name:'Check for updates',exact:true})).toHaveCount(1);
  await expect(page.getByRole('checkbox',{name:'Check for desktop app updates automatically'})).toBeHidden();cases.push('Offline update status keeps actual desktop check policy in Details');
  await page.evaluate(()=>{window.nativeState.updates.automatic=null;window.nativeState.currentConnectionId=null;window.dispatchEvent(new Event('amplifier-settings-changed'))});await expect(page.getByText('Desktop update details',{exact:true})).toHaveCount(0);await nav.getByRole('button',{name:'Privacy & data',exact:true}).click();await expect(page.getByRole('button',{name:'Manage connected apps…'})).toHaveCount(0);cases.push('Unavailable updater and absent workspace expose no unusable local control');
+ const navigate=group=>page.evaluate(group=>window.dispatchEvent(new CustomEvent('amplifier-settings-navigate',{detail:{group}})),group);
+ const button=name=>page.getByRole('button',{name,exact:true});
+ await page.evaluate(()=>{
+  const s=window.nativeState;s.platform='linux';s.deviceName='This computer';s.currentConnectionId='local';
+  s.preferences={openAtLogin:true};s.canRemoveApp=false;s.localService.canReset=false;s.localService.canRemoveHost=false;s.localService.setupLabel='Check setup';s.localService.canSetupCertificate=true;
+  s.updates={summary:'Reopen Amplifier to finish',canFinish:true,canRefresh:true};
+  window.dispatchEvent(new Event('amplifier-settings-changed'));
+ });
+ await navigate('computers');await expect(button('Check setup')).toBeVisible();
+ await page.getByText('Connection options',{exact:true}).click();
+ for(const label of ['Connect Tempo…','Disconnect','Manage connected apps…'])await expect(button(label)).toHaveCount(0);
+ await button('Set up secure connection…').click();
+ await expect.poll(()=>page.evaluate(()=>window.nativeCalls.at(-1).action)).toBe('certificate-setup');
+ await navigate('updates');await button('Refresh status').click();await button('Reopen to finish').click();
+ assert.deepEqual(await page.evaluate(()=>window.nativeCalls.slice(-2).map(c=>c.action)),['update-check','update-install']);
+ await navigate('privacy');await expect(page.getByText('Reset or remove',{exact:true})).toHaveCount(0);
+ cases.push('Linux exposes available setup and update actions without unused Mac controls');
+ await page.evaluate(()=>{
+  const s=window.nativeState;s.platform='windows';s.preferences.tempoNoticeSize='compact';
+  Object.assign(s.connections[0],{tempoPaired:true,tempoPaused:true,canDisconnect:true,canTempo:false});
+  window.dispatchEvent(new Event('amplifier-settings-changed'));
+ });
+ await navigate('computers');await page.getByText('Connection options',{exact:true}).click();
+ await button('Resume Tempo').click();await expect(button('Disconnect')).toHaveCount(0);
+ assert.equal(await page.evaluate(()=>window.nativeCalls.at(-1).action),'connection-disconnect');
+ await navigate('appearance');await page.getByText('Tempo appearance & notices',{exact:true}).click();
+ await page.getByRole('combobox',{name:'Notice size'}).selectOption('large');
+ await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.tempoNoticeSize)).toBe('large');
+ cases.push('Windows separates Tempo pause from opening a workspace and offers notification sizing');
  assert.deepEqual(requests,[],'Offline Settings performs no host/API reads');await page.screenshot({path:out+'/offline-updates.png'});
  await page.goto(new URL('../dist/native-settings.html?settings=general',import.meta.url).href);await expect(page.getByRole('checkbox',{name:'Open Amplifier at sign-in'})).toBeVisible();
  await page.getByRole('checkbox',{name:'Open Amplifier at sign-in'}).check();await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.openAtLogin)).toBe(true);

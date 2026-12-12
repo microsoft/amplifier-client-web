@@ -3,8 +3,8 @@
 export const nativeSettingsChanged='amplifier-settings-changed';
 export const nativeSettingsNavigate='amplifier-settings-navigate';
 export const nativeSettingsGroups=['general','ai','computers','appearance','updates','privacy'];
-export const nativeSettingKeys=['openAtLogin','tempoEnabled','notificationsEnabled','includeAllChats','tempoOngoingWork','tempoGroupByComputer','tempoComputerHeadings','tempoNoticeVisibility','tempoShape','tempoPalette','tempoFinish'];
-export const nativeSettingActions=['preference','login-settings','connection-local','connection-add','connection-edit','connection-default','connection-open','connection-disconnect','connection-forget','connection-tempo','manage-devices','service-start','service-stop','service-restart','update-check','update-install','update-automatic','repair','reset','remove-host','remove-app'];
+export const nativeSettingKeys=['openAtLogin','tempoEnabled','notificationsEnabled','includeAllChats','tempoOngoingWork','tempoGroupByComputer','tempoComputerHeadings','tempoNoticeVisibility','tempoNoticeSize','tempoShape','tempoPalette','tempoFinish'];
+export const nativeSettingActions=['preference','login-settings','connection-local','certificate-setup','connection-add','connection-edit','connection-default','connection-open','connection-disconnect','connection-forget','connection-tempo','manage-devices','service-start','service-stop','service-restart','update-check','update-install','update-automatic','repair','reset','remove-host','remove-app'];
 const label=value=>typeof value==='string'&&value.length<=500&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value);
 export function nativeSettingsAdapter(win){
  try{return win?.top===win&&win.amplifierSettings?.version===1&&typeof win.amplifierSettings.read==='function'&&typeof win.amplifierSettings.perform==='function'?win.amplifierSettings:null}catch{return null}
@@ -18,11 +18,16 @@ export function nativeSettingsSnapshot(value){
  // reach React, even if an adapter accidentally includes additional fields.
  const preferences={};for(const key of nativeSettingKeys)if(typeof value.preferences[key]==='boolean'||typeof value.preferences[key]==='string'&&label(value.preferences[key]))preferences[key]=value.preferences[key];
  const flags=(source,keys)=>Object.fromEntries(keys.map(key=>[key,source[key]===true]));
+ const supported=(owner,key)=>owner[key]===true||(owner[key]===undefined&&value.platform==='macos');
+ const setupLabel=['Check setup','Install Amplifier','Use this computer'].includes(value.localService.setupLabel)?value.localService.setupLabel:'Use this computer';
  return {version:1,revision:value.revision,platform:value.platform,deviceName:value.deviceName,appVersion:value.appVersion,preferences,
-  connections:value.connections.map(row=>({id:row.id,name:row.name,isDefault:row.isDefault,status:row.status,tempoStatus:label(row.tempoStatus)?row.tempoStatus:null})),currentConnectionId:label(value.currentConnectionId)?value.currentConnectionId:null,pairingConnectionId:label(value.pairingConnectionId)?value.pairingConnectionId:null,
+  connections:value.connections.map(row=>({id:row.id,name:row.name,isDefault:row.isDefault,status:row.status,
+   canTempo:supported(row,'canTempo'),canDisconnect:supported(row,'canDisconnect'),...flags(row,['tempoPaired','tempoPaused']),
+   tempoStatus:label(row.tempoStatus)?row.tempoStatus:null})),currentConnectionId:label(value.currentConnectionId)?value.currentConnectionId:null,pairingConnectionId:label(value.pairingConnectionId)?value.pairingConnectionId:null,
   connectedHost:value.connectedHost?{id:value.connectedHost.id,name:value.connectedHost.name,isLocal:value.connectedHost.isLocal,available:value.connectedHost.available}:null,
-  localService:{state:value.localService.state,summary:value.localService.summary,...flags(value.localService,['canStart','canStop','canRestart','canRepair','canReset','canRemoveHost'])},
-  updates:{summary:value.updates.summary,...flags(value.updates,['canCheck','canUpdate']),automatic:typeof value.updates.automatic==='boolean'?value.updates.automatic:null},
+  canManageDevices:supported(value,'canManageDevices'),
+  localService:{setupLabel,state:value.localService.state,summary:value.localService.summary,...flags(value.localService,['canStart','canStop','canRestart','canRepair','canReset','canRemoveHost','canSetupCertificate'])},
+  updates:{summary:value.updates.summary,...flags(value.updates,['canCheck','canUpdate','canFinish','canRefresh']),automatic:typeof value.updates.automatic==='boolean'?value.updates.automatic:null},
   login:value.login&&label(value.login.detail)?{detail:value.login.detail,needsApproval:value.login.needsApproval===true}:null,
   canRemoveApp:value.canRemoveApp===true,notice:label(value.notice)?value.notice:''};
 }
@@ -30,6 +35,7 @@ export function nativeSettingsArgs(action,args,revision){
  if(!nativeSettingActions.includes(action)||!Number.isSafeInteger(revision)||revision<0)throw Error('Unsupported Settings action');
  if(action==='preference'){
   if(!nativeSettingKeys.includes(args?.key)||!['boolean','string'].includes(typeof args.value))throw Error('Unsupported preference');
+  if(args.key==='tempoNoticeSize'&&!['compact','comfortable','large'].includes(args.value))throw Error('Unsupported notice size');
   return {revision,key:args.key,value:args.value};
  }
  if(action==='update-automatic'){
