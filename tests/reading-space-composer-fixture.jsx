@@ -6,7 +6,6 @@ import {MarkdownComposer} from '../src/markdown-composer.jsx';
 import {AttachmentStrip} from '../src/chat-controls.jsx';
 import {composerExpanded} from '../src/composer.js';
 import {TranscriptViewport} from '../src/transcript-viewport.jsx';
-import {SuggestionStatus} from '../src/suggestion-status.jsx';
 import defaultCss from './fixtures/storage-audit-default.css?raw';
 import '../src/base.css';
 import '../src/reference.css';
@@ -92,7 +91,6 @@ function Fixture(){
        <MarkdownComposer value={draft.text} document={draft.document} quoteApi={quoteApi} editorRef={editorRef} ariaLabel={config.ariaLabel} suggestion={suggestion}
         onChange={(text,document)=>{changes.current++;setDraft({text,document});}}
         onSend={()=>{throw Error('Forbidden synthetic send');}} onFiles={()=>{throw Error('Forbidden file chooser');}} onReveal={()=>'Synthetic source only'}/>
-       {config.suggestion==='loading'&&<SuggestionStatus disposition={{status:'pending'}}/>}
       </div>
       <div className="a-compose-add"><button type="button" className="a-icon" aria-label="Synthetic add">+</button></div>
       <div className="a-compose-end"><button type="button" className="a-send" aria-label="Synthetic primary">↑</button></div>
