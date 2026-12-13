@@ -38,7 +38,7 @@ import {ButtonTooltips} from './tooltips';
 import {ConversationRail} from './conversation-rail.jsx';
 import {ConversationStatus} from './conversation-usage.jsx';
 import {ConnectionNotice} from './connection-notice.jsx';
-import {transportFailure,retainUnconfirmed,afterReconnect} from './connection-notice.js';
+import {transportFailure,noticeFailure,retainUnconfirmed,afterReconnect} from './connection-notice.js';
 import {WorkNavigationContext,workSurface,browsePatch} from './work-navigation';
 import {WorkHeader,WorkSurface,AppFooter,ComposerWorkspace,WorkspaceCreation,LiveChatActivity} from './work-shell';
 import workShellCss from './work-shell.css?raw';
@@ -224,13 +224,14 @@ function App(){
  const [connectionFailure,setConnectionFailure]=useState(null);
  const workspaceLinkReceiver=useRef(null),workspaceLinkAction=useRef(null),workspaceLinkCurrent=useRef(null),[workspaceLink,setWorkspaceLink]=useState(null);
  const reportError=useCallback(error=>{
-  if(transportFailure(error)&&latest.current)setConnectionFailure(previous=>retainUnconfirmed(previous,error));
+  if(transportFailure(error)&&latest.current)setConnectionFailure(previous=>retainUnconfirmed(previous,noticeFailure(error,latest.current)));
   else setError(actionErrorMessage(error));
  },[]);
  // A document navigation uses the host's normal sign-in redirect. Keep it explicit:
  // a loaded page may still hold private drafts or an unconfirmed action.
  const signIn=()=>window.location.reload();
- const reconnected=useCallback(()=>{setConnected(true);setConnectionFailure(afterReconnect)},[]);
+ const reconnected=useCallback(()=>{setConnected(true);setConnectionFailure(failure=>afterReconnect(failure,latest.current))},[]);
+ useEffect(()=>{setConnectionFailure(failure=>afterReconnect(failure,latest.current))},[state?.client?.hostInstanceId]);
  const handleEffects=useCallback(effects=>{
   for(const effect of effects||[]){
    if(effect.id&&seenEffects.current.has(effect.id))continue;
@@ -739,7 +740,7 @@ function App(){
  // Shell snapshots are server-scoped. An optimistic browse patch can arrive
  // before its queued action; refresh only after the server accepts that scope.
  const navigationPeek=useNavigationPeek(state?.view,navigationNarrow,JSON.stringify([state?.client?.historyScope,state?.client?.hostInstanceId,state?.selectedSessionId,state?.selectedWorkspaceId,state?.view?.workSurface]));
- const shell=useShell(serverState.current,dispatch,clientId,state,{onError:reportError,onRecovered:()=>setConnectionFailure(afterReconnect),updatePresentation,navigationPeek:navigationPeek.active});
+ const shell=useShell(serverState.current,dispatch,clientId,state,{onError:reportError,onRecovered:()=>setConnectionFailure(failure=>afterReconnect(failure,latest.current)),updatePresentation,navigationPeek:navigationPeek.active});
  useChatColumn(conversationElement,layoutPreference.value,!!state&&shell.ready);
  useEffect(()=>{if(streamClient)layoutStarts.current.resume(serverState.current,clientResume())},[streamClient,state?.client?.historyScope,state?.client?.hostInstanceId]);
  useEffect(()=>root.current?actionFeedback.current.attach(root.current):undefined,[!!state,shell.ready]);

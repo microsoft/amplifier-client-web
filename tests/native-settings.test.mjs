@@ -28,3 +28,11 @@ test('local actions have closed inputs and retain the displayed revision',()=>{
  for(const [action,args] of [['eval',{}],['preference',{key:'token',value:'secret'}],['update-automatic',{value:'yes'}],['connection-forget',{}]])assert.throws(()=>nativeSettingsArgs(action,args,9));
  assert.throws(()=>nativeSettingsArgs('service-start',{},-1));
 });
+test('silent desktop checks are opt-in and survive native snapshot sanitizing',()=>{
+ const value=snapshot();
+ for(const canCheckSilently of [undefined,false,'true',true]){
+  value.updates.canCheckSilently=canCheckSilently;
+  assert.equal(nativeSettingsSnapshot(value).updates.canCheckSilently,canCheckSilently===true);
+ }
+ assert.deepEqual(nativeSettingsArgs('update-check-silent',{host:'ignored'},3),{revision:3});
+});

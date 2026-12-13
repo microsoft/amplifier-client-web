@@ -4,7 +4,7 @@ export const nativeSettingsChanged='amplifier-settings-changed';
 export const nativeSettingsNavigate='amplifier-settings-navigate';
 export const nativeSettingsGroups=['general','ai','computers','appearance','updates','privacy'];
 export const nativeSettingKeys=['openAtLogin','tempoEnabled','notificationsEnabled','includeAllChats','tempoOngoingWork','tempoGroupByComputer','tempoComputerHeadings','tempoNoticeVisibility','tempoNoticeSize','tempoShape','tempoPalette','tempoFinish'];
-export const nativeSettingActions=['preference','login-settings','connection-local','certificate-setup','connection-add','connection-edit','connection-default','connection-open','connection-disconnect','connection-forget','connection-tempo','manage-devices','service-start','service-stop','service-restart','update-check','update-install','update-automatic','repair','reset','remove-host','remove-app'];
+export const nativeSettingActions=['preference','login-settings','connection-local','certificate-setup','connection-add','connection-edit','connection-default','connection-open','connection-disconnect','connection-forget','connection-tempo','manage-devices','service-start','service-stop','service-restart','update-check','update-check-silent','update-install','update-automatic','repair','reset','remove-host','remove-app'];
 const label=value=>typeof value==='string'&&value.length<=500&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value);
 export function nativeSettingsAdapter(win){
  try{return win?.top===win&&win.amplifierSettings?.version===1&&typeof win.amplifierSettings.read==='function'&&typeof win.amplifierSettings.perform==='function'?win.amplifierSettings:null}catch{return null}
@@ -27,7 +27,7 @@ export function nativeSettingsSnapshot(value){
   connectedHost:value.connectedHost?{id:value.connectedHost.id,name:value.connectedHost.name,isLocal:value.connectedHost.isLocal,available:value.connectedHost.available}:null,
   canManageDevices:supported(value,'canManageDevices'),
   localService:{setupLabel,state:value.localService.state,summary:value.localService.summary,...flags(value.localService,['canStart','canStop','canRestart','canRepair','canReset','canRemoveHost','canSetupCertificate'])},
-  updates:{summary:value.updates.summary,...flags(value.updates,['canCheck','canUpdate','canFinish','canRefresh']),automatic:typeof value.updates.automatic==='boolean'?value.updates.automatic:null},
+  updates:{summary:value.updates.summary,...flags(value.updates,['canCheck','canCheckSilently','canUpdate','canFinish','canRefresh']),automatic:typeof value.updates.automatic==='boolean'?value.updates.automatic:null},
   login:value.login&&label(value.login.detail)?{detail:value.login.detail,needsApproval:value.login.needsApproval===true}:null,
   canRemoveApp:value.canRemoveApp===true,notice:label(value.notice)?value.notice:''};
 }

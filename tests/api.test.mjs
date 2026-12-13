@@ -311,6 +311,22 @@ test('transport failures distinguish interrupted reads from unconfirmed writes w
   assert.equal(calls,2);
  }finally{globalThis.fetch=original}
 });
+test('transport errors name only the action so banner policy can distinguish presentation from mutation',async()=>{
+ const original=globalThis.fetch;let calls=0;
+ try{
+  globalThis.fetch=async()=>{calls++;throw new TypeError('Disconnected')};
+  for(const action of ['view.update','attention.read','shell.view.update','updates.check','updates.diagnostics','conversation.send','workspace.delete']){
+   await assert.rejects(request('/api/actions?private=never-retain',{method:'POST',body:{action,args:{text:'private message'}}}),error=>{
+    assert.equal(error.unconfirmed,true);
+    assert.equal(error.requestAction,action);
+    assert.equal(error.requestPath,'/api/actions');
+    assert.doesNotMatch(JSON.stringify(error),/never-retain|private message/);
+    return true;
+   });
+  }
+  assert.equal(calls,7,'Unknown effects are not replayed');
+ }finally{globalThis.fetch=original}
+});
 test('disconnect while reading an acknowledgement is still an unconfirmed write',async()=>{
  const original=globalThis.fetch;
  try{
