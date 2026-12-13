@@ -2,7 +2,7 @@
 // never grants preference, connection or installation authority.
 export const nativeSettingsChanged='amplifier-settings-changed';
 export const nativeSettingsNavigate='amplifier-settings-navigate';
-export const nativeSettingsGroups=['general','ai','computers','appearance','updates','privacy'];
+export const nativeSettingsGroups=['general','ai','computers','appearance','companion','updates','privacy'];
 export const nativeSettingKeys=['openAtLogin','tempoEnabled','notificationsEnabled','includeAllChats','tempoOngoingWork','tempoGroupByComputer','tempoComputerHeadings','tempoNoticeVisibility','tempoNoticeSize','tempoShape','tempoPalette','tempoFinish'];
 export const nativeSettingActions=['preference','login-settings','connection-local','certificate-setup','connection-add','connection-edit','connection-default','connection-open','connection-disconnect','connection-forget','connection-tempo','manage-devices','service-start','service-stop','service-restart','update-check','update-install','update-automatic','repair','reset','remove-host','remove-app'];
 const label=value=>typeof value==='string'&&value.length<=500&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value);

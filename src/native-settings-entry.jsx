@@ -9,7 +9,10 @@ import './settings-experience.css';
 import './settings-everyday.css';
 import './settings-mobile.css';
 
-function groupView(group){return settingsPatch(settingsSections.find(section=>section.id===group)?.pages[0][0]||'chat-input')}
+function groupView(group){
+ if(group==='companion')return settingsPatch('companion');
+ return settingsPatch(settingsSections.find(section=>section.id===group)?.pages[0][0]||'chat-input');
+}
 function NativeSettings(){
  const [view,setView]=useState(()=>groupView(new URLSearchParams(window.location.search).get('settings')));
  useEffect(()=>{
