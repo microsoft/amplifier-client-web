@@ -61,7 +61,7 @@ async function fixture(run,{dispatch=async()=>({accepted:true}),connection={},co
 // Actual useShell hostFor dispatch adapter -> WorkSurface -> ChatSearch. Only
 // bootstrap/resources and terminal command replies are synthetic; unlike
 // shellFor, this cannot accidentally turn a local patch into a root update.
-const searchChoices={navFilter:'Old report',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navSort:'name',navGroup:'workspace',navShowAgentCreated:true};
+const searchChoices={navFilter:'Old report',navArchive:'all',navStatusFilter:'working',navLocationFilter:'managed',navSort:'name',navGroup:'workspace'};
 const renderedText=node=>typeof node==='string'?node:(node?.children||[]).map(renderedText).join('');
 async function searchRoutingFixture(run){
  const commands=[];let localView={navRecentView:{...searchChoices}},revision=1;
@@ -95,19 +95,19 @@ async function searchRoutingFixture(run){
   content:(shell,input)=>React.createElement(WorkNavigationContext.Provider,{value:{}},React.createElement(WorkSurface,{shell,state:input,act:(...args)=>shellDispatch(...args),dispatch:(...args)=>shellDispatch(...args)}))});
  function shellDispatch(action,args,meta){return new Promise((resolve,reject)=>commands.push({action,args,meta,resolve,reject}))}
 }
-for(const label of ['Clear filters','Clear search and filters'])test(`search shell routing: ${label} sends local filters then root age only`,()=>searchRoutingFixture(async f=>{
+for(const label of ['Clear filters','Clear search and filters'])test(`search shell routing: ${label} updates only its local filters`,()=>searchRoutingFixture(async f=>{
  await f.click(label);
  assert.equal(f.commands.length,1);
- const local=f.commands[0];assert.equal(local.action,'shell.view.update');
- assert.deepEqual(local.args.patch,{navRecentView:{...searchChoices,...(label==='Clear search and filters'?{navFilter:''}:{})}});
+ const expected={...searchChoices,navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',
+  ...(label==='Clear search and filters'?{navFilter:''}:{})};
+ assert.equal(f.commands[0].action,'shell.view.update');
+ assert.deepEqual(f.commands[0].args.patch,{navRecentView:expected});
  assert.equal(f.rootState().view.navAge,'7d');
  assert.match(f.tree().findAllByProps({role:'status'}).map(renderedText).join(' '),/Clearing search filters/);
- await f.finish(0);assert.equal(f.commands.length,2);
- assert.equal(f.commands[1].action,'view.update');assert.deepEqual(f.commands[1].args,{patch:{navAge:'all'}});
- assert.equal(f.commands[1].meta.pendingViewToken,false);assert.equal(f.commands[1].meta.layoutIsCurrent(),true);
- await f.finish(1);
- assert.equal(f.rootState().view.navAge,'all');assert.equal(f.rootState().view.navChatScope,'workspace');
- assert.equal(f.current().hostFor(instance).getSnapshot().view.navRecentView.navFilter,label==='Clear search and filters'?'':'Old report');
+ await f.finish(0);
+ assert.equal(f.commands.length,1,'Search never follows its local write with a root age write.');
+ assert.equal(f.rootState().view.navAge,'7d');
+ assert.equal(f.current().hostFor(instance).getSnapshot().view.navRecentView.navFilter,expected.navFilter);
  assert.equal(f.tree().findAllByProps({role:'alert'}).length,0);
 }));
 for(const gesture of ['Clear search','typing'])test(`search shell routing: text-only ${gesture} stays one local patch`,()=>searchRoutingFixture(async f=>{
@@ -115,60 +115,16 @@ for(const gesture of ['Clear search','typing'])test(`search shell routing: text-
  else await act(async()=>{f.tree().findByProps({'aria-label':'Search chats'}).props.onChange({target:{value:'Other'}})});
  assert.equal(f.commands.length,1);assert.equal(f.commands[0].action,'shell.view.update');
  assert.deepEqual(f.commands[0].args.patch,{navRecentView:{...searchChoices,navFilter:gesture==='Clear search'?'':'Other'}});
- await f.finish(0);assert.equal(f.commands.length,1);assert.equal(f.rootState().view.navAge,'7d');
+ await f.finish(0);
+ assert.equal(f.commands.length,1);assert.equal(f.rootState().view.navAge,'7d');
 }));
-for(const stage of ['local','shared'])for(const outcome of ['refused','throw'])test(`search shell routing: ${stage} ${outcome} is honest and never unhandled`,()=>searchRoutingFixture(async f=>{
- await f.click('Clear search and filters');
- if(stage==='shared')await f.finish(0);
- await f.finish(stage==='local'?0:1,outcome);
- assert.equal(f.commands.length,stage==='local'?1:2);
+for(const outcome of ['refused','throw'])test(`search shell routing: local ${outcome} stays visible without a root age fallback`,()=>searchRoutingFixture(async f=>{
+ await f.click('Clear filters');
+ await f.finish(0,outcome);
+ assert.equal(f.commands.length,1);
  assert.equal(f.rootState().view.navAge,'7d');
  const alerts=f.tree().findAllByProps({role:'alert'});assert.equal(alerts.length,1);
- assert.match(renderedText(alerts[0]),stage==='local'?/Activity date was not changed/:/filters were cleared.*activity date could not be confirmed/);
-}));
-for(const change of ['age','surface'])test(`search shell routing: late local completion after ${change} change cannot send root age`,()=>searchRoutingFixture(async f=>{
- await f.click('Clear filters');
- await f.changeRoot(change==='age'?{navAge:'24h'}:{workSurface:'chat'});
- await f.finish(0);
- assert.equal(f.commands.length,1);
- assert.equal(f.rootState().view.navAge,change==='age'?'24h':'7d');
-}));
-test('search shell routing: duplicate clear while local pending sends no extra operation',()=>searchRoutingFixture(async f=>{
- await f.click('Clear filters');await f.click('Clear filters');assert.equal(f.commands.length,1);
- await f.finish(0);await f.finish(1);assert.equal(f.commands.length,2);
-}));
-test('search shell routing: typing during local clear is kept and prevents a late age reset',()=>searchRoutingFixture(async f=>{
- await f.click('Clear filters');
- await act(async()=>{f.tree().findByProps({'aria-label':'Search chats'}).props.onChange({target:{value:'New search'}})});
- assert.equal(f.commands.length,1,'the real shell queues the newer text behind the local clear');
- await f.finish(0);assert.equal(f.commands.length,2);
- assert.equal(f.commands[1].action,'shell.view.update');
- assert.deepEqual(f.commands[1].args.patch,{navRecentView:{...searchChoices,navFilter:'New search'}});
- await f.finish(1);assert.equal(f.commands.length,2);assert.equal(f.rootState().view.navAge,'7d');
- assert.equal(f.current().hostFor(instance).getSnapshot().view.navRecentView.navFilter,'New search');
-}));
-test('search shell routing: typing during root age save remains a local edit',()=>searchRoutingFixture(async f=>{
- await f.click('Clear filters');await f.finish(0);
- assert.equal(f.commands[1].action,'view.update');
- await act(async()=>{f.tree().findByProps({'aria-label':'Search chats'}).props.onChange({target:{value:'New search'}})});
- assert.equal(f.commands.length,3);
- assert.equal(f.commands[2].action,'shell.view.update');
- assert.deepEqual(f.commands[2].args.patch,{navRecentView:{...searchChoices,navFilter:'New search'}});
- await f.finish(2);await f.finish(1);
- assert.equal(f.commands.length,3);assert.equal(f.rootState().view.navAge,'7d','newer typing supersedes the queued shared clear');
- assert.equal(f.current().hostFor(instance).getSnapshot().view.navRecentView.navFilter,'New search');
-}));
-// Caller-contract test only: finish() models the documented root pre-POST
-// predicate. Production main's actual commandQueue/HTTP boundary is qualified
-// by the installed-App journey, not by this synthetic terminal reply.
-for(const change of ['age','surface'])test(`search shell routing: queued root predicate rejects a later ${change} change`,()=>searchRoutingFixture(async f=>{
- await f.click('Clear filters');await f.finish(0);
- const queued=f.commands[1];assert.equal(queued.meta.layoutIsCurrent(),true);
- await f.changeRoot(change==='age'?{navAge:'24h'}:{workSurface:'chat'});
- assert.equal(queued.meta.layoutIsCurrent(),false);
- await f.finish(1);assert.equal(f.commands.length,2);
- assert.equal(f.rootState().view.navAge,change==='age'?'24h':'7d');
- assert.equal(f.tree().findAllByProps({role:'alert'}).length,0,'superseded work is quiet, not a false partial failure');
+ assert.match(renderedText(alerts[0]),outcome==='throw'?/Synthetic transport error/:/Search filters were not saved/);
 }));
 
 // I02 regressions retain the original characterization evidence separately.

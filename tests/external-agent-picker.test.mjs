@@ -13,6 +13,15 @@ const base={client:{hostInstanceId:'host'},view:{newSessionDraft:{workspace:'/ch
 const result=agents=>({accepted:true,result:{agents}});
 const button=(root,text)=>root.root.findAllByType('button').find(node=>node.children.join('')===text);
 
+test('new chat omits external-agent chrome when no external agents are configured',async()=>{
+ let root;const calls=[];
+ const dispatch=async(action,args)=>{calls.push([action,args]);return action==='externalAgents.list'?result([]):{accepted:true}};
+ try{
+  await act(async()=>{root=create(React.createElement(ExternalAgentPicker,{state:base,act:dispatch}))});
+  assert.equal(root.toJSON(),null);
+  assert.deepEqual(calls,[['externalAgents.list',{}]]);
+ }finally{await act(async()=>root?.unmount())}
+});
 test('catalog choice updates only the private draft id and never launches or discovers a provider',async()=>{
  let root;const calls=[];
  const dispatch=async(action,args)=>{calls.push([action,args]);return action==='externalAgents.list'?result([saved]):{accepted:true}};

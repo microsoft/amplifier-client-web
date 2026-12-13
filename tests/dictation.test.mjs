@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {dictationVisible,appendDictation,DraftDictation} from '../src/dictation.js';
 test('dictation defaults follow platform and explicit device override',()=>{
  const desktop={userAgent:'Windows NT',platform:'Win32',maxTouchPoints:0};
@@ -27,6 +28,14 @@ test('final results append once; edits survive and callbacks after cancellation 
  control.start();speech.onerror({error:'not-allowed'});assert.match(error,/microphone access/);assert.equal(listening,false);assert.ok(draft.endsWith('spoken two'));
 });
 
+test('dictation feedback suppresses the shared tooltip and forgets removed native titles',()=>{
+ const controls=readFileSync(new URL('../src/dictation-controls.jsx',import.meta.url),'utf8');
+ const tooltips=readFileSync(new URL('../src/tooltips.jsx',import.meta.url),'utf8');
+ assert.ok(controls.includes("data-tooltip={listening||error?'off':undefined}"));
+ assert.ok(controls.includes("title={listening||error?undefined:'Dictate into your draft'}"));
+ assert.ok(tooltips.includes("if(target.closest('[data-tooltip=\"off\"]')){clear(true);return}"));
+ assert.ok(tooltips.includes('else nativeTitles.delete(target);'));
+});
 test('unavailable speech service fails without losing the draft or throwing',()=>{
  let error='';const control=new DraftDictation(class {constructor(){throw Error('unavailable')}},{onText:()=>assert.fail('must not write'),onState:()=>assert.fail('must not start'),onError:value=>error=value});
  assert.doesNotThrow(()=>control.start());assert.match(error,/could not start/);assert.equal(control.current,null);

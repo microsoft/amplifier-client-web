@@ -78,7 +78,7 @@ try{
   await page.waitForFunction(()=>window.workspace62);
   await page.evaluate(config=>window.workspace62.setup(config),config);
  };
- const tab=async name=>{await enter(page.getByRole('group',{name:'Workspace view'}).getByRole('button',{name,exact:true}))};
+ const tab=async name=>{const label=name==='Details'?'Settings':name;await enter(page.getByRole('tablist',{name:'Workspace sections',exact:true}).getByRole('tab',{name:label,exact:true}))};
  async function measured(row,control){
   await control.scrollIntoViewIfNeeded();await control.focus();await expect(control).toBeFocused();
   const m=await control.evaluate(n=>{const r=n.getBoundingClientRect();return {name:n.getAttribute('aria-label')||n.textContent.trim(),

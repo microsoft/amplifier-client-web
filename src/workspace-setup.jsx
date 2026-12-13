@@ -172,7 +172,29 @@ export function WorkspacePicker({state,act,setup,onChange}){
 
 export function WorkspaceSettings({state,act,dispatch=act,navigate}){
  const [root,setRoot]=useState(state.settings?.workspaces?.defaultRoot||''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false);
+ const [pinnedStatus,setPinnedStatus]=useState(''),[pinnedSaving,setPinnedSaving]=useState(false);
+ const pinnedLocation=state.view?.navPinnedWorkspaceLocation==='workspaces'?'workspaces':'pinned';
  const save=async e=>{e.preventDefault();setBusy(true);try{const result=receipt(await dispatch('settings.update',{patch:{workspaces:{defaultRoot:root.trim()}}}));if(!result||result.accepted===false)throw Error(result?.error||'Could not save.');setStatus('Saved. Existing workspaces stay where they are.')}catch(err){setStatus(err.message)}finally{setBusy(false)}};
+ const savePinnedLocation=async value=>{setPinnedSaving(true);setPinnedStatus('Saving…');try{const result=receipt(await act('view.update',{patch:{navPinnedWorkspaceLocation:value}}));if(result?.accepted!==true)throw Error(result?.error||'Could not confirm the sidebar change.');setPinnedStatus('Saved for this browser.')}catch(error){setPinnedStatus(error.message||'Could not confirm the sidebar change.')}finally{setPinnedSaving(false)}};
  useSettingsDraft('workspace-root',{dirty:root!==(state.settings?.workspaces?.defaultRoot||''),label:'Workspace folder default',discard:()=>setRoot(state.settings?.workspaces?.defaultRoot||''),review:()=>navigate?.('workspaces')});
- return <><form className="a-workspace-setup" onSubmit={save}><h3>Where new workspaces live</h3><p>Name a workspace and Amplifier creates its folder here.</p><label htmlFor="default-workspace-root">Default workspace folder on {state.workspaceDefaults?.hostLabel||'this host'}</label><PathField id="default-workspace-root" value={root} directory state={state} act={act} onChange={setRoot} placeholder={state.workspaceDefaults?.root}/><p className="a-caption">Leave blank to use Amplifier’s workspace folder. This only affects new workspaces.</p><button className="a-primary" disabled={busy}>Save</button>{status&&<p role="status">{status}</p>}<label><input type="checkbox" checked={!!state.settings?.workspaces?.showPaths} onChange={e=>act('settings.update',{patch:{workspaces:{showPaths:e.target.checked}}})}/>Show folder paths in the sidebar</label></form><section className="a-workspace-setup"><h3>Starting setups</h3><p>Choose a built-in starter when you create a workspace. For reusable team setups, manage your own copies separately.</p><button type="button" className="a-link" data-settings-destination="workspace-starters" onClick={()=>navigate?.('workspace-starters')}>Manage starters →</button><p className="a-caption">Advanced customization · affects new workspaces only.</p></section></>;
+ return <>
+  <form className="a-workspace-setup" onSubmit={save}>
+   <h3>Where new workspaces live</h3><p>Name a workspace and Amplifier creates its folder here.</p>
+   <label htmlFor="default-workspace-root">Default workspace folder on {state.workspaceDefaults?.hostLabel||'this host'}</label>
+   <PathField id="default-workspace-root" value={root} directory state={state} act={act} onChange={setRoot} placeholder={state.workspaceDefaults?.root}/>
+   <p className="a-caption">Leave blank to use Amplifier’s workspace folder. This only affects new workspaces.</p>
+   <button className="a-primary" disabled={busy}>Save</button>{status&&<p role="status">{status}</p>}
+   <label><input type="checkbox" checked={!!state.settings?.workspaces?.showPaths} onChange={e=>act('settings.update',{patch:{workspaces:{showPaths:e.target.checked}}})}/>Show folder paths in the sidebar</label>
+  </form>
+  <section className="a-workspace-setup" aria-label="Workspace sidebar">
+   <h3>Workspace sidebar</h3>
+   <label htmlFor="pinned-workspace-location">Pinned workspaces</label>
+   <select id="pinned-workspace-location" aria-label="Pinned workspaces" value={pinnedLocation} disabled={pinnedSaving} aria-busy={pinnedSaving||undefined} data-action="view.update" onChange={event=>void savePinnedLocation(event.target.value)}>
+    <option value="pinned">In Pinned section</option><option value="workspaces">At the top of Workspaces</option>
+   </select>
+   <p className="a-caption">Saved for this browser. Existing pin choices and their order stay the same.</p>
+   {pinnedStatus&&<p role="status">{pinnedStatus}</p>}
+  </section>
+  <section className="a-workspace-setup"><h3>Starting setups</h3><p>Choose a built-in starter when you create a workspace. For reusable team setups, manage your own copies separately.</p><button type="button" className="a-link" data-settings-destination="workspace-starters" onClick={()=>navigate?.('workspace-starters')}>Manage starters →</button><p className="a-caption">Advanced customization · affects new workspaces only.</p></section>
+ </>;
 }

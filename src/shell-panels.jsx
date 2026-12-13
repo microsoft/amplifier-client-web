@@ -11,12 +11,11 @@ import {CanvasWorkspace} from './canvas-workspace';
 import {McpAppVisibilityProvider} from './mcp-app-lifecycle';
 import {ShellModules,ShellSlot} from './shell/runtime';
 export {ChatRename} from './shell/navigation-components';
-import {ChatAgeFilter} from './shell/navigation-components';
 import {CanvasTabs,SavedArtifacts,BrowserAddress,chatArtifacts} from './canvas-library';
 import {useCanvasNavigation} from './canvas-navigation.jsx';
 import React,{useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {WorkNavigationContext} from './work-navigation';
-import {Info,SlidersHorizontal,MoreHorizontal,FolderOpen,FolderPlus,MessageCircle,MessageSquarePlus,Plus,PanelLeft,PanelRight,Search,Pencil,Trash2,X,Check,FileText,ChevronRight,Library,Globe,Maximize2,Minimize2,ArrowLeft,Pin,RefreshCw,LoaderCircle,AlertCircle} from 'lucide-react';
+import {Info,SlidersHorizontal,MoreHorizontal,FolderOpen,FolderPlus,MessageCircle,MessageSquarePlus,Plus,PanelLeft,PanelRight,Search,Activity,Pencil,Trash2,X,Check,FileText,ChevronRight,Library,Globe,Maximize2,Minimize2,ArrowLeft,Pin,RefreshCw,LoaderCircle,AlertCircle} from 'lucide-react';
 import {PaneResizer,usePanelLayout,showingOverview} from './panel-layout';
 import {chatPage,visibleWorkspaces} from './chat-navigation';
 import {WorkspaceExplorer} from './workspace-explorer';
@@ -44,10 +43,12 @@ export function WorkspaceRail({state,session,act,selectSession,newSession,shell,
  return <NavigationOpen.Provider value={expanded}><NavigationSelection.Provider value={navigationDetailsContext(state)}><ChatShortcutScope navigation={nav} enabled={expanded&&!view.panel&&!view.toolbarMenuOpen&&!draft.mode&&!view.canvasFocused} scope={[state.selectedSessionId,view.workSurface,view.workWorkspaceId,view.navChatScope].join(':')}>{narrow&&expanded&&<div className="a-navigation-scrim" onClick={close}/>}
  <aside ref={nav} id="workspace-navigation" role={narrow?'dialog':undefined} aria-modal={narrow&&expanded||undefined} aria-owns={narrow&&expanded?'navigation-toggle':undefined} hidden={!expanded} inert={!expanded} className={`a-nav-slot ${pinned?'is-pinned':''} ${expanded?'is-expanded':''}`} data-peeking={peek?.active||undefined} data-docked={layout.docked} data-part="navigation" aria-label="Workspaces and chats" {...peek?.panel} onClick={e=>{if(narrow&&e.target.closest('[data-navigation-select],[data-action="session.select"]'))close()}}>
   <div className="a-nav-rail">
-   <div className="a-nav-head a-sidebar-modes"><div className="a-sidebar-organizations" role="group" aria-label="Sidebar view">{supportsStatus?['browse','status'].map(mode=><button type="button" key={mode} aria-pressed={(view.navMode||'browse')===mode} onClick={()=>patch(act,{navMode:mode})}>{mode==='browse'?'Browse':'Status'}</button>):<strong>Browse</strong>}</div><button className="a-sidebar-new a-icon" type="button" onClick={add} data-action="session.draft" aria-label="New chat" title="New chat"><MessageSquarePlus/></button></div>
+   <div className="a-nav-head a-sidebar-modes">
+    {navigation&&<button type="button" className="a-nav-search-launch" data-action="view.update" aria-label="Search chats" title="Search chats" onClick={()=>navigation.browse('chats')}><Search/><span>Search chats</span></button>}
+    {supportsStatus&&<button type="button" className="a-sidebar-activity a-icon" aria-label={view.navMode==='status'?'Back to Browse':'Activity view'} title={view.navMode==='status'?'Back to Browse':'Activity view'} aria-pressed={view.navMode==='status'} onClick={()=>patch(act,{navMode:view.navMode==='status'?'browse':'status'})}><Activity aria-hidden="true"/></button>}
+    <button className="a-sidebar-new a-icon" type="button" onClick={add} data-action="session.draft" aria-label="New chat" title="New chat"><MessageSquarePlus/></button>
+   </div>
    <div className="a-nav-content a-nav-reveal">
-    {navigation&&<button type="button" className="a-nav-search-launch" data-action="view.update" onClick={()=>navigation.browse('chats')}><Search/>Search chats</button>}
-    {supportsStatus&&<ChatAgeFilter view={view} act={act}/>}
     <ShellModules shell={shell}/>
    </div>{footer}
   </div>

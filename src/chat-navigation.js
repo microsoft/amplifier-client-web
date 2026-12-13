@@ -61,9 +61,9 @@ export function chatPage(state,workspace,{section=null}={}){
  const scope={mode,workspaceId:mode==='all'?null:workspace?.id??null,filter,selectedSessionId};
  if(section)scope.section=section;
  const grouped=['search','workspace'].includes(section),group=view.navGroup||'recent',age=view.navAge||'all',now=Math.floor(Date.now()/60000)*60;
- scope.age=age;
+ if(section==='recent')scope.age=age;
  if(grouped)scope.group=group;
- if(section==='recent'||section==='search')scope.showAgentCreated=view.navShowAgentCreated===true;
+ if(section==='recent')scope.showAgentCreated=view.navShowAgentCreated===true;
  if(view.navSort&&view.navSort!=='activity')scope.sort=view.navSort;
  if(mode==='all'&&view.navLocationFilter==='managed')scope.locationFilter='managed';
  const statusFilter=view.navStatusFilter||'all';
@@ -84,8 +84,8 @@ export function chatPage(state,workspace,{section=null}={}){
  }
  let chats=filterList(orderedChats(state,workspace,mode,section!=='recent'),filter,chat=>[chat.title||'Untitled conversation',chat.description||'',chat.id,sessionIdentity(chat),chat.workspace,chat.workspaceName]);
  if(section==='pinned')chats=chats.filter(chat=>chat.pinned);
- if(section==='recent'||section==='search')chats=chats.filter(chat=>scope.showAgentCreated||chat.agentCreated!==true||chat.id===selectedSessionId);
- const seconds=ageLimits[age];
+ if(section==='recent')chats=chats.filter(chat=>scope.showAgentCreated||chat.agentCreated!==true);
+ const seconds=section==='recent'?ageLimits[age]:undefined;
  if(seconds)chats=chats.filter(chat=>chat.pinned||chat.recentActivityAt>0&&chat.recentActivityAt>=now-seconds);
  const activityCounts={attention:0,working:0,unread:0,idle:0};
  chats=chats.map(chat=>({...chat,activity:activityFor(chat,state)}));

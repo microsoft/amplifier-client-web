@@ -6,6 +6,7 @@ import {Layers} from 'lucide-react';
 import {BundleControl} from './bundle-controls';
 import {draftExternalAgentIds,externalParticipants,isSharedExternalConversation} from './external-participants';
 
+export function contextPercentageVisible(detail){return detail!=='focused'&&detail!=='minimal'}
 /** One quiet model/effort entry below the field at every conversation width. */
 export function ComposerOptions({state,session,act,working,detail,recipientAgentId,onRecipientChange}){
  // One dialog owns one acknowledged revision chain across its model and bundle.
@@ -26,8 +27,9 @@ export function ComposerOptions({state,session,act,working,detail,recipientAgent
  const props={state,session,act,working,nextMessageControl};
  const observation=session?.lastRequestContext;
  const full=observation?.modelWindow>0?Math.round(100*observation.inputTokens/observation.modelWindow):null;
- const contextLabel=observation&&`Last request · ${observation.model} · ${observation.inputTokens.toLocaleString()} input tokens${full!==null?` · ${full}% of the model window`:''}`;
+ const showPercentage=full!==null&&contextPercentageVisible(detail);
+ const contextLabel=observation&&`Last request · ${observation.model} · ${observation.inputTokens.toLocaleString()} input tokens${showPercentage?` · ${full}% of the model window`:''}`;
  return <><ModelControl {...props} compact detail={detail}>
   <BundleControl {...props} compact embedded/>
- </ModelControl>{observation&&<button type="button" className="a-model-trigger a-context-shortcut" title={contextLabel} aria-label={'Open context inspector. '+contextLabel} onClick={()=>openContextInspector(act,session)}><Layers aria-hidden="true"/>{full!==null&&<span>{full}%</span>}</button>}</>;
+ </ModelControl>{observation&&<button type="button" className="a-model-trigger a-context-shortcut" title={contextLabel} aria-label={'Open context inspector. '+contextLabel} onClick={()=>openContextInspector(act,session)}><Layers aria-hidden="true"/>{showPercentage&&<span>{full}%</span>}</button>}</>;
 }

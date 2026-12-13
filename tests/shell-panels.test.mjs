@@ -240,7 +240,7 @@ test('header sidebar toggle, workspace drill-in and chat selection use shared ac
  await renderAct(async()=>root.unmount());
 });
 
-test('sidebar New chat stays with modes while Search scrolls with modules on Home',async()=>{
+test('sidebar Search, Activity, and New chat share one fixed utility row above modules',async()=>{
  const state=initial(),calls=[];
  state.view.workSurface='home';
  const act=async(name,args)=>{calls.push([name,args]);return {accepted:true}};
@@ -254,8 +254,13 @@ test('sidebar New chat stays with modes while Search scrolls with modules on Hom
    await renderAct(async()=>{if(root)root.update(element);else root=create(element)});
    const scroll=root.root.findByProps({className:'a-nav-content a-nav-reveal'});
    assert.equal(scroll.findAllByProps({'aria-label':'New chat'}).length,0);
-   assert.equal(scroll.findAllByProps({className:'a-nav-search-launch'}).length,1);
-   assert.equal(root.root.findByProps({className:'a-nav-head a-sidebar-modes'}).findAllByProps({'aria-label':'New chat'}).length,1);
+   assert.equal(scroll.findAllByProps({className:'a-nav-search-launch'}).length,0);
+   const row=root.root.findByProps({className:'a-nav-head a-sidebar-modes'}),controls=row.findAllByType('button');
+   assert.deepEqual(controls.map(button=>button.props['aria-label']),['Search chats',navMode==='status'?'Back to Browse':'Activity view','New chat']);
+   assert.equal(controls[1].props['aria-pressed'],navMode==='status');
+   assert.match(controls[2].findByType('svg').props.className,/message-square-plus/,'New chat keeps the existing icon.');
+   await renderAct(async()=>controls[1].props.onClick());
+   assert.deepEqual(calls.at(-1),['view.update',{patch:{navMode:navMode==='status'?'browse':'status'}}]);
    assert.equal(root.root.findAllByProps({'aria-label':'Home'}).length,0,'Header owns Home; the sidebar has no duplicate');
    await renderAct(async()=>root.root.findByProps({className:'a-nav-search-launch'}).props.onClick());
    assert.deepEqual(calls.at(-1),['browse','chats']);
@@ -426,18 +431,18 @@ test('rename preserves failed text and newer drafts across external renames',asy
 });
 
 
-test('background discovery keeps existing chats quiet, reports errors and uses the shared refresh action',async()=>{
+test('background discovery keeps existing chats quiet and removes routine refresh chrome',async()=>{
  const state=initial(),calls=[],act=async(name,args)=>calls.push({name,args});state.sharedHistory={loading:true};let root;
  const render=()=>React.createElement(WorkspaceRail,{state,act});
  await renderAct(async()=>{root=create(render())});
  assert.doesNotMatch(JSON.stringify(root.toJSON()),/Finding existing chats/);
  assert.match(JSON.stringify(root.toJSON()),/First plan/);
- assert.equal(root.root.findByProps({'aria-label':'Refresh workspaces and chats'}).props.disabled,true);
+ assert.equal(root.root.findAllByProps({'aria-label':'Refresh workspaces and chats'}).length,0);
  state.sharedHistory={error:'One project could not be read.'};
  await renderAct(async()=>root.update(render()));
  assert.match(root.root.findByProps({role:'alert'}).children.join(''),/could not be read/);
- await renderAct(async()=>root.root.findByProps({'aria-label':'Refresh workspaces and chats'}).props.onClick());
- assert.deepEqual(calls.at(-1),{name:'history.refresh',args:{}});
+ assert.equal(root.root.findAllByProps({'aria-label':'Refresh workspaces and chats'}).length,0);
+ assert.deepEqual(calls,[]);
  await renderAct(async()=>root.unmount());
 });
 

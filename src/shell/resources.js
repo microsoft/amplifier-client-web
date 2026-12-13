@@ -23,7 +23,8 @@ const statusKinds={workStatusAttention:'attention',workStatusUnread:'unread',wor
 const sidebarFields={pinnedNavigation:['pinnedNavigation'],
  recentNavigation:['recentNavigation','recentShortcuts'],
  workspaceShortcuts:['workspaceShortcuts'],...Object.fromEntries(Object.keys(statusKinds).map(name=>[name,[name]]))};
-const queryScope=['mode','workspaceId','filter','clientId','instanceId','generation','age'];
+const queryScope=['mode','workspaceId','filter','clientId','instanceId','generation'];
+const recentQueryScope=[...queryScope,'age'];
 function readingResources(bootstrap,instance,prior,snapshot,wanted){
  const retained={};let remainingBytes=512*1024;
  if(!prior||prior.generation!==snapshot.generation
@@ -35,20 +36,20 @@ function readingResources(bootstrap,instance,prior,snapshot,wanted){
  // state. A pinned instance changing its effective workspace is a new query.
  for(const name of wanted){
   if(!sidebarFields[name])continue;
-  if((prior.view?.navAge||'all')!==(snapshot.view?.navAge||'all'))continue;
+  if(name==='recentNavigation'&&(prior.view?.navAge||'all')!==(snapshot.view?.navAge||'all'))continue;
   const kind=statusKinds[name];
   if(kind){
    if((prior.workHomePinnedScope||'all')!==(snapshot.workHomePinnedScope||'all')
     ||(prior.view?.navStatusPages?.[kind]||0)!==(snapshot.view?.navStatusPages?.[kind]||0))continue;
   }else if(!prior.recentScope||!snapshot.recentScope
-   ||queryScope.some(key=>prior.recentScope[key]!==snapshot.recentScope[key]))continue;
+   ||(name==='recentNavigation'?recentQueryScope:queryScope).some(key=>prior.recentScope[key]!==snapshot.recentScope[key]))continue;
   if(name==='recentNavigation'&&!!prior.view?.navShowAgentCreated!==!!snapshot.view?.navShowAgentCreated)continue;
   if(name==='pinnedNavigation'&&(prior.view?.navPinnedPage||0)!==(snapshot.view?.navPinnedPage||0))continue;
   const old=prior.navigationResourceRetained?.[name];
   if(!prior.navigationResources?.includes(name)&&!old)continue;
   const value=old||Object.fromEntries(sidebarFields[name].filter(key=>prior[key]!==undefined).map(key=>[key,prior[key]]));
   const page=value[name];
-  if(kind&&(!page||page.workScope!==(snapshot.workHomePinnedScope||'all')||page.scope?.age!==(snapshot.view?.navAge||'all')
+  if(kind&&(!page||page.workScope!==(snapshot.workHomePinnedScope||'all')
    ||page.requestedIndex!==(snapshot.view?.navStatusPages?.[kind]||0)))continue;
   // Reading continuity is optional and bounded independently of live pages.
   // Refuse oversized payloads rather than truncate or mislabel membership.

@@ -280,7 +280,7 @@ async function journey(row,theme){
    const refreshError='Could not refresh external resource records. Access to these records was denied. Showing the last loaded records. Select “Refresh resource records” to try again.';
    const openDetails=async(workspaceId,path)=>{
     update({view:{...state.view,workSurface:'workspace',workWorkspaceId:workspaceId,workWorkspaceTab:'details'}});
-    await seen();await expect(get('Details')).toHaveAttribute('aria-pressed','true');
+    await seen();await expect(get('Settings')).toHaveAttribute('aria-selected','true');
     await expect(page.locator('.a-work-details code')).toHaveText(path);
    };
    const releaseResource=async records=>{
@@ -334,7 +334,7 @@ async function journey(row,theme){
    const recoveredFocus=await active(page);assert.ok(visibleFocus(recoveredFocus));
    await expect(note).toHaveValue('Synthetic unsaved resource note');
    update({view:{...state.view,workWorkspaceTab:'chats'}});
-   await expect(get('Chats')).toHaveAttribute('aria-pressed','true');await seen();
+   await expect(get('Chats')).toHaveAttribute('aria-selected','true');await seen();
    await expect(resources).toHaveCount(0);
    await openDetails('north',north);
    await expect(note).toHaveValue('Synthetic unsaved resource note');
@@ -364,7 +364,7 @@ async function journey(row,theme){
   const open=get('Open chats in '+north),other=get('Open chats in '+south);
   try{await expect(other).toBeVisible()}catch(error){row.pageText=await page.locator('.a-work-browser-host').ariaSnapshot();throw error}
   await activate(open);
-  await expect(heading('Audit Project')).toBeVisible();await expect(get('Chats')).toHaveAttribute('aria-pressed','true');
+  await expect(heading('Audit Project')).toBeVisible();await expect(get('Chats')).toHaveAttribute('aria-selected','true');
   await seen();
   assert.equal((await projection()).view.workWorkspaceId,'north');
   await record('workspace-entry',baseline?null:'Audit Project','Chats');
@@ -373,7 +373,7 @@ async function journey(row,theme){
   const path=value=>filesRegion.locator('code').filter({hasText:value});
   await activate(get('Files'),'Space');await expect(rootFile).toBeVisible();await expect(rootFile).toBeDisabled();
   await expect(parent).toBeDisabled();await expect(path(north)).toHaveText(north);await expect(get('south-only.txt')).toHaveCount(0);
-  await record('files-tab','Files','Details');
+  await record('files-tab','Files','Settings');
   heldPath=child;
   await activate(folder);
   await expect(path(child)).toHaveText(child);await expect.poll(()=>!!heldReply).toBe(true);
@@ -396,16 +396,18 @@ async function journey(row,theme){
   assert.deepEqual(row.listings,[north,child,deep,child,north]);
   await page.keyboard.press('Shift+Tab');
   row.reverse=await active(page);
-  assert.equal(row.reverse.name,'Details','Reverse Tab leaves file content without a trap');
+  assert.equal(row.reverse.name,'Settings','Reverse Tab leaves file content without a trap');
   await activate(get('Chats'));
-  await expect(get('Chats')).toHaveAttribute('aria-pressed','true');
-  await record('chats-tab','Chats','Work');
-  update({});await seen();await expect(get('Work')).toBeFocused();
+  await expect(get('Chats')).toHaveAttribute('aria-selected','true');
+  await record('chats-tab','Chats','Files');
+  update({});await seen();await expect(get('Files')).toBeFocused();
   row.passiveRefresh=await active(page);
   if(!baseline){
-   const details=get('Details'),chats=get('Chats'),readiness=page.getByRole('region',{name:'Workspace readiness'});
-   const tabs=page.getByRole('group',{name:'Workspace view',exact:true});
-   const detailsPanel=page.getByRole('region',{name:'Workspace details',exact:true});
+   const details=get('Settings'),chats=get('Chats'),readiness=page.getByRole('region',{name:'Workspace readiness'});
+   const tabs=page.getByRole('tablist',{name:'Workspace sections',exact:true});
+   await expect(tabs.getByRole('tab')).toHaveCount(3);
+   await expect(tabs.getByRole('tab',{name:'Work',exact:true})).toHaveCount(0);
+   const detailsPanel=page.getByRole('tabpanel',{name:'Settings',exact:true});
    const tabsNode=await tabs.elementHandle();
    const tabsBefore=await tabs.boundingBox();
    async function assertStableTabs(){
@@ -415,13 +417,13 @@ async function journey(row,theme){
      JSON.stringify({before:tabsBefore,after}));
    }
    async function readDetails(path,key){
-    await activate(details,key);await expect(details).toHaveAttribute('aria-pressed','true');
+    await activate(details,key);await expect(details).toHaveAttribute('aria-selected','true');
     await expect(page.locator('.a-work-details code')).toHaveText(path);await seen();
     await expect(page.getByRole('region',{name:'Workspace resources'})).toContainText('No external resources recorded.');
     return active(page);
    }
    async function returnToChats(label){
-    await activate(chats);await expect(chats).toHaveAttribute('aria-pressed','true');await seen();
+    await activate(chats);await expect(chats).toHaveAttribute('aria-selected','true');await seen();
     await expect(chats).toBeFocused();
     const focus=await active(page);
     assert.ok(visibleFocus(focus),JSON.stringify(focus));
@@ -430,7 +432,7 @@ async function journey(row,theme){
     (row.chatsReturns??={})[label]={focus,selectionAndDraftPreserved:true};
    }
    row.populatedDetails=await readDetails(north,'Enter');
-   assert.equal(row.populatedDetails.name,'Details');
+   assert.equal(row.populatedDetails.name,'Settings');
    assert.equal(row.populatedDetails.focusVisible,true);
    if(detailsBaseline){
     assert.equal(row.populatedDetails.hits,0,JSON.stringify(row.populatedDetails));
@@ -463,40 +465,42 @@ async function journey(row,theme){
    await returnToChats('populated');
    const work=page.getByRole('region',{name:'Shared work'});
    if(!detailsBaseline){await expect(detailsPanel).toHaveCount(0);await assertStableTabs()}
+   update({view:{...state.view,workWorkspaceTab:'work'}});await seen();
    await activate(get('Work'));await expect(work).toContainText(workRecord.title);await seen();
    if(!detailsBaseline){
     await expect(detailsPanel).toHaveCount(0);await assertStableTabs();
     await activate(get('Files'));await expect(filesRegion).toContainText('north-only.txt');await seen();
     await expect(detailsPanel).toHaveCount(0);await assertStableTabs();
    }
-   await activate(chats);await expect(chats).toHaveAttribute('aria-pressed','true');await seen();
+   await activate(chats);await expect(chats).toHaveAttribute('aria-selected','true');await seen();
    if(!await all.isVisible())await activate(get('Open navigation'));
    await activate(all);await expect(other).toBeVisible();await activate(other);
-   await expect(chats).toHaveAttribute('aria-pressed','true');await seen();
+   await expect(chats).toHaveAttribute('aria-selected','true');await seen();
    assert.equal((await projection()).view.workWorkspaceId,'south');
    row.emptyDetails=await readDetails(south,'Space');
-   assert.equal(row.emptyDetails.name,'Details');
+   assert.equal(row.emptyDetails.name,'Settings');
    if(!detailsBaseline)assert.ok(visibleFocus(row.emptyDetails),JSON.stringify(row.emptyDetails));
    if(theme)await verifyAppearance(page,row,theme,'emptyDetails');
    await expect(readiness).toHaveCount(0);
    await activate(page.locator('summary').filter({hasText:'Chat coordination review'}));
    await expect(page.getByText('No saved chats in this workspace yet.',{exact:true})).toBeVisible();
    await returnToChats('empty');
+   update({view:{...state.view,workWorkspaceTab:'work'}});await seen();
    await activate(get('Work'));await expect(work).toContainText('No matching recorded work.');
    await expect(work).not.toContainText(workRecord.title);await expect(get('Next work')).toBeDisabled();await seen();
-   await activate(chats);await expect(chats).toHaveAttribute('aria-pressed','true');await seen();
+   await activate(chats);await expect(chats).toHaveAttribute('aria-selected','true');await seen();
    const scroller=page.locator('.a-work-browser');
    const readingTop=()=>scroller.evaluate(el=>el.scrollTop);
    const revealCount=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(window.testDetailsReveals)))));
    const detailState=async()=>{
-    await expect(details).toHaveAttribute('aria-pressed','true');
+    await expect(details).toHaveAttribute('aria-selected','true');
     await expect(page.locator('.a-work-details code')).toHaveText(south);
     await expect(page.getByRole('region',{name:'Workspace resources'})).toContainText('No external resources recorded.');
     await seen();
    };
    const returnPassively=async()=>{
     update({view:{...state.view,workWorkspaceTab:'chats'}});
-    await expect(chats).toHaveAttribute('aria-pressed','true');await seen();
+    await expect(chats).toHaveAttribute('aria-selected','true');await seen();
    };
    const initialReveals=await revealCount();
    if(row.width===390)await details.tap();else await details.click();
@@ -515,7 +519,7 @@ async function journey(row,theme){
    await detailState();
    row.passiveDetails={readingTop:await readingTop(),focus:await active(page),addedReveals:await revealCount()-initialReveals};
    assert.equal(row.passiveDetails.addedReveals,0);
-   assert.equal(row.passiveDetails.focus.name,'Details');assert.equal(row.passiveDetails.focus.focusVisible,true);
+   assert.equal(row.passiveDetails.focus.name,'Settings');assert.equal(row.passiveDetails.focus.focusVisible,true);
    assert.equal(row.actions.filter(a=>a.action==='view.update').length,writesBefore);
    await returnPassively();
    // Shift focus before the app's post-layout frame, even though the Details
@@ -528,7 +532,7 @@ async function journey(row,theme){
    },{once:true,capture:true}));
    await reach(details);await page.keyboard.press('Enter');await detailState();
    row.supersededDetails={focus:await active(page),addedReveals:await revealCount()-initialReveals};
-   assert.equal(row.supersededDetails.focus.name,'Details');
+   assert.equal(row.supersededDetails.focus.name,'Settings');
    assert.equal(row.supersededDetails.addedReveals,0);
   }
   update({view:{...state.view,workSurface:'chat',workWorkspaceId:null}});
@@ -557,7 +561,7 @@ async function journey(row,theme){
    await activate(get('Files'));
    await expect(folder).toBeVisible();
    heldPath=child;await activate(folder);await expect.poll(()=>!!heldReply).toBe(true);
-   await activate(get('Chats'));await expect(get('Chats')).toHaveAttribute('aria-pressed','true');
+   await activate(get('Chats'));await expect(get('Chats')).toHaveAttribute('aria-selected','true');
    const release=heldReply;heldReply=null;await release();await seen();
    await expect(filesRegion).toHaveCount(0);await expect(get('Chats')).toBeFocused();
    row.lateListingAfterChats=await active(page);

@@ -45,7 +45,7 @@ export function AdaptiveWorkHome({host,state,act,presentation}){
 }
 
 export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=null,workspaceView,onWorkspaceView}){
- const nav=useContext(WorkNavigationContext),view=workspaceId?{...workspaceView,navAge:state.view?.navAge||'all'}:state.view||{};
+ const nav=useContext(WorkNavigationContext),view=workspaceId?workspaceView:state.view||{};
  const pinnedScope=workspaceId||model.state.workHomePinnedScope,value=model.state.workHome,ready=(!workspaceId||currentWorkspaceChatQuery(state.view?.workWorkspaceChats,view,workspaceId))&&hasNavigationResource(model.state,'workHome')&&currentWorkPage(value,view,pinnedScope);
  const level=presentation.interfaceDetail||presentation.executionDetail||'standard',mode=view.workHomeView||startingWorkView(presentation);
  const scope=pinnedScope||view.workHomeScope||'all',filter=view.workHomeFilter||'all',query=view.workHomeQuery||'';
@@ -99,7 +99,7 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
    {!limit&&page.pages>1&&<div className="a-work-pagination"><button type="button" aria-disabled={!page.index||undefined} onClick={()=>{if(page.index)patch({workHomePages:{...view.workHomePages,[kind]:page.index-1}})}}>Previous</button><span>{page.start+1}–{page.end} of {page.total}</span><button type="button" aria-disabled={page.index+1>=page.pages||undefined} onClick={()=>{if(page.index+1<page.pages)patch({workHomePages:{...view.workHomePages,[kind]:page.index+1}})}}>Next</button></div>}
   </section>;
  }
- const focusKey=JSON.stringify([scope,view.workHomeScope||'all',query,view.navAge||'all']);
+ const focusKey=JSON.stringify([scope,view.workHomeScope||'all',query]);
  const savedFocus=focusCursor?.key===focusKey?focusCursor:null;
  const focusKind=filter!=='all'?filter:pages[savedFocus?.kind]?.items.length?savedFocus.kind:Object.keys(groups).find(key=>pages[key]?.items.length);
  const focusPage=pages[focusKind],focus=focusPosition(focusPage,savedFocus?.kind===focusKind?savedFocus:null),focusChat=focus&&focusPage.items[focus.index];
@@ -139,7 +139,7 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
  };
  const lastFocus=focus&&focusPage.start+focus.index+1===focusPage.total;
  const filters=ready&&<WorkStatusFilters value={filter} counts={Object.fromEntries(Object.entries(pages).map(([key,page])=>[key,page.total]))} onChange={setFilter}/>;
- const toolbar=<LandingToolbar home={!workspaceId} mode={mode} onMode={workHomeView=>patch({workHomeView})} presentation={presentation} onReset={workHomeView=>patch({workHomeView,workHomeFilter:'all'})} actions={<button type="button" className="a-home-create a-soft" aria-label="New chat" disabled={!canStart} onClick={newChat}><Plus/><span>New chat</span></button>}/>;
+ const toolbar=workspaceId?null:<LandingToolbar home mode={mode} onMode={workHomeView=>patch({workHomeView})} presentation={presentation} onReset={workHomeView=>patch({workHomeView,workHomeFilter:'all'})} actions={<button type="button" className="a-home-create a-soft" aria-label="New chat" disabled={!canStart} onClick={newChat}><Plus/><span>New chat</span></button>}/>;
  const content=<>
    <div className="a-home-query">
     <label className="a-home-search"><Search size={18}/><input ref={searchInput} type="search" aria-label="Search your work" placeholder="Find your work…" maxLength={500} value={search} onChange={event=>changeSearch(event.target.value)} onBlur={flushSearch}/>{search&&<button type="button" className="a-icon" aria-label="Clear work search" onClick={()=>{changeSearch('');searchInput.current?.focus()}}><X size={16}/></button>}</label>

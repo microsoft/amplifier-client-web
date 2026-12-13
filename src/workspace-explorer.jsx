@@ -7,9 +7,9 @@ import {workspaceContext,parentPath,pinnedWorkspaceSubtitle} from './navigation-
 import {movePin} from './chat-navigation';
 import {LandingCollection} from './work-landing';
 
-export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compact=false,pinnedShortcut=false,handle,floating=false,landing=false}){
+export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compact=false,pinnedShortcut=false,pinnedInList=false,handle,floating=false,landing=false}){
  const workspace=!!row.workspaceId;
- const countsPending=pinnedShortcut&&(row.navigationAge??'all')!==(state.view?.navAge||'all');
+ const countsPending=false;
  const count=workspace?row.chatCount:row.descendantWorkspaceCount,knownCount=Number.isSafeInteger(count)&&count>=0;
  const noun=workspace?(count===1?'chat':'chats'):(count===1?'workspace':'workspaces');
  const countLabel=knownCount?`${count} ${noun}`:workspace?'Chat count unavailable':'Workspace count unavailable';
@@ -42,7 +42,7 @@ export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compa
  const subtitle=pinnedShortcut?pinnedWorkspaceSubtitle(row,paths):paths?row.path:'in '+workspaceContext(row);
  const content=<>{handle}
   <button type="button" className="a-workspace-select" data-tooltip="off" onPointerEnter={revealNavigationTitles} onFocus={revealNavigationTitles} data-navigation-select data-action={workspace?'workspace.select':'view.update'} aria-label={workspace?'Open chats in '+row.path:browseLabel} aria-pressed={workspace?selected:undefined} onClick={()=>workspace?open(row):browse(row.path)}>
-   {pinnedShortcut?<span className="a-workspace-identity"><Folder aria-hidden="true"/>{summary&&<NavigationStatus activity={summary}/>}</span>:summary?<NavigationStatus activity={summary}/>:<span className="a-navigation-status" aria-hidden="true">{workspace?<FolderDot/>:<Folder/>}</span>}<span className="a-workspace-label"><span data-scroll-title><span>{row.customName||row.name}</span></span><small className="a-workspace-result-path" data-scroll-title><span>{subtitle}</span></small>{landing&&<small className="a-landing-status">{workspace&&summary?summary.label:countLabel}</small>}</span>
+   {pinnedShortcut?<span className="a-workspace-identity"><Folder aria-hidden="true"/>{summary&&<NavigationStatus activity={summary}/>}</span>:pinnedInList?<span className="a-navigation-status a-workspace-pin-mark" aria-hidden="true"><Pin/></span>:summary?<NavigationStatus activity={summary}/>:<span className="a-navigation-status" aria-hidden="true">{workspace?<FolderDot/>:<Folder/>}</span>}<span className="a-workspace-label"><span data-scroll-title><span>{row.customName||row.name}</span></span><small className="a-workspace-result-path" data-scroll-title><span>{subtitle}</span></small>{landing&&<small className="a-landing-status">{workspace&&summary?summary.label:countLabel}</small>}</span>
    {!pinnedShortcut&&<span className="a-workspace-count" aria-label={countLabel}>{knownCount?count:'—'}</span>}{!workspace&&row.canBrowse&&<ChevronRight className="a-workspace-arrow"/>}
   </button>
   {!compact&&workspace&&row.canBrowse&&<button type="button" className="a-workspace-drill" data-action="view.update" aria-label={browseLabel} title={`${row.descendantWorkspaceCount} nested workspaces`} onClick={()=>browse(row.path)}><ChevronRight/></button>}
@@ -64,9 +64,10 @@ export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compa
 
 // The server supplies the same bounded folder projection to users and agents.
 // Browsing changes only the view; workspace.select changes the active project.
-export function WorkspaceExplorer({state,act,onOpen,onEdit,heading=true,previewLimit=Infinity,compact=false,onSelect,layout,identity='workspaces'}){
+export function WorkspaceExplorer({state,act,onOpen,onEdit,heading=true,previewLimit=Infinity,compact=false,onSelect,layout,identity='workspaces',promotedWorkspaceIds=[]}){
  const now=useActivityClock();
  const explorer=state.workspaceExplorer||{},rows=compact?(state.workspaceShortcuts||[]):explorer.rows||[],crumbs=explorer.breadcrumbs||[];
+ const promoted=new Set(promotedWorkspaceIds);
  const [showAll,setShowAll]=useState(false);
  const preview=!showAll&&!explorer.filter&&explorer.mode==='recent'&&(explorer.page||1)===1;
  const shownRows=preview?rows.slice(0,previewLimit):rows;
@@ -102,7 +103,7 @@ export function WorkspaceExplorer({state,act,onOpen,onEdit,heading=true,previewL
     {visible.map((crumb,index)=><React.Fragment key={crumb.path}>{(index>0||previous.length>0)&&<ChevronRight aria-hidden="true"/>}<button type="button" data-action="view.update" aria-current={index===visible.length-1?'location':undefined} title={crumb.path||'All workspace folders'} aria-label={'Browse '+(crumb.path||'all workspace folders')} onClick={()=>browse(crumb.path)}>{crumbLabel(crumb)}</button></React.Fragment>)}
    </nav>
   </div>}
-  {layout&&!compact?<LandingCollection className="a-workspace-folders" layout={layout} identity={identity} queryKey={[explorer.filter,explorer.mode,explorer.archive,explorer.path]} page={{items:shownRows,total:explorer.totalRows||0,index:page-1,pages,start:explorer.start||0,end:explorer.end||shownRows.length}} onPage={index=>patch({navWorkspacePage:index+1})}>{row=><WorkspaceRow {...{row,state,act,now,open,newChat,browse,onEdit}} landing/>}</LandingCollection>:<div className="a-workspace-folders">{shownRows.map(row=><WorkspaceRow key={row.path} {...{row,state,act,now,open,newChat,browse,onEdit,compact}}/>)}</div>}
+  {layout&&!compact?<LandingCollection className="a-workspace-folders" layout={layout} identity={identity} queryKey={[explorer.filter,explorer.mode,explorer.archive,explorer.path]} page={{items:shownRows,total:explorer.totalRows||0,index:page-1,pages,start:explorer.start||0,end:explorer.end||shownRows.length}} onPage={index=>patch({navWorkspacePage:index+1})}>{row=><WorkspaceRow {...{row,state,act,now,open,newChat,browse,onEdit}} landing/>}</LandingCollection>:<div className="a-workspace-folders">{shownRows.map(row=><WorkspaceRow key={row.path} {...{row,state,act,now,open,newChat,browse,onEdit,compact}} pinnedInList={promoted.has(row.workspaceId)}/>)}</div>}
   {shownRows.length<rows.length&&<button type="button" className="a-link" onClick={()=>setShowAll(true)}>More workspaces<ChevronRight/></button>}
   {!rows.length&&pending?<p role="status">Loading workspaces…</p>:!rows.length&&!state.sharedHistory?.loading&&<p className="a-nav-empty">{explorer.filter?'No matching workspaces.':explorer.archive==='archived'?'No archived workspaces.':explorer.totalWorkspaces&&explorer.mode==='folders'?'No workspaces in this folder.':'No workspaces yet. You can still start a chat.'}</p>}
   {!compact&&layout!=='focus'&&pages>1&&shownRows.length===rows.length&&<div className="a-nav-pagination a-workspace-pagination"><span>Page {page} of {pages}</span><div><button type="button" className="a-link" aria-label="Show previous workspace folders" data-action="view.update" disabled={page<=1} onClick={()=>patch({navWorkspacePage:page-1})}>Previous</button><button type="button" className="a-link" aria-label="Show more workspace folders" data-action="view.update" disabled={page>=pages} onClick={()=>patch({navWorkspacePage:page+1})}>More<ChevronRight/></button></div></div>}

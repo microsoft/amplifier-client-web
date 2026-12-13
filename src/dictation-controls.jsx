@@ -24,5 +24,5 @@ export function DictationButton({draft,onChange,disabled,controlRef,onListening}
  },[controlRef]);
  useEffect(()=>{if(disabled||!visible)controller.current?.cancel()},[disabled,visible]);
  if(!visible)return null;
- return <div className="a-dictation"><button type="button" className="a-icon" aria-label={listening?'Stop dictation':'Dictate message'} aria-pressed={listening} disabled={disabled} title={listening||error?undefined:'Dictate into your draft'} onClick={()=>{setError('');listening?controller.current?.stop():controller.current?.start()}}>{listening?<Square/>:<Mic/>}</button>{(listening||error)&&<span className="a-dictation-feedback" role="status">{error||'Listening…'}</span>}</div>;
+ return <div className="a-dictation"><button type="button" className="a-icon" aria-label={listening?'Stop dictation':'Dictate message'} aria-pressed={listening} data-tooltip={listening||error?'off':undefined} disabled={disabled} title={listening||error?undefined:'Dictate into your draft'} onClick={()=>{setError('');listening?controller.current?.stop():controller.current?.start()}}>{listening?<Square/>:<Mic/>}</button>{(listening||error)&&<span className="a-dictation-feedback" role="status">{error||'Listening…'}</span>}</div>;
 }

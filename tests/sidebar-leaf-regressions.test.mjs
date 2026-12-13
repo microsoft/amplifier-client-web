@@ -431,7 +431,6 @@ for(const [label,change] of [
  ['selected chat',{state:{selectedSessionId:'b'}}],
  ['selected workspace',{state:{selectedWorkspaceId:'other-workspace'}}],
  ['workspace scope',{state:{workHomePinnedScope:'workspace'}}],
- ['age',{sidebar:{navAge:'week'}}],
  ['requested index',{sidebar:{navStatusPages:{working:2}}}],
 ])test(`Status: a newer ${label} invalidates pending focus even when its own page becomes ready`,()=>{
  const f=statusFixture();
@@ -442,6 +441,13 @@ for(const [label,change] of [
   assert.ok(f.button('previous'),'The new matching resource really is rendered');
   assert.equal(f.document.activeElement,f.document.body);assert.deepEqual(f.document.focusCalls,[]);
   assert.equal(f.calls.length,1,'Scope changes do not replay a page command');
+ }finally{f.unit.unmount()}
+});
+test('Status: changing the Recent date filter does not invalidate pending Status focus',()=>{
+ const f=statusFixture();
+ try{
+  f.turn('next');f.loading(1);f.change({sidebar:{navAge:'week'}});f.arrive(1);
+  expectFocus(f,'next');
  }finally{f.unit.unmount()}
 });
 test('Status: ready arrival cannot replace meaningful outside focus or retain a deferred return',()=>{

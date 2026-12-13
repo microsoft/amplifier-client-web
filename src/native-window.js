@@ -11,10 +11,14 @@ export function viewportRect(rect,width,height){
     rect.x+rect.width<=width&&rect.y+rect.height<=height;
 }
 const copyRect=rect=>({x:rect.x,y:rect.y,width:rect.width,height:rect.height});
+function validNativeRect(rect){
+  return !!rect&&[rect.x,rect.y,rect.width,rect.height].every(Number.isFinite)&&
+    rect.x>=0&&rect.y>=0&&rect.width>0&&rect.height>0&&rect.y<=160&&rect.height<=160;
+}
 
 export function nativeWindowState(win){
   try{
-    if(!win||win.top!==win||![win.innerWidth,win.innerHeight].every(n=>Number.isFinite(n)&&n>0))return null;
+    if(!win||win.top!==win)return null;
     const adapter=win.amplifierWindow;
     if(![1,2,3].includes(adapter?.version)||typeof adapter.getState!=='function'||typeof adapter.postMessage!=='function')return null;
     const state=adapter.getState();
@@ -23,10 +27,11 @@ export function nativeWindowState(win){
       !Number.isFinite(state.scale)||state.scale<=0||typeof state.computerName!=='string'||
       !state.computerName.trim()||state.computerName.length>160||/[\x00-\x1f\x7f]/.test(state.computerName))return null;
     if(state.version===3&&typeof state.localMaintenance!=='boolean')return null;
-    if(state.visible&&(!viewportRect(state.rect,win.innerWidth,win.innerHeight)||state.rect.y>160||state.rect.height>160))return null;
+    if(state.visible&&!validNativeRect(state.rect))return null;
     if(!state.visible&&state.rect!==null)return null;
     return {version:state.version,revision:state.revision,origin:state.origin,visible:state.visible,
       rect:state.visible?copyRect(state.rect):null,scale:state.scale,computerName:state.computerName,
+      geometryCurrent:!state.visible||viewportRect(state.rect,win.innerWidth,win.innerHeight),
       ...(state.version===3?{localMaintenance:state.localMaintenance}:{})};
   }catch{return null}
 }
@@ -49,7 +54,7 @@ function nativeSettingsPresentation(root,nodes){
 
 export function openNativeComputers(win,button,event){
   const state=nativeWindowState(win);
-  if(!state||event?.isTrusted!==true||button?.ownerDocument?.defaultView!==win||!button.isConnected||button.closest('[inert]'))return false;
+  if(!state||!state.geometryCurrent||event?.isTrusted!==true||button?.ownerDocument?.defaultView!==win||!button.isConnected||button.closest('[inert]'))return false;
   const rect=button.getBoundingClientRect();
   if(!viewportRect(rect,win.innerWidth,win.innerHeight))return false;
   return send(win,state,{type:'computers',anchor:copyRect(rect)});
@@ -93,7 +98,23 @@ export function opaqueWindowColor(value){
 export function bindNativeWindowLayout(root){
   const win=root?.ownerDocument?.defaultView;
   if(!win)return()=>{};
-  let frame=null,disposed=false,last=null,observedHeader=null,settingsNodes=[],settingsDirty=true;
+  let frame=null,disposed=false,last=null,lastState=null,lastMessage=null,observedHeader=null,settingsNodes=[],settingsDirty=true;
+  const viewport=()=>[win.innerWidth,win.innerHeight].every(n=>Number.isFinite(n)&&n>0)
+    ?{width:win.innerWidth,height:win.innerHeight}:lastMessage?.viewport||{width:0,height:0};
+  const publish=(state,message)=>{
+    const signature=JSON.stringify([state.version,state.revision,message]);
+    if(signature===last)return;
+    if(send(win,state,message)){last=signature;lastState=state;lastMessage=message}
+  };
+  const clearDragRegions=(state=lastState)=>{
+    const current=nativeWindowState(win);
+    if(!state||!current||current.version!==state.version||current.revision!==state.revision||current.origin!==state.origin)return false;
+    const message={...(lastMessage||{}),type:'layout',viewport:viewport(),dragRegions:[]};
+    if(current.version>=2)message.settings=lastMessage?.settings??settings();
+    else delete message.settings;
+    publish(current,message);
+    return true;
+  };
   const schedule=()=>{
     if(disposed||frame!==null)return;
     if(!observedHeader&&!nativeWindowState(win))return;
@@ -126,9 +147,9 @@ export function bindNativeWindowLayout(root){
   function update(){
     frame=null;if(disposed)return;
     const state=nativeWindowState(win);
-    if(!state){last=null;resize?.disconnect();headerChanges?.disconnect();rootChanges?.disconnect();clearSettings();observedHeader?.removeEventListener?.('scroll',schedule,true);observedHeader=null;return}
+    if(!state){last=null;lastState=null;lastMessage=null;resize?.disconnect();headerChanges?.disconnect();rootChanges?.disconnect();clearSettings();observedHeader?.removeEventListener?.('scroll',schedule,true);observedHeader=null;return}
     const header=root.querySelector?.('.a-work-header');
-    if(!header){last=null;return}
+    if(!header){clearDragRegions(state);resize?.disconnect();headerChanges?.disconnect();observedHeader?.removeEventListener?.('scroll',schedule,true);observedHeader=null;last=null;return}
     if(header!==observedHeader){
       resize?.disconnect();headerChanges?.disconnect();observedHeader?.removeEventListener?.('scroll',schedule,true);observedHeader=header;
       header.addEventListener?.('scroll',schedule,true);
@@ -140,7 +161,7 @@ export function bindNativeWindowLayout(root){
         attributeFilter:['class','style','hidden','inert','disabled','aria-hidden','open']});
     }
     const controls=header.querySelectorAll(nativeWindowInteractive),blocked=[];
-    let safe=controls.length<=128&&!header.closest('[inert]');
+    let safe=state.geometryCurrent&&controls.length<=128&&!header.closest('[inert]');
     if(state.visible&&safe)for(const control of controls){
       if(!control.getClientRects().length||win.getComputedStyle(control).visibility==='hidden')continue;
       const rect=control.getBoundingClientRect();
@@ -149,18 +170,18 @@ export function bindNativeWindowLayout(root){
     }
     const background=opaqueWindowColor(win.getComputedStyle(header).backgroundColor)||
       opaqueWindowColor(root.ownerDocument.querySelector?.('meta[name="theme-color"]')?.content);
-    const message={type:'layout',viewport:{width:win.innerWidth,height:win.innerHeight},
+    const message={type:'layout',viewport:viewport(),
       dragRegions:state.visible&&safe?windowDragRegions(state.rect,blocked):[],background,
       ...(state.version>=2?{settings:settings()}:{})};
     if(state.version===1)clearSettings();
-    const signature=JSON.stringify([state.version,state.revision,message]);
-    if(signature!==last&&send(win,state,message))last=signature;
+    publish(state,message);
   }
   // Observe header/presentation changes, not the frequently changing transcript.
   win.addEventListener(nativeWindowEvent,schedule);win.addEventListener('resize',schedule);
   root.addEventListener?.(nativeSettingsEvent,settingsMounted);
   update();
   return()=>{
+    clearDragRegions(lastState);
     disposed=true;if(frame!==null)win.cancelAnimationFrame(frame);
     resize?.disconnect();headerChanges?.disconnect();rootChanges?.disconnect();clearSettings();
     observedHeader?.removeEventListener?.('scroll',schedule,true);

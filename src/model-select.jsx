@@ -50,7 +50,7 @@ export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,c
   </select></>}
   {allowManual&&manualFallback?input:!models.length&&<small role="status">{pending?'Loading model settings…':loading?'Loading provider models…':'Choose an available model, or review Advanced settings for an unverified exact ID.'}</small>}
   {compact&&<details className="a-model-details"><summary>Model details</summary><ModelOriginNotice entry={entry}/>{value&&<ModelPricing model={models.find(row=>row.id===value)}/>}<p>{allowManual&&<button type="button" className="a-link" disabled={disabled||manual} onClick={()=>setExactScope(scope)}>Enter an exact model ID</button>}</p></details>}
-  {entry?.error&&<small className="a-danger" role="status">{entry.error}</small>}
+  {entry?.error&&<>{allowManual&&manualFallback&&' '}<small className="a-danger" role="status">{entry.error}</small></>}
   {entry?.phase==='error'&&!entry.error&&<small className="a-danger" role="status">Model list unavailable. Enter a model ID or refresh this connection.</small>}
   {entry?.refreshError&&<small role="status">The model list could not be updated. Saved models remain available.</small>}
   {entry?.phase==='ready'&&!models.length&&<small>{entry.supported===false?'This connection does not supply verified model discovery.':'This connection returned no models.'}</small>}

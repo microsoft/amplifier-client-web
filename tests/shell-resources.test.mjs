@@ -183,7 +183,9 @@ test('retained sidebar survives pending baseline and release but clears for new 
  const filtered=structuredClone(next);filtered.instances.chat.resources.context.value.view.navShowAgentCreated=true;
  assert.equal(resourceSnapshots(bootstrap,filtered,changed,waiting).chat.navigationResourceRetained.recentNavigation,undefined);
  const aged=structuredClone(next);aged.instances.chat.resources.context.value.view.navAge='24h';
- assert.deepEqual(resourceSnapshots(bootstrap,aged,changed,waiting).chat.navigationResourceRetained,{});
+ const agedRetained=resourceSnapshots(bootstrap,aged,changed,waiting).chat.navigationResourceRetained;
+ assert.equal(agedRetained.recentNavigation,undefined,'A changed Recent filter retires only the Recent rows.');
+ assert.ok(agedRetained.pinnedNavigation);assert.ok(agedRetained.workspaceShortcuts);
  assert.deepEqual(pendingSnapshots(bootstrap,previous,changed,'new-host').chat.navigationResourceRetained,{});
  assert.deepEqual(pendingSnapshots({...bootstrap,shellBootstrapKey:'new-key'},previous,changed).chat.navigationResourceRetained,{});
  assert.deepEqual(pendingSnapshots({...bootstrap,clientId:'new-client'},previous,changed).chat.navigationResourceRetained,{});
@@ -211,10 +213,11 @@ test('Status reading membership survives same-query switch and release, but neve
  const empty=structuredClone(value);empty.demandId=2;empty.instances.chat.resources={context:empty.instances.chat.resources.context};
  const hidden=resourceSnapshots(bootstrap,empty,{...wanted,id:2,resources:[]},previous.snapshots).chat;
  assert.equal(sidebarReadingSnapshot(hidden)[kind].items.length,1);
- for(const patch of [{navAge:'24h'},{navStatusPages:{idle:1}}]){
-  const altered=structuredClone(empty);altered.instances.chat.resources.context.value.view={...ctx.view,...patch};
-  assert.equal(resourceSnapshots(bootstrap,altered,{...wanted,id:2,resources:[]},previous.snapshots).chat.navigationResourceRetained[kind],undefined);
- }
+ const aged=structuredClone(empty);aged.instances.chat.resources.context.value.view={...ctx.view,navAge:'24h'};
+ assert.ok(resourceSnapshots(bootstrap,aged,{...wanted,id:2,resources:[]},previous.snapshots).chat.navigationResourceRetained[kind],
+  'Recent date changes do not invalidate Status membership.');
+ const paged=structuredClone(empty);paged.instances.chat.resources.context.value.view={...ctx.view,navStatusPages:{idle:1}};
+ assert.equal(resourceSnapshots(bootstrap,paged,{...wanted,id:2,resources:[]},previous.snapshots).chat.navigationResourceRetained[kind],undefined);
 });
 test('optional reading retention refuses oversized pages without changing live data or coverage',()=>{
  for(const payload of [{items:[{id:'oversize',title:'x'.repeat(512*1024)}],total:1},{items:Array.from({length:1001},(_,i)=>({id:String(i)})),total:1001}]){

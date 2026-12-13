@@ -189,9 +189,12 @@ function Targets({deviceId,onSelect}){
   {result?.targets?.map((row,index)=><button type="button" className="a-computer-row" key={index} disabled={!!c.pending} onClick={()=>onSelect(row.target)}><span><strong>{row.label||row.target?.title||'Window'}</strong><small>{row.profile||row.kind}</small></span></button>)}
  </div>;
 }
-export function ComputerPicker(){
- const c=useContext(Computers);if(!c?.sid)return null;
- const selected=c.report.selected,device=c.report.devices?.find(row=>row.id===selected?.deviceId);
+export function ComputerPicker({menu=false,onChoose}={}){
+ const c=useContext(Computers);if(!c)return null;
+ const devices=c.report.devices||[];
+ if(menu)return devices.length?<button type="button" className="a-composer-option" data-tooltip="off" aria-haspopup="dialog" onClick={()=>{onChoose?.();c.show('pick')}}><Monitor aria-hidden="true"/><span>Choose computer…</span></button>:null;
+ if(!c.sid)return null;
+ const selected=c.report.selected,device=devices.find(row=>row.id===selected?.deviceId);
  return <button type="button" className="a-computer-picker" aria-haspopup="dialog" onClick={()=>c.show('pick')}><Monitor aria-hidden="true"/><span>{device?.name||'Computer'}{selected?.target?.title?' · '+selected.target.title:''}</span><ChevronDown aria-hidden="true"/></button>;
 }
 export function ComputerDialogs(){

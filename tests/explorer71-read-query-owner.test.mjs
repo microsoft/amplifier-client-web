@@ -15,16 +15,18 @@ function fixture(){
 }
 const value=f=>key(f.bootstrap,f.envelope,f.demand,f.snapshots);
 const ctx=(f,id='chats')=>f.envelope.instances[id].resources.context.value;
-const scope={mode:'all',workspaceId:null,filter:'A',selectedSessionId:'c0',section:'search',age:'all',group:'recent',showAgentCreated:false,sort:'name'};
+const scope={mode:'all',workspaceId:null,filter:'A',selectedSessionId:'c0',section:'search',group:'recent',sort:'name'};
 test('read error owner ignores activity revisions layout disclosure and demand id',()=>{
  const f=fixture(),before=value(f);f.demand.id=42;f.envelope.demandId=42;Object.assign(f.snapshots.chats,{viewRevision:99,activity:{working:4},sidebarSearch:{items:[{title:'changed'}]}});Object.assign(ctx(f).view,{workHomeView:'focus',navExpanded:true,navWorkspaceAncestorsOpen:true,draft:'private'});assert.equal(value(f),before);
 });
 test('accepted search identity uses effective merged private fields and valid cursor',()=>{
  const f=fixture(),before=value(f);ctx(f).view.navFilter='not-effective';assert.equal(value(f),before);
- for(const [field,next]of Object.entries({navFilter:'B',navGroup:'status',navSort:'created',navArchive:'all',navStatusFilter:'waiting',navLocationFilter:'managed',navShowAgentCreated:true,navChatPage:{...scope,index:1}})){
+ for(const [field,next]of Object.entries({navFilter:'B',navGroup:'status',navSort:'created',navArchive:'all',navStatusFilter:'waiting',navLocationFilter:'managed',navChatPage:{...scope,index:1}})){
   const g=fixture();ctx(g).view.navRecentView[field]=next;assert.notEqual(value(g),before,field);
  }
- const age=fixture();ctx(age).view.navAge='7d';assert.notEqual(value(age),before);
+ for(const [field,next]of [['navAge','7d'],['navShowAgentCreated',true]]){
+  const recentOnly=fixture();ctx(recentOnly).view[field]=next;assert.equal(value(recentOnly),before,field+' is Recent-only');
+ }
 });
 test('out-of-scope or noninteger saved cursor cleanup does not retire current error',()=>{
  for(const page of [{...scope,filter:'old-query',index:2},{...scope,index:1.5},{index:2}]){
@@ -52,9 +54,10 @@ test('non-owning builtin private query does not invalidate the main consumer',()
 });
 test('workspace owner follows existing workspaces instance with chats fallback',()=>{
  const f=fixture();f.demand.resources=['workspaceExplorer'];const before=value(f);
- for(const [field,next]of Object.entries({navWorkspaceFilter:'B',navWorkspacePath:'/new',navWorkspaceMode:'folders',navWorkspaceArchive:'all',navWorkspacePage:2,navAge:'7d'})){
+ for(const [field,next]of Object.entries({navWorkspaceFilter:'B',navWorkspacePath:'/new',navWorkspaceMode:'folders',navWorkspaceArchive:'all',navWorkspacePage:2})){
   const g=fixture();g.demand.resources=['workspaceExplorer'];ctx(g,'workspaces').view[field]=next;assert.notEqual(value(g),before,field);
  }
+ const recentOnly=fixture();recentOnly.demand.resources=['workspaceExplorer'];ctx(recentOnly,'workspaces').view.navAge='7d';assert.equal(value(recentOnly),before,'Recent age does not change workspace query identity');
  f.snapshots.workspaces.workspaceExplorer={rows:[],page:99};assert.equal(value(f),before);
  f.bootstrap.resolvedInstances=f.bootstrap.resolvedInstances.filter(x=>x.id!=='workspaces');assert.notEqual(value(f),before);
 });

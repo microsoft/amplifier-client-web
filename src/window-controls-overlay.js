@@ -19,6 +19,7 @@ export function bindWindowControlsOverlay(root){
   const reset=()=>{
     root.removeAttribute('data-window-controls-overlay');
     root.removeAttribute('data-window-controls-overlay-stacked');
+    root.removeAttribute('data-window-controls-overlay-stale');
     for(const name of properties)root.style.removeProperty(name);
   };
   reset();
@@ -44,6 +45,8 @@ export function bindWindowControlsOverlay(root){
     }
     root.setAttribute('data-window-controls-overlay-stacked',String(stacked));
     root.setAttribute('data-window-controls-overlay','true');
+    if(native&&!native.geometryCurrent)root.setAttribute('data-window-controls-overlay-stale','true');
+    else root.removeAttribute('data-window-controls-overlay-stale');
   };
   const schedule=()=>{
     if(disposed||frame!==null)return;

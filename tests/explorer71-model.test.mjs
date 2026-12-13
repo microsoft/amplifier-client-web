@@ -6,16 +6,19 @@ const now=Math.floor(Date.now()/60000)*60;
 const workspace={id:'w',name:'Project',path:'/literal',available:true};
 const base=()=>({view:{navChatScope:'all',navAge:'all',navShowAgentCreated:true},selectedSessionId:'selected',workspaces:[workspace],attention:{sessions:{}},sessions:[]});
 const chat=(id,extra={})=>({id,title:id,workspaceId:'w',sessionKind:'root',recentActivityAt:now,...extra});
-const page=s=>chatPage(s,workspace,{section:'search'});
-test('C22 selected agent-created exception and exact showAgentCreated query fence',()=>{
+const page=s=>chatPage(s,workspace,{section:'search'}),recentPage=s=>chatPage(s,workspace,{section:'recent'});
+test('C22 Recent hides agent-created chats by default while Search ignores the Recent-only preference',()=>{
  const s=base();s.sessions=[chat('selected',{agentCreated:true}),chat('hidden',{agentCreated:true}),chat('ordinary')];
  s.view.navShowAgentCreated=false;
- assert.deepEqual(page(s).items.map(x=>x.id),['selected','ordinary']);
- assert.equal(page(s).scope.showAgentCreated,false);
- s.view.navShowAgentCreated=true;
+ assert.deepEqual(recentPage(s).items.map(x=>x.id),['ordinary']);
+ assert.equal(recentPage(s).scope.showAgentCreated,false);
  assert.deepEqual(page(s).items.map(x=>x.id),['selected','hidden','ordinary']);
- const ready=page(s);s.sidebarNavigation={search:ready};s.library={bounded:true};
- s.view.navShowAgentCreated=false;assert.equal(page(s).pending,true);assert.deepEqual(page(s).items,[]);
+ assert.equal(Object.hasOwn(page(s).scope,'showAgentCreated'),false);
+ s.view.navShowAgentCreated=true;
+ assert.deepEqual(recentPage(s).items.map(x=>x.id),['selected','hidden','ordinary']);
+ assert.deepEqual(page(s).items.map(x=>x.id),['selected','hidden','ordinary']);
+ const ready=recentPage(s);s.sidebarNavigation={recent:ready};s.library={bounded:true};
+ s.view.navShowAgentCreated=false;assert.equal(recentPage(s).pending,true);assert.deepEqual(recentPage(s).items,[]);
 });
 test('C32 section search exact 0/1/40/50/51/125 threshold and clamped/scoped cursor classes',()=>{
  for(const [n,size,pages] of [[0,0,1],[1,1,1],[40,40,1],[50,50,1],[51,40,2],[125,40,4]]){

@@ -17,15 +17,23 @@ const client={historyScope:'installation-owner',hostInstanceId:'host-one',id:'br
 const connection=(id,value={},state='completed')=>({...value,request:{id,state}});
 let storage;
 test.beforeEach(()=>{storage=new Map();globalThis.sessionStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)}});
-async function fixture(t,{initial=report(),handle=async()=>({}),onShare}={}){
+async function fixture(t,{initial=report(),handle=async()=>({}),onShare,menu=false}={}){
  let root,current=initial,sid=initial.sessionId,auth=client;const calls=[];
  const dispatch=async(name,args,options)=>{calls.push({name,args,options});return {accepted:true,result:name==='computers.list'?current:await handle(name,args,options)}};
- const render=()=>React.createElement(ComputersProvider,{state:{client:auth,selectedSessionId:sid,computers:current},session:{id:sid},act:dispatch,onShare},React.createElement(React.Fragment,null,React.createElement(ComputerPicker),React.createElement(ComputerDialogs),React.createElement(ComputerActivity),React.createElement(ComputersSettings)));
+ const render=()=>React.createElement(ComputersProvider,{state:{client:auth,selectedSessionId:sid,computers:current},session:sid?{id:sid}:undefined,act:dispatch,onShare},React.createElement(React.Fragment,null,React.createElement(ComputerPicker,{menu}),React.createElement(ComputerDialogs),React.createElement(ComputerActivity),React.createElement(ComputersSettings)));
  await act(async()=>{root=create(render(),{createNodeMock:()=>({showModal(){},close(){}})})});
  t.after(()=>act(()=>root.unmount()));
  return {get root(){return root},calls,set:async(value,nextSid=value.sessionId)=>{current=value;sid=nextSid;await act(()=>root.update(render()))},setClient:async value=>{auth=value;await act(()=>root.update(render()))},remount:async()=>{await act(()=>root.unmount());await act(()=>{root=create(render(),{createNodeMock:()=>({showModal(){},close(){}})})})},click:async label=>act(()=>button(root,label).props.onClick())};
 }
 
+test('composer Add offers computer choice only when a device exists, including before a chat starts',async t=>{
+ const available=await fixture(t,{initial:report(null),menu:true});
+ assert.equal(button(available.root,'Choose computer…').type,'button');
+ assert.equal(available.root.root.findAllByProps({'aria-label':'Computer'}).length,0,'The menu entry is not a persistent composer selector');
+ const empty=await fixture(t,{initial:{...report(null),devices:[]},menu:true});
+ assert.equal(button(empty.root,'Choose computer…'),undefined);
+ assert.equal(available.calls.some(call=>call.name==='computers.select'),false);
+});
 test('device selection needs no window discovery and optional target passes its complete identity',async t=>{
  const f=await fixture(t,{handle:async(name)=>name==='computers.targets'?{targets:[{target,label:'Draft form',kind:'browser'}]}:report()});
  await f.click('Computer');await f.click('Office MacReady · Browser only');

@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React,{act} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
 import {create} from 'react-test-renderer';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'vite';
@@ -17,6 +18,7 @@ const {DictationSettings}=await vite.ssrLoadModule('/src/dictation-controls.jsx'
 const {ConfigurationBoundary}=await vite.ssrLoadModule('/src/configuration-scope.jsx');
 const {SettingsDraftProvider}=await vite.ssrLoadModule('/src/settings-drafts.jsx');
 const {knownProviders}=await vite.ssrLoadModule('/src/ai-connections-data.js');
+const {ModelSelect}=await vite.ssrLoadModule('/src/model-select.jsx');
 test.after(()=>vite.close());globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 const text=node=>typeof node==='string'?node:(node.children||[]).map(text).join('');
 const button=(root,label)=>root.root.findAllByType('button').find(node=>text(node)===label);
@@ -340,4 +342,9 @@ for(const model of voice.models)test(`voice.${model.id}.preferred-model-switch-a
   }
   noProbe(calls);
  }finally{await act(async()=>root?.unmount())}
+});
+test('manual model guidance has a separating space before a discovery error',()=>{
+ const html=renderToStaticMarkup(React.createElement(ModelSelect,{id:'manual-model',label:'Model',value:'exact-fixture-id',editable:true,
+  entry:{phase:'error',error:'Connection discovery failed at import (ValueError)'},state:{view:{}},act:()=>({accepted:true})}));
+ assert.ok(html.includes('The connection checks it when you send.</small> <small class="a-danger" role="status">Connection discovery failed at import'),html);
 });

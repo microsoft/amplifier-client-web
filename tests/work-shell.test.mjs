@@ -55,6 +55,38 @@ test('compact sidebar has shortcuts; filtering lives in the main surface',()=>{
  assert.match(main,/Research ideas/);assert.match(main,/aria-label="Search chats"/);assert.doesNotMatch(main,/a-browser-pins/);
  assert.match(main,/aria-label="Group conversations"/);assert.doesNotMatch(main,/aria-label="Filter conversations by age"/);
 });
+test('Recent filter drawer is local to the collapsible section and marks active filters',async()=>{
+ const updates=[];let root;
+ const local={...navigation,sidebarView:{navMode:'browse',navAge:'all',navShowAgentCreated:false,navSectionsCollapsed:[]},updateSidebar:async patch=>{
+  updates.push(patch);local.sidebarView={...local.sidebarView,...patch};return {accepted:true};
+ }};
+ const element=()=>React.createElement(WorkNavigationContext.Provider,{value:local},React.createElement(ConversationList,{host}));
+ try{
+  await act(async()=>{root=create(element())});
+  let recent=root.root.findByProps({'data-sidebar-section':'recent'}),toggle=recent.findByProps({className:'a-icon a-recent-filter-toggle'});
+  assert.equal(toggle.props['data-active'],'false');assert.equal(toggle.props['aria-expanded'],false);
+  await act(async()=>toggle.props.onClick());await act(async()=>root.update(element()));
+  recent=root.root.findByProps({'data-sidebar-section':'recent'});
+  assert.equal(recent.findByProps({className:'a-recent-filter-tray'}).props.hidden,false);
+  const range=recent.findByProps({'aria-label':'Show chats active within'});
+  assert.equal(range.props.value,10);
+  assert.equal(recent.findByProps({type:'checkbox'}).props.checked,false);
+  await act(async()=>range.props.onChange({target:{value:'6'}}));
+  assert.deepEqual(updates.at(-1),{navAge:'30d'});
+  await act(async()=>root.update(element()));
+  recent=root.root.findByProps({'data-sidebar-section':'recent'});
+  assert.equal(recent.findByProps({className:'a-icon a-recent-filter-toggle'}).props['data-active'],'true');
+  await act(async()=>recent.findByProps({type:'checkbox'}).props.onChange({target:{checked:true}}));
+  assert.deepEqual(updates.at(-1),{navShowAgentCreated:true});
+  await act(async()=>root.update(element()));
+  recent=root.root.findByProps({'data-sidebar-section':'recent'});
+  assert.equal(recent.findByProps({type:'checkbox'}).props.checked,true);
+  await act(async()=>recent.findAllByType('button')[0].props.onClick());await act(async()=>root.update(element()));
+  recent=root.root.findByProps({'data-sidebar-section':'recent'});
+  assert.equal(recent.findAllByType('button')[0].props['aria-expanded'],false);
+  assert.equal(recent.findByProps({className:'a-recent-filter-tray'}).parent.props.hidden,true,'Collapsing Recent hides its filter drawer with the rest of the section.');
+ }finally{await act(async()=>root?.unmount())}
+});
 test('age is two-line tick-only native range with six choices and truthful saved year',async()=>{
  const calls=[];let root;
  for(const [age,value,text] of [['14d',4,'Within the last 14 days'],['1y',9,'Within the last year'],['all',10,'All activity dates']]){
@@ -108,16 +140,14 @@ test('empty Pinned disappears; workspace-only and mixed pins share one section',
  assert.equal(calls.length,6);assert.deepEqual(moduleCalls,[],'sidebar disclosure uses root view.update, not module search/editor state');
  await act(async()=>root.unmount());
 });
-test('pinned workspace stays navigable while mismatched age activity waits for its resource',()=>{
+test('pinned workspace activity stays visible when Recent date filters change',()=>{
  const folder={...row,activityCounts:{working:25},chatCount:25};
  const state={...snapshot,view:{navAge:'24h'}};
  const props={row:folder,state,act:host.dispatch,now:1,open(){},newChat(){},browse(){},compact:true,pinnedShortcut:true};
- const stale=renderToStaticMarkup(React.createElement(WorkspaceRow,props));
- assert.match(stale,/Open chats in \/research/);assert.doesNotMatch(stale,/25 chats working/);
- const fresh=renderToStaticMarkup(React.createElement(WorkspaceRow,{...props,row:{...folder,navigationAge:'24h'}}));
- assert.match(fresh,/25 chats working/);
- const details=renderToStaticMarkup(React.createElement(WorkspaceDetails,{row:folder,countsPending:true,now:1}));
- assert.match(details,/Updating workspace activity/);assert.doesNotMatch(details,/<dt>Chats|25 working/);
+ const current=renderToStaticMarkup(React.createElement(WorkspaceRow,props));
+ assert.match(current,/Open chats in \/research/);assert.match(current,/25 chats working/);
+ const details=renderToStaticMarkup(React.createElement(WorkspaceDetails,{row:folder,countsPending:false,now:1}));
+ assert.doesNotMatch(details,/Updating workspace activity/);assert.match(details,/<dt>Chats<\/dt><dd>25<\/dd>/);
 });
 test('mixed keyboard ordering preserves hidden pins and typed IDs, and workspace opens the browser',async()=>{
  const calls=[],selects=[];
@@ -220,19 +250,19 @@ test('workspace Chats reuses scoped Home cards below tabs without a second landi
  const markup=()=>renderToStaticMarkup(render(React.createElement(WorkSurface,{shell,state,act:host.dispatch})));
  const html=markup();
  assert.match(html,/a-work-card[^>]*data-session-id="b-chat"/);assert.match(html,/Research ideas/);
- assert.equal((html.match(/class="a-home-toolbar"/g)||[]).length,1);
- assert.ok(html.indexOf('aria-label="Workspace view"')<html.indexOf('class="a-home-toolbar"'));
+ assert.equal((html.match(/class="a-home-toolbar"/g)||[]).length,0,'Workspace Chats has no duplicate Focus/Brief/Studio toolbar.');
+ assert.match(html,/role="tablist" aria-label="Workspace sections"/);
+ assert.equal((html.match(/role="tab"/g)||[]).length,3,'The consumer workspace tabs are Chats, Files, and Settings.');
+ assert.doesNotMatch(html,/data-workspace-tab="work"/,'The developer Work tab is absent from the default consumer navigation.');
  assert.equal((html.match(/class="a-home-intro"/g)||[]).length,1);
  assert.doesNotMatch(html,/a-home-project|aria-label="Work scope"|a-work-layout-label|One thing at a time|Group conversations|Filter conversations by age/);
- assert.match(html,/aria-label="Work view"/);
+ assert.match(html,/role="tabpanel" aria-labelledby="[^"]+-tab-chats"/);
  state.view.navAge='24h';
- const staleAge=markup();assert.doesNotMatch(staleAge,/Research ideas/);assert.match(staleAge,/Loading your work/);
- current.workHome={...current.workHome,age:'24h'};
- assert.match(markup(),/Research ideas/);
+ const recentScope=markup();assert.match(recentScope,/Research ideas/);assert.doesNotMatch(recentScope,/Loading your work/);
  current.workHome={...current.workHome,scope:'elsewhere'};
  const stale=markup();assert.doesNotMatch(stale,/Research ideas/);assert.match(stale,/Loading your work/);
 });
-test('All Chats retains local grouping and global age independently of workspace chat choices',()=>{
+test('All Chats retains local grouping without applying the Recent date filter',()=>{
  const choices={navGroup:'status'};
  const current={...snapshot,view:{navAge:'24h',navRecentView:choices},sidebarNavigation:{...snapshot.sidebarNavigation,
   recentView:choices,search:{...snapshot.sidebarNavigation.search,scope:{...snapshot.sidebarNavigation.search.scope,group:'status',age:'24h'},
@@ -287,8 +317,11 @@ test('Shared Work tab reads only through the rejecting presentation dispatcher a
  try{
   await act(async()=>{root=create(element())});
   assert.equal(root.root.findAllByProps({'aria-label':'Shared work'}).length,1);
-  const tabs=root.root.findByProps({'aria-label':'Workspace view'});
-  assert.deepEqual(tabs.findAllByType('button').map(node=>node.children.join('')),['Chats','Work','Files','Details']);
+  const tabs=root.root.findByProps({'aria-label':'Workspace sections'}),buttons=tabs.findAllByProps({role:'tab'});
+  assert.equal(tabs.props.role,'tablist');
+  assert.deepEqual(buttons.map(node=>node.children.join('')),['Chats','Files','Settings','Work']);
+  assert.ok(buttons.every(node=>typeof node.props['aria-selected']==='boolean'));
+  assert.equal(buttons.find(node=>node.children.join('')==='Work').props['aria-selected'],true);
   assert.deepEqual(calls.map(([name])=>name),['workspace.work.list','workspace.work.wait']);
   assert.ok(calls.every(([,args,meta])=>args.workspaceId==='b'&&meta.presentation===true&&meta.feedback===false&&meta.signal));
   assert.deepEqual(acts,[]);
@@ -334,6 +367,12 @@ test('workspace shortcut browses without changing execution scope',async()=>{
  assert.deepEqual(selects,['b']);assert.deepEqual(calls,[]);
  assert.deepEqual(browsePatch('workspace','b'),{workSurface:'workspace',workWorkspaceId:'b',workWorkspaceTab:'chats'});
  await act(async()=>root.unmount());
+});
+test('promoted pinned workspaces use a pin icon rather than a Pinned text label',()=>{
+ const html=renderToStaticMarkup(React.createElement(WorkspaceRow,{row:{...row,pinned:true},state:snapshot,act:host.dispatch,now:1,
+  open(){},newChat(){},browse(){},compact:true,pinnedInList:true}));
+ assert.match(html,/a-workspace-pin-mark/);assert.match(html,/lucide-pin/);
+ assert.doesNotMatch(html,/>Pinned</);
 });
 test('row New chat is an adjacent standalone action bound to the row, not the global folder',async()=>{
  const calls=[],selects=[];let root;
@@ -566,6 +605,27 @@ async function filesFixture(result,list=()=>({accepted:true})){
   change:async patch=>{state={...state,...patch};await act(async()=>root.update(element()))},
   settle:async value=>{await act(async()=>finish(value))}};
 }
+test('workspace files stay usable without a selected chat and render a read-only text preview',async()=>{
+ let root;const calls=[],state={...filesState(),selectedSessionId:null,sessions:[]};
+ const dispatch=async(name,args)=>{
+  calls.push([name,args]);
+  if(name==='workspace.previewFile')return {accepted:true,result:{path:args.path,name:'plan.md',kind:'text',content:'<b>Plain text only</b>',language:'markdown',size:20,binary:false,truncated:false}};
+  return {accepted:true};
+ };
+ try{
+  await act(async()=>{root=create(React.createElement(WorkspaceFiles,{workspace,state,act:dispatch}))});
+  const file=root.root.findByProps({'data-action':'workspace.previewFile'});
+  assert.equal(file.props.disabled,false);assert.equal(file.findAllByType('small')[0].children.join(''),'Read-only preview');
+  await act(async()=>file.props.onClick());
+  assert.deepEqual(calls.at(-1),['workspace.previewFile',{workspace:'/research',path:'/research/plan.md'}]);
+  assert.equal(root.root.findByProps({'aria-label':'Read-only preview: plan.md'}).findByType('span').children.join(''),'Read-only');
+  assert.equal(root.root.findByProps({'aria-label':'File contents'}).children.join(''),'<b>Plain text only</b>');
+  assert.equal(root.root.findAllByType('b').length,0);assert.equal(root.root.findAllByType('script').length,0);
+  assert.equal(calls.some(([name])=>name==='session.select'||name==='view.update'||name==='canvas.openFile'),false);
+  await act(async()=>root.root.findByProps({'aria-label':'Close file preview'}).props.onClick());
+  assert.equal(root.root.findAllByProps({'aria-label':'Read-only preview: plan.md'}).length,0);
+ }finally{await act(async()=>root?.unmount())}
+});
 for(const disposition of ['refused','rejected','pending'])test('WorkspaceFiles Parent ignores a stale root listing after child list '+disposition,async()=>{
  let finish;
  const fixture=await filesFixture(undefined,args=>{
@@ -765,12 +825,12 @@ test('call work stays stoppable in chat and targets the call even after navigati
  assert.equal(root.root.findAllByProps({'data-action':'conversation.stop'}).length,0);
  await act(async()=>root.unmount());
 });
-test('quiet navigation retains rows without refresh text and keeps failures and refresh access',()=>{
+test('quiet navigation retains rows, reports history failures, and omits routine refresh chrome',()=>{
  const state={...snapshot,sharedHistory:{loading:true,issueCount:2,error:'History unavailable'}};
  const html=renderToStaticMarkup(render(React.createElement(ConversationList,{host:{...host,getSnapshot:()=>state}})));
  assert.doesNotMatch(html,/Finding existing chats|Some saved folders or chats need attention/);
  assert.match(html,/Research ideas/);
- assert.match(html,/History unavailable/);assert.match(html,/Refresh workspaces and chats/);
+ assert.match(html,/History unavailable/);assert.doesNotMatch(html,/Refresh workspaces and chats/);
 });
 
 

@@ -66,6 +66,14 @@ test('resize/geometry events coalesce, narrow windows stack, teardown cancels pe
   const again=bindWindowControlsOverlay(f.root);assert.equal(f.attributes.get('data-window-controls-overlay'),'true');again();
 });
 
+test('native overlay binds to the current presentation root after DOM replacement',async()=>{
+  const main=await readFile(new URL('../src/main.jsx',import.meta.url),'utf8');
+  assert.ok(main.includes('const [overlayRoot,setOverlayRoot]=useState(null);'));
+  assert.ok(main.includes('const setRoot=useCallback(node=>{root.current=node;setOverlayRoot(current=>current===node?current:node)},[]);'));
+  assert.ok(main.includes('useLayoutEffect(()=>bindWindowControlsOverlay(overlayRoot),[overlayRoot]);'));
+  assert.ok(main.includes('ref={setRoot}'));
+  assert.ok(!main.includes('useLayoutEffect(()=>bindWindowControlsOverlay(root.current),[shell.ready,!!state]);'));
+});
 test('manifest requests WCO before the standalone fallback',async()=>{
   const manifest=JSON.parse(await readFile(new URL('../public/manifest.webmanifest',import.meta.url),'utf8'));
   assert.deepEqual(manifest.display_override,['window-controls-overlay','standalone']);assert.equal(manifest.display,'standalone');
