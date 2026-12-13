@@ -160,10 +160,11 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false}){
    setQuickDiagNotice('Open Advanced details below to copy or save diagnostics.');
   }
  }
- const controlsBusy=busy||overview.busy||localAction!=='',disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(application.detail||'App updates are unavailable for this installation.'):'';
+ const nativeChecking=!!(native&&(native.pending==='update-check'||native.pending==='update-check-silent'||(nativeLocal&&/\b(?:checking\s+(?:app|amplifier|the\s+service['’]s\s+current)\s+update|reading\s+this\s+installation['’]s\s+update\s+channel)/i.test(String(nativeUpdates?.summary||'')))));
+ const controlsBusy=busy||overview.busy||localAction!==''||nativeChecking,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(application.detail||'App updates are unavailable for this installation.'):'';
  const canRefreshQueued=!!updates.pendingApp&&!updates.pendingApp.featureSelection&&!updates.pendingRelease&&overview.toolResultsIndependent&&!updates.pendingRestart&&!replacement&&!busy;
  const canRefreshRunner=overview.runnerOnlyPending&&!replacement&&!busy;
- const checkDisabled=!!updates.applicationCheckPending||localAction!==''||(!canRefreshQueued&&!canRefreshRunner&&(controlsBusy||!!pending));
+ const checkDisabled=!!updates.applicationCheckPending||localAction!==''||nativeChecking||(!canRefreshQueued&&!canRefreshRunner&&(controlsBusy||!!pending));
  const change=patch=>act('settings.update',{patch:{updates:patch}});
  const keepUpToDate=options.autoCheck!==false&&options.autoInstall!==false;
  function toggleKeepUpToDate(enabled){
@@ -176,14 +177,14 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false}){
  const needsNativeRepair=overview.tone==='error'&&INTEGRITY_REASONS.has(failureReason)&&nativeState?.localService?.canRepair===true;
  const stepIndex=activeStepIndex({localAction,updates,overview});
  const installing=stepIndex>=1||overview.waiting;
- const isProcessing=overview.processing||!!updates.applicationCheckPending||localAction!=='';
+ const isProcessing=overview.processing||!!updates.applicationCheckPending||localAction!==''||nativeChecking;
  const heroTone=isProcessing?'working':overview.tone;
- const heroTitle=localAction==='check'?'Checking for updates':localAction==='install'?'Starting update':overview.title;
- const heroDetail=localAction==='check'?'Checking for the latest Amplifier release\u2026':localAction==='install'?'Preparing the update in the background\u2026':overview.detail;
+ const heroTitle=localAction==='check'||nativeChecking?'Checking for updates':localAction==='install'?'Starting update':overview.title;
+ const heroDetail=localAction==='check'||nativeChecking?'Checking for the latest Amplifier release\u2026':localAction==='install'?'Preparing the update in the background\u2026':overview.detail;
  const deviceHeading=nativeState?(nativeLocal?`Amplifier on ${nativeState.deviceName}`:nativeState.connectedHost?.name?`Amplifier on ${nativeState.connectedHost.name}`:null):null;
  const malformedNotes=application.releaseNotes!==undefined&&(!Array.isArray(application.releaseNotes)||application.releaseNotes.some(entry=>!entry||typeof entry!=='object'||!Array.isArray(entry.changes)));
  const hasImportantNotices=releaseUnread.length>0||!!application.releaseNotesWarning||malformedNotes||!!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))||(Array.isArray(application.releaseNotes)&&application.releaseNotes.some(entry=>Array.isArray(entry?.notices)&&entry.notices.length>0));
- const checkLabel=updates.applicationCheckPending||localAction==='check'?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':'Finishing update\u2026'):pending?'Waiting for update\u2026':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
+ const checkLabel=updates.applicationCheckPending||localAction==='check'||nativeChecking?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':'Finishing update\u2026'):pending?'Waiting for update\u2026':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
  const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName);
  const currentSummary=<div ref={statusRef} className="a-app-update a-update-hero" data-tone={heroTone} data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
    {deviceHeading&&<p className="a-update-hero-device">{deviceHeading}</p>}

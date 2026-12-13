@@ -159,10 +159,11 @@ try{
   await expect(page.getByText('Question context',{exact:true})).toHaveCount(0);
   const geometry=await jump.evaluate(el=>{
    const button=el.getBoundingClientRect(),conversation=el.closest('.a-conversation'),viewport=conversation.querySelector('.a-messages').getBoundingClientRect(),composer=conversation.querySelector('.a-composer').getBoundingClientRect();
-   return {width:button.width,height:button.height,outside:button.top>=viewport.bottom&&button.bottom<=composer.top,
-    hit:el.contains(document.elementFromPoint(button.x+button.width/2,button.y+button.height/2)),position:getComputedStyle(el.parentElement).position};
+   return {width:button.width,height:button.height,insideViewport:button.top>=viewport.top&&button.bottom<=viewport.bottom+1&&button.bottom<=composer.top,
+    hit:el.contains(document.elementFromPoint(button.x+button.width/2,button.y+button.height/2)),position:getComputedStyle(el.parentElement).position,wrapperEvents:getComputedStyle(el.parentElement).pointerEvents};
   });
-  assert.ok(geometry.width>=44&&geometry.height>=44&&geometry.outside&&geometry.hit);assert.equal(geometry.position,'static');
+  assert.ok(geometry.width>=44&&geometry.height>=44&&geometry.insideViewport&&geometry.hit);assert.equal(geometry.position,'absolute');assert.equal(geometry.wrapperEvents,'none');
+  const paneHeightWithJump=await pane.evaluate(el=>el.getBoundingClientRect().height);
   await jump.focus();await expect(jump).toBeFocused();
   assert.notEqual(await jump.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
   await expect(page.getByRole('tooltip')).toContainText('1 question waiting');
@@ -182,6 +183,8 @@ try{
   const remaining=()=>pane.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
   await expect.poll(remaining).toBeLessThan(2);
   await expect(jump).toHaveCount(0);
+  const paneHeightWithoutJump=await pane.evaluate(el=>el.getBoundingClientRect().height);
+  assert.ok(Math.abs(paneHeightWithoutJump-paneHeightWithJump)<=1,'Floating jump control must not change transcript viewport height');
   const reply=pane.locator('[data-message-id="m19"]');
   // Wheel outside the footer must not move the entire chat. Before this fix the
   // conversation had >13,000 px of outer overflow and a single 700px wheel
@@ -240,6 +243,7 @@ try{
    state={...state,revision:state.revision+1,view:{...state.view,panel:null,navExpanded:false},canvas:{...state.canvas,open:false}};
    if(kind==='native-modal')await page.evaluate(()=>{const dialog=document.querySelector('#synthetic-modal');dialog.close();dialog.remove()});
    await page.evaluate(value=>window.emitState(value),shell.state());
+   await expect(pane.locator(`[data-message-id="${id}"]`)).toBeAttached();
    await expect.poll(()=>pane.evaluate((el,id)=>el.querySelector(`[data-message-id="${id}"]`).getBoundingClientRect().top-el.getBoundingClientRect().top,id)).toBeCloseTo(16,0);
    await readEnd(id);await jump.click();
   }
