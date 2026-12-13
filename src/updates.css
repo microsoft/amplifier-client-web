@@ -74,8 +74,21 @@
 .a-source-roles code{font-size:inherit}
 
 /* Everyday status first; operational detail is available on demand. */
-#amp-one .a-updates .a-update-quiet{border:0;padding:0;margin:0 0 20px;border-radius:0}
-#amp-one .a-updates .a-update-version-line{margin:12px 0 0 40px;color:var(--a-muted);font-size:var(--a-text-sm,13px)}
+#amp-one .a-updates .a-update-hero{margin:0 0 20px;padding:18px 20px;border:1px solid var(--a-line);border-radius:14px;background:var(--a-soft,transparent)}
+#amp-one .a-updates .a-update-hero[data-tone="available"]{border-color:color-mix(in srgb,var(--a-accent) 45%,var(--a-line))}
+#amp-one .a-updates .a-update-hero[data-tone="working"]{border-color:color-mix(in srgb,var(--a-accent) 35%,var(--a-line))}
+#amp-one .a-updates .a-update-hero[data-tone="error"]{border-color:color-mix(in srgb,var(--a-danger,#d9534f) 55%,var(--a-line));background:color-mix(in srgb,var(--a-danger,#d9534f) 7%,var(--a-soft,transparent))}
+#amp-one .a-updates .a-update-hero-device{margin:0 0 10px;font-size:var(--a-text-xs,12px);font-weight:600;letter-spacing:.02em;color:var(--a-muted)}
+#amp-one .a-updates .a-update-hero-actions{margin-top:14px}
+#amp-one .a-updates .a-update-version-line{margin:10px 0 0 36px;color:var(--a-muted);font-size:var(--a-text-sm,13px)}
+#amp-one .a-updates .a-update-steps{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;list-style:none;margin:14px 0 0;padding:10px 12px;border-radius:10px;background:var(--a-surface);border:1px solid var(--a-line);font-size:var(--a-text-xs,12px)}
+#amp-one .a-updates .a-update-steps li{display:inline-flex;align-items:center;gap:6px;color:var(--a-muted)}
+#amp-one .a-updates .a-update-steps li[data-step="done"]{color:var(--a-success,#23724d)}
+#amp-one .a-updates .a-update-steps li[data-step="active"]{color:var(--a-ink);font-weight:600}
+#amp-one .a-updates .a-update-step-dot{width:7px;height:7px;border-radius:999px;background:currentColor;opacity:.45}
+#amp-one .a-updates .a-update-steps li[data-step="done"] .a-update-step-dot,#amp-one .a-updates .a-update-steps li[data-step="active"] .a-update-step-dot{opacity:1}
+#amp-one .a-updates .a-update-steps li[data-step="active"] .a-update-step-dot{box-shadow:0 0 0 3px color-mix(in srgb,var(--a-accent) 28%,transparent)}
+#amp-one .a-updates .a-update-desktop-callout{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--a-surface);border:1px solid var(--a-line);font-size:var(--a-text-sm,13px)}
 #amp-one .a-updates>.a-update-disclosure{border:0;border-top:1px solid var(--a-line);border-radius:0;margin:0}
 #amp-one .a-updates>.a-update-disclosure>summary{padding:16px 0;border-radius:0}
 #amp-one .a-updates>.a-update-disclosure>.a-update-disclosure-body{padding:0 0 16px}

@@ -17,12 +17,25 @@ const component={id:'bundle',label:'Community bundle',status:'update',current:'a
 function state(updates={}){return {view:{},settings:{updates:{}},updates:{application,items:[],...updates}};}
 function render(updates={},view={}){return renderToStaticMarkup(React.createElement(UpdateSettings,{state:{...state(updates),view},act:()=>{}}));}
 
-test('integrated native maintenance keeps host update policy and channel with their existing owner',()=>{
- const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state:state(),act:()=>{},nativeSettings:true}));
- assert.doesNotMatch(html,/data-action="updates.check"/);
+test('integrated native maintenance uses one unified status hero with synced auto-update and desktop callout',async()=>{
+ const calls=[],nativeCalls=[];
+ const native={available:true,pending:'',state:{deviceName:'Brian’s MacBook Pro',appVersion:'0.1.27',connectedHost:{id:'local',name:'Brian’s MacBook Pro',isLocal:true,available:true},localService:{state:'running',summary:'Running',canRepair:true},updates:{summary:'Service status is unavailable.',canCheck:true,canUpdate:false,canFinish:true,automatic:true}},perform:async(action,args)=>{nativeCalls.push({action,args})}};
+ let root;
+ await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state(),act:(name,args)=>calls.push({name,args}),native,nativeSettings:true}))});
+ const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state:state(),act:()=>{},native,nativeSettings:true}));
+ assert.match(html,/Amplifier on Brian’s MacBook Pro/);
+ assert.match(html,/Desktop app 0\.1\.27/);
+ assert.doesNotMatch(html,/Service status is unavailable/);
+ assert.match(html,/Reopen to finish/);
+ assert.match(html,/data-action="updates.check"/);
  assert.match(html,/Keep Amplifier up to date/);
- assert.match(html,/Automatically check for updates/);
  assert.match(html,/id="update-channel"/);
+ assert.doesNotMatch(html,/Repair Amplifier<\/a>/);
+ const toggle=root.root.findAllByType('input').find(input=>input.props.type==='checkbox'&&input.props['data-action']==='settings.update');
+ await renderAct(async()=>{toggle.props.onChange({target:{checked:false}})});
+ assert.deepEqual(calls,[{name:'settings.update',args:{patch:{updates:{autoInstall:false}}}}]);
+ assert.deepEqual(nativeCalls,[{action:'update-automatic',args:{value:false}}]);
+ await renderAct(async()=>root.unmount());
 });
 
 test('confirmed app receipt stays in details while the current component failure is primary',()=>{
@@ -331,7 +344,7 @@ test('application-check recovery uses the shared check action with an accurate l
  try{
   await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state({
    application:failedApplicationCheck,phase:'checked',sequence:{stage:'complete'},currentStatus}),act:(name,args)=>calls.push({name,args})}))});
-  const button=root.root.findAllByProps({'data-action':'updates.check'}).find(button=>button.children[0]==='Check for updates');
+  const button=root.root.findAllByProps({'data-action':'updates.check'}).find(button=>button.findAllByType('span').some(span=>span.children.join('')==='Check for updates'));
   assert.ok(button);
   await renderAct(async()=>button.props.onClick());
   assert.deepEqual(calls,[{name:'updates.check',args:undefined}]);
@@ -727,7 +740,7 @@ test('retained-only Check never installs; the projected Retry installation dispa
   const install=root.root.findByProps({'data-action':'updates.install'});
   assert.equal(install.props.disabled,false);
   assert.equal(install.findByType('span').children.join(''),'Retry installation');
-  assert.equal(root.root.findByProps({className:'a-update-current-action'}).findAllByType('button').length,0);
+  assert.equal(root.root.findAllByProps({'data-recovery-action':'install'}).length,0);
   const html=render(retainedOnly);
   assert.equal((html.match(/data-action="updates.install"/g)||[]).length,1);
   assert.doesNotMatch(html,/View update diagnostics|a-update-count|[1-9] available/);
@@ -1047,7 +1060,7 @@ test('interrupted preparation with stale next stage offers usable recovery after
     await renderAct(async()=>retry.props.onClick());
     assert.equal(calls[1][0],'updates.install');
    }else if(['diagnostics','sources'].includes(action)){
-    const recovery=root.root.findByProps({className:'a-update-current-action'}).findByType('button');
+    const recovery=root.root.findByProps({'data-recovery-action':action});
     assert.ok(!recovery.props.disabled);
     await renderAct(async()=>recovery.props.onClick());
     assert.equal(calls[1][0],'view.update');
@@ -1121,8 +1134,8 @@ test('current failure stays actionable while old failure details require deliber
   assert.match(text,/Update could not finish|Check your connection and try again/);
   assert.doesNotMatch(text,/Mark as reviewed|Last recorded failure|ecosystem runtime lock|Current download failed/);
   assert.doesNotMatch(text,new RegExp(old.attemptId));
-  assert.equal(root.root.findByProps({'data-part':'ecosystem-update-details'}).props.open,true);
-  const check=root.root.findByProps({className:'a-update-current-action'}).findByType('button');
+  assert.equal(root.root.findByProps({'data-part':'ecosystem-update-details'}).props.open,false);
+  const check=root.root.findByProps({'data-action':'updates.check'});
   assert.equal(check.props.disabled,false);await renderAct(async()=>check.props.onClick());
   assert.deepEqual(calls,[['updates.check']]);
  }finally{await renderAct(async()=>root?.unmount())}
@@ -1178,4 +1191,47 @@ test('repair stays an external installer guide and never sends an update action'
  assert.equal(links[0].props['data-action'],undefined);
  assert.deepEqual(calls,[]);
  await renderAct(async()=>root.unmount());
+});
+
+test('live 4-step progress strip tracks Check, Download, Verify and Restart inside the hero card',()=>{
+ const stagingHtml=render({phase:'staging',currentStatus:hostStatus('working','Updating Amplifier','Downloading release…')});
+ assert.match(stagingHtml,/aria-label="Update progress"/);
+ assert.match(stagingHtml,/data-step="done">[^<]*<span[^>]*><\/span><span>Check<\/span>/);
+ assert.match(stagingHtml,/data-step="active">[^<]*<span[^>]*><\/span><span>Download<\/span>/);
+ assert.match(stagingHtml,/Downloading\u2026/);
+ const validatingHtml=render({phase:'validating',currentStatus:hostStatus('working','Updating Amplifier','Verifying release…')});
+ assert.match(validatingHtml,/data-step="active">[^<]*<span[^>]*><\/span><span>Verify<\/span>/);
+ assert.match(validatingHtml,/Verifying\u2026/);
+});
+
+test('bundle integrity failure surfaces Repair installation and Copy diagnostics in the hero card',async()=>{
+ const nativeCalls=[];
+ const native={available:true,pending:'',state:{deviceName:'This Mac',appVersion:'0.1.27',connectedHost:{id:'local',name:'This Mac',isLocal:true,available:true},localService:{state:'running',summary:'Running',canRepair:true},updates:{summary:'OK',canCheck:true,canUpdate:false,canFinish:false,automatic:true}},perform:async(action,args)=>{nativeCalls.push({action,args})}};
+ const failedUpdates={phase:'error',error:'Extra files were found inside the current installation.',
+  application:{...application,status:'update',latest:'v0.143.8'},
+  diagnostics:{attemptId:'a'.repeat(32),lastFailure:{id:'f1',attemptId:'a'.repeat(32),phase:'target-discovery',status:'failed',reason:'bundle-unlisted-file',errorType:'ValueError'}},
+  currentStatus:hostStatus('action-required','Update could not finish','Extra files were found inside the current installation.')};
+ let root;
+ await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state(failedUpdates),act:()=>({accepted:true,result:{}}),native,nativeSettings:true}))});
+ const repairBtn=root.root.findAllByType('button').find(b=>b.findAllByType('span').some(s=>s.children.join('')==='Repair installation\u2026'));
+ assert.ok(repairBtn,'Repair installation button appears in hero card');
+ assert.equal(root.root.findByProps({'data-part':'ecosystem-update-details'}).props.open,false,'Advanced details stays collapsed');
+ await renderAct(async()=>{await repairBtn.props.onClick()});
+ assert.deepEqual(nativeCalls,[{action:'repair',args:undefined}]);
+ await renderAct(async()=>root.unmount());
+});
+
+test('UpdateDiagnostics collapses started events without commandId when the same phase completes',()=>{
+ const attemptId='a'.repeat(32);
+ const diagState=state({diagnostics:{attemptId,events:[
+  {id:'e1',attemptId,kind:'application',phase:'stage',status:'started',at:1},
+  {id:'e2',attemptId,kind:'application',phase:'candidate-artifact',status:'started',commandId:'c1',at:2},
+  {id:'e3',attemptId,kind:'application',phase:'candidate-artifact',status:'succeeded',commandId:'c1',durationMs:500,at:3},
+  {id:'e4',attemptId,kind:'application',phase:'stage',status:'succeeded',observedVersion:'0.143.8',at:4},
+ ]}});
+ diagState.view={maintenanceDraft:{updateDiagnosticsExpanded:true}};
+ const html=renderToStaticMarkup(React.createElement(UpdateDiagnostics,{state:diagState,act:()=>{}}));
+ assert.doesNotMatch(html,/>Running<\/span>/);
+ assert.match(html,/Prepare application update/);
+ assert.match(html,/Found 0\.143\.8/);
 });
