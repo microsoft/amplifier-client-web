@@ -7,23 +7,27 @@ import assert from 'node:assert/strict';
 
 const output=process.env.AMPLIFIER_TEST_ARTIFACTS||'/tmp/amplifier-updates-ux';
 const fixture=`
-import React,{useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ConnectionNotice} from '/src/connection-notice.jsx';
 import {UpdateSettings} from '/src/updates.jsx';
+import {observeComposerLayout} from '/src/composer.js';
 import '/src/reference.css';
 import '/src/unified.css';
 import '/src/work-shell.css';
 import '/src/responsive-navigation.css';
 import '/src/main-refresh.css';
 import '/src/canvas-experience.css';
+import '/src/compact-composer.css';
 import '/src/settings-everyday.css';
 const application={current:'0.143.11',latest:'v0.143.11',status:'current',releaseNotes:[]};
 const ready={phase:'checked',lastCheck:100,application,currentStatus:{status:'current',title:'You’re up to date',detail:'Amplifier is ready.'}};
 function App(){
- const [failure,setFailure]=useState({unconfirmed:true}),[updates,setUpdates]=useState(ready),[focused,setFocused]=useState(false),[canvas,setCanvas]=useState(true);
+ const [failure,setFailure]=useState({unconfirmed:true}),[archiveBanner,setArchiveBanner]=useState(false),[updates,setUpdates]=useState(ready),[focused,setFocused]=useState(false),[canvas,setCanvas]=useState(true);
+ const editorRef=useRef(null);
+ useEffect(()=>observeComposerLayout(editorRef.current),[]);
  window.calls??=[];window.nativeCalls??=[];
- window.fixture={banner:()=>setFailure({unconfirmed:true}),update:patch=>setUpdates({...ready,...patch}),focus:setFocused,canvas:setCanvas,
+ window.fixture={banner:()=>setFailure({unconfirmed:true}),archive:setArchiveBanner,update:patch=>setUpdates({...ready,...patch}),focus:setFocused,canvas:setCanvas,
   finish:()=>window.finish?.({accepted:true})};
  const act=action=>{
   window.calls.push(action);
@@ -32,12 +36,13 @@ function App(){
  };
  const native={pending:'',state:{deviceName:'This Mac',appVersion:'0.1.28',connectedHost:{isLocal:true},
   updates:{canCheck:true,canCheckSilently:true}},perform:async action=>{window.nativeCalls.push(action)}};
- return <div id="amp-one" className="a-chat-shell a-approachable-shell" data-work-surface="chat" style={{'--canvas-width':'280px','--a-panel-gap':'0px','--a-navigation-top':'52px'}}>
+ return <div id="amp-one" className="a-chat-shell a-approachable-shell" data-work-surface="chat" style={{'--canvas-width':'280px','--a-panel-gap':'9px','--a-navigation-top':'52px'}}>
+  {archiveBanner&&<div className="a-alert" data-archive-notice role="status"><span>Archived · Previous chat</span></div>}
   <ConnectionNotice connected updates={updates} failure={failure} onDismiss={()=>setFailure(null)}/>
   <main className="a-layout" data-pane-layout="split" data-canvas-open={canvas} data-canvas-overlay="false">
    <section className="a-conversation"><header className="a-work-header">Updates fixture</header>
     <div className="a-messages"><UpdateSettings state={{view:{maintenanceDraft:{updatesExpanded:true,updateDiagnosticsExpanded:true}},updates,settings:{updates:{}}}} act={act} native={native}/></div>
-    <form className="a-composer"><button type="button">Message</button></form>
+    <form className="a-composer a-compact-composer"><div className="a-markdown-composer-host"><div ref={editorRef} contentEditable="true" className="a-markdown-composer" suppressContentEditableWarning>Ask Amplifier…</div></div><button type="button">Message</button></form>
    </section>
    <aside className="a-canvas-panel" data-focused={focused} hidden={!canvas}><div className="a-canvas-chrome">Canvas fixture</div></aside>
   </main>
@@ -47,7 +52,7 @@ createRoot(document.getElementById('root')).render(<App/>);
 `;
 const report={scope:'production components/CSS, synthetic state; not installed WKWebView/host/Sparkle acceptance',cases:[],errors:[]};
 let vite,browser;
-const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
 const geometry=page=>page.evaluate(()=>{
  const rect=selector=>{const r=document.querySelector(selector).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height}};
  return {layout:rect('.a-layout'),conversation:rect('.a-conversation'),canvas:rect('.a-canvas-panel')};
@@ -91,6 +96,16 @@ try{
     assert.ok(after.conversation.height>before.conversation.height,'Dismissal expands panes without a window resize');
     report.cases.push({engine:engine.name(),width,cycle,before,after});
    }
+   await page.evaluate(()=>window.fixture.archive(true));
+   await expect(page.locator('[data-archive-notice]')).toBeVisible();
+   await settle(page);
+   const withArchive=await geometry(page);
+   await page.evaluate(()=>window.fixture.archive(false));
+   await expect(page.locator('[data-archive-notice]')).toHaveCount(0);
+   await settle(page);
+   const afterArchive=await geometry(page);
+   assert.ok(Math.abs(afterArchive.conversation.bottom-afterArchive.layout.bottom)<1,JSON.stringify({width,withArchive,afterArchive}));
+   assert.ok(afterArchive.conversation.height>withArchive.conversation.height,'Self-closing archive banner lifts --a-composer-visible-panel-height');
   }
   await page.setViewportSize({width:1280,height:900});
   await page.evaluate(()=>window.fixture.focus(true));

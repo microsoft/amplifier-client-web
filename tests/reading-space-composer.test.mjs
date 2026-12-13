@@ -287,3 +287,29 @@ test('Send keeps a focus ring that can be seen; the composer boundary and the ot
  assert.equal(css.split('.a-send:focus-visible').length,2,'one rule decides the Send ring');
 });
 
+test('dismissing a banner above .a-layout lifts --a-composer-visible-panel-height without a window resize',()=>{
+ const f=layout({panelHeight:843});
+ const shell=Object.assign(new EventTarget(),{children:[f.app],parentElement:null,contains:other=>other===shell||f.app.contains(other)});
+ f.app.parentElement=shell;
+ let top=57;
+ f.conversation.getBoundingClientRect=()=>{
+  const cap=parseFloat(f.conversation.style.getPropertyValue('--a-composer-visible-panel-height'))||Infinity;
+  const h=Math.min(1200-top,cap);
+  return {height:h,top,bottom:top+h,left:0,right:390,width:390};
+ };
+ const stop=observeComposerLayout(f.element);
+ f.flush();
+ assert.equal(f.conversation.style.getPropertyValue('--a-composer-visible-panel-height'),'1143px');
+ assert.ok(f.observed[0].targets.has(f.app),'ResizeObserver watches conversation.parentElement (.a-layout)');
+ assert.equal(f.mutations[1].targets.get(shell)?.childList,true,'Ancestor observer watches direct banner mounts/unmounts on shell');
+ // Mount banner: conversation shifts down and shrinks, tightening the cap.
+ top=116;
+ f.observed[0].callback([{target:f.conversation}]);f.flush();
+ assert.equal(f.conversation.style.getPropertyValue('--a-composer-visible-panel-height'),'1084px');
+ // Unmount banner: .a-layout expands while .a-conversation itself is still capped.
+ top=57;
+ f.observed[0].callback([{target:f.app}]);f.flush();
+ assert.equal(f.conversation.style.getPropertyValue('--a-composer-visible-panel-height'),'1143px');
+ stop();
+});
+

@@ -190,7 +190,12 @@ export function observeComposerLayout(element){
   frame=win.requestAnimationFrame(()=>{frame=null;if(!disposed)resizeComposer(element)});
  };
  const resize=new win.ResizeObserver(schedule),children=new Set();
- if(conversation)resize.observe(conversation);
+ if(conversation){
+  resize.observe(conversation);
+  // A dismissed banner above .a-layout expands the parent container while
+  // --a-composer-visible-panel-height still caps .a-conversation itself.
+  if(conversation.parentElement)resize.observe(conversation.parentElement);
+ }
  resize.observe(element);
  const sync=()=>{
   const next=new Set([...(conversation?.children||[]),...(form?.querySelectorAll('*')||[])].filter(child=>child!==element&&!element.contains(child)));
@@ -207,8 +212,9 @@ export function observeComposerLayout(element){
  if(form)mutation.observe(form,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','hidden']});
  // A capped long editor need not change its border-box when inherited type
  // changes. Observe appearance-bearing ancestors, not our own inline bounds.
- const typography=new win.MutationObserver(schedule);
- for(let ancestor=conversation;ancestor;ancestor=ancestor.parentElement)typography.observe(ancestor,{attributes:true,attributeFilter:['style','class']});
+ const typography=new win.MutationObserver(schedule),layoutHost=conversation?.parentElement?.parentElement||null;
+ for(let ancestor=conversation;ancestor;ancestor=ancestor.parentElement)
+  typography.observe(ancestor,{attributes:true,attributeFilter:['style','class'],...(ancestor===layoutHost?{childList:true}:{})});
  sync();
  const overflow=()=>updateComposerOverflow(element);
  element.addEventListener('scroll',overflow,{passive:true});
