@@ -123,12 +123,13 @@ test('source integration retains scroll owner, removes pinned cluster and dedupl
  const viewportSource=await readFile(new URL('../src/transcript-viewport.jsx',import.meta.url),'utf8');
  assert.match(viewportSource,/away\|\|focused/);assert.match(viewportSource,/active\?<Ellipsis/);
  assert.match(viewportSource,/onClick=\{reveal\}/);assert.doesNotMatch(viewportSource,/aria-live|animation/);
- assert.match(viewportSource,/\{navigation\}\s*<\/div>\s*\{\(pendingQuestions>0\|\|away\|\|focused\)&&<div className="a-chat-jump"/,'End & follow belongs in a sibling row after the transcript, outside its scroll owner');
+ assert.match(viewportSource,/\{navigation\}\s*\{\(pendingQuestions>0\|\|away\|\|focused\)&&<div className="a-chat-jump"[\s\S]*<\/div>\}\s*<\/div>/,'End & follow floats inside the transcript viewport without reserving a separate footer row');
  const css=await readFile(new URL('../src/work-shell.css',import.meta.url),'utf8');
  const jumpRule=css.match(/\.a-chat-jump\{([^}]*)\}/)?.[1];
- assert.ok(jumpRule);assert.match(jumpRule,/(?:^|;)flex:none(?:;|$)/);assert.match(jumpRule,/(?:^|;)display:flex(?:;|$)/);
- assert.doesNotMatch(jumpRule,/(?:^|;)position:(?:absolute|fixed)(?:;|$)/,'The follow row must reserve space rather than cover transcript content');
- assert.match(css,/\.a-chat-jump button\{[^}]*position:static;/);assert.match(css,/min-width:44px;width:44px;min-height:44px/);
+ assert.ok(jumpRule);assert.match(jumpRule,/(?:^|;)position:absolute(?:;|$)/,'The follow control floats over the bottom of the transcript viewport');
+ assert.match(jumpRule,/(?:^|;)pointer-events:none(?:;|$)/,'The floating wrapper must not block surrounding transcript interaction');
+ assert.match(jumpRule,/(?:^|;)display:flex(?:;|$)/);
+ assert.match(css,/\.a-chat-jump button\{[^}]*pointer-events:auto;/);assert.match(css,/min-width:44px;width:44px;min-height:44px/);
  assert.match(css,/\.a-transcript-viewport\{[^}]*flex:1 1 0;min-height:0/);
  assert.match(css,/\.a-chat-jump button:focus-visible\{outline:2px/);
  const scrollRule=css.match(/\.a-conversation>\.a-transcript-viewport>\.a-messages\{([^}]*)\}/)?.[1];

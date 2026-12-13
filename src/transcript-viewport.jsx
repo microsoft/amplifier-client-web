@@ -16,8 +16,8 @@ export class ReadingSettleBoundary extends React.Component{
  render(){return null}
 }
 
-// The scroll owner stays native .a-messages. The follow control gets its own
-// layout row, outside the transcript, so it cannot cover text or its controls.
+// The scroll owner stays native .a-messages. The follow control floats over
+// the bottom edge of the transcript viewport so it never steals height or shifts layout.
 export function TranscriptViewport({children,navigation,away,focused,active,pendingQuestions=0,onEnd}){
  const questionLabel=pendingQuestions===1?'1 question waiting':`${pendingQuestions} questions waiting`;
  const label=pendingQuestions?questionLabel:'End & follow';
@@ -27,14 +27,13 @@ export function TranscriptViewport({children,navigation,away,focused,active,pend
   if(question){question.scrollIntoView({block:'start'});question.focus({preventScroll:true});}
   else onEnd();
  };
- return <><div className="a-transcript-viewport" data-part="transcript-viewport">
+ return <div className="a-transcript-viewport" data-part="transcript-viewport">
   {children}
   {navigation}
- </div>
   {(pendingQuestions>0||away||focused)&&<div className="a-chat-jump" data-question={pendingQuestions>0||undefined}>
    <button type="button" className="a-soft" aria-label={label} aria-description={description} data-tooltip={`${label}. ${description}`} onClick={reveal}>
     {pendingQuestions?<><ArrowDown aria-hidden="true"/><span>{questionLabel}</span></>:active?<Ellipsis aria-hidden="true"/>:<ArrowDown aria-hidden="true"/>}
    </button>
   </div>}
- </>;
+ </div>;
 }

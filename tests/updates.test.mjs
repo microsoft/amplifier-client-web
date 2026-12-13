@@ -1357,3 +1357,15 @@ test('in-app check silently checks desktop updates only with explicit native cap
   }finally{await renderAct(async()=>root?.unmount())}
  }
 });
+
+test('active native desktop check shows Checking immediately in the Updates hero',async()=>{
+ const native={pending:'',state:{deviceName:'This Mac',connectedHost:{isLocal:true},updates:{canCheck:true,summary:'Checking app updates\u2026'}}};
+ let root;
+ try{
+  await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state(),native,act:()=>{}}))});
+  const html=JSON.stringify(root.toJSON());
+  assert.match(html,/Checking for updates/);
+  assert.match(html,/Checking\u2026/);
+  assert.equal(root.root.findByProps({'data-action':'updates.check'}).props.disabled,true);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
