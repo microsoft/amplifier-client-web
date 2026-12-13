@@ -24,9 +24,11 @@ try{
  assert.equal(await page.evaluate(()=>window.nativeCalls.length),0,'Opening Settings performs no operation');
  await page.getByRole('checkbox',{name:'Open Amplifier at sign-in'}).check();await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.openAtLogin)).toBe(true);
  await nav.getByRole('button',{name:'Appearance & notifications',exact:true}).click();
- await expect(page.getByRole('checkbox',{name:'Show Tempo',exact:true})).toBeVisible();await expect(page.getByRole('combobox',{name:'Tempo shape'})).toBeHidden();
- await page.getByText('Tempo appearance & notices',{exact:true}).click();await page.getByRole('combobox',{name:'Tempo shape'}).selectOption('d20');
- await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.tempoShape)).toBe('d20');cases.push('Offline shared renderer edits exact native preferences and keeps Tempo details secondary');
+ await expect(page.getByRole('button',{name:'Companion',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Companion',exact:true}).click();
+ await expect(page.getByRole('checkbox',{name:'Show Desktop Companion',exact:true})).toBeVisible();
+ await page.getByRole('radio',{name:'D20',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.tempoShape)).toBe('d20');cases.push('Offline shared renderer edits exact native preferences in the dedicated Companion studio tab');
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('amplifier-settings-navigate',{detail:{group:'computers'}})));
  await expect(page.getByRole('heading',{name:'Chats & work',exact:true})).toBeVisible();await expect(page.getByText('Current workspace · Opens by default')).toBeVisible();
  await page.getByText('Connection options',{exact:true}).click();await page.getByRole('button',{name:'Edit connection…'}).click();
@@ -44,7 +46,7 @@ try{
  });
  await navigate('computers');await expect(button('Check setup')).toBeVisible();
  await page.getByText('Connection options',{exact:true}).click();
- for(const label of ['Connect Tempo…','Disconnect','Manage connected apps…'])await expect(button(label)).toHaveCount(0);
+ for(const label of ['Connect Desktop Companion…','Disconnect','Manage connected apps…'])await expect(button(label)).toHaveCount(0);
  await button('Set up secure connection…').click();
  await expect.poll(()=>page.evaluate(()=>window.nativeCalls.at(-1).action)).toBe('certificate-setup');
  await navigate('updates');await button('Refresh status').click();await button('Reopen to finish').click();
@@ -57,12 +59,12 @@ try{
   window.dispatchEvent(new Event('amplifier-settings-changed'));
  });
  await navigate('computers');await page.getByText('Connection options',{exact:true}).click();
- await button('Resume Tempo').click();await expect(button('Disconnect')).toHaveCount(0);
+ await button('Resume Desktop Companion').click();await expect(button('Disconnect')).toHaveCount(0);
  assert.equal(await page.evaluate(()=>window.nativeCalls.at(-1).action),'connection-disconnect');
- await navigate('appearance');await page.getByText('Tempo appearance & notices',{exact:true}).click();
- await page.getByRole('combobox',{name:'Notice size'}).selectOption('large');
+ await navigate('companion');
+ await page.getByRole('radiogroup',{name:'Notice size'}).getByRole('radio',{name:'Large',exact:true}).click();
  await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.tempoNoticeSize)).toBe('large');
- cases.push('Windows separates Tempo pause from opening a workspace and offers notification sizing');
+ cases.push('Windows separates Desktop Companion pause from opening a workspace and offers notification sizing');
  assert.deepEqual(requests,[],'Offline Settings performs no host/API reads');await page.screenshot({path:out+'/offline-updates.png'});
  await page.goto(new URL('../dist/native-settings.html?settings=general',import.meta.url).href);await expect(page.getByRole('checkbox',{name:'Open Amplifier at sign-in'})).toBeVisible();
  await page.getByRole('checkbox',{name:'Open Amplifier at sign-in'}).check();await expect.poll(()=>page.evaluate(()=>window.nativeState.preferences.openAtLogin)).toBe(true);
@@ -72,6 +74,19 @@ try{
  const geometry=await page.locator('.a-dialog').boundingBox();assert.equal(geometry.x,16);assert.equal(geometry.y,16);assert.equal(geometry.width,1088);assert.equal(geometry.height,768);
  assert.equal(await page.locator('#amp-one').evaluate(node=>getComputedStyle(node).getPropertyValue('--a-accent').trim()),'#7040aa');
  cases.push('Online native settings share the wide browser modal, inherit the selected theme and keep unrelated computer identities separate');await page.screenshot({path:out+'/online-computers.png'});
+ await page.getByRole('button',{name:'Appearance & notifications',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Notifications',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Companion',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Companion',exact:true}).click();
+ await expect(page.getByRole('checkbox',{name:'Show Desktop Companion',exact:true})).toBeVisible();
+ await page.getByRole('radio',{name:'Smoked Dark',exact:true}).click();
+ await page.getByRole('radio',{name:'Purple & blue color',exact:true}).click();
+ await page.getByRole('radio',{name:'Clippy',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>({finish:window.nativeState.preferences.tempoFinish,palette:window.nativeState.preferences.tempoPalette,shape:window.nativeState.preferences.tempoShape}))).toEqual({finish:'dark',palette:'purple-blue',shape:'clippy'});
+ await page.locator('.a-settings-content').evaluate(el=>{el.scrollTop=0});
+ await page.screenshot({path:out+'/online-companion-studio.png'});
+ cases.push('Online Desktop Companion tab exposes live visual studio for finish, palette and crystal sculptures');
+ await page.getByRole('button',{name:'Computers & connections',exact:true}).click();
  // Native controls do not choose a different Settings layout. The ordinary
  // breakpoint owns a wide modal or a compact full-height page in both clients.
  await page.evaluate(()=>{
@@ -115,7 +130,10 @@ try{
  await page.setViewportSize({width:430,height:850});await expect(page.locator('.a-settings-experience')).toHaveAttribute('data-compact','true');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Compact Settings stays inside the viewport');cases.push('Compact shared layout has no horizontal overflow');
  const plain=await browser.newPage({viewport:{width:1120,height:800}});await plain.goto(base+'settings-fixture');await expect(plain.getByRole('heading',{name:'Chats & work'})).toHaveCount(0);
+ await plain.getByRole('button',{name:'Appearance & notifications',exact:true}).click();
+ await expect(plain.getByRole('button',{name:'Notifications',exact:true})).toBeVisible();
+ await expect(plain.getByRole('button',{name:'Companion',exact:true})).toHaveCount(0);
  const modal=await plain.locator('.a-dialog').boundingBox();assert.equal(modal.y,16);assert.equal(modal.height,768);
- await plain.close();cases.push('Ordinary browser has no native controls or full-window override');
+ await plain.close();cases.push('Ordinary browser has no native controls, Companion tab or full-window override');
  assert.deepEqual(errors,[]);
 }catch(error){failure=error.stack;throw error}finally{await browser?.close();await vite?.close();await writeFile(out+'/result.json',JSON.stringify({passed:!failure,cases,errors,requests,failure,scope:'Synthetic native adapter and host; no installed app/service/device effects',cleanup:{browserClosed:true,serverClosed:true}},null,2)+'\n')}

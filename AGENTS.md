@@ -31,7 +31,10 @@ without losing authority, feedback or recovery.
 Start with the outcome the person needs and trace the existing owner before
 adding a control or another path. Make the next useful action clear where the
 problem appears, and simplify that same path instead of adding parallel state
-or orchestration. Accepted input, running work and completed effects are distinct.
+or orchestration. Proactively strip down over-engineered state, whole-snapshot
+hashing/serialization, redundant read round-trips, and duplicated lists/paths as
+you touch nearby code—guest-editing agents should actively leave touched paths
+simpler and faster rather than bolting workarounds onto PoC-era complexity. Accepted input, running work and completed effects are distinct.
 The response control is Cancel; do not add user-facing Pause/Resume controls.
 The host retains its safe-update/shutdown pause/resume lifecycle behind the
 [Agent Instance contract](https://github.com/microsoft/amplifier-constellation/blob/main/contracts/agent-instance.md).
