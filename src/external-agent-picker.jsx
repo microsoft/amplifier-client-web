@@ -38,6 +38,7 @@ export function ExternalAgentPicker({state,act,refreshKey,disabled=false}){
   }catch(error){if(visit.current===owner)setError(error.message||'The change could not be confirmed.')}
   finally{pending.current=false;if(visit.current)setSaving(false)}
  }
+ if(!selected.length&&!current.agents.length)return null;
  return <div className="a-external-agent-picker">
   {(selected.length?selected:['']).concat(adding?['']:[]).map((id,index)=><label key={index}>{index===0?'Agent':'With'} <select aria-label={index===0?'Agent for new chat':`Additional agent ${index}`} value={id} disabled={disabled||saving||current.loading} onChange={event=>choose(index,event.target.value)}>
    <option value="">{index===0?'Amplifier':'Remove agent'}</option>

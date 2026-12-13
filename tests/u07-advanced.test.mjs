@@ -286,7 +286,7 @@ finite('U07.routing.choices',['missing connection','empty role','add/remove choi
   await change(root.root.findByProps({'aria-label':'general provider 1'}),'not-in-catalog');
   assert.equal(draftOf(p).matrix.roles.general.candidates[0].provider,'not-in-catalog');
   await change(field(root,'routing-name'),' private custom ');
-  await click(button(root,'Add fallback model'));assert.equal(action(root,'routing.save').props.disabled,true);
+  await click(button(root,'Add another model choice'));assert.equal(action(root,'routing.save').props.disabled,true);
   assert.equal(draftOf(p).matrix.roles.general.candidates.length,3);
   await click(root.root.findByProps({'aria-label':'Remove general candidate 3'}));
   assert.equal(draftOf(p).matrix.roles.general.candidates.length,2);

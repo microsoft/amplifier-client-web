@@ -41,7 +41,7 @@ export function acceptedNavigationReadQueries(bootstrap,envelope,demand,snapshot
     &&(saved.locationFilter||'all')===(scope.locationFilter||'all')&&Object.entries(scope).every(([key,value])=>saved[key]===value);
    queries.push([...identity,resource,scope,matches&&Number.isSafeInteger(saved.index)?Math.max(0,saved.index):null]);
   }else queries.push([...identity,resource,base.navWorkspaceMode||'recent',base.navWorkspaceFilter||'',base.navWorkspacePath??null,
-   base.navWorkspaceArchive||'active',base.navWorkspacePage||1,base.navAge||'all']);
+   base.navWorkspaceArchive||'active',base.navWorkspacePage||1]);
  }
  return queries.length?JSON.stringify(queries):null;
 }
@@ -253,7 +253,7 @@ export function useShell(state,dispatch,clientId,displayState=state,connection={
   const generation=latest.current.data?.instanceGenerations?.[instance.id];
   const key=instance.id+':'+generation+':'+latest.current.readingEpoch;
   if(!hosts.current.has(key)){
-   const sharedAge=['builtin.chats','builtin.workspaces'].includes(instance.package);
+   const sharedAge=instance.package==='builtin.chats';
    const ownerEpoch=latest.current.readingEpoch;
    const ownerCurrent=()=>alive.current&&readingOwner.current.epoch===ownerEpoch;
    const record={id:instance.id,generation,scope:instance.scope,sharedAge,listeners:new Set(),pending:[],snapshot:freeze(navigationSnapshot(latest.current.data?.snapshots?.[instance.id]||empty,latest.current.state,instance.scope,sharedAge))};

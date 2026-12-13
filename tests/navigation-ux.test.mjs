@@ -127,14 +127,14 @@ test('Display distinguishes app detail from page layout and uses the shared Deta
  assert.equal(root.root.findAllByType('button').some(n=>n.children.includes('Everything')),false);
  await act(async()=>detailed.props.onClick());assert.deepEqual(calls,[{interfaceDetail:'detailed',executionDetail:'detailed'}]);await act(async()=>root.unmount());
 });
-// Actual component callbacks + actual local filtering. Focus is a node mock;
-// native keyboard, layout and the bounded server read require browser evidence.
+// Search is a separate destination: Recent-only filters never hide its results.
 async function searchAgeFixture(navAge,extra={}){
  let state={view:{navAge,navFilter:'Old report',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',
-  navChatScope:'all',navSort:'name',navGroup:'workspace',navShowAgentCreated:true,...extra},
+  navChatScope:'all',navSort:'name',navGroup:'workspace',navShowAgentCreated:false,...extra},
   selectedWorkspaceId:'one',workspaces:[workspace],sessions:[
    {id:'old',title:'Old report',workspaceId:'one',navigationActivityAt:1},
-   {id:'other',title:'Another report',workspaceId:'one',navigationActivityAt:1}
+   {id:'other',title:'Another report',workspaceId:'one',navigationActivityAt:1},
+   {id:'agent',title:'Agent-created report',workspaceId:'one',agentCreated:true,navigationActivityAt:1}
   ]};
  const calls=[],focus=[],input={focus:options=>focus.push(options)},host={getSnapshot:()=>state};
  const dispatch=(name,args)=>{calls.push([name,args]);state={...state,view:{...state.view,...args.patch}};return Promise.resolve({accepted:true})};
@@ -146,103 +146,53 @@ async function searchAgeFixture(navAge,extra={}){
   click:async label=>{const node=button(label);assert.ok(node,`Missing ${label}`);await act(async()=>{await node.props.onClick();root.update(element())})},
   close:()=>act(async()=>root.unmount())};
 }
-for(const age of ['7d','1y'])test(`search activity-date: Clear search and filters restores old unpinned chats (${age})`,async()=>{
- const f=await searchAgeFixture(age),before=f.state().view;
+test('Search ignores Recent date and agent-created filters, including after clearing its query',async()=>{
+ const f=await searchAgeFixture('24h');
  try{
-  assert.equal(f.page().total,0);assert.ok(f.button('Clear search and filters'));
-  await f.click('Clear search and filters');
-  assert.equal(f.state().view.navAge,'all');
-  assert.equal(f.state().view.navFilter,'');assert.equal(f.page().total,2);
-  assert.ok(f.page().items.some(row=>row.id==='old'&&!row.pinned));
-  assert.equal(f.root.root.findByProps({'aria-label':'Search chats'}).props.value,'');
-  assert.equal(f.root.root.findByType('summary').children.join(''),'Filters');
-  assert.equal(f.button('Clear filters'),undefined);
-  assert.deepEqual(f.calls,[['view.update',{patch:{navFilter:'',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAge:'all'}}]]);
-  for(const key of ['navChatScope','navSort','navGroup','navShowAgentCreated'])assert.equal(f.state().view[key],before[key],key);
-  assert.equal(f.focus.length,2,'existing clear-all callback returns focus to search once');
+  assert.deepEqual(f.page().items.map(row=>row.id),['old']);
+  assert.equal(Object.hasOwn(f.page().scope,'age'),false);
+  assert.equal(Object.hasOwn(f.page().scope,'showAgentCreated'),false);
+  await f.click('Clear search');
+  assert.equal(f.state().view.navAge,'24h');assert.equal(f.state().view.navShowAgentCreated,false);
+  assert.equal(f.page().total,3);
+  assert.deepEqual(f.calls,[['view.update',{patch:{navFilter:''}}]]);
  }finally{await f.close()}
 });
-for(const age of ['7d','1y'])test(`search activity-date: Clear filters retains search and clears every restriction (${age})`,async()=>{
- const f=await searchAgeFixture(age,{navArchive:'all',navStatusFilter:'working',navLocationFilter:'managed'}),before=f.state().view;
+test('clearing local search restrictions leaves Recent preferences untouched',async()=>{
+ const f=await searchAgeFixture('7d',{navArchive:'all',navStatusFilter:'working',navLocationFilter:'managed'});
  try{
   assert.equal(f.page().total,0);
   await f.click('Clear filters');
-  assert.equal(f.state().view.navAge,'all');assert.equal(f.state().view.navFilter,'Old report');
-  assert.deepEqual(f.page().items.map(row=>row.id),['old']);
-  assert.equal(f.root.root.findByProps({'aria-label':'Search chats'}).props.value,'Old report');
-  assert.equal(f.root.root.findByType('summary').children.join(''),'Filters');
-  assert.deepEqual(f.calls,[['view.update',{patch:{navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAge:'all'}}]]);
-  for(const key of ['navChatScope','navSort','navGroup','navShowAgentCreated'])assert.equal(f.state().view[key],before[key],key);
+  assert.equal(f.state().view.navAge,'7d');assert.equal(f.state().view.navShowAgentCreated,false);
+  assert.equal(f.state().view.navFilter,'Old report');assert.equal(f.page().total,1);
+  assert.deepEqual(f.calls,[['view.update',{patch:{navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'}}]]);
  }finally{await f.close()}
 });
-test('search activity-date: age alone exposes Clear filters and clearing only text preserves age',async()=>{
- const f=await searchAgeFixture('7d');
- try{
-  assert.equal(f.root.root.findByType('summary').children.join(''),'Filters · active');assert.ok(f.button('Clear filters'));
-  await f.click('Clear search');
-  assert.equal(f.state().view.navAge,'7d');assert.equal(f.state().view.navFilter,'');assert.equal(f.page().total,0);
-  assert.deepEqual(f.calls,[['view.update',{patch:{navFilter:''}}]]);assert.equal(f.focus.length,2);
-  await f.click('Clear filters');assert.equal(f.page().total,2);
- }finally{await f.close()}
-});
-for(const age of [...CHAT_AGES,'1y','invalid',undefined,null,''])test(`search activity-date: search/sidebar markers use the slider's normalized age (${String(age)})`,()=>{
+for(const age of [...CHAT_AGES,'1y','invalid',undefined,null,''])test(`Search filter indicators ignore the Recent date preference (${String(age)})`,()=>{
  const view={navAge:age},page={items:[],total:0,pages:1,index:0,scope:{section:'search'}},model={state:{},draft:{}};
- const normalized=CHAT_AGES.includes(age)||age==='1y'?age:'all',active=normalized!=='all';
  for(const Component of [ChatSearch,ChatList]){
   const html=renderToStaticMarkup(React.createElement(Component,{view,page,model,viewAct(){},now:0}));
-  assert.equal(html.includes('<summary>Filters · active</summary>'),active,Component.name);
-  if(Component===ChatSearch)assert.equal(html.includes('>Clear filters</button>'),active);
+  assert.equal(html.includes('<summary>Filters · active</summary>'),false,Component.name);
+  if(Component===ChatSearch)assert.equal(html.includes('>Clear filters</button>'),false);
  }
  const slider=renderToStaticMarkup(React.createElement(ChatAgeFilter,{view,act(){}}));
- assert.ok(slider.includes(`aria-valuetext="${active?(normalized==='1y'?'Within the last year':`Within the last ${{'24h':'24 hours','7d':'7 days','14d':'14 days','30d':'30 days','90d':'90 days'}[normalized]}`):'All activity dates'}"`));
+ assert.match(slider,/aria-label="Show chats active within"/);
 });
-for(const clear of ['Clear filters','Clear search and filters'])test(`search activity-date: All chats owner forwards global age for ${clear}`,async()=>{
- let state=stateFor('chats'),root;const calls=[],focus=[];
- state={...state,library:{},view:{...state.view,navAge:'7d',navChatScope:'workspace',
-  navRecentView:{navFilter:'Old report',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navSort:'name',navGroup:'workspace',navShowAgentCreated:true}},
+test('All Chats updates only its own search fields and keeps Recent preferences intact',async()=>{
+ let state=stateFor('chats'),root;const calls=[];
+ const recentView={navFilter:'Old report',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navSort:'name',navGroup:'workspace'};
+ state={...state,library:{},view:{...state.view,navAge:'7d',navShowAgentCreated:false,navChatScope:'all',navRecentView:recentView},
   sessions:[{id:'old',title:'Old report',workspaceId:'one',navigationActivityAt:1}]};
  const dispatch=async(name,args)=>{calls.push([name,args]);assert.equal(name,'view.update');state={...state,view:{...state.view,...args.patch}};return {accepted:true}};
  const element=()=>wrap(React.createElement(WorkSurface,{shell:shellFor(state,dispatch),state,act:dispatch,dispatch}));
  try{
-  await act(async()=>{root=create(element(),{createNodeMock:node=>node.type==='input'?{focus:()=>focus.push('search')}:null})});
-  assert.equal(root.root.findByType(ChatSearch).props.page.total,0);
-  const button=root.root.findAllByType('button').find(node=>node.children.includes(clear));assert.ok(button);
-  await act(async()=>{await button.props.onClick()});
-  await act(async()=>root.update(element()));
-  assert.equal(state.view.navAge,'all');assert.equal(state.view.navChatScope,'workspace');
-  assert.equal(Object.hasOwn(state.view.navRecentView,'navAge'),false,'activity date remains globally owned');
-  assert.equal(state.view.navRecentView.navFilter,clear==='Clear filters'?'Old report':'');
-  assert.equal(state.view.navRecentView.navSort,'name');assert.equal(state.view.navRecentView.navGroup,'workspace');
-  assert.equal(state.view.navRecentView.navShowAgentCreated,true);
-  assert.equal(root.root.findByType(ChatSearch).props.page.items[0]?.id,'old');
-  assert.equal(calls.length,2);assert.equal(Object.hasOwn(calls[0][1].patch,'navAge'),false);
-  assert.deepEqual(calls[1],['view.update',{patch:{navAge:'all'}}]);
-  if(clear==='Clear search and filters')assert.equal(focus.length,2);
- }finally{await act(async()=>root?.unmount())}
-});
-for(const interaction of ['Clear search','typing'])test(`search activity-date: All chats owner text-only ${interaction} omits global age`,async()=>{
- let state=stateFor('chats'),root;const calls=[],focus=[];
- const recentView={navFilter:'Old report',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navSort:'name',navGroup:'workspace',navShowAgentCreated:true};
- state={...state,library:{},view:{...state.view,navAge:'7d',navChatScope:'workspace',navRecentView:recentView},
-  sessions:[{id:'old',title:'Old report',workspaceId:'one',navigationActivityAt:1}]};
- const dispatch=async(name,args)=>{calls.push([name,args]);assert.equal(name,'view.update');state={...state,view:{...state.view,...args.patch}};return {accepted:true}};
- const element=()=>wrap(React.createElement(WorkSurface,{shell:shellFor(state,dispatch),state,act:dispatch,dispatch}));
- const navFilter=interaction==='Clear search'?'':'Another report';
- try{
-  await act(async()=>{root=create(element(),{createNodeMock:node=>node.type==='input'?{focus:()=>focus.push('search')}:null})});
-  assert.equal(root.root.findByType(ChatSearch).props.page.total,0);
-  await act(async()=>{
-   if(interaction==='Clear search')await root.root.findByProps({'aria-label':'Clear search'}).props.onClick();
-   else await root.root.findByProps({'aria-label':'Search chats'}).props.onChange({target:{value:navFilter}});
-   root.update(element());
-  });
-  assert.deepEqual(calls,[['view.update',{patch:{navRecentView:{...recentView,navFilter}}}]],'one nested text update, no unconditional global age forwarding');
-  assert.equal(Object.hasOwn(calls[0][1].patch,'navAge'),false);
+  await act(async()=>{root=create(element(),{createNodeMock:node=>node.type==='input'?{focus(){}}:null})});
+  assert.equal(root.root.findByType(ChatSearch).props.page.total,1);
+  await act(async()=>{await root.root.findByProps({'aria-label':'Search chats'}).props.onChange({target:{value:'Another'}});root.update(element())});
+  assert.deepEqual(calls,[['view.update',{patch:{navRecentView:{...recentView,navFilter:'Another'}}}]]);
+  assert.equal(state.view.navAge,'7d');assert.equal(state.view.navShowAgentCreated,false);
   assert.equal(Object.hasOwn(state.view.navRecentView,'navAge'),false);
-  assert.equal(state.view.navAge,'7d');assert.equal(state.view.navChatScope,'workspace');assert.equal(state.selectedWorkspaceId,'one');
-  assert.equal(root.root.findByProps({'aria-label':'Search chats'}).props.value,navFilter);
-  assert.equal(root.root.findByType(ChatSearch).props.page.total,0,'the old unpinned chat remains outside the retained age range');
-  assert.equal(focus.length,interaction==='Clear search'?2:1,'typing does not reclaim focus');
+  assert.equal(Object.hasOwn(state.view.navRecentView,'navShowAgentCreated'),false);
  }finally{await act(async()=>root?.unmount())}
 });
 for(const outcome of ['refused','thrown'])test(`replaced host does not inherit the old host's pending save or ${outcome} error`,async()=>{

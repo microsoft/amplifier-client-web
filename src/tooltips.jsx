@@ -28,8 +28,14 @@ export function ButtonTooltips({rootRef}){
   const root=rootRef.current;if(!root)return;
   let current=null;
   const nativeTitles=new WeakMap();
-  const clear=()=>{
-   current=null;setActive(null);
+  const clear=(discardTitle=false)=>{
+   const previous=current;current=null;
+   if(previous){
+    if(discardTitle)nativeTitles.delete(previous.target);
+    else if(previous.title&&previous.target.isConnected&&!previous.target.hasAttribute('title'))previous.target.setAttribute('title',previous.title);
+    nativeTitles.delete(previous.target);
+   }
+   setActive(null);
   };
   const show=event=>{
    if(event.pointerType==='touch')return;
@@ -50,10 +56,13 @@ export function ButtonTooltips({rootRef}){
   const changed=new MutationObserver(()=>{
    if(!current)return;
    const target=current.target;
-   if(!target.isConnected||target.getAttribute('aria-expanded')==='true'){clear();return}
+   if(!target.isConnected||target.getAttribute('aria-expanded')==='true'){clear(true);return}
+   if(target.closest('[data-tooltip="off"]')){clear(true);return}
    const title=target.getAttribute('title');
    if(title!==null){current.title=title;nativeTitles.set(target,title);target.removeAttribute('title')}
+   else nativeTitles.delete(target);
    const text=target.dataset.tooltip||current.title||target.getAttribute('aria-label');
+   if(!text){clear(true);return}
    setActive(previous=>previous?.target===target&&previous.text===text?previous:{target,text});
   });changed.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['title','aria-label','aria-expanded','data-tooltip']});
   root.addEventListener('pointerover',show,true);root.addEventListener('pointerout',leave,true);root.addEventListener('focusin',show,true);root.addEventListener('focusout',leave,true);root.addEventListener('pointerdown',clear,true);root.addEventListener('keydown',key,true);

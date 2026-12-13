@@ -5,7 +5,7 @@ import {WorkNavigationContext,workSurface} from '../work-navigation';
 import {ArchiveButton,ArchiveContext,ArchiveRowFocus} from '../archive-feedback.jsx';
 import React,{useEffect,useLayoutEffect,useRef,useState,useContext,useId,useSyncExternalStore} from 'react';
 import {ShellContext} from './runtime';
-import {MessageCircle,Search,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus} from 'lucide-react';
+import {MessageCircle,Search,Filter,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus} from 'lucide-react';
 import {chatPage,visibleWorkspaces,movePin,recentLimit,recentPageMatches,CHAT_AGES} from '../chat-navigation';
 import {followLaterHistory} from '../history-scroll';
 import {request} from '../api';
@@ -425,8 +425,8 @@ export function useRecentShortcuts(host,state,act){
  };
  const desired=(value,current=latest.current.state)=>({...scopeFor(current),...value});
  const sameQuery=(scope,current)=>Object.entries(scope).every(([key,value])=>key==='selectedSessionId'||scopeFor(current)[key]===value);
- const queryKey=value=>JSON.stringify(['mode','workspaceId','filter','age','section','clientId','instanceId','generation']
-  .map(key=>value?.scope?.[key]??(key==='age'?'all':null)));
+ const queryKey=value=>JSON.stringify(['mode','workspaceId','filter','age','showAgentCreated','section','clientId','instanceId','generation']
+  .map(key=>value?.scope?.[key]??(key==='age'?'all':key==='showAgentCreated'?false:null)));
  // Catalog revisions are monotonic only within one query. Returning to a
  // cached range may legitimately have an older revision than the range left.
  const newer=candidate=>acceptedOwner.current!==owner||queryKey(candidate)!==queryKey(accepted.current)
@@ -611,7 +611,6 @@ export function PinnedItems({page,model,workspaceModel=model,now,navigation,canE
  useEffect(()=>{const current=owner.current;current.alive=true;return()=>{current.alive=false;current.version++;current.read?.controller.abort()}},[model.host]);
  const settle=usePinOrderSettlement(model.host);
  const items=page.items.map(item=>({...item,
-  ...(item.kind==='workspace'?{row:{...item.row,navigationAge:model.state.navigationResourceAges?.pinnedNavigation??'all'}}:{}),
   label:item.kind==='workspace'?(item.row.customName||item.row.name):(item.row.title||'Untitled conversation')})),visible=items.map(item=>item.id);
  const reorder=async(next,{id,basis,target,contextKey})=>{
   const version=++owner.current.version;owner.current.read?.controller.abort();setError(null);setReading(false);
@@ -681,7 +680,7 @@ export function ChatAgeFilter({view,act}){
  // Preserve an existing/API year filter without silently widening it. Its
  // unticked current position retires on the first explicit six-stop choice.
  const legacy=age==='1y';
- return <div className="a-chat-age-filter"><label htmlFor={id}>Last activity <strong>{age==='all'?'All':age}</strong></label><div className="a-chat-age-track"><input id={id} type="range" min="0" max="10" step={legacy?1:2} value={legacy?9:CHAT_AGES.indexOf(age)*2} aria-label="Filter conversations by age" aria-valuetext={age==='all'?'All activity dates':`Within the last ${({'24h':'24 hours','7d':'7 days','14d':'14 days','30d':'30 days','90d':'90 days','1y':'year'})[age]}`} data-action="view.update" onChange={e=>patch(act,{navAge:CHAT_AGES[Math.round(Number(e.target.value)/2)]})}/><div className="a-chat-age-stops" aria-hidden="true">{CHAT_AGES.map(value=><span key={value}/>)}</div></div></div>;
+ return <div className="a-chat-age-filter"><label htmlFor={id}>Show last <strong>{age==='all'?'All':age}</strong></label><div className="a-chat-age-track"><input id={id} type="range" min="0" max="10" step={legacy?1:2} value={legacy?9:CHAT_AGES.indexOf(age)*2} aria-label="Show chats active within" aria-valuetext={age==='all'?'All activity dates':`Within the last ${({'24h':'24 hours','7d':'7 days','14d':'14 days','30d':'30 days','90d':'90 days','1y':'year'})[age]}`} data-action="view.update" onChange={e=>patch(act,{navAge:CHAT_AGES[Math.round(Number(e.target.value)/2)]})}/><div className="a-chat-age-stops" aria-hidden="true">{CHAT_AGES.map(value=><span key={value}/>)}</div></div></div>;
 }
 export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}){
  const root=useRef(null),input=useRef(null),results=useRef(null),archiveFocus=useRef(null);
@@ -718,10 +717,10 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}
   target?.focus();
  },[focusScope,model.host,notice,page]);
  const counts=page.activityCounts||{};
- const active=(view.navArchive||'active')!=='active'||(view.navStatusFilter||'all')!=='all'||view.navLocationFilter==='managed'||chatAge(view)!=='all';
+ const active=(view.navArchive||'active')!=='active'||(view.navStatusFilter||'all')!=='all'||view.navLocationFilter==='managed';
  useEffect(()=>{input.current?.focus({preventScroll:true})},[]);
  const update=value=>patch(viewAct,value);
- const clear=()=>{update({navFilter:'',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAge:'all'});input.current?.focus()};
+ const clear=()=>{update({navFilter:'',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'});input.current?.focus()};
  const keyboard=event=>{
   if(event.key==='Escape'&&event.target===input.current){event.preventDefault();if(view.navFilter)update({navFilter:''});return}
   if(!['ArrowDown','ArrowUp'].includes(event.key)||!(event.target===input.current||event.target.matches('.a-nav-chat-select')))return;
@@ -742,7 +741,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}
    </div></details>
    <label className="a-search-sort">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} onChange={e=>update({navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
   </div>
-  <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>update({navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAge:'all'})}>Clear filters</button>}</div>
+  <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>update({navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'})}>Clear filters</button>}</div>
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>update({navStatusFilter})}/>}
   <div ref={results} aria-label="Search results"><ArchiveRowFocus.Provider value={captureArchiveFocus}>{layout?<LandingChats page={page} model={model} now={now} showLocation layout={layout} identity={identity} onPage={index=>update({navChatPage:{...page.scope,index}})}/>:<div className="a-nav-chats" aria-busy={!!page.pending}>{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<ChatRow chat={chat} model={model} now={now} showLocation/></React.Fragment>)}</div>}</ArchiveRowFocus.Provider></div>
   {!page.total&&!page.pending&&!page.unavailable&&<div className="a-search-empty"><h2>No chats found</h2><p>Try another name or workspace, or clear your filters.</p><button type="button" className="a-soft" onClick={clear}>Clear search and filters</button></div>}
@@ -754,7 +753,7 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
  return <>
   <div className="a-nav-search"><Search/><input aria-label="Filter conversations" maxLength={500} type="search" value={view.navFilter||''} placeholder={showLocation?'Find chats or paths · * ?':'Find chats · * ? patterns'} data-action="view.update" onChange={e=>patch(viewAct,{navFilter:e.target.value})}/></div>
   {page.scope?.section==='workspace'&&<ChatListViews page={page} view={view} act={viewAct}/>}
-  <details className="a-sidebar-filters"><summary>Filters{view.navFilter||view.navArchive&&view.navArchive!=='active'||view.navStatusFilter&&view.navStatusFilter!=='all'||view.navLocationFilter==='managed'||chatAge(view)!=='all'?' · active':''}</summary>
+  <details className="a-sidebar-filters"><summary>Filters{view.navFilter||view.navArchive&&view.navArchive!=='active'||view.navStatusFilter&&view.navStatusFilter!=='all'||view.navLocationFilter==='managed'?' · active':''}</summary>
    <LibraryFilters state={{...model.state,view}} act={viewAct}/>
    <label className="a-managed-chat-filter">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} data-action="view.update" onChange={e=>patch(viewAct,{navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
    {showLocation&&<label className="a-managed-chat-filter">Location<select aria-label="Filter chats by location" value={view.navLocationFilter||'all'} data-action="view.update" onChange={e=>patch(viewAct,{navLocationFilter:e.target.value})}><option value="all">All locations</option><option value="managed">No workspace</option></select></label>}
@@ -767,15 +766,15 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
   {page.pending&&<p role="status">Loading conversations…</p>}
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>patch(viewAct,{navStatusFilter})}/>}
   {layout?<LandingChats {...{page,model,now,showLocation,planAct,layout,identity}} onPage={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>:<WorkspacePlans ids={page.items.map(chat=>chat.id).slice(0,50)} act={planAct}><div className="a-nav-chats">{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<div><ChatRow chat={chat} model={model} now={now} showLocation={showLocation}/>{planAct&&<WorkspacePlan id={chat.id}/>}</div></React.Fragment>)}</div></WorkspacePlans>}
-  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{view.navAge&&view.navAge!=='all'?'No chats in this activity range. Choose All under Last activity in the sidebar to see older chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'?'No matching chats.':'Your conversations will appear here.'}</p>}
+  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&chatAge(view)!=='all'?'No chats in this date range. Choose All in Recent chat filters to see older chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'?'No matching chats.':'Your conversations will appear here.'}</p>}
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>}
  </>;
 }
 const HOME_FILTERS={navArchive:'active',navCollection:null,navFilter:'',navStatusFilter:'all',navLocationFilter:'all',navSort:'activity'};
 function LegacyConversationList({host,workspaceHost}){
- const model=useNavigationController(host,'chats'),{state,act,view,workspace,history,refreshing}=model;
+ const model=useNavigationController(host,'chats'),{state,act,view,workspace,history}=model;
  const workspaceModel=useNavigationController(workspaceHost||host,'workspaces'),workspaceState=workspaceModel.state,now=useActivityClock(),workspaceAct=workspaceHost?.dispatch||act;
- const [creating,setCreating]=useState(false),createButton=useRef(null);
+ const [creating,setCreating]=useState(false),createButton=useRef(null),[recentFiltersOpen,setRecentFiltersOpen]=useState(false),recentFilterId=useId();
  const closeCreate=()=>{setCreating(false);requestAnimationFrame(()=>createButton.current?.focus())};
  const sidebar=state.sidebarNavigation;
  const homeView={...HOME_FILTERS,navChatScope:sidebar?.pinned?.scope.mode||'all',navPinnedPage:view.navPinnedPage};
@@ -807,7 +806,11 @@ function LegacyConversationList({host,workspaceHost}){
     <ChatList page={workspaceChats} model={model} view={view} viewAct={act} now={now} showLocation={false}/>
    </div>}
   </SidebarSection>
-  <SidebarSection id="recent" title="Recent" count={recent.total} model={model} actions={<button type="button" className="a-icon" aria-label="Refresh workspaces and chats" data-action="history.refresh" disabled={refreshing} onClick={()=>act('history.refresh',{})}><RefreshCw className={refreshing?'a-progress-spinner':undefined}/></button>}>
+  <SidebarSection id="recent" title="Recent chats" count={recent.total} model={model} actions={<button type="button" className="a-icon a-recent-filter-toggle" aria-label={recentFiltersOpen?'Hide recent chat filters':'Show recent chat filters'} title="Recent chat filters" aria-expanded={recentFiltersOpen} aria-controls={recentFilterId} data-active={(recentView.navAge||'all')!=='all'||recentView.navShowAgentCreated===true?'true':'false'} onClick={()=>setRecentFiltersOpen(value=>!value)}><Filter aria-hidden="true"/></button>}>
+   <div id={recentFilterId} className="a-recent-filter-tray" hidden={!recentFiltersOpen}>
+    <ChatAgeFilter view={recentView} act={act}/>
+    <label className="a-recent-agent-filter"><input type="checkbox" checked={recentView.navShowAgentCreated===true} onChange={event=>patch(act,{navShowAgentCreated:event.target.checked})}/>Show agent-created chats</label>
+   </div>
    <ChatList page={recent} model={model} view={recentView} viewAct={recentAct} now={now} showLocation/>
   </SidebarSection>
   {history.loading&&!recent.items.length&&!workspaceChats.items.length&&<p role="status">Finding existing chats…</p>}{history.error&&<p role="alert" className="a-danger">{history.error}</p>}
@@ -820,10 +823,9 @@ function StatusGroup({kind,model,navigation,now}){
  const page=model.state[group.resource],requested=view.navStatusPages?.[kind]||0;
  const covered=hasNavigationResource(model.state,group.resource)&&!model.state.navigationResourcePending?.[group.resource];
  const ready=(hasNavigationResource(model.state,group.resource)||!!model.state.navigationResourceRetained?.[group.resource])&&page?.requestedIndex===requested
-  &&page.workScope===(model.state.workHomePinnedScope||'all')
-  &&page.scope?.age===(view.navAge||'all');
+  &&page.workScope===(model.state.workHomePinnedScope||'all');
  const update=navigation.updateSidebar;
- const focusScope=JSON.stringify([model.state.navigationResourceScope?.slice(0,2),model.state.generation,model.state.selectedSessionId,model.state.selectedWorkspaceId,model.state.workHomePinnedScope||'all',view.navAge||'all']);
+ const focusScope=JSON.stringify([model.state.navigationResourceScope?.slice(0,2),model.state.generation,model.state.selectedSessionId,model.state.selectedWorkspaceId,model.state.workHomePinnedScope||'all']);
  useLayoutEffect(()=>{
   if(restore.current&&(restore.current.scope!==focusScope||restore.current.index!==requested)){restore.current=null;return}
   if(!ready||!restore.current||page.index!==restore.current.index)return;
@@ -860,25 +862,34 @@ function QuietSidebar({host,workspaceHost,navigation}){
  const model={...controller,state:sidebarReadingSnapshot(controller.state)};
  const workspaceModel={...workspaceController,state:sidebarReadingSnapshot(workspaceController.state)},workspaceState=workspaceModel.state;
  const pins=model.state.pinnedNavigation||model.state.sidebarNavigation?.pinned||{items:[],total:0,pages:1};
- const status=navigation.sidebarView.navMode==='status';
+ const view=navigation.sidebarView||{},status=view.navMode==='status',workspaceLocation=view.navPinnedWorkspaceLocation==='workspaces'?'workspaces':'pinned';
+ const [recentFiltersOpen,setRecentFiltersOpen]=useState(false),recentFilterId=useId();
  // These disclosures belong to the shared sidebar, not a module instance's
  // search/editor view. Use the same browser-local root view as Browse/Status.
- const sectionModel={view:navigation.sidebarView,act:(name,args)=>name==='view.update'?navigation.updateSidebar(args.patch):model.act(name,args)};
+ const sectionModel={view,act:(name,args)=>name==='view.update'?navigation.updateSidebar(args.patch):model.act(name,args)};
+ const shortcutSource=workspaceState.workspaceShortcuts||[];
+ const promotedWorkspaceIds=workspaceLocation==='workspaces'
+  ?shortcutSource.filter(row=>row?.pinned===true).map(row=>row.workspaceId).filter(Boolean):[];
+ const filterActive=(view.navAge||'all')!=='all'||view.navShowAgentCreated===true;
  const editorActive=useSidebarEditor(model,'chats'),workspaceEditorActive=useSidebarEditor(workspaceModel,'workspaces');
  return <div className={'a-sidebar-navigation a-quiet-sidebar'+(status?' a-status-sidebar':'')}>
   <NavigationEditor model={model} active={editorActive}/>
   {!workspaceHost&&<NavigationEditor model={workspaceModel} active={workspaceEditorActive}/>}
-  {status?Object.keys(workGroups).map(kind=><StatusGroup key={kind} kind={kind} model={model} navigation={navigation} now={now}/>):<>
+  {status?<><div className="a-sidebar-section-heading a-sidebar-activity-heading">Activity</div>{Object.keys(workGroups).map(kind=><StatusGroup key={kind} kind={kind} model={model} navigation={navigation} now={now}/>)}</>:<>
   {(!!pins.total||model.state.navigationResourcePending?.pinnedNavigation&&!model.state.navigationResourceRetained?.pinnedNavigation)&&<SidebarSection id="pinned" title="Pinned" model={sectionModel}><NavigationResourceStatus state={model.state} resource="pinnedNavigation" label="pinned chats and workspaces" refresh={model.refreshResources}/>{model.state.pinnedNavigation?<PinnedItems page={pins} model={model} workspaceModel={workspaceModel} canEdit={!!workspaceHost||!model.draft.mode} now={now} navigation={navigation}/>:<PinnedChats page={pins} model={model} now={now}/>}</SidebarSection>}
   <SidebarSection id="workspaces" title="Workspaces" model={sectionModel} actions={<button type="button" className="a-icon" aria-label="New workspace" onClick={()=>navigation.create()}><Plus/></button>}>
    <NavigationResourceStatus state={workspaceState} resource="workspaceShortcuts" label="workspaces" refresh={workspaceModel.refreshResources}/>
-   {(hasNavigationResource(workspaceState,'workspaceShortcuts')||workspaceState.navigationResourceRetained?.workspaceShortcuts)?<WorkspaceExplorer state={workspaceState} act={workspaceHost?.dispatch||model.act} compact heading={false} onSelect={row=>navigation.browse('workspace',row.workspaceId)}/>:!workspaceState.navigationResourcePending?.workspaceShortcuts&&<p role="status">Loading workspaces…</p>}
+   {(hasNavigationResource(workspaceState,'workspaceShortcuts')||workspaceState.navigationResourceRetained?.workspaceShortcuts)?<WorkspaceExplorer state={workspaceState} act={workspaceHost?.dispatch||model.act} compact heading={false} promotedWorkspaceIds={promotedWorkspaceIds} onSelect={row=>navigation.browse('workspace',row.workspaceId)}/>:!workspaceState.navigationResourcePending?.workspaceShortcuts&&<p role="status">Loading workspaces…</p>}
    <button type="button" className="a-sidebar-all a-link" data-action="view.update" onClick={()=>navigation.browse('workspaces')}>All workspaces<ChevronRight/></button>
   </SidebarSection>
   <SidebarSection id="recent" title="Recent chats" model={sectionModel} actions={<>
    {model.history.error&&<span role="alert">{model.history.error}</span>}
-   <button type="button" className="a-icon" aria-label="Refresh workspaces and chats" data-action="history.refresh" disabled={model.refreshing} onClick={()=>model.act('history.refresh',{})}><RefreshCw className={model.refreshing?'a-progress-spinner':undefined}/></button>
+   <button type="button" className="a-icon a-recent-filter-toggle" aria-label={recentFiltersOpen?'Hide recent chat filters':'Show recent chat filters'} title="Recent chat filters" aria-expanded={recentFiltersOpen} aria-controls={recentFilterId} data-active={filterActive?'true':'false'} onClick={()=>setRecentFiltersOpen(value=>!value)}><Filter aria-hidden="true"/></button>
   </>}>
+   <div id={recentFilterId} className="a-recent-filter-tray" hidden={!recentFiltersOpen}>
+    <ChatAgeFilter view={{...view,navAge:view.navAge||'all'}} act={sectionModel.act}/>
+    <label className="a-recent-agent-filter"><input type="checkbox" checked={view.navShowAgentCreated===true} onChange={event=>navigation.updateSidebar({navShowAgentCreated:event.target.checked})}/>Show agent-created chats</label>
+   </div>
    <RecentShortcuts host={host} model={model} now={now}/>
   </SidebarSection>
   </>}

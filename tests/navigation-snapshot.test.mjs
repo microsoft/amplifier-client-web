@@ -59,18 +59,17 @@ test('a delayed module view cannot restore a different shared activity range',()
   'Independent custom module view stays under its own contract');
 });
 
-test('workspace aggregate witnesses cannot be relabeled by the shared age overlay',()=>{
+test('Recent age updates do not invalidate workspace aggregate or shortcut resources',()=>{
  const state={selectedWorkspaceId:'a',view:{navAge:'24h'}};
  const old={selectedWorkspaceId:'a',view:{navAge:'all'},
   workspaceExplorer:{rows:[{chatCount:25}]},workspaceShortcuts:[{chatCount:25}],
   navigationResources:['workspaceExplorer','workspaceShortcuts'],
   navigationResourceAges:{workspaceExplorer:'all',workspaceShortcuts:'all'}};
- const waiting=navigationSnapshot(old,state);
- assert.equal(waiting.workspaceExplorer,undefined);assert.equal(waiting.workspaceShortcuts,undefined);
- assert.deepEqual(waiting.navigationResources,[]);
- assert.equal(waiting.navigationResourcePending.workspaceExplorer.status,'pending');
- assert.equal(navigationSnapshot(waiting,state),waiting);
- const current={...old,view:{navAge:'24h'},navigationResourceAges:{workspaceExplorer:'24h',workspaceShortcuts:'24h'}};
- assert.equal(navigationSnapshot(current,state).workspaceShortcuts,current.workspaceShortcuts);
+ const updated=navigationSnapshot(old,state);
+ assert.equal(updated.workspaceExplorer,old.workspaceExplorer);
+ assert.equal(updated.workspaceShortcuts,old.workspaceShortcuts);
+ assert.deepEqual(updated.navigationResources,old.navigationResources);
+ assert.equal(updated.navigationResourcePending,undefined);
+ assert.equal(navigationSnapshot(updated,state),updated);
  assert.equal(navigationSnapshot(old,state,undefined,false).workspaceShortcuts,old.workspaceShortcuts);
 });

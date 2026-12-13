@@ -6,6 +6,9 @@
 #amp-one .a-sidebar-section-heading svg{width:15px;height:15px;flex-shrink:0}
 #amp-one .a-sidebar-section-heading svg.is-open{transform:rotate(90deg)}
 #amp-one .a-sidebar-section-heading>.a-icon{width:28px;height:28px;flex-shrink:0}
+#amp-one .a-sidebar-section-heading>.a-recent-filter-toggle{position:relative}
+#amp-one .a-sidebar-section-heading>.a-recent-filter-toggle[data-active=true]{color:var(--a-accent);background:var(--a-tint,var(--a-soft))}
+#amp-one .a-sidebar-section-heading>.a-recent-filter-toggle[data-active=true]::after{content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:var(--a-accent);box-shadow:0 0 0 2px var(--a-surface)}
 #amp-one .a-sidebar-section [hidden]{display:none!important}
 /* Recent's fallback focus target needs the same visible keyboard cue as a row.
    Pointer recovery should not leave the browser's native dark rectangle. */
@@ -14,6 +17,11 @@
 #amp-one .a-sidebar-filters{margin:4px 0 10px}
 #amp-one .a-sidebar-filters>summary{padding:6px;color:var(--a-muted);cursor:pointer;font-size:var(--a-text-sm,13px)}
 #amp-one .a-sidebar-filters[open]>summary{margin-bottom:10px}
+#amp-one .a-recent-filter-tray{margin:1px 3px 8px;padding:5px 3px 7px;border:1px solid var(--a-line);border-radius:9px;background:var(--a-surface)}
+#amp-one .a-recent-filter-tray .a-chat-age-filter{width:auto;margin:3px 8px 7px;flex:1 1 auto}
+#amp-one .a-recent-agent-filter{display:flex;align-items:center;gap:8px;min-height:36px;margin:0 8px;padding:4px 2px;color:var(--a-muted);font-size:var(--a-text-sm,13px);cursor:pointer}
+#amp-one .a-recent-agent-filter input{flex:none}
+#amp-one .a-recent-agent-filter:focus-within{outline:2px solid var(--a-accent);outline-offset:1px;border-radius:5px}
 #amp-one .a-sidebar-workspace-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 6px 12px;color:var(--a-muted);font-size:var(--a-text-sm,13px)}
 #amp-one .a-pinned-chats .a-reorder-grip,#amp-one .a-pinned-drag .a-reorder-grip{width:20px;height:32px;flex:0 0 20px;padding:2px;opacity:.55;margin-right:2px}
 #amp-one .a-pinned-chats .a-reorder-grip svg,#amp-one .a-pinned-drag .a-reorder-grip svg{width:15px;height:18px}

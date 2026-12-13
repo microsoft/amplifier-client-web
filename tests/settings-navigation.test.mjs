@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {settingsSections,advancedGroups,settingsLocation,settingsPatch,settingsOpenPatch,settingsEntry,settingsUnread,settingsTitle,settingsParent,settingsScope,settingsSectionPages,searchSettings} from '../src/settings-navigation.js';
 import {settingsTrail} from '../src/settings-mobile.js';
+import {settingsCatalog} from '../src/settings-catalog.js';
 
 test('every destination round-trips through the existing public view action',()=>{
  const seen=new Set();
@@ -55,15 +56,16 @@ test('Reset names both scopes without changing its route',()=>{
  assert.equal(settingsParent('reset'),'privacy');
  assert.deepEqual(settingsTrail(settingsPatch('reset')).map(row=>row.key),['index','privacy','reset']);
 });
-test('Environments is directly available in AI & tools with the same saved route and scope',()=>{
+test('Environments is nested under Advanced while its saved route and scope remain valid',()=>{
  assert.equal(settingsTitle('testing'),'Environments');
- assert.equal(settingsParent('testing'),null);
- assert.ok(settingsSectionPages(settingsSections.find(section=>section.id==='ai')).some(([page])=>page==='testing'));
+ assert.equal(settingsParent('testing'),'advanced');
+ assert.ok(!settingsSectionPages(settingsSections.find(section=>section.id==='ai')).some(([page])=>page==='testing'));
+ assert.ok(advancedGroups.find(group=>group.title==='Development & agents').pages.includes('testing'));
  assert.equal(settingsEntry('?settings=testing'),'testing');
  const saved={settingsSection:'setup',settingsExpanded:['testing']};
  assert.equal(settingsLocation(saved).page,'testing');
  assert.deepEqual(settingsPatch('testing'),{panel:'settings',...saved});
- assert.deepEqual(settingsTrail(saved).map(row=>row.key),['index','testing']);
+ assert.deepEqual(settingsTrail(saved).map(row=>row.key),['index','advanced','testing']);
  assert.equal(settingsScope('testing'),'Across workspaces on this Amplifier installation');
  for(const query of ['Sandbox','isolated work','testing','starting image']){
   assert.ok(searchSettings(query).some(row=>row.page==='testing'),query);
@@ -124,25 +126,59 @@ test('appearance profiles stay on one settings page and retired appearance subpa
 test('old desktop destination opens the single Computers page',()=>{assert.equal(settingsLocation({settingsExpanded:['desktop']}).page,'computers');assert.deepEqual(settingsPatch('desktop'),settingsPatch('computers'))});
 
 test('six ordinary groups keep distinct editors and meaningful nested destinations',()=>{
- assert.deepEqual(settingsSections.map(section=>section.title),['General','AI & tools','Computers & connections','Appearance & notifications','Updates & repair','Privacy & data']);
+ assert.deepEqual(settingsSections.map(section=>section.title),['General','Connected apps','Computers & connections','Appearance & notifications','Updates & repair','Privacy & data']);
  for(const section of settingsSections){
   const pages=settingsSectionPages(section).map(([id])=>id);
   assert.ok(pages.includes(section.pages[0][0]));
   assert.ok(!pages.includes('overview'));
   for(const [page] of section.pages){
    if(page==='overview')continue;
-   assert.ok(pages.includes(settingsParent(page)||page),page+' has a reachable ordinary parent');
+   const parent=settingsParent(page);
+   if(parent==='advanced')assert.ok(advancedGroups.some(group=>group.pages.includes(page)),page+' is reachable in Advanced');
+   else assert.ok(pages.includes(parent||page),page+' has a reachable ordinary parent');
   }
  }
  assert.equal(settingsTrail(settingsPatch('providers'))[1].title,'Advanced');
  assert.equal(settingsTrail(settingsPatch('reset'))[1].title,'Privacy & files');
 });
 
-test('search finds everyday terms without duplicating the saved overview alias',()=>{
+test('settings catalog is the canonical complete index and folds developer pages into Advanced',()=>{
+ assert.equal(settingsCatalog.version,1);
+ assert.deepEqual(settingsCatalog.categories.map(({id,title})=>[id,title]),settingsSections.map(({id,title})=>[id,title]));
+ const pages=settingsCatalog.categories.flatMap(category=>category.pages),ids=pages.map(page=>page.id);
+ assert.equal(ids.length,36);assert.equal(new Set(ids).size,ids.length);
+ for(const category of settingsCatalog.categories){
+  assert.deepEqual(category.pages.map(page=>page.id),settingsSections.find(section=>section.id===category.id).pages.map(([id])=>id));
+  for(const page of category.pages){
+   assert.ok(page.scope,page.id+' documents its scope');
+   for(const name of ['readActions','writeActions'])assert.ok(Array.isArray(page[name])&&page[name].every(action=>typeof action==='string'),page.id+' '+name);
+   for(const control of page.sections.flatMap(section=>section.controls)){
+    assert.ok(control.label);assert.equal(Object.hasOwn(control,'value'),false);
+    for(const name of ['readActions','writeActions'])assert.ok(Array.isArray(control[name])&&control[name].every(action=>typeof action==='string'),control.label+' '+name);
+   }
+  }
+ }
+ const labels=new Set(pages.flatMap(page=>page.sections.flatMap(section=>section.controls.map(control=>control.label))));
+ for(const label of ['Chat width','Reasoning effort','Automatic cleanup','Pinned workspaces','Phone notifications','Plan location','Enter / Return key','Automatic chat names','Dictation'])assert.ok(labels.has(label),label);
+ for(const page of ['testing','automation','external-agents','app-bundles','add-bundles']){
+  assert.equal(settingsParent(page),'advanced');
+  assert.ok(!settingsSections.some(section=>settingsSectionPages(section).some(([id])=>id===page)),page+' is not an everyday destination');
+ }
+ assert.equal(settingsTitle('smart-tools'),'Smart Tools');
+ const workspace=pages.find(page=>page.id==='workspaces');
+ assert.deepEqual(workspace.sections.find(section=>section.title==='Workspace sidebar').controls[0].writeActions,['view.update']);
+ assert.ok(!workspace.sections.find(section=>section.title==='Workspace folder').controls.some(control=>control.readActions.includes('settings.get')));
+});
+
+test('search finds real control labels and everyday terms without duplicating the saved overview alias',()=>{
  const before=structuredClone(settingsSections);
- for(const [query,page] of [['API key','ai-connections'],['enter','chat-input'],['reset preferences','reset'],['link computer','linked-instances'],['automatic updates','updates'],['font','appearance'],['testing','testing']]){
+ for(const [query,page] of [['API key','ai-connections'],['enter','chat-input'],['Enter / Return key','chat-input'],['Automatic chat names','chat-input'],['Reasoning effort','chat-input'],['reset preferences','reset'],['link computer','linked-instances'],['automatic updates','updates'],['font','appearance'],['Chat width','appearance'],['Plan location','appearance'],['Automatic cleanup','storage'],['Pinned workspaces','workspaces'],['Phone notifications','notifications'],['Dictation','voice'],['Smart Tools','smart-tools'],['testing','testing']]){
   assert.ok(searchSettings(query).some(row=>row.page===page),query);
  }
+ const width=searchSettings('Chat width')[0];
+ assert.equal(width.group,'Chat layout');assert.equal(width.match,'Chat width');
+ const cleanup=searchSettings('Automatic cleanup')[0];
+ assert.equal(cleanup.section,'Privacy & data');assert.equal(cleanup.group,'Storage & cleanup');
  assert.deepEqual(searchSettings('  '),[]);
  assert.deepEqual(searchSettings('doesnotexist'),[]);
  const results=searchSettings('AI');
@@ -151,12 +187,24 @@ test('search finds everyday terms without duplicating the saved overview alias',
  assert.deepEqual(settingsSections,before,'navigation/search cannot rewrite saved configuration');
 });
 
+test('native Companion navigation and search use the same canonical catalog',()=>{
+ assert.equal(settingsEntry('?settings=companion'),'companion');
+ assert.equal(settingsLocation(settingsPatch('companion')).section.id,'appearance');
+ assert.equal(settingsScope('companion'),'Desktop Companion on this computer');
+ assert.ok(settingsSectionPages(settingsSections.find(section=>section.id==='appearance')).some(([id])=>id==='companion'));
+ for(const query of ['Desktop Companion','Tempo','Clippy','Glass finish','Group notices by computer','Show ongoing work']){
+  assert.ok(searchSettings(query).some(row=>row.page==='companion'),query);
+ }
+ const browserSections=settingsSections.map(section=>({...section,pages:section.pages.filter(([id])=>id!=='companion')}));
+ assert.ok(!searchSettings('Clippy',browserSections).some(row=>row.page==='companion'),'browser-only settings do not expose unavailable native preferences');
+});
+
 test('scope guidance preserves browser, app, workspace and explicit reset distinctions',()=>{
  assert.match(settingsScope('appearance'),/Global.*This browser/);
  assert.match(settingsScope('ai-connections'),/Across workspaces/);
  assert.match(settingsScope('chat-input'),/Each option/);
- assert.match(settingsScope('reset'),/preferences or saved setup and access.*chats and files stay/);
+ assert.match(settingsScope('reset'),/preferences or saved setup and access.*chats and files stay/i);
  const source=readFileSync(new URL('../src/settings-everyday.jsx',import.meta.url),'utf8');
  assert.match(source,/\['reset','Reset','Restore preferences or start fresh while keeping chats and files.'/);
- assert.match(source,/pages:\['model-capacity','ready-conversations','automation','install-app'\]/);
+ assert.match(source,/advancedGroups\.map/);
 });

@@ -10,7 +10,10 @@ test.after(()=>server.close());
 test('opening, previewing and switching conversations never requests a complete history index',async()=>{
  const original=globalThis.fetch;let root;const requests=[],jumps=[];
  globalThis.fetch=async(...args)=>{requests.push(args);throw Error('Unexpected history read')};
- const props={sessionId:'chat',messages:[{id:'recent-user',role:'user',text:'Recent question'},{id:'recent-answer',role:'assistant',text:'Recent answer'}],onJump:id=>jumps.push(id)};
+ const props={sessionId:'chat',messages:[
+  {id:'older-user',role:'user',text:'Earlier question'},{id:'older-answer',role:'assistant',text:'Earlier answer'},
+  {id:'recent-user',role:'user',text:'Recent question'},{id:'recent-answer',role:'assistant',text:'Recent answer'}
+ ],onJump:id=>jumps.push(id)};
  try{
   await act(async()=>{root=create(React.createElement(ConversationRail,props))});
   const mark=root.root.findByProps({'data-turn-id':'recent-user'});
@@ -19,7 +22,8 @@ test('opening, previewing and switching conversations never requests a complete 
   await act(async()=>mark.props.onClick());assert.deepEqual(jumps,['recent-user']);
   await act(async()=>root.update(React.createElement(ConversationRail,{...props,sessionId:'other',messages:[{id:'other-user',role:'user',text:'Another chat'}]})));
   assert.equal(root.root.findAllByProps({'data-turn-id':'recent-user'}).length,0);
-  assert.equal(root.root.findAllByProps({'data-turn-id':'other-user'}).length,1);
+  assert.equal(root.root.findAllByProps({'data-turn-id':'other-user'}).length,0);
+  assert.equal(root.root.findAllByProps({className:'a-rail-marks'}).length,0,'A single navigable turn has no isolated tick mark.');
   assert.deepEqual(requests,[]);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });

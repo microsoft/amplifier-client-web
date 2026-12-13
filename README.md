@@ -145,7 +145,7 @@ integration owner selects, qualifies and releases this client.
 
 The persistent header **Settings** button, App options and **⌘,** / **Ctrl+,**
 open the same Settings surface. Settings groups the existing editors under
-General, AI & tools, Computers & connections,
+General, Connected apps, Computers & connections,
 Appearance & notifications, Updates & repair, and Privacy & data. Search finds
 those destinations by familiar terms without searching saved values or sending
 anything to a provider. Existing page IDs, deep links, scopes and unsaved editor

@@ -7,10 +7,10 @@ import {fileURLToPath} from 'node:url';
 
 const configUrl=new URL('../vite.config.js',import.meta.url).href;
 const sourceText=readFileSync(new URL(configUrl),'utf8');
-const start=sourceText.indexOf("plugins:[{name:'bundle-shareable-skin'");
-const end=sourceText.indexOf('\n }}]',start);
-assert.ok(start>=0&&end>start,'find the single production companion-output plugin');
-const object=sourceText.slice(start+'plugins:['.length,end+'\n }}'.length).replaceAll('import.meta.url','configUrl');
+const start=sourceText.indexOf("{name:'bundle-shareable-skin'");
+const end=sourceText.indexOf('\n  }},',start);
+assert.ok(start>=0&&end>start,'find the production companion-output plugin');
+const object=sourceText.slice(start,end+5).replaceAll('import.meta.url','configUrl');
 const buildIdentity={id:'fixture-build-id',version:'fixture-version'};
 function observe(){
  const effects=[];

@@ -5,8 +5,8 @@ import {createLayoutStarts} from '../src/chat-layout-start.js';
 
 const client={id:'page-one',historyScope:'account',hostInstanceId:'host'};
 const authentication={generation:0,baseline:{generation:0,scope:'account',host:'host'}};
-const choices={navPinned:false,navMode:'status',navAge:'14d',navSectionsCollapsed:['pinned','workspaces','recent'],
- navStatusCollapsed:['attention','idle'],navStatusExpanded:['working']};
+const choices={navPinned:false,navMode:'status',navAge:'14d',navShowAgentCreated:false,navPinnedWorkspaceLocation:'workspaces',
+ navSectionsCollapsed:['pinned','workspaces','recent'],navStatusCollapsed:['attention','idle'],navStatusExpanded:['working']};
 const store=()=>{
  const rows=new Map();
  return {rows,getItem:key=>rows.get(key)??null,setItem:(key,value)=>rows.set(key,value)};
@@ -34,7 +34,9 @@ test('only the sidebar allowlist is stored; hover, searches, pages, drafts and c
  assert.deepEqual(JSON.parse([...storage.rows.values()][0]),choices);
  assert.equal(owner.begin(client,{navExpanded:true},authentication),null);
  assert.equal(owner.begin(client,{navExpanded:false},authentication),null);
- assert.deepEqual(sidebarPreferencePatch({navPinned:'false',navMode:'typo',navAge:Date.now(),navSectionsCollapsed:['unknown']}),{});
+ assert.deepEqual(sidebarPreferencePatch({navPinned:'false',navMode:'typo',navAge:Date.now(),navShowAgentCreated:'yes',navPinnedWorkspaceLocation:'other',navSectionsCollapsed:['unknown']}),{});
+ assert.deepEqual(sidebarPreferencePatch({navShowAgentCreated:true,navPinnedWorkspaceLocation:'pinned'}),
+  {navShowAgentCreated:true,navPinnedWorkspaceLocation:'pinned'});
 });
 test('rejected, unconfirmed and old-authentication choices cannot replace confirmed preferences',()=>{
  const storage=store(),owner=createSidebarPreferences({storage:()=>storage});

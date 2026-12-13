@@ -24,16 +24,31 @@ function fixture(){
 }
 
 test('only a complete current top-level presentation state is accepted',()=>{
-  const f=fixture();assert.deepEqual(nativeWindowState(f.win),f.state);
+  const f=fixture();assert.deepEqual(nativeWindowState(f.win),{...f.state,geometryCurrent:true});
   for(const patch of [{version:2},{revision:-1},{revision:1.1},{revision:Number.MAX_SAFE_INTEGER+1},
     {origin:'https://another.test'},{visible:1},{scale:0},{scale:Infinity},{computerName:''},
     {computerName:'x'.repeat(161)},{computerName:'name\nother'},{rect:{...f.state.rect,x:-1}},
-    {rect:{...f.state.rect,width:921}},{rect:{...f.state.rect,height:161}},{visible:false}]){
+    {rect:{...f.state.rect,height:161}},{visible:false}]){
     const bad=fixture();bad.replace({...bad.state,...patch});assert.equal(nativeWindowState(bad.win),null,JSON.stringify(patch));
   }
   f.replace({...f.state,visible:false,rect:null,scale:2});assert.equal(nativeWindowState(f.win).scale,2);
   f.win.top={};assert.equal(nativeWindowState(f.win),null);
   f.win.top=f.win;f.win.amplifierWindow.getState=()=>{throw Error('not bound')};assert.equal(nativeWindowState(f.win),null);
+});
+
+test('stale viewport preserves native identity and clearance but disables hit testing until geometry recovers',()=>{
+ const f=fixture();f.win.innerWidth=500;
+ const state=nativeWindowState(f.win);assert.ok(state);assert.equal(state.geometryCurrent,false);
+ assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),false);
+ const dispose=bindWindowControlsOverlay(f.root);
+ assert.equal(f.attrs.get('data-window-controls-overlay'),'true');
+ assert.equal(f.attrs.get('data-window-controls-overlay-stale'),'true');
+ assert.equal(f.styles.get('--wco-safe-top'),'48px');
+ assert.deepEqual(f.messages.at(-1).dragRegions,[]);
+ f.win.innerWidth=1000;f.win.dispatchEvent(new Event('resize'));f.flush();
+ assert.equal(f.attrs.get('data-window-controls-overlay-stale'),undefined);
+ assert.ok(f.messages.at(-1).dragRegions.length>0);
+ dispose();
 });
 
 test('local maintenance presentation requires version 3 and an exact boolean',()=>{
@@ -45,7 +60,7 @@ test('local maintenance presentation requires version 3 and an exact boolean',()
  for(const localMaintenance of [true,false]){
   const f=fixture();f.win.amplifierWindow.version=3;
   f.replace({...f.state,version:3,localMaintenance});
-  assert.deepEqual(nativeWindowState(f.win),f.state);
+  assert.deepEqual(nativeWindowState(f.win),{...f.state,geometryCurrent:true});
   assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),true);
   assert.deepEqual(Object.keys(f.messages.at(-1)).sort(),['anchor','revision','type','version']);
  }
@@ -164,7 +179,9 @@ test('Settings observation is confined to mounted nodes and visibility ancestors
   assert.deepEqual(f.messages.at(-1).settings,{group:'privacy'});assert.equal(f.scans,initial,'group/visibility uses the retained mounted node');
   f.win.dispatchEvent(new Event('resize'));f.flush();assert.equal(f.scans,initial,'unrelated layout scheduling does not rescan the document');
   assert.ok(f.observations.filter(row=>row.node===f.node||row.node===f.root).every(row=>!row.options.subtree&&!row.options.childList&&!row.options.characterData));
-  const count=f.messages.length;dispose();f.setNodes([]);assert.equal(f.messages.length,count);
+  const count=f.messages.length;dispose();
+  assert.ok(f.messages.length>=count);assert.deepEqual(f.messages.at(-1).dragRegions,[],'Teardown clears native drag hit regions.');
+  const disposed=f.messages.length;f.setNodes([]);assert.equal(f.messages.length,disposed);
 });
 
 test('version 1 messages and observation remain unchanged when Settings mounts',()=>{

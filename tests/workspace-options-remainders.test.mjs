@@ -17,7 +17,12 @@ for(const navSort of ['activity','created','name'])for(const navGroup of ['recen
 });
 for(const [filter,total] of [['Report 00?',10],['*Quarter*',62],['*no-such-match*',0],['',125]])test('U01.options.wildcard.'+filter,()=>{const page=chatPage({...base,view:{...base.view,navFilter:filter}},workspace,{section:'search'});assert.equal(page.total,total)});
 for(const navArchive of ['active','archived','all'])test('U01.options.archive.'+navArchive,()=>{const page=chatPage({...base,view:{...base.view,navArchive},conversationOrganization:{archived:{c0:1,c2:1}}},workspace,{section:'search'});assert.equal(page.total,navArchive==='active'?123:navArchive==='archived'?2:125)});
-test('U01.options.agent-created and bounded unavailable are not a guessed zero',()=>{assert.equal(chatPage({...base,view:{...base.view,navShowAgentCreated:false}},workspace,{section:'search'}).total,83);const page=chatPage({...base,library:{bounded:true},navigationResourcePending:{sidebarSearch:{status:'retry'}}},workspace,{section:'search'});assert.equal(page.unavailable,true);assert.equal(page.pending,false);assert.deepEqual(page.items,[])});
+test('U01.options.agent-created is Recent-only and bounded unavailable is not a guessed zero',()=>{
+ assert.equal(chatPage({...base,view:{...base.view,navShowAgentCreated:false}},workspace,{section:'recent'}).total,83);
+ assert.equal(chatPage({...base,view:{...base.view,navShowAgentCreated:true}},workspace,{section:'recent'}).total,125);
+ const page=chatPage({...base,library:{bounded:true},navigationResourcePending:{sidebarRecent:{status:'retry'}}},workspace,{section:'recent'});
+ assert.equal(page.unavailable,true);assert.equal(page.pending,false);assert.deepEqual(page.items,[]);
+});
 for(const state of ['ready','error'])test('U02.folder.create.'+state+' exact operation binding',async()=>{
  let root;const calls=[],created=[],props={id:'folder',parent:'/synthetic',act:async(...args)=>{calls.push(args);return {accepted:true,operationId:'exact-op'}},onCreated:path=>created.push(path)};
  await act(async()=>{root=create(React.createElement(CreateFolder,props))});

@@ -5,7 +5,7 @@ import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 
 const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {WorkspaceForm,WorkspacePicker}=await vite.ssrLoadModule('/src/workspace-setup.jsx');
+const {WorkspaceForm,WorkspacePicker,WorkspaceSettings}=await vite.ssrLoadModule('/src/workspace-setup.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>vite.close());
 const text=node=>typeof node==='string'?node:(node?.children||[]).map(text).join('');
@@ -15,6 +15,20 @@ const button=(root,name)=>root.root.findAllByType('button').find(row=>text(row)=
 const update=async(root,mode)=>act(async()=>root.root.findAllByType('input')[0].props.onChange({target:{value:mode==='create'?'Synthetic':'/synthetic/existing'}}));
 const submit=root=>act(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
 
+test('Pinned workspaces location auto-saves as a browser view preference',async()=>{
+ let root;const calls=[],current={...state,view:{navPinnedWorkspaceLocation:'pinned'}};
+ const actSettings=async(...args)=>{calls.push(args);return accepted({})};
+ await act(async()=>{root=create(React.createElement(WorkspaceSettings,{state:current,act:actSettings}))});
+ try{
+  const select=root.root.findByProps({'aria-label':'Pinned workspaces'}),sidebar=root.root.findByProps({'aria-label':'Workspace sidebar'});
+  assert.equal(select.props.value,'pinned');
+  assert.deepEqual(select.findAllByType('option').map(text),['In Pinned section','At the top of Workspaces']);
+  assert.equal(sidebar.findAllByType('button').length,0,'The location choice has no separate Save button.');
+  await act(async()=>select.props.onChange({target:{value:'workspaces'}}));
+  assert.deepEqual(calls,[['view.update',{patch:{navPinnedWorkspaceLocation:'workspaces'}}]]);
+  assert.equal(root.root.findByProps({role:'status'}).children.join(''),'Saved for this browser.');
+ }finally{await act(async()=>root.unmount())}
+});
 for(const mode of ['create','attach'])test(mode+' lost ACK retains its literal identity and does not resubmit',async()=>{
  let root;const calls=[];
  const adapter=async(action,args)=>{
