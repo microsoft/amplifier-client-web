@@ -114,12 +114,13 @@ export function SettingsExperience({state,chatHelpersSupported=true,session,act,
  else if(page==='defaults')content=<BundleDefaults {...props}/>;
  else if(['app-bundles','add-bundles'].includes(page))content=<BundleSettings {...props}/>;
  else if(['smart-tools','tool-connections'].includes(page))content=<SmartToolsSettings {...props} simple={page==='smart-tools'} navigateSettings={navigate}/>;
- else if(page==='updates')content=<UpdateSettings {...props} nativeSettings={native.available&&native.state?.connectedHost?.isLocal===true}/>;
+ else if(page==='updates')content=<UpdateSettings {...props} native={native.available?native:null} nativeSettings={native.available&&native.state?.connectedHost?.isLocal===true}/>;
  else if(page==='ready-conversations')content=state.runtime?.retention?<WorkerRetentionSettings {...props}/>:<p>This host does not expose conversation readiness settings.</p>;
  else if(page==='install-app')content=nativeWindow?null:<InstallAppSettings/>;
  else if(page==='computers'||page==='desktop')content=<><ComputersSettings {...props} integrated={native.available}/><details><summary>Advanced connections</summary><button className="a-link" type="button" data-settings-destination="linked-instances" onClick={()=>navigate('linked-instances')}>Connections between Amplifiers</button></details></>;
+ else if(page==='repair')content=<>{native.available&&native.state?.localService?.canRepair&&<section className="a-native-settings-block" aria-label="Repair this installation"><h4>Repair this installation</h4><p>Reinstall the Amplifier service files on {native.state.deviceName} if updates or startup aren&rsquo;t working. Repair keeps your chats and settings.</p><div className="a-native-setting-controls"><button type="button" className="a-soft" disabled={!!native.pending} onClick={()=>native.perform('repair')}>{native.pending==='repair'?'Working\u2026':'Open repair\u2026'}</button></div></section>}<MaintenanceSettings {...props}/></>;
  else content=<MaintenanceSettings {...props}/>;
- const nativePage={general:'chat-input',computers:'computers',appearance:'notifications',updates:'updates',privacy:'privacy'}[localGroup];
+ const nativePage={general:'chat-input',computers:'computers',appearance:'notifications',privacy:'privacy'}[localGroup];
  return <>{native.available&&page===nativePage&&<NativeSettingsContent native={native} group={localGroup}/>} {content}</>;
  }
  return <SettingsDraftProvider value={drafts.context}><div ref={root} onScroll={navigation.rememberScroll} className="a-settings-experience a-settings-everyday" data-part="settings-experience" data-settings-page={page} data-settings-group={index?'':section.id} data-compact={compact} data-settings-index={index} data-settings-detail={detail} data-settings-route={route.key}>

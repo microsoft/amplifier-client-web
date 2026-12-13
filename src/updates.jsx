@@ -5,14 +5,24 @@ import {ActivityRegion} from './activity-region';
 import {useListFilter} from './list-filter.jsx';
 import {ResultNotice} from './settings-ui';
 import React from 'react';
-import {RefreshCw,Download,Check,ArrowUpCircle,AlertCircle,Pin,Clock3,LoaderCircle} from 'lucide-react';
+import {RefreshCw,Download,Check,ArrowUpCircle,AlertCircle,Pin,Clock3,LoaderCircle,Wrench,Copy} from 'lucide-react';
 import './updates.css';
 import {UpdateDiagnostics} from './update-diagnostics.jsx';
 import {UpdateSupport} from './update-support.jsx';
+import {updateClientDiagnostics} from './update-diagnostics.js';
 import {UpdateBlockers,UpdateRestart,SafeUpdate,UpdateAction} from './update-restart.jsx';
 import {SmartToolUpdateResults} from './smart-tool-update-results.jsx';
 import {ReleaseHistory,ReleaseNotices,UpdateReleaseSummary} from './release-notes.jsx';
 import {useNativeWindowState} from './native-window.jsx';
+const INTEGRITY_REASONS=new Set(['bundle-unlisted-file','bundle-missing-file','bundle-file-modified','bundle-manifest-mismatch','launcher-mismatch']);
+const UPDATE_STEPS=[['check','Check'],['download','Download'],['verify','Verify'],['restart','Restart']];
+function activeStepIndex({localAction,updates,overview}){
+ if(updates.pendingRestart||updates.activation==='installing'||updates.activation==='starting'||updates.phase==='activating'||updates.phase==='app-staged'||updates.phase==='staged'||overview.waiting)return 3;
+ if(updates.phase==='validating')return 2;
+ if(updates.phase==='staging'||localAction==='install')return 1;
+ if(updates.phase==='checking'||updates.applicationCheckPending||localAction==='check')return 0;
+ return -1;
+}
 const sourceName=row=>row.label.split('/').pop().replace(/^amplifier-(bundle-|module-)/,'');
 const alphabetical=(a,b)=>sourceName(a).localeCompare(sourceName(b),undefined,{sensitivity:'base',numeric:true})||a.label.localeCompare(b.label)||String(a.ref||'').localeCompare(String(b.ref||''))||String(a.current||'').localeCompare(String(b.current||''));
 const labels={skipped:'This version was skipped',update:'Update available',unavailable:'Component update unavailable',current:'Current',pinned:'Fixed version (kept as configured)',check_failed:'Check failed',local_changes:'Local changes',not_checked:'Not checked',release_channel_needed:'Release channel not configured',historical:'Older saved configuration'};
@@ -63,9 +73,11 @@ function ComponentSummary({updates,items,busy,results}){
   return <div key={tier}><span>{label}</span><strong>{text}</strong></div>;
  })}</div>;
 }
-export function UpdateSettings({state,act,nativeSettings=false}){
+export function UpdateSettings({state,act,native=null,nativeSettings=false}){
  const nativeWindow=useNativeWindowState();
- const nativeMaintenance=nativeSettings||nativeWindow?.localMaintenance===true;
+ const nativeState=native?.state||null;
+ const nativeUpdates=nativeState?.updates||null;
+ const nativeLocal=!!(nativeState&&nativeState.connectedHost?.isLocal===true);
  const unread=(state.attention?.items||[]).filter(item=>item.page==='updates'&&!item.read),releaseUnread=unread.filter(item=>item.id.startsWith('release-notice:')),componentUnread=unread.filter(item=>!item.id.startsWith('release-notice:'));
  const updates=state.updates||{},options=state.settings?.updates||{},replacement=updates.pendingReplacement!=null;
  const overview=updateOverview(updates,options,state.attention?.items),busy=replacement||overview.active,pending=overview.pending;
@@ -84,56 +96,111 @@ export function UpdateSettings({state,act,nativeSettings=false}){
  const AppIcon=appStatus.state==='current'?Check:appStatus.state==='update'?ArrowUpCircle:appStatus.state==='failed'?AlertCircle:Clock3;
  const statusRef=React.useRef(null);useReadVisible(unread.filter(item=>item.id==='updates:pending'||item.id==='source:application'),act,statusRef);
  const expanded=!!state.view?.maintenanceDraft?.updatesExpanded;
-  const advancedRef=React.useRef(null),advancedId=React.useId();
-  const diagnosticsExpanded=!!state.view?.maintenanceDraft?.updateDiagnosticsExpanded;
-  const currentIssue=!!overview.current?.actionRequired||appStatus.state==='failed';
-  const [detailsOpen,setDetailsOpen]=React.useState(()=>currentIssue||expanded||diagnosticsExpanded);
-  const [detailsNotice,setDetailsNotice]=React.useState('');
-  React.useEffect(()=>{if(currentIssue)setDetailsOpen(true)},[currentIssue]);
-  React.useEffect(()=>{if(expanded||diagnosticsExpanded)setDetailsOpen(true)},[expanded,diagnosticsExpanded]);
-  function revealDetails(action){
-   const sources=action==='sources';
+ const advancedRef=React.useRef(null),advancedId=React.useId();
+ const diagnosticsExpanded=!!state.view?.maintenanceDraft?.updateDiagnosticsExpanded;
+ const currentIssue=!!overview.current?.actionRequired||appStatus.state==='failed';
+ const autoOpenAdvanced=overview.current?.action==='sources'||(appStatus.state==='failed'&&overview.tone!=='error');
+ const [detailsOpen,setDetailsOpen]=React.useState(()=>autoOpenAdvanced||expanded||diagnosticsExpanded);
+ const [detailsNotice,setDetailsNotice]=React.useState('');
+ const [localAction,setLocalAction]=React.useState('');
+ const [quickDiagNotice,setQuickDiagNotice]=React.useState('');
+ React.useEffect(()=>{if(autoOpenAdvanced)setDetailsOpen(true)},[autoOpenAdvanced]);
+ React.useEffect(()=>{if(expanded||diagnosticsExpanded)setDetailsOpen(true)},[expanded,diagnosticsExpanded]);
+ React.useEffect(()=>{if(localAction&&(overview.processing||overview.tone==='error'||updates.lastCheck||updates.lastAttempt))setLocalAction('')},[updates.phase,updates.lastCheck,updates.lastAttempt,overview.processing,overview.tone]);
+ function revealDetails(action){
+  const sources=action==='sources';
+  setDetailsOpen(true);
+  setDetailsNotice(sources?'Source details opened below.':'Update log opened below.');
+  const heading=advancedRef.current?.querySelector?.('summary');
+  heading?.focus?.({preventScroll:true});
+  heading?.scrollIntoView?.({block:'center'});
+  try{
+   Promise.resolve(act('view.update',{patch:{maintenanceDraft:{...state.view?.maintenanceDraft,updatesExpanded:sources,updateDiagnosticsExpanded:!sources}}}))
+    .then(receipt=>{if(receipt?.accepted===false)setDetailsNotice('Details are open, but the view preference could not be saved.')})
+    .catch(()=>setDetailsNotice('Details are open, but the view preference could not be saved.'));
+  }catch{setDetailsNotice('Details are open, but the view preference could not be saved.')}
+ }
+ async function triggerCheck(){
+  setLocalAction('check');
+  try{
+   const tasks=[Promise.resolve(act('updates.check'))];
+   if(native&&nativeLocal&&nativeUpdates?.canCheck&&!native.pending)tasks.push(Promise.resolve(native.perform('update-check')));
+   await Promise.allSettled(tasks);
+  }finally{setLocalAction('')}
+ }
+ async function triggerInstall(){
+  setLocalAction('install');
+  try{await Promise.resolve(act('updates.install'))}
+  finally{setLocalAction('')}
+ }
+ async function copyQuickDiagnostics(){
+  setQuickDiagNotice('Collecting diagnostics\u2026');
+  try{
+   const client=updateClientDiagnostics(state);
+   const reply=await act('updates.diagnostics');
+   if(!reply?.accepted||!reply.result)throw Error('Diagnostics could not be collected.');
+   await navigator.clipboard.writeText(JSON.stringify({...reply.result,client},null,2));
+   setQuickDiagNotice('Diagnostics copied.');
+  }catch{
+   setQuickDiagNotice('Open Advanced details below to copy or save diagnostics.');
    setDetailsOpen(true);
-   setDetailsNotice(sources?'Source details opened below.':'Update log opened below.');
-   // Explicit navigation only: routine background status refresh never scrolls.
-   const heading=advancedRef.current?.querySelector?.('summary');
-   heading?.focus?.({preventScroll:true});
-   heading?.scrollIntoView?.({block:'center'});
-   try{
-    Promise.resolve(act('view.update',{patch:{maintenanceDraft:{...state.view?.maintenanceDraft,updatesExpanded:sources,updateDiagnosticsExpanded:!sources}}}))
-     .then(receipt=>{if(receipt?.accepted===false)setDetailsNotice('Details are open, but the view preference could not be saved.')})
-     .catch(()=>setDetailsNotice('Details are open, but the view preference could not be saved.'));
-   }catch{setDetailsNotice('Details are open, but the view preference could not be saved.')}
   }
- const controlsBusy=busy||overview.busy,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(application.detail||'App updates are unavailable for this installation.'):'';
+ }
+ const controlsBusy=busy||overview.busy||localAction!=='',disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(application.detail||'App updates are unavailable for this installation.'):'';
  const canRefreshQueued=!!updates.pendingApp&&!updates.pendingApp.featureSelection&&!updates.pendingRelease&&overview.toolResultsIndependent&&!updates.pendingRestart&&!replacement&&!busy;
  const canRefreshRunner=overview.runnerOnlyPending&&!replacement&&!busy;
- const checkDisabled=!!updates.applicationCheckPending||(!canRefreshQueued&&!canRefreshRunner&&(controlsBusy||!!pending));
+ const checkDisabled=!!updates.applicationCheckPending||localAction!==''||(!canRefreshQueued&&!canRefreshRunner&&(controlsBusy||!!pending));
  const change=patch=>act('settings.update',{patch:{updates:patch}});
- const currentSummary=<div ref={statusRef} className="a-app-update a-update-quiet" data-part="application-update" aria-label={nativeMaintenance?'Service update status':'Overall update status'} role="status" aria-live="polite">
-   <div className="a-update-overall">{overview.tone==='error'?<AlertCircle/>:overview.tone==='ready'?<Check/>:overview.tone==='available'?<ArrowUpCircle/>:overview.processing?<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>:<Clock3/>}<div><h4>{overview.title}</h4><p id="update-action-status">{overview.detail}</p></div></div>
-   <p className="a-update-version-line">Amplifier {application.current||'version not reported'}{application.latest&&application.latest.replace(/^v/,'')!==application.current?.replace(/^v/,'')?' · Latest '+application.latest:''}{updates.lastCheck?' · Checked '+new Date(updates.lastCheck*1000).toLocaleString():''}</p>
+ const keepUpToDate=options.autoCheck!==false&&options.autoInstall!==false;
+ function toggleKeepUpToDate(enabled){
+  void change(enabled?{autoCheck:true,autoInstall:true}:{autoInstall:false});
+  if(native&&typeof nativeUpdates?.automatic==='boolean'&&nativeUpdates.automatic!==enabled&&!native.pending){
+   void native.perform('update-automatic',{value:enabled});
+  }
+ }
+ const failureReason=updates.diagnostics?.lastFailure?.reason||updates.diagnostics?.lastFailure?.probe?.reason||null;
+ const needsNativeRepair=overview.tone==='error'&&INTEGRITY_REASONS.has(failureReason)&&nativeState?.localService?.canRepair===true;
+ const stepIndex=activeStepIndex({localAction,updates,overview});
+ const isProcessing=overview.processing||!!updates.applicationCheckPending||localAction!=='';
+ const heroTone=isProcessing?'working':overview.tone;
+ const heroTitle=localAction==='check'?'Checking for updates':localAction==='install'?'Starting update':overview.title;
+ const heroDetail=localAction==='check'?'Checking for the latest Amplifier release\u2026':localAction==='install'?'Preparing the update in the background\u2026':overview.detail;
+ const deviceHeading=nativeState?(nativeLocal?`Amplifier on ${nativeState.deviceName}`:nativeState.connectedHost?.name?`Amplifier on ${nativeState.connectedHost.name}`:null):null;
+ const malformedNotes=application.releaseNotes!==undefined&&(!Array.isArray(application.releaseNotes)||application.releaseNotes.some(entry=>!entry||typeof entry!=='object'||!Array.isArray(entry.changes)));
+ const hasImportantNotices=releaseUnread.length>0||!!application.releaseNotesWarning||malformedNotes||!!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))||(Array.isArray(application.releaseNotes)&&application.releaseNotes.some(entry=>Array.isArray(entry?.notices)&&entry.notices.length>0));
+ const checkLabel=updates.applicationCheckPending||localAction==='check'?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':'Finishing update\u2026'):pending?'Waiting for update\u2026':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
+ const desktopHasUpdate=!!(nativeUpdates?.canFinish||nativeUpdates?.canUpdate);
+ const currentSummary=<div ref={statusRef} className="a-app-update a-update-hero" data-tone={heroTone} data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
+   {deviceHeading&&<p className="a-update-hero-device">{deviceHeading}</p>}
+   <div className="a-update-overall">{heroTone==='error'?<AlertCircle/>:heroTone==='ready'?<Check/>:heroTone==='available'?<ArrowUpCircle/>:isProcessing?<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>:<Clock3/>}<div><h4>{heroTitle}</h4><p id="update-action-status">{heroDetail}</p></div></div>
+   <p className="a-update-version-line">Amplifier {application.current||'version not reported'}{application.latest&&application.latest.replace(/^v/,'')!==application.current?.replace(/^v/,'')?' \u00b7 Latest '+application.latest:''}{nativeLocal&&nativeState?.appVersion?' \u00b7 Desktop app '+nativeState.appVersion:''}{updates.lastCheck?' \u00b7 Checked '+new Date(updates.lastCheck*1000).toLocaleString():''}</p>
+   {stepIndex>=0&&heroTone!=='error'&&<ol className="a-update-steps" aria-label="Update progress">{UPDATE_STEPS.map(([key,label],idx)=><li key={key} data-step={idx<stepIndex?'done':idx===stepIndex?'active':'upcoming'}><span className="a-update-step-dot" aria-hidden="true"/><span>{label}</span></li>)}</ol>}
    {application.status==='check_failed'&&['working','available'].includes(overview.tone)&&<p className="a-caption a-wrap" data-part="application-check-attention">Application check needs attention. {application.detail||'The published application release could not be checked.'} Component results are separate.</p>}
-  </div>;
- return <ActivityRegion as="section" name="updates" busy={overview.processing} className="a-updates" data-part="updates">
-  {!nativeMaintenance&&currentSummary}
-  <UpdateReleaseSummary updates={updates} application={application} overview={overview}/>
+   {desktopHasUpdate&&native&&<div className="a-update-desktop-callout"><span>{nativeUpdates.canFinish?'Desktop app update is ready. Reopen Amplifier to finish.':nativeLocal?'A desktop app update is also available for this computer.':`Desktop app update available on ${nativeState.deviceName}.`}</span><button type="button" className={nativeUpdates.canFinish?'a-primary':'a-soft'} disabled={!!native.pending} onClick={()=>native.perform('update-install')}>{native.pending==='update-install'?'Working\u2026':nativeUpdates.canFinish?'Reopen to finish':'Update desktop app'}</button></div>}
    {overview.waiting&&!overview.runnerOnlyPending&&<UpdateBlockers updates={updates} act={act}/>}
-  <UpdateAction continuation={nativeMaintenance}/>
-  {(overview.current?.actionRequired||retryInstallation)&&<div className="a-update-current-action">
-   {overview.current.component&&<p className="a-caption">Component: {overview.current.component}</p>}
-   {!retryInstallation&&<button className="a-soft" data-action={overview.current.action==='check'?'updates.check':'view.update'} disabled={overview.current.action==='check'?checkDisabled:undefined} aria-describedby={overview.current.action==='check'&&checkDisabled&&disabledReason?'update-action-status':undefined} aria-controls={overview.current.action==='check'?undefined:advancedId} aria-expanded={overview.current.action==='check'?undefined:detailsOpen} onClick={()=>overview.current.action==='check'?act('updates.check'):revealDetails(overview.current.action)}>{overview.current.action==='check'?(overview.current.component===(application.label||'Amplifier Unified')?'Check for updates':'Check current components'):overview.current.action==='sources'?'Review source details':'View update log'}</button>}
+   <UpdateAction continuation={false}/>
+   <div className="a-dialog-actions a-update-hero-actions">
+    {needsNativeRepair&&<button type="button" className="a-primary" disabled={!!native.pending} onClick={()=>native.perform('repair')}><Wrench aria-hidden="true"/><span>{native.pending==='repair'?'Opening repair\u2026':'Repair installation\u2026'}</span></button>}
+    {!updates.updateAction?.target&&overview.installable&&!controlsBusy&&<button className={needsNativeRepair?'a-soft':'a-primary'} disabled={overview.blocked} aria-describedby={disabledReason?"update-action-status":undefined} data-action="updates.install" onClick={triggerInstall}><Download/><span>{retryInstallation?'Retry installation':overview.tone==='error'?'Try update again':'Update Amplifier'}</span></button>}
+    <button className={overview.installable||needsNativeRepair?'a-soft':'a-primary'} disabled={checkDisabled} aria-describedby={checkDisabled&&disabledReason?"update-action-status":undefined} data-action="updates.check" onClick={triggerCheck}><RefreshCw className={isProcessing?"a-progress-spinner":undefined}/><span>{checkLabel}</span></button>
+    {['sources','diagnostics'].includes(overview.current?.action)&&<button type="button" className="a-soft" data-action="view.update" data-recovery-action={overview.current.action} aria-controls={advancedId} aria-expanded={detailsOpen} onClick={()=>revealDetails(overview.current.action)}>{overview.current.action==='sources'?'Review source details':'View details'}</button>}
+    {overview.tone==='error'&&<button type="button" className="a-soft" onClick={copyQuickDiagnostics}><Copy aria-hidden="true"/><span>Copy diagnostics</span></button>}
+    {controlsBusy&&<button className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:null}})}>Return to chat</button>}
+   </div>
+   {retryInstallation&&<p className="a-caption">The current installation is kept. Choose Retry installation to retry the retained components. Checking for updates does not install them.</p>}
+   {quickDiagNotice&&<p className="a-caption" role="status">{quickDiagNotice}</p>}
    {detailsNotice&&<p className="a-caption" role="status">{detailsNotice}</p>}
-   <p className="a-caption">{retryInstallation?'The current installation is kept. Choose Retry installation to retry the retained components. Checking for updates does not install them.':'The current installation is kept. Review the supported next step before retrying.'}</p>
-  </div>}
+   {updates.applicationCheckWarning&&<p className="a-caption" role="status">{updates.applicationCheckWarning}</p>}
+   {controlsBusy&&<p className="a-caption">{overview.waiting?'You can close Settings. The update stays queued.':updates.pendingRestart?'This page updates automatically as the restart completes.':'You can keep working; this page will update automatically.'}</p>}
+  </div>;
+ return <ActivityRegion as="section" name="updates" busy={isProcessing} className="a-updates" data-part="updates">
+  {currentSummary}
+  <UpdateReleaseSummary updates={updates} application={application} overview={overview}/>
   <AppReloadNotice/>
   <SmartToolUpdateResults updates={updates} act={act} busy={busy||!!updates.pendingRestart||!!updates.pendingReplacement}/>
   <ComponentResults results={results}/>
   {application.canInstall===false&&<p className="a-ai-hint" role="status">{application.detail||'App updates are unavailable for this installation.'}</p>}
   <div className="a-update-controls" data-part="update-controls">
-  {!nativeMaintenance&&<div className="a-dialog-actions"><button className={overview.installable?'a-soft':'a-primary'} disabled={checkDisabled} aria-describedby={checkDisabled&&disabledReason?"update-action-status":undefined} data-action="updates.check" onClick={()=>act('updates.check')}><RefreshCw className={overview.processing||updates.applicationCheckPending?"a-progress-spinner":undefined}/><span>{updates.applicationCheckPending?'Checking…':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking…':'Finishing update…'):pending?'Waiting for update…':'Check for updates'}</span></button>{!updates.updateAction?.target&&overview.installable&&!controlsBusy&&<button className="a-primary" disabled={overview.blocked} aria-describedby={disabledReason?"update-action-status":undefined} data-action="updates.install" onClick={()=>act('updates.install')}><Download/><span>{retryInstallation?'Retry installation':overview.tone==='error'?'Try update again':'Update Amplifier'}</span></button>}{controlsBusy&&<button className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:null}})}>Return to chat</button>}</div>}
-  {updates.applicationCheckWarning&&<p className="a-caption" role="status">{updates.applicationCheckWarning}</p>}
-  {controlsBusy&&<p className="a-caption">{overview.waiting?'You can close Settings. The update stays queued.':updates.pendingRestart?'This page updates automatically as the restart completes.':'You can keep working; this page will update automatically.'}</p>}
   <div className="a-update-simple-options">
    <label htmlFor="update-channel">Update channel</label>
    <select id="update-channel" data-action="settings.update" value={channel} disabled={controlsBusy||!!pending||!!updates.pendingReplacement||!!updates.pendingRestart} aria-describedby="update-channel-description" onChange={e=>change({channel:e.target.value})}>
@@ -142,22 +209,21 @@ export function UpdateSettings({state,act,nativeSettings=false}){
    <p id="update-channel-description" className="a-caption">{{recommended:'Our choice for everyday use.',preview:'New releases after validation.',experimental:'Newest changes. More likely to have issues.'}[channel]}</p>
    {channelDetail&&<p className="a-caption" data-part="update-channel-status">{channelDetail}</p>}
   </div>
-  <div className="a-update-simple-options"><label><input type="checkbox" data-action="settings.update" checked={options.autoCheck!==false&&options.autoInstall!==false} onChange={e=>change(e.target.checked?{autoCheck:true,autoInstall:true}:{autoInstall:false})}/>Keep Amplifier up to date</label><p className="a-caption">Restarts wait until your work is finished.</p></div>
-  <p className="a-caption"><a href="https://github.com/microsoft/amplifier-unified/blob/main/docs/RESET.md" target="_blank" rel="noopener noreferrer">Repair Amplifier</a> with the installer if updates aren’t working.</p>
-
+  <div className="a-update-simple-options"><label><input type="checkbox" data-action="settings.update" checked={keepUpToDate} onChange={e=>toggleKeepUpToDate(e.target.checked)}/>Keep Amplifier up to date</label><p className="a-caption">Checks automatically. Restarts wait until your work is finished.</p></div>
+  {!nativeState?.localService?.canRepair&&<p className="a-caption"><a href="https://github.com/microsoft/amplifier-unified/blob/main/docs/RESET.md" target="_blank" rel="noopener noreferrer">Repair Amplifier</a> with the installer if updates aren’t working.</p>}
   </div>
-  <details className="a-update-disclosure" data-part="important-release-changes"><summary>Important changes</summary><div className="a-update-disclosure-body"><AttentionReview state={state} act={act} page="updates" items={releaseUnread}/><ReleaseNotices application={application} state={state} act={act}/>{!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))&&<p className="a-caption">No high-impact notices to review. Earlier guidance remains in Changelog.</p>}</div></details>
+  {hasImportantNotices&&<details className="a-update-disclosure" data-part="important-release-changes"><summary>Important changes</summary><div className="a-update-disclosure-body"><AttentionReview state={state} act={act} page="updates" items={releaseUnread}/><ReleaseNotices application={application} state={state} act={act}/></div></details>}
   <ReleaseHistory application={application} state={state} act={act}/>
-  <details ref={advancedRef} className="a-update-disclosure" data-part="ecosystem-update-details" open={detailsOpen} id={advancedId} onToggle={event=>setDetailsOpen(event.currentTarget.open)}><summary>{currentIssue?'Advanced details · update issue':'Advanced details'}</summary><div className="a-update-disclosure-body">
-   {nativeMaintenance&&currentSummary}
-   {overview.applicationResult&&<p className="a-caption" data-part="confirmed-application-result">{overview.applicationResult.phase==='restart-ack'?'Application updated successfully':'Current application verified'} · {overview.applicationResult.version} · Confirmed {new Date(overview.applicationResult.verifiedAt*1000).toLocaleString()}</p>}
-  {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
+  <details ref={advancedRef} className="a-update-disclosure" data-part="ecosystem-update-details" open={detailsOpen} id={advancedId} onToggle={event=>setDetailsOpen(event.currentTarget.open)}><summary>{currentIssue?'Advanced details \u00b7 update issue':'Advanced details'}</summary><div className="a-update-disclosure-body">
+   {overview.applicationResult&&<p className="a-caption" data-part="confirmed-application-result">{overview.applicationResult.phase==='restart-ack'?'Application updated successfully':'Current application verified'} \u00b7 {overview.applicationResult.version} \u00b7 Confirmed {new Date(overview.applicationResult.verifiedAt*1000).toLocaleString()}</p>}
+   {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
    {!updates.safeUpdateStatus&&!updates.updateAction?.requestId&&<UpdateRestart updates={updates} act={act}/>}
    <AttentionReview state={state} act={act} page="updates" items={componentUnread} showItems/>
-   {(overview.tone==='working'||overview.tone==='available')&&<div className="a-update-progress" aria-label="Update order">{[['application','App'],['included','Included components'],['other','Other components']].map(([id,label],i)=><span key={id} data-active={overview.stage===id}>{i>0&&'→ '}{label}</span>)}</div>}
+   {(overview.tone==='working'||overview.tone==='available')&&<div className="a-update-progress" aria-label="Update order">{[['application','App'],['included','Included components'],['other','Other components']].map(([id,label],i)=><span key={id} data-active={overview.stage===id}>{i>0&&'\u2192 '}{label}</span>)}</div>}
    {overview.currentProgress&&<p className="a-caption">{overview.currentProgress.phase==='prepare'?'Preparing':'Checking'} configurations: {overview.currentProgress.completed} of {overview.currentProgress.total} completed.</p>}
    {overview.currentBatch&&overview.tone==='working'&&<p className="a-caption" data-part="update-batch">Current batch: {updateBatchLabel(overview.currentBatch)}. Started {new Date(overview.currentBatch.startedAt*1000).toLocaleTimeString()}.</p>}
-   {!!overview.completedBatches.length&&<details data-part="update-completed-batches"><summary>Installation history</summary><ul>{overview.completedBatches.map(batch=><li key={batch.attemptId}>{batch.tier==='included'?'Included components':batch.kind==='smart-tools'?'Smart Tools':batch.kind==='application'?'App':'Other components'} installed at {new Date(batch.completedAt*1000).toLocaleTimeString()}{batch.components?.length?`: ${updateBatchLabel(batch)}`:''}.</li>)}</ul><p className="a-caption">Completed batches stay listed while any newly detected updates are prepared.</p></details>}   {updates.adoption?.pendingWorkers>0&&<p className="a-caption">{updates.adoption.pendingWorkers} conversation workers are finishing on earlier components.</p>}
+   {!!overview.completedBatches.length&&<details data-part="update-completed-batches"><summary>Installation history</summary><ul>{overview.completedBatches.map(batch=><li key={batch.attemptId}>{batch.tier==='included'?'Included components':batch.kind==='smart-tools'?'Smart Tools':batch.kind==='application'?'App':'Other components'} installed at {new Date(batch.completedAt*1000).toLocaleTimeString()}{batch.components?.length?`: ${updateBatchLabel(batch)}`:''}.</li>)}</ul><p className="a-caption">Completed batches stay listed while any newly detected updates are prepared.</p></details>}
+   {updates.adoption?.pendingWorkers>0&&<p className="a-caption">{updates.adoption.pendingWorkers} conversation workers are finishing on earlier components.</p>}
    <p className="a-caption">Fixed versions and local overrides are kept as configured.</p>
   <details className="a-everyday-disclosure"><summary>Update preferences</summary><div className="a-update-options">
    <label><input type="checkbox" data-action="settings.update" checked={options.autoCheck!==false} onChange={e=>change({autoCheck:e.target.checked,...(!e.target.checked?{autoInstall:false}:{})})}/>Automatically check for updates</label>
@@ -168,7 +234,7 @@ export function UpdateSettings({state,act,nativeSettings=false}){
    <div className="a-app-update-heading"><h4>App release</h4><span className={'a-app-update-status '+appStatus.state}><AppIcon aria-hidden="true"/>{appStatus.label}</span></div>
    {appStatus.detail&&(appStatus.state==='failed'?<ResultNotice phase="error" message={appStatus.detail}/>:<p className="a-caption a-wrap">{appStatus.detail}</p>)}
    <UpdateDiagnostics state={state} act={act}/>
-  {updates.checkTiming&&<p className="a-caption">Last check: {(updates.checkTiming.elapsedMs/1000).toFixed(1)}s · {updates.checkTiming.requests||0} lookups · {updates.checkTiming.cached||0} cached results</p>}
+  {updates.checkTiming&&<p className="a-caption">Last check: {(updates.checkTiming.elapsedMs/1000).toFixed(1)}s \u00b7 {updates.checkTiming.requests||0} lookups \u00b7 {updates.checkTiming.cached||0} cached results</p>}
   <UpdateSupport state={state} act={act}/>
    <div data-part="available-updates"><h4>Ecosystem updates {available.length>0&&<span className="a-update-count">{available.length} available</span>}</h4>{available.length?<SourceList items={available} state={state} act={act} id="available-updates"/>:<p className="a-caption">{overview.stage!=='complete'?'Remaining components are checked after the preceding update stage.':'No eligible component updates remain.'}</p>}</div>
    {!!configuredIssues.length&&<div><h4>Needs attention</h4><SourceList items={configuredIssues} state={state} act={act} id="update-issues"/></div>}

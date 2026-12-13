@@ -11,6 +11,12 @@ Object.assign(recoveryGuidance,{
  'dependency-resolution-failed':'The package requirements could not be resolved together. Review the required versions and configured uv package sources before retrying; keep deliberate source selections and pins.',
  'package-tls-failed':'The package source could not pass a secure connection check. Ask the host operator to review the host trust store and uv TLS configuration. Do not disable certificate verification.',
  'package-network-failed':'The package download could not complete. Check the host network, proxy and access to its configured package sources, then retry.',
+ 'bundle-unlisted-file':'Extra files were found inside the current installation, so Amplifier could not safely replace it. Your chats and settings are safe. Use Repair installation, then try updating again.',
+ 'bundle-missing-file':'Some files in the current installation are missing, so Amplifier could not safely replace it. Your chats and settings are safe. Use Repair installation, then try updating again.',
+ 'bundle-file-modified':'Files inside the current installation no longer match their release checksum. Your chats and settings are safe. Use Repair installation, then try updating again.',
+ 'bundle-manifest-mismatch':'The current installation manifest no longer matches its recorded release. Your chats and settings are safe. Use Repair installation, then try updating again.',
+ 'launcher-mismatch':'Amplifier is running from a different installation than its active launcher. Quit and reopen Amplifier (or use Repair installation), then try updating again.',
+ 'native-installer-required':'This update requires a newer Amplifier desktop installer. Re-run the Amplifier installer to update; your chats and settings are kept.',
 });
 const statuses={started:'Running',accepted:'Accepted',rejected:'Rejected',uncertain:'Unconfirmed',succeeded:'Succeeded',failed:'Failed',interrupted:'Interrupted'};
 const failedStatuses=['failed','interrupted','rejected'];
@@ -61,7 +67,7 @@ export function UpdateDiagnostics({state,act}){
  if(!events.length&&!failure&&!history.length)return null;
  const expanded=!!state.view?.maintenanceDraft?.updateDiagnosticsExpanded;
  const selected=events.filter(event=>event.attemptId===diagnostics.attemptId);
- const rows=selected.filter(event=>event.status!=='started'||!selected.some(later=>later.commandId&&later.commandId===event.commandId&&later.status!=='started'));
+ const rows=selected.filter((event,index)=>event.status!=='started'||!selected.slice(index+1).some(later=>later.status!=='started'&&(event.commandId?later.commandId===event.commandId:later.phase===event.phase)));
  return <div className="a-update-diagnostics" data-part="update-diagnostics">
   <button type="button" className="a-link a-update-diagnostics-toggle" data-action="view.update" aria-expanded={expanded} onClick={()=>act('view.update',{patch:{maintenanceDraft:{...state.view?.maintenanceDraft,updateDiagnosticsExpanded:!expanded}}})}>{expanded?<ChevronDown/>:<ChevronRight/>}{expanded?'Hide update log':'View update log'}</button>
   {expanded&&<div className="a-update-diagnostic-details">
