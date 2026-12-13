@@ -6,7 +6,7 @@ import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 
 const server=await createServer({server:{host:'127.0.0.1',middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {UpdateSettings}=await server.ssrLoadModule('/src/updates.jsx');
+const {UpdateSettings,desktopUpdateNotice}=await server.ssrLoadModule('/src/updates.jsx');
 const {diagnosticReceipt,UpdateDiagnostics}=await server.ssrLoadModule('/src/update-diagnostics.jsx');
 test.after(()=>server.close());
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -1234,4 +1234,37 @@ test('UpdateDiagnostics collapses started events without commandId when the same
  assert.doesNotMatch(html,/>Running<\/span>/);
  assert.match(html,/Prepare application update/);
  assert.match(html,/Found 0\.143\.8/);
+});
+
+test('desktopUpdateNotice never shows a false desktop update banner for macOS idle canUpdate flag',()=>{
+ assert.equal(desktopUpdateNotice({summary:'Application is up to date\nDesktop app is up to date.',canCheck:true,canUpdate:true,canFinish:false},true,'This Mac'),null);
+ assert.equal(desktopUpdateNotice({summary:'Checking Amplifier updates\u2026\nDesktop app updates have not been checked.',canCheck:true,canUpdate:true,canFinish:false},true,'This Mac'),null);
+ assert.equal(desktopUpdateNotice({summary:'The local service is stopped or unavailable. Desktop updates remain available; Start or Repair stays separate.\nDesktop app is up to date.',canCheck:true,canUpdate:true,canFinish:false},true,'This Mac'),null);
+ assert.equal(desktopUpdateNotice({summary:'No desktop app update available',canCheck:true,canUpdate:true,canFinish:false},true,'This Mac'),null);
+ const available=desktopUpdateNotice({summary:'Application is up to date\nAn app update is available.',canCheck:true,canUpdate:true,canFinish:false},true,'This Mac');
+ assert.equal(available?.ready,false);
+ assert.equal(available?.button,'Update desktop app');
+ assert.equal(available?.action,'update-install');
+ const finish=desktopUpdateNotice({summary:'Reopen Amplifier to finish',canFinish:true,canRefresh:true},true,'This computer');
+ assert.equal(finish?.ready,true);
+ assert.equal(finish?.button,'Reopen to finish');
+ assert.equal(finish?.action,'update-install');
+ const postponed=desktopUpdateNotice({summary:'Active chat\nChoose Amplifier \u2192 Continue Update when you\u2019re ready.',canCheck:true,canUpdate:true},true,'This Mac');
+ assert.equal(postponed?.ready,true);
+ assert.equal(postponed?.button,'Reopen to finish');
+});
+
+test('Check for updates does not trigger macOS Sparkle popup while Advanced details retains manual desktop check',async()=>{
+ const calls=[],nativeCalls=[];
+ const native={available:true,pending:'',state:{deviceName:'This Mac',appVersion:'0.1.27',connectedHost:{id:'local',name:'This Mac',isLocal:true,available:true},localService:{state:'running',summary:'Running',canRepair:true},updates:{summary:'Application is up to date\nDesktop app is up to date.',canCheck:true,canUpdate:true,canFinish:false,automatic:true}},perform:async(action,args)=>{nativeCalls.push({action,args})}};
+ let root;
+ await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state({currentStatus:hostStatus('current','Application is up to date')}),act:(...args)=>{calls.push(args);return {accepted:true,result:{}}},native,nativeSettings:true}))});
+ assert.equal(root.root.findAllByType('button').some(b=>b.children?.includes?.('Update desktop app')),false,'No false desktop update banner');
+ await renderAct(async()=>{await root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+ assert.deepEqual(calls,[['updates.check']]);
+ assert.deepEqual(nativeCalls,[]);
+ const desktopCheck=root.root.findByProps({'data-part':'desktop-app-update'}).findByType('button');
+ await renderAct(async()=>{await desktopCheck.props.onClick()});
+ assert.deepEqual(nativeCalls,[{action:'update-check',args:undefined}]);
+ await renderAct(async()=>root.unmount());
 });
