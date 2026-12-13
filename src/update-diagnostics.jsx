@@ -64,20 +64,18 @@ function facts(event){
 export function UpdateDiagnostics({state,act}){
  const updates=state.updates||{},diagnostics=updates.diagnostics||{},failure=diagnostics.lastFailure,events=diagnostics.events||[];
  const history=Object.values(diagnostics.activeFailures||{});
+ const [expanded,setExpanded]=React.useState(false);
  if(!events.length&&!failure&&!history.length)return null;
- const expanded=!!state.view?.maintenanceDraft?.updateDiagnosticsExpanded;
  const selected=events.filter(event=>event.attemptId===diagnostics.attemptId);
  const rows=selected.filter((event,index)=>event.status!=='started'||!selected.slice(index+1).some(later=>later.status!=='started'&&(event.commandId?later.commandId===event.commandId:later.phase===event.phase)));
  return <div className="a-update-diagnostics" data-part="update-diagnostics">
-  <button type="button" className="a-link a-update-diagnostics-toggle" data-action="view.update" aria-expanded={expanded} onClick={()=>act('view.update',{patch:{maintenanceDraft:{...state.view?.maintenanceDraft,updateDiagnosticsExpanded:!expanded}}})}>{expanded?<ChevronDown/>:<ChevronRight/>}{expanded?'Hide update log':'View update log'}</button>
+  <button type="button" className="a-link a-update-diagnostics-toggle" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?<ChevronDown/>:<ChevronRight/>}{expanded?'Hide update log':'View update log'}</button>
   {expanded&&<div className="a-update-diagnostic-details">
    <p className="a-caption">Recorded update attempts. Earlier failures do not describe the current installation.</p>
    {!!history.length&&<details data-part="update-attempt-history"><summary>Previous failed attempts ({history.reduce((sum,row)=>sum+row.occurrences,0)})</summary><ul>{history.map(row=><li key={row.id}><strong>{label(row.latest?.phase)}</strong><p>{facts(row.latest||{})}</p><span className="a-caption">{row.occurrences} occurrence{row.occurrences===1?'':'s'} · {new Date((row.latest?.at||0)*1000).toLocaleString()}</span></li>)}</ul></details>}
    {failure&&<p className="a-caption">Last recorded failure: {label(failure.phase)} · {facts(failure)}{failure.attemptId&&<> · Attempt <code>{failure.attemptId}</code></>}</p>}
    {diagnostics.attemptId&&<p className="a-caption">Latest attempt <code>{diagnostics.attemptId}</code></p>}
    <ol className="a-update-phase-list">{rows.map(event=>{const Icon=event.status==='succeeded'?Check:failedStatuses.includes(event.status)?AlertCircle:Clock3;return <li key={event.id} className={event.status}><div><Icon aria-hidden="true"/><span>{label(event.phase)}</span><span className="a-update-phase-status">{statuses[event.status]||event.status}</span></div>{facts(event)&&<p className="a-caption">{facts(event)}</p>}</li>})}</ol>
-   <label className="a-caption" htmlFor="update-diagnostic-receipt">Sanitized receipt — select and copy to share</label><textarea id="update-diagnostic-receipt" className="a-update-receipt" readOnly rows={5} spellCheck={false} value={diagnosticReceipt(diagnostics,updates.reconciliation)}/>
-   <p className="a-caption">Includes phase, timing, exit code and probe results. Command output, credentials, environment values and local paths are excluded.</p>
   </div>}
  </div>;
 }

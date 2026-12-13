@@ -28,15 +28,16 @@ test('Updates keeps its queued work and preferences without unrelated runtime er
  assert.match(html,/Waiting for work to finish/);
  assert.match(html,/<summary>View work delaying the update<\/summary>/);
  assert.equal((html.match(/Conversation work is running or finishing/g)||[]).length,3);
- assert.match(html,/<option value="8" selected="">Every 8 hours<\/option>/);
- assert.match(html,/type="checkbox" data-action="settings.update" checked=""/);
+ assert.doesNotMatch(html,/update-frequency|Update preferences/);
+ assert.match(html,/type="checkbox" data-action="settings.update"\/>/);
+ assert.match(html,/Keep Amplifier up to date/);
 });
 test('Updates still shows its own failure while an unrelated management failure is retained',()=>{
  const state=fixture();state.updates.phase='error';state.updates.error='The managed restart request was rejected.';
  state.updates.currentStatus={status:'action-required',actionRequired:true,title:'Updates need attention',detail:state.updates.error};
  const html=render(state);
  assert.match(html,/Updates need attention/);
- assert.match(html,/role="alert"[\s\S]*The managed restart request was rejected\./);
+ assert.match(html,/data-tone="error"[\s\S]*role="status"[\s\S]*The managed restart request was rejected\./);
  assert.doesNotMatch(html,/Unsupported runtime control/);
  assert.equal(state.management.error,unrelated);
 });

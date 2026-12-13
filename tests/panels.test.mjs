@@ -135,19 +135,20 @@ test('provider environment selection shows default, custom availability and no k
  assert.match(renderToStaticMarkup(React.createElement(ProviderSettings,{state,act})),/Not found in the app environment/);
 });
 
-test('available updates are visible without opening the full source inventory',()=>{
- const state={view:{},settings:{},updates:{lastCheck:1,available:2,items:[{id:'current',label:'Already current source',status:'current'},{id:'changed',label:'Updated community bundle',status:'update',current:'abc',latest:'def'},{id:'pinned',label:'Pinned library',status:'pinned'}]}};
+test('available updates use the host summary without exposing raw source inventory',()=>{
+ const state={view:{},settings:{},updates:{lastCheck:1,available:2,currentStatus:{status:'available',title:'Updates available',detail:'Your components have an update.'},items:[{id:'current',label:'Already current source',status:'current'},{id:'changed',label:'Updated community bundle',status:'update',current:'abc',latest:'def'},{id:'pinned',label:'Pinned library',status:'pinned'}]}};
  const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state,act}));
- assert.match(html,/Ecosystem updates/);assert.match(html,/Updated community bundle/);assert.match(html,/1 available/);
- assert.doesNotMatch(html,/Already current source|Pinned library/);assert.match(html,/Show all 3 sources/);
+ assert.match(html,/Updates available/);assert.match(html,/Your components have an update/);assert.match(html,/Update Amplifier/);
+ assert.doesNotMatch(html,/Ecosystem updates|Updated community bundle|Already current source|Pinned library|Show all 3 sources/);
  state.view.maintenanceDraft={updatesExpanded:true};
  const all=renderToStaticMarkup(React.createElement(UpdateSettings,{state,act}));
- assert.match(all,/Already current source/);assert.match(all,/Pinned library/);
+ assert.doesNotMatch(all,/Already current source|Pinned library|ecosystem-update-details" open=""/);
 });
 test('no pending updates still distinguishes failed checks from current sources',()=>{
  const state={view:{},settings:{},updates:{lastCheck:1,currentStatus:{status:'action-required',actionRequired:true,title:'Some update checks need attention',detail:'Review the source that could not be checked.'},items:[{id:'failed',label:'Offline source',status:'check_failed'}]}};
  const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state,act}));
- assert.match(html,/Some update checks need attention/);assert.match(html,/Needs attention/);assert.match(html,/Offline source/);assert.match(html,/a-check-result error/);
+ assert.match(html,/Some update checks need attention/);assert.match(html,/Review the source that could not be checked/);assert.match(html,/data-tone="error"/);
+ assert.doesNotMatch(html,/Offline source|Ecosystem updates/);
 });
 
 test('provider model results and metadata choices are visible even after other management actions finish',()=>{

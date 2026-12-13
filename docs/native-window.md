@@ -73,6 +73,10 @@ idempotent. A snapshot contains `version:1`, a monotonic integer `revision`,
   existing automatic-update policy stays with its existing owner.
   When `canFinish` or `canRefresh` is true, the same install or check action
   respectively finishes a pending update or refreshes its status.
+  Optional `canCheckSilently:true` opts into `update-check-silent`: the in-app
+  Check for updates button also requests a desktop check without an up-to-date
+  dialog. Missing or false never falls back to the potentially interactive
+  `update-check` action. Explicit desktop checks remain available in Advanced details.
 - Optional `login:{detail,needsApproval}`, `notice`, and `canRemoveApp`.
 
 Actions are a closed list, not a schema-driven preference or command API.
@@ -88,7 +92,7 @@ does not retry a mutation after an unconfirmed result.
 | `update-automatic` | Boolean `value` |
 | `connection-edit`, `connection-default`, `connection-open`, `connection-disconnect`, `connection-forget`, `connection-tempo` | Saved connection `id` |
 | `connection-add`, `connection-local`, `certificate-setup`, `login-settings`, `manage-devices` | None |
-| `service-start`, `service-stop`, `service-restart`, `update-check`, `update-install`, `repair`, `reset`, `remove-host`, `remove-app` | None |
+| `service-start`, `service-stop`, `service-restart`, `update-check`, `update-check-silent`, `update-install`, `repair`, `reset`, `remove-host`, `remove-app` | None |
 
 Native uses its current preference, connection, service and maintenance owners.
 `manage-devices` opens the existing connected-app approval page; it is not Reach
