@@ -46,7 +46,11 @@ test('remote-sign-in settings page is hidden unless state.client.passwordSignIn 
  }finally{await act(async()=>root?.unmount())}
 });
 
-test('remote-sign-in appears in catalog search only when offered in sections',()=>{
+test('remote-sign-in appears in catalog search only when offered in sections and exposes semantic sign-in-password control ID',async()=>{
+ const {settingsCatalog}=await vite.ssrLoadModule('/src/settings-catalog.js');
+ const computers=settingsCatalog.categories.find(c=>c.id==='computers');
+ const page=computers.pages.find(p=>p.id==='remote-sign-in');
+ assert.equal(page.sections[0].controls[0].id,'sign-in-password');
  assert.ok(searchSettings('password').some(row=>row.page==='remote-sign-in'));
  assert.equal(searchSettings('password',[{id:'computers',title:'Computers & connections',pages:[['computers','Computers']]}]).length,0);
 });
