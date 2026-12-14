@@ -145,6 +145,8 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.doesNotMatch(htmlWithGhost,/Suggested message · not sent/,'Banner label is removed');
  assert.match(htmlWithGhost,/class="a-composer-suggestion-accept"[^>]*aria-label="Use suggested message"/);
  assert.match(htmlWithGhost,/<kbd>Tab<\/kbd>/);
+ assert.match(htmlWithGhost,/class="a-composer-suggestion-touch-label"[^>]*>Use<\/span>/);
+ assert.match(htmlWithGhost,/class="a-composer-suggestion-dismiss"[^>]*aria-label="Dismiss suggested message"/);
 
  // Non-empty draft hides the ghost placeholder immediately.
  const htmlWithDraft=renderToStaticMarkup(React.createElement(MarkdownComposer,{
@@ -163,6 +165,8 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.match(css,/\.a-composer-suggestion\{[^}]*pointer-events:none/);
  assert.match(css,/\.a-compact-composer \.a-composer-suggestion\{padding:5px 7px\}/);
  assert.match(css,/\.a-composer-suggestion-accept\{[^}]*pointer-events:auto/);
+ assert.match(css,/@media\(pointer:coarse\)\{[\s\S]*\.a-composer-suggestion-accept kbd\{display:none\}/);
+ assert.match(css,/@media\(pointer:coarse\)\{[\s\S]*\.a-composer-suggestion-dismiss\{[^}]*min-width:44px;min-height:44px/);
 });
 
 test('focusComposerFromSurface focuses editor on clicks in empty composer space but ignores buttons, attachments and editor',()=>{

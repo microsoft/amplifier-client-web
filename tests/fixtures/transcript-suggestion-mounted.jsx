@@ -41,6 +41,7 @@ const initialState={
  sessions:[
   {id:'one',status:'idle',messages:[{id:'user1',role:'user',text:'An earlier request.'},{id:'answer1',role:'assistant',text:'A visible answer.'}]},
   {id:'two',status:'idle',messages:[{id:'answer2',role:'assistant',text:'A second visible answer.'}]},
+  {id:'three',status:'idle',messages:[{id:'answer3',role:'assistant',text:'A third visible answer.'}]},
  ],
 };
 
@@ -73,7 +74,11 @@ function App(){
    return {accepted:true,result:{chatHelpers:next,providers}};
   }
   if(action==='session.suggestion.request'){
-   const text=args.sessionId==='one'?'**literal** follow-up':'Second chat follow-up';
+   const text=args.sessionId==='one'
+    ?'**literal** follow-up'
+    :args.sessionId==='three'
+     ?'Proceed with the implementation plan, update the mobile composer touch controls so suggestions can be accepted or dismissed with one tap, verify all layout checks on narrow screens, and prepare the release once every automated test suite passes cleanly.'
+     :'Second chat follow-up';
    return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:text,sourceKey:'src:'+args.sessionId,error:null,reused:false}};
   }
   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'idle'}};
