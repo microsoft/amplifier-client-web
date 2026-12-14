@@ -42,8 +42,10 @@ test('Chat helpers lives in Chat & input without a separate suggestion-advanced 
  assert.equal(advancedGroups.find(group=>group.title==='AI configuration').pages.includes('suggestion-advanced'),false);
  assert.ok(searchSettings('chat helpers').some(row=>row.page==='chat-input'));
  assert.ok(searchSettings('suggestions').some(row=>row.page==='chat-input'));
+ assert.ok(searchSettings('When sending a message').some(row=>row.page==='chat-input'));
+ assert.ok(searchSettings('scroll').some(row=>row.page==='chat-input'));
  const experience=readFileSync(new URL('../src/settings-experience.jsx',import.meta.url),'utf8');
- assert.match(experience,/page==='chat-input'.*ChatHelpersSettings.*ComposerReturnSettings/);
+ assert.match(experience,/page==='chat-input'.*ChatHelpersSettings.*ComposerReturnSettings.*ReadingSettings/);
  assert.doesNotMatch(experience,/suggestion-advanced|SuggestionSettings|SuggestionPromptSettings/);
  const main=readFileSync(new URL('../src/main.jsx',import.meta.url),'utf8');
  assert.doesNotMatch(main,/ComposerReturnSettings|SuggestionStatus/);

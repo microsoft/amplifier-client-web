@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {createReadingPreference,READING_RETURN_STORAGE,readingResponses,transcriptVisible} from '../src/chat-reading.js';
+import {createReadingPreference,createSendScrollPreference,READING_RETURN_STORAGE,SEND_SCROLL_STORAGE,readingResponses,transcriptVisible} from '../src/chat-reading.js';
 import {noticeRowId,interleaveNotices,stableNoticeAnchor} from '../src/transcript-notices.js';
+
+test('send-scroll preference defaults to pin, migrates legacy follow once, and persists locally',()=>{
+ const values=new Map([['appearance','retain']]),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+ const pref=createSendScrollPreference({storage:()=>storage}),snapshot=pref.getSnapshot();
+ assert.equal(snapshot.value,'pin');assert.equal(pref.getSnapshot(),snapshot);
+ pref.set('follow');assert.equal(values.get(SEND_SCROLL_STORAGE),'follow');assert.equal(values.get('appearance'),'retain');
+ pref.set('invalid');assert.equal(pref.getSnapshot().value,'follow');
+ const legacyValues=new Map([[READING_RETURN_STORAGE,'follow']]);
+ const migrated=createSendScrollPreference({storage:()=>({getItem:key=>legacyValues.get(key)??null,setItem:(k,v)=>legacyValues.set(k,v)})});
+ assert.equal(migrated.getSnapshot().value,'follow');
+});
 
 test('reading choice defaults once, persists only its own key, and does not clobber shared settings',()=>{
  const values=new Map([['appearance','retain']]),storage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};

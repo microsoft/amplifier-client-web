@@ -7,11 +7,12 @@ import {detailOpen} from './interface-detail';
 import {useShellContext} from './shell/runtime';
 import {InlineMedia} from './inline-media';
 import {ArtifactLinks} from './inline-artifacts';
+import {isNearBottom} from './chat-scroll.js';
 
 function reading(pane){
  if(!pane)return false;
  const doc=pane.ownerDocument,selection=doc.getSelection();
- return pane.scrollHeight-pane.scrollTop-pane.clientHeight>80||
+ return !isNearBottom(pane)||
   pane.contains(doc.activeElement)||!!(selection&&!selection.isCollapsed&&pane.contains(selection.anchorNode));
 }
 

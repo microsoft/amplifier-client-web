@@ -12,17 +12,17 @@ const {TranscriptViewport}=await server.ssrLoadModule('/src/transcript-viewport.
 test.after(()=>server.close());
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 
-test('reading settings have exactly one local choice with three options and no server action',async()=>{
+test('reading settings have one browser-local send-scroll choice defaulting to pinned anchor with no server action',async()=>{
  const old=Object.getOwnPropertyDescriptor(globalThis,'localStorage'),values=new Map();let root;
  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)}});
  try{
   await act(async()=>{root=create(React.createElement(ReadingSettings))});
   const select=root.root.findByType('select');
-  assert.equal(select.props.value,'unseen');
-  assert.deepEqual(root.root.findAllByType('option').map(row=>row.props.value),['unseen','latest','follow']);
+  assert.equal(select.props.value,'pin');
+  assert.deepEqual(root.root.findAllByType('option').map(row=>row.props.value),['pin','follow']);
   await act(async()=>select.props.onChange({target:{value:'follow'}}));
   assert.equal(root.root.findByType('select').props.value,'follow');
-  assert.deepEqual([...values],[['amplifier.chat.return.v1','follow']]);
+  assert.deepEqual([...values],[['amplifier.chat.sendScroll.v1','follow']]);
  }finally{await act(async()=>root?.unmount());if(old)Object.defineProperty(globalThis,'localStorage',old);else delete globalThis.localStorage}
 });
 test('follow control is conditional, labelled, and follows when no question is pending',async()=>{

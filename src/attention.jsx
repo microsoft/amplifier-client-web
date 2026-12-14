@@ -1,5 +1,6 @@
 import React from 'react';
 import {useNarrowScreen,NAVIGATION_NARROW_QUERY} from './responsive-navigation';
+import {scrollMetrics} from './chat-scroll.js';
 export function AttentionBadge({state={},section,page,count:explicit,settings=false}){
  const count=explicit??(settings?state.attention?.settingsUnread:page?state.attention?.pages?.[page]:section?state.attention?.sections?.[section]:(state.attention?.badgeUnread??state.attention?.unread));
  const unresolved=state.attention?.items?.some(i=>i.actionRequired&&(!page||i.page===page)&&(!section||i.section===section));
@@ -98,7 +99,7 @@ export function useReadCompletion(state,act,pane,ready=true){
  React.useEffect(()=>{
   if(!ready||!item||blocked||!pane.current)return;
   const element=pane.current;let timer;
-  const visible=()=>!document.hidden&&document.hasFocus()&&element.clientHeight>0&&getComputedStyle(element).visibility!=='hidden'&&!element.closest('[inert]')&&element.scrollHeight-element.scrollTop-element.clientHeight<40;
+  const visible=()=>!document.hidden&&document.hasFocus()&&element.clientHeight>0&&getComputedStyle(element).visibility!=='hidden'&&!element.closest('[inert]')&&scrollMetrics(element).nearEnd;
   const check=()=>{clearTimeout(timer);if(visible())timer=setTimeout(()=>{if(visible())readItems(act,[item])},900)};
   element.addEventListener('scroll',check,{passive:true});document.addEventListener('visibilitychange',check);window.addEventListener('focus',check);window.addEventListener('blur',check);
   const resize=new ResizeObserver(check);resize.observe(element);for(const child of element.children)resize.observe(child);

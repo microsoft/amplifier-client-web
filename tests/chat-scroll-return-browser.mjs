@@ -84,7 +84,7 @@ try {
  await page.evaluate(()=>{controller.select('beta',false);pane.innerHTML=''});
  await page.evaluate(()=>{pane.innerHTML='<article class="reply" data-message-id="newer">Newer history window</article>';controller.select('alpha')});
  await expect.poll(()=>page.evaluate(()=>pane.scrollHeight-pane.scrollTop-pane.clientHeight)).toBe(0);
- await expect.poll(()=>page.evaluate(()=>following.current)).toBe(false);
+ await expect.poll(()=>page.evaluate(()=>following.current)).toBe(true);
  // A just-submitted input can precede its DOM insertion. Do not treat this as
  // an obsolete restored anchor and stop following before the message arrives.
  await page.evaluate(()=>controller.submitted('delayed-input'));

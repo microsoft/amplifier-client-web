@@ -9,6 +9,13 @@ export function followEarlierHistory(pane,canLoad,load){
 export function followLaterHistory(pane,canLoad,load){
  return followHistory(pane,canLoad,load,1);
 }
+export function historyLoadMargin(pane){
+ const style=pane?.ownerDocument?.defaultView?.getComputedStyle?.(pane);
+ const custom=Number.parseFloat(style?.getPropertyValue?.('--a-scroll-history-margin'));
+ if(Number.isFinite(custom)&&custom>=0)return custom;
+ const height=pane?.clientHeight||0;
+ return Math.max(120,Math.min(240,Math.round(height*0.2)));
+}
 function followHistory(pane,canLoad,load,direction){
  let previous=pane.scrollTop,busy=false,disposed=false,armed=false,frame=null,touch=null,pointer=null;
  const document=pane.ownerDocument,window=document?.defaultView;
@@ -88,7 +95,7 @@ function followHistory(pane,canLoad,load,direction){
   // At the physical boundary there may be no pixels left to move. A new
   // directional gesture still asks for one page; mounting/restoration do not.
   const boundary=direction===-1?top===0:top===Math.max(0,pane.scrollHeight-pane.clientHeight);
-  if(disposed||busy||!intended||(!forward&&!boundary)||distance>120||!canLoad())return;
+  if(disposed||busy||!intended||(!forward&&!boundary)||distance>historyLoadMargin(pane)||!canLoad())return;
   busy=true;Promise.resolve().then(()=>{if(!disposed&&canLoad())return load()})
    .catch(()=>{}).finally(()=>{busy=false;reset()});
  };
