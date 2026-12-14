@@ -64,12 +64,12 @@ export function computerActivity(report){
 }
 
 /** One conversation binding, not another device/controller implementation. */
-export function ComputersProvider({state,session,act,onShare,children}){
+export function ComputersProvider({state,session,act,onShare,integrated=false,children}){
  const client=state.client||{};
  return <BoundComputersProvider key={JSON.stringify([client.historyScope,client.hostInstanceId,client.id])}
-  {...{state,session,act,onShare,children}} account={client.historyScope||''} host={client.hostInstanceId||''} client={client.id||''}/>;
+  {...{state,session,act,onShare,integrated,children}} account={client.historyScope||''} host={client.hostInstanceId||''} client={client.id||''}/>;
 }
-function BoundComputersProvider({state,session,act,onShare,children,account,host,client}){
+function BoundComputersProvider({state,session,act,onShare,integrated,children,account,host,client}){
  const sid=session?.id||state.selectedSessionId||null;
  const sourceReady=identity(account)&&identity(host)&&identity(client),key=connectionPrefix+account;
  const [connection,setConnection]=useState(()=>sourceReady?connectionReference(key,account):null);
@@ -167,15 +167,15 @@ function BoundComputersProvider({state,session,act,onShare,children,account,host
   finally{if(operations.current.get(key)===operation)operations.current.delete(key);if(mounted.current&&binding.current===current)setPending(value=>value===name?'':value)}
  }
  function show(kind){setError('');setHandoff(null);setDialog(kind)}
- return <Computers.Provider value={{report,error,pending,dialog,handoff,sid,call,run,refresh,show,connection,sourceReady,checkConnection,close:()=>setDialog(null),setError,act,onShare,isPending:name=>operations.current.get(JSON.stringify([sid,name]))?.binding===binding.current}}>{children}</Computers.Provider>;
+ return <Computers.Provider value={{report,error,pending,dialog,handoff,sid,call,run,refresh,show,connection,sourceReady,checkConnection,close:()=>setDialog(null),setError,act,onShare,integrated:!!integrated,isPending:name=>operations.current.get(JSON.stringify([sid,name]))?.binding===binding.current}}>{children}</Computers.Provider>;
 }
 
-function Handoff({value}){
+function Handoff({value,integrated=false}){
  const url=handoffURL(value?.url);
  if(!value||value.ready===true)return null;
  return <div className="a-computer-handoff" role="status">
-  <p>{value.reason||value.error?.message||value.issues?.[0]?.message||(value.opened?'Amplifier Reach is open. This chat will update when it’s ready.':'Finish connecting in Amplifier Reach. This chat will update when it’s ready.')}</p>
-  {url&&<a className="a-soft" href={url} target="_blank" rel="noopener noreferrer">Open Amplifier Reach <ExternalLink aria-hidden="true"/></a>}
+  <p>{value.reason||value.error?.message||value.issues?.[0]?.message||(value.opened?(integrated?'Browser and computer setup is open. This chat will update when it’s ready.':'Amplifier Reach is open. This chat will update when it’s ready.'):(integrated?'Finish computer setup. This chat will update when it’s ready.':'Finish connecting in Amplifier Reach. This chat will update when it’s ready.'))}</p>
+  {url&&<a className="a-soft" href={url} target="_blank" rel="noopener noreferrer">{integrated?'Open computer setup':'Open Amplifier Reach'} <ExternalLink aria-hidden="true"/></a>}
  </div>;
 }
 function Feedback(){const c=useContext(Computers);return c.error?<div className="a-computer-error"><p role="alert">{c.error.message||c.error}</p>{c.error.connection&&c.connection?!c.dialog&&!c.connection.unreadable&&<button type="button" className="a-link" disabled={!!c.pending} onClick={c.checkConnection}>Check connection</button>:<button type="button" className="a-link" onClick={c.refresh}>Refresh computer status</button>}</div>:null}
@@ -209,11 +209,11 @@ export function ComputerDialogs(){
  return <dialog className="a-computer-dialog" ref={node} aria-labelledby="computer-dialog-title" onCancel={c.close} onClose={()=>{if(c.dialog)c.close()}}>
   <div className="a-computer-heading"><h2 id="computer-dialog-title">{connect?'Connect a computer':'Where should I work?'}</h2><button type="button" className="a-icon" aria-label="Close computer chooser" onClick={c.close}><X/></button></div>
   {connect?<>
-   <p>Use your signed-in browser or apps with Amplifier Reach.</p>
-   <button type="button" className="a-primary" disabled={!!c.pending||!c.sourceReady||c.connection?.unreadable===true} onClick={async()=>{const value=c.connection?await c.checkConnection():await c.run('connect');if(value?.ready===true)c.close()}}>{c.pending==='connect'||c.pending==='connectionStatus'?'Checking Amplifier Reach…':c.connection?'Check connection':'Connect with Amplifier Reach'}</button>
+   <p>{c.integrated?'Use your signed-in browser or apps on this computer.':'Use your signed-in browser or apps with Amplifier Reach.'}</p>
+   <button type="button" className="a-primary" disabled={!!c.pending||!c.sourceReady||c.connection?.unreadable===true} onClick={async()=>{const value=c.connection?await c.checkConnection():await c.run('connect');if(value?.ready===true)c.close()}}>{c.pending==='connect'||c.pending==='connectionStatus'?(c.integrated?'Checking computer access…':'Checking Amplifier Reach…'):c.connection?'Check connection':(c.integrated?'Connect this computer':'Connect with Amplifier Reach')}</button>
    {c.connection?.unreadable?<p role="status">This browser cannot read its earlier connection request. Setup will not be repeated. You can still use a connected computer.</p>:c.connection&&!c.handoff?.ready?<p role="status">An earlier connection request needs its result checked before starting another. You can close this window and keep working.</p>:!c.sourceReady?<p role="status">Waiting for the signed-in app connection.</p>:null}
-   <p className="a-caption">Existing access is reused. Amplifier Reach handles computer access, browser profiles and any remaining setup.</p>
-   <Handoff value={c.handoff}/>
+   <p className="a-caption">{c.integrated?'Amplifier reuses existing permissions and handles browser profiles and computer access setup.':'Existing access is reused. Amplifier Reach handles computer access, browser profiles and any remaining setup.'}</p>
+   <Handoff value={c.handoff} integrated={c.integrated}/>
   </>:<>
    {(c.report.devices||[]).length===0&&<p>Connect a computer to use its browser or apps.</p>}
    {(c.report.devices||[]).map(device=><div key={device.id} className="a-computer-choice">
@@ -247,7 +247,7 @@ export function ComputerActivity(){
 }
 export function ComputersSettings({state,session,act,integrated=false}){
  const c=useContext(Computers);
- if(!c)return <ComputersProvider state={state} session={session} act={act}><ComputersSettings integrated={integrated}/><ComputerDialogs/></ComputersProvider>;
+ if(!c)return <ComputersProvider state={state} session={session} act={act} integrated={integrated}><ComputersSettings integrated={integrated}/><ComputerDialogs/></ComputersProvider>;
  return <section className="a-computers-settings" aria-label="Computers">
   {integrated&&<h4>Screen & apps</h4>}
   <p>{integrated?"Let Amplifier use a computer’s browser or desktop. This does not change where your chats live.":"Choose the computers Amplifier can use."}</p>
@@ -257,6 +257,6 @@ export function ComputersSettings({state,session,act,integrated=false}){
    {device.state!=='ready'&&<button type="button" className="a-soft" disabled={!!c.pending} onClick={async()=>{c.show('connect');await c.run('connect',{deviceId:device.id})}}>{device.state==='offline'?'Connect':'Finish setup'}</button>}
    {(!integrated||device.canManage)&&<button type="button" className="a-soft" disabled={!!c.pending||!device.canManage} onClick={()=>c.run('manage',{deviceId:device.id,section:'settings'})}>{integrated?'Manage access':'Manage in Amplifier Reach'} <ExternalLink aria-hidden="true"/></button>}
   </div>)}
-  {!c.dialog&&<Handoff value={c.handoff}/>}<Feedback/>
+  {!c.dialog&&<Handoff value={c.handoff} integrated={integrated||c.integrated}/>}<Feedback/>
  </section>;
 }
