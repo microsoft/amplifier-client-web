@@ -53,7 +53,10 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const view=new EditorView(host.current,{
    state:composerState(latest.current.value,documentValue),editable,clipboardTextSerializer:composerClipboard,
    nodeViews:{reference:(node,view,getPos)=>quoteNodeView(node,view,getPos,()=>latest.current)},
-   attributes:{role:'textbox','aria-label':ariaLabel,'aria-multiline':'true','aria-describedby':returnHelpId,enterkeyhint:'enter','data-action':'view.update','data-private':'true','data-view-label':ariaLabel,class:'a-markdown-composer',spellcheck:'true'},
+   // Disable OS inline writing suggestions: WebKit mutates contenteditable text
+   // nodes with private InlinePrediction markers that ProseMirror's DOMObserver
+   // cannot tell apart from real edits, committing predicted suffixes after the caret.
+   attributes:{role:'textbox','aria-label':ariaLabel,'aria-multiline':'true','aria-describedby':returnHelpId,enterkeyhint:'enter','data-action':'view.update','data-private':'true','data-view-label':ariaLabel,class:'a-markdown-composer',spellcheck:'true',writingsuggestions:'false'},
    dispatchTransaction(transaction){
     const before=view.state.doc;view.updateState(view.state.apply(transaction));
     if(transaction.docChanged){invalidateSuggestion('editor-change');published.current=composerMarkdown(view.state.doc);publishedDocument.current=composerDocument(view.state.doc,!!publishedDocument.current);latest.current.onChange(published.current,publishedDocument.current);
@@ -165,13 +168,17 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   if(disabled||readOnly)invalidateSuggestion('editor-uneditable');
   view.setProps({editable:()=>!disabled&&!readOnly,attributes:{...view.props.attributes,'aria-describedby':returnHelpId,'aria-label':ariaLabel,'data-view-label':ariaLabel}});
   view.dom.setAttribute('aria-disabled',String(disabled));view.dom.setAttribute('aria-readonly',String(readOnly));view.dom.setAttribute('aria-busy',String(readOnly));
+  refresh.current();
+ },[disabled,readOnly,returnHelpId,ariaLabel]);
+ useLayoutEffect(()=>{
+  const view=editor.current;if(!view)return;
   // Do not rebuild selection or undo history for our own autosave echoes.
   if((value!==published.current||JSON.stringify(documentValue??null)!==JSON.stringify(publishedDocument.current??null))&&!view.composing){
    published.current=value;publishedDocument.current=documentValue;view.updateState(composerState(value,documentValue));refreshQuoteControls(view);
    view.dom.dataset.empty=String(!value);resizeComposer(view.dom);
+   refresh.current();
   }
-  refresh.current();
- },[value,documentValue,disabled,readOnly,returnHelpId,ariaLabel]);
+ },[value,documentValue]);
  useLayoutEffect(()=>{
   const view=editor.current;if(!view)return;
   if(ghost)view.dom.setAttribute('aria-description',`Suggested message: ${ghost.text}. Press Tab to use.`);

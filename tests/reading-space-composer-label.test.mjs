@@ -9,7 +9,8 @@ test('generic composer label defaults to Message Amplifier and updates both publ
  assert.match(mount,/'aria-label':ariaLabel/);assert.match(mount,/'data-view-label':ariaLabel/);
  const update=source.slice(source.indexOf('view.setProps({editable:()=>!disabled'),source.indexOf('const dismiss='));
  assert.match(update,/'aria-label':ariaLabel/);assert.match(update,/'data-view-label':ariaLabel/);
- assert.match(update,/\[value,documentValue,disabled,readOnly,returnHelpId,ariaLabel\]/);
+ assert.match(update,/\[disabled,readOnly,returnHelpId,ariaLabel\]/);
+ assert.match(mount,/writingsuggestions:'false'/);
  assert.match(mount,/'data-private':'true'/);assert.match(mount,/'data-action':'view.update'/);
  assert.doesNotMatch(update,/new EditorView/);
 });
