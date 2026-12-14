@@ -17,7 +17,10 @@
 #amp-one.a-chat-shell .a-canvas-head .a-canvas-tab-close{display:flex;flex:none;color:var(--a-muted);border:0;background:transparent;width:28px;min-width:28px;height:30px;min-height:30px;padding:6px}
 #amp-one.a-chat-shell .a-canvas-head>.a-canvas-dismiss{display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;padding:6px}
 #amp-one .a-canvas-document-tab{display:flex;align-items:center;gap:6px;flex:0 0 auto;max-width:212px;min-height:32px;padding:6px 8px;background:transparent;color:var(--a-ink);border:0;border-radius:5px;text-align:left;font-size:13px}
-#amp-one .a-canvas-document-tab>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#amp-one .a-canvas-document-tab>span{display:flex;align-items:baseline;gap:5px;min-width:0;overflow:hidden}
+#amp-one .a-canvas-tab-title{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#amp-one .a-canvas-tab-qualifier{flex:0 0 auto;min-width:0;max-width:16ch;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--a-muted);font-size:12px}
+#amp-one .a-canvas-tab-label:has(.a-canvas-tab-qualifier) .a-canvas-tab-title{flex:0 2 auto;min-width:4ch}
 #amp-one.a-approachable-shell .a-canvas-panel .a-chat-overview-trigger[aria-selected=true]{background:var(--a-tint)}
 #amp-one :is(.a-canvas-head,.a-canvas-artifact-toolbar) svg{width:18px;height:18px;flex:none}
 #amp-one :is(.a-canvas-head,.a-canvas-artifact-toolbar) button{min-width:32px;min-height:32px}
@@ -35,8 +38,15 @@
 #amp-one .a-canvas-panel[data-navigation=compact] .a-canvas-head{flex:1;min-width:180px;border:0}
 #amp-one .a-canvas-panel[data-navigation=compact] .a-canvas-navigation{flex:none}
 #amp-one .a-canvas-panel[data-navigation=compact] .a-open-documents{flex:1;min-width:50px}
-#amp-one .a-canvas-panel[data-navigation=compact] .a-open-documents>span{display:block}
-#amp-one .a-canvas-panel[data-navigation=compact] .a-canvas-artifact-toolbar{border:0}
+#amp-one .a-canvas-panel[data-navigation=compact] .a-open-documents>span{display:flex;align-items:baseline;gap:5px;min-width:0;overflow:hidden;flex:1}
+#amp-one .a-canvas-panel[data-navigation=compact] .a-open-documents-label:has(.a-canvas-tab-qualifier) .a-canvas-tab-title{flex:0 2 auto;min-width:4ch}
+#amp-one .a-canvas-panel[data-navigation=compact] .a-canvas-artifact-toolbar{border:0;flex:0 1 auto;min-width:0;max-width:55%}
+#amp-one .a-canvas-active-file{display:flex;align-items:center;justify-content:flex-start;gap:5px;flex:1 1 0;min-width:0;max-width:100%;margin-right:auto;padding:2px 4px;border:0;border-radius:5px;background:transparent;color:var(--a-muted);font:inherit;font-size:12px;line-height:1.3;text-align:left;cursor:pointer}
+#amp-one .a-canvas-active-file:hover{background:var(--a-soft);color:var(--a-ink)}
+#amp-one .a-canvas-active-file>svg{width:14px;height:14px;flex:none}
+#amp-one .a-canvas-active-file-path{display:flex;align-items:baseline;min-width:0;overflow:hidden}
+#amp-one .a-canvas-active-file-dir{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#amp-one .a-canvas-active-file-name{flex:0 0 auto;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--a-ink);font-weight:500}
 #amp-one .a-canvas-navigation-error{position:absolute;top:100%;left:8px;right:8px;z-index:3;padding:10px;border:1px solid var(--a-line);border-radius:8px;background:var(--a-bg);color:var(--a-ink);font-size:14px}
 #amp-one .a-open-documents small{font-variant-numeric:tabular-nums}
 #amp-one .a-open-documents-dialog{width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);box-sizing:border-box;padding:16px;color:var(--a-ink);background:var(--a-bg);border:1px solid var(--a-line);border-radius:12px;box-shadow:0 12px 48px #0004;overflow:auto}
@@ -51,6 +61,7 @@
 #amp-one .a-open-documents-dialog li>button:first-child>span{display:grid;gap:4px;overflow-wrap:anywhere;min-width:0}
 #amp-one .a-open-documents-dialog strong{font-size:14px;font-weight:600}
 #amp-one .a-open-documents-dialog small{color:var(--a-muted)}
+#amp-one .a-canvas-document-path{color:var(--a-muted);font-size:12px;overflow-wrap:anywhere;white-space:normal}
 #amp-one .a-open-documents-dialog button{min-height:44px;min-width:44px}
 /* The native dialog lives inside the compact header in DOM, but its close
    controls are full-sized list actions, not the header's 32px mouse icons. */
@@ -144,8 +155,12 @@
 }
 @container canvas (max-width:700px){
  #amp-one .a-canvas-panel[data-navigation=compact] .a-canvas-head{flex-basis:100%}
+ #amp-one .a-canvas-panel[data-navigation=compact] .a-canvas-artifact-toolbar{flex:1 0 100%;max-width:100%;border-top:1px solid var(--a-line);box-sizing:border-box}
  #amp-one .a-canvas-artifact-toolbar{flex:1;justify-content:flex-end}
  #amp-one .a-canvas-document-entry{max-width:180px}
+}
+@container canvas (max-width:520px){
+ #amp-one .a-canvas-artifact-toolbar:has(.a-canvas-active-file) .a-canvas-primary-actions .a-canvas-view-choice svg{display:none}
 }
 @media(pointer:coarse){
  #amp-one.a-approachable-shell .a-canvas-panel :is(.a-canvas-head,.a-canvas-artifact-toolbar) button,#amp-one.a-approachable-shell .a-canvas-panel .a-canvas-more>summary{min-height:44px;min-width:44px}

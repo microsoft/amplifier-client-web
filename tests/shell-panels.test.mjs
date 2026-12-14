@@ -368,6 +368,65 @@ test('Canvas Details and reader are stable siblings below the one navigation bar
  }finally{if(root)await renderAct(async()=>root.unmount());if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument}
 });
 
+test('Canvas artifact toolbar shows active file path without opening Details and omits it for pathless artifacts',async()=>{
+ const previousDocument=globalThis.document;
+ globalThis.document={addEventListener(){},removeEventListener(){}};
+ let root;
+ const makeView=id=>({viewId:'primary',resourceId:id,renderer:'builtin.canvas.text',choices:[{id:'builtin.canvas.text',label:'Standard viewer'}],available:true,versions:[{version:1}],latestVersion:1,runningVersion:1,view:{}});
+ const baseState={
+  selectedSessionId:'chat-1',selectedWorkspaceId:'ws-1',
+  workspaces:[{id:'ws-1',name:'repo',path:'/repo'}],
+  view:{canvasControlsExpanded:false,canvasDraft:{}},
+  canvasWorkspace:{views:[makeView('doc-1')]},
+ };
+ try{
+  const fileState={
+   ...baseState,
+   canvas:{open:true,id:'doc-1',kind:'text',title:'Long Review Title',path:'/repo/notes/review.md',content:'Review body',sessionId:'chat-1',workspaceId:'ws-1'},
+   canvasArtifacts:[{id:'doc-1',title:'Long Review Title',kind:'text',path:'/repo/notes/review.md',tabOpen:true,sessionId:'chat-1',workspaceId:'ws-1'}]
+  };
+  const calls=[];
+  await renderAct(async()=>{root=create(React.createElement(AgentCanvas,{state:fileState,act:async(name,args)=>{calls.push({name,args});return {accepted:true}}}))});
+  assert.equal(root.root.findByProps({id:'canvas-options'}).props.hidden,true);
+  const readout=root.root.findByProps({'data-part':'canvas-active-file'});
+  assert.equal(readout.type,'button');
+  assert.equal(readout.props['data-tooltip'],'/repo/notes/review.md');
+  assert.equal(readout.props.title,undefined,'Avoid duplicate native title alongside ButtonTooltips');
+  assert.equal(readout.props['aria-label'],'File details: notes/review.md');
+  assert.equal(readout.findByProps({className:'a-canvas-active-file-dir'}).props.children,'notes/');
+  assert.equal(readout.findByProps({className:'a-canvas-active-file-name'}).props.children,'review.md');
+  await renderAct(async()=>readout.props.onClick());
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{canvasControlsExpanded:true}}});
+
+  // Active tab and toolbar agree when path comes only from resourceView.filePaths.
+  const resourceOnlyState={
+   ...baseState,
+   canvasWorkspace:{views:[{...makeView('doc-r'),filePaths:{absolute:'/repo/drafts/summary.md',relative:'drafts/summary.md'}}]},
+   canvas:{open:true,id:'doc-r',kind:'text',title:'Quarterly Summary',content:'Body',sessionId:'chat-1',workspaceId:'ws-1'},
+   canvasArtifacts:[
+    {id:'doc-r',title:'Quarterly Summary',kind:'text',tabOpen:true,sessionId:'chat-1',workspaceId:'ws-1'},
+    {id:'doc-a',title:'Quarterly Summary',kind:'text',path:'/repo/archive/summary.md',tabOpen:true,sessionId:'chat-1',workspaceId:'ws-1'},
+   ]
+  };
+  await renderAct(async()=>{root.update(React.createElement(AgentCanvas,{state:resourceOnlyState,act:async()=>({accepted:true})}))});
+  const resourceReadout=root.root.findByProps({'data-part':'canvas-active-file'});
+  assert.equal(resourceReadout.props['data-tooltip'],'/repo/drafts/summary.md');
+  assert.equal(resourceReadout.props['aria-label'],'File details: drafts/summary.md');
+  const activeTabBtn=root.root.findByProps({'data-artifact-id':'doc-r'});
+  assert.equal(activeTabBtn.props['data-tooltip'],'Quarterly Summary — drafts/summary.md');
+  assert.equal(activeTabBtn.props['aria-label'],'Quarterly Summary (drafts)');
+
+  const pathlessState={
+   ...baseState,
+   canvasWorkspace:{views:[makeView('doc-2')]},
+   canvas:{open:true,id:'doc-2',kind:'text',title:'Scratchpad Notes',content:'Scratch body',sessionId:'chat-1',workspaceId:'ws-1'},
+   canvasArtifacts:[{id:'doc-2',title:'Scratchpad Notes',kind:'text',tabOpen:true,sessionId:'chat-1',workspaceId:'ws-1'}]
+  };
+  await renderAct(async()=>{root.update(React.createElement(AgentCanvas,{state:pathlessState,act:async()=>({accepted:true})}))});
+  assert.equal(root.root.findAllByProps({'data-part':'canvas-active-file'}).length,0);
+ }finally{if(root)await renderAct(async()=>root.unmount());if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument}
+});
+
 test('Canvas Details resize, Escape priority and focus return follow the current interaction',async()=>{
  const previousDocument=globalThis.document,previousObserver=globalThis.ResizeObserver,listeners=new Map();
  let root,width=800,measure,state={selectedSessionId:'a',view:{canvasControlsExpanded:false},canvas:{open:true,kind:'text',title:'Document'}};

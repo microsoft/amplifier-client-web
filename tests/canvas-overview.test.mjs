@@ -23,7 +23,7 @@ const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'c
 test.after(()=>vite.close());
 const {overviewSectionOpen,overviewSectionPatch,CanvasOverviewSection}=await vite.ssrLoadModule('/src/canvas-overview-state.jsx');
 const {ChatOverview}=await vite.ssrLoadModule('/src/work-overview.jsx');
-const {CanvasTabs,closeCanvasDialog}=await vite.ssrLoadModule('/src/canvas-library.jsx');
+const {CanvasTabs,SavedArtifacts,closeCanvasDialog}=await vite.ssrLoadModule('/src/canvas-library.jsx');
 const state={selectedSessionId:'chat-a',selectedWorkspaceId:'workspace-a',view:{canvasDraft:{filter:'retained'}},canvas:{open:true,placeholder:true},canvasArtifacts:[],sessions:[{id:'chat-a',status:'idle',messages:[{attachments:[{id:'source',name:'Source.txt'}]}],workers:[{id:'worker',status:'error',name:'Source check'}]}],workspaces:[{id:'workspace-a',name:'Ideas',path:'/example/ideas',available:true}],recentNavigation:{items:[],total:0}};
 test('section choices preserve the draft shape, sibling choices and search',()=>{
  assert.equal(overviewSectionOpen(state.view.canvasDraft,'outputs'),true);
@@ -228,4 +228,59 @@ test('actual current removal surfaces refusal and failure without dropping the t
   await h.remove('b',true);if(outcome==='thrown')await h.reject();else await h.settle({accepted:false,error:'Close refused'});
   await h.flush();assert.equal(h.dialog.open,true);assert.ok(h.findTab('b'));assert.deepEqual(h.errors,[outcome==='thrown'?'Close failed':'Close refused']);
  });
+});
+test('duplicate file-backed documents disambiguate tabs, compact picker, dialog and saved outputs',()=>{
+ const dupState={
+  ...state,
+  view:{canvasDraft:{}},
+  canvas:{open:true,id:'web-readme',title:'README.md',path:'/example/ideas/packages/web/README.md',kind:'markdown'},
+  canvasArtifacts:[
+   {id:'docs-readme',title:'README.md',path:'/example/ideas/docs/README.md',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
+   {id:'web-readme',title:'README.md',path:'/example/ideas/packages/web/README.md',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
+   {id:'single-notes',title:'notes.md',path:'/example/ideas/notes/notes.md',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
+  ]
+ };
+ const tabsHtml=renderToStaticMarkup(React.createElement(CanvasTabs,{state:dupState,act:()=>{},compact:false}));
+ assert.match(tabsHtml,/aria-label="README\.md \(docs\)"[^>]*data-tooltip="docs\/README\.md"/);
+ assert.match(tabsHtml,/aria-label="README\.md \(web\)"[^>]*data-tooltip="packages\/web\/README\.md"/);
+ assert.match(tabsHtml,/aria-label="Close tab README\.md \(docs\)"/);
+ assert.match(tabsHtml,/aria-label="Close tab README\.md \(web\)"/);
+ assert.match(tabsHtml,/aria-label="notes\.md"[^>]*data-tooltip="notes\/notes\.md"/);
+ assert.doesNotMatch(tabsHtml,/notes\.md \(notes\)/);
+ assert.match(tabsHtml,/class="a-canvas-document-path">docs\/README\.md</);
+ assert.match(tabsHtml,/class="a-canvas-document-path">packages\/web\/README\.md</);
+
+ const compactHtml=renderToStaticMarkup(React.createElement(CanvasTabs,{state:dupState,act:()=>{},compact:true}));
+ assert.match(compactHtml,/aria-label="Open documents, 3 open, README\.md \(web\)"[^>]*data-tooltip="packages\/web\/README\.md"/);
+ assert.match(compactHtml,/class="a-canvas-tab-qualifier">web</);
+ assert.match(compactHtml,/aria-label="Close tab README\.md \(web\)"/);
+
+ const savedHtml=renderToStaticMarkup(React.createElement(SavedArtifacts,{state:dupState,act:()=>{},compact:true}));
+ assert.match(savedHtml,/class="a-canvas-document-path">docs\/README\.md</);
+ assert.match(savedHtml,/class="a-canvas-document-path">packages\/web\/README\.md</);
+ assert.match(savedHtml,/data-tooltip="packages\/web\/README\.md"/);
+});
+test('duplicate basenames with distinct long titles disambiguate tabs and compact picker while pathless controls stay clean',()=>{
+ const longState={
+  ...state,
+  view:{canvasDraft:{}},
+  canvas:{open:true,id:'draft-summary',title:'Quarterly Platform Architecture Summary (Working Draft)',path:'/example/ideas/drafts/summary.md',kind:'markdown'},
+  canvasArtifacts:[
+   {id:'draft-summary',title:'Quarterly Platform Architecture Summary (Working Draft)',path:'/example/ideas/drafts/summary.md',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
+   {id:'archive-summary',title:'Quarterly Platform Architecture Summary (Archived Copy)',path:'/example/ideas/archive/summary.md',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
+   {id:'notes-review',title:'Comprehensive Security and Architecture Review Notes for Production Release',path:'/example/ideas/notes/review.md',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
+   {id:'scratchpad',title:'Scratchpad Notes Without Backing File',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
+  ]
+ };
+ const tabsHtml=renderToStaticMarkup(React.createElement(CanvasTabs,{state:longState,act:()=>{},compact:false}));
+ assert.match(tabsHtml,/aria-label="Quarterly Platform Architecture Summary \(Working Draft\) \(drafts\)"[^>]*data-tooltip="Quarterly Platform Architecture Summary \(Working Draft\) — drafts\/summary\.md"/);
+ assert.match(tabsHtml,/aria-label="Quarterly Platform Architecture Summary \(Archived Copy\) \(archive\)"[^>]*data-tooltip="Quarterly Platform Architecture Summary \(Archived Copy\) — archive\/summary\.md"/);
+ assert.match(tabsHtml,/class="a-canvas-tab-qualifier">drafts</);
+ assert.match(tabsHtml,/class="a-canvas-tab-qualifier">archive</);
+ assert.match(tabsHtml,/aria-label="Comprehensive Security and Architecture Review Notes for Production Release"[^>]*data-tooltip="Comprehensive Security and Architecture Review Notes for Production Release — notes\/review\.md"/);
+ assert.match(tabsHtml,/aria-label="Scratchpad Notes Without Backing File"[^>]*data-tooltip="Scratchpad Notes Without Backing File"/);
+
+ const compactHtml=renderToStaticMarkup(React.createElement(CanvasTabs,{state:longState,act:()=>{},compact:true}));
+ assert.match(compactHtml,/aria-label="Open documents, 4 open, Quarterly Platform Architecture Summary \(Working Draft\) \(drafts\)"[^>]*data-tooltip="Quarterly Platform Architecture Summary \(Working Draft\) — drafts\/summary\.md"/);
+ assert.match(compactHtml,/class="a-canvas-tab-qualifier">drafts</);
 });

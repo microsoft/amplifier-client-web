@@ -12,6 +12,7 @@ import {McpAppVisibilityProvider} from './mcp-app-lifecycle';
 import {ShellModules,ShellSlot} from './shell/runtime';
 export {ChatRename} from './shell/navigation-components';
 import {CanvasTabs,SavedArtifacts,BrowserAddress,chatArtifacts} from './canvas-library';
+import {activeCanvasFilePath,canvasDocumentIdentities,canvasFileIdentity} from './canvas-navigation.js';
 import {useCanvasNavigation} from './canvas-navigation.jsx';
 import React,{useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {WorkNavigationContext} from './work-navigation';
@@ -97,6 +98,12 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  const resourceView=state.canvasWorkspace?.views?.find(item=>item.viewId==='primary');
  const changeDraft=value=>patch(act,{canvasDraft:{...draft,...value},...((value.open||value.browser)?{canvasControlsExpanded:true}:{})});
  const overview=showingOverview(state);
+ const workspacePath=(state.workspaces||[]).find(row=>row.id===state.selectedWorkspaceId)?.path||'';
+ const activeFilePath=activeCanvasFilePath(state);
+ const openTabs=artifacts.filter(row=>row.tabOpen);
+ const activeTabIndex=openTabs.findIndex(row=>row.id===canvas.id);
+ const activeTabIdentity=activeTabIndex>=0?canvasDocumentIdentities(openTabs,{workspacePath,activeId:canvas.id,activePath:activeFilePath})[activeTabIndex]:null;
+ const activeFile=hasContent&&!overview&&!settings&&canvas.kind!=='context-inspector'?canvasFileIdentity(activeFilePath,workspacePath,activeTabIdentity?.qualifier||''):null;
  const visible=!suppressed&&!!state.selectedSessionId&&!!canvas.open,covered=visible&&controls&&detailsOverlay;
  const navigation=useCanvasNavigation(panel,visible),navigationMenu=useRef(null);
  const {selectedSessionId,selectedWorkspaceId}=state;
@@ -239,6 +246,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
     <button type="button" className="a-icon" aria-label={focused?'Exit canvas focus':'Focus canvas'} aria-pressed={focused} data-action="view.update" onClick={()=>patch(act,{canvasFocused:!focused})}>{focused?<Minimize2/>:<Maximize2/>}</button>
    </header>
    <div className="a-canvas-artifact-toolbar" hidden={overview||!hasContent||canvas.kind==='context-inspector'}>
+    {activeFile&&<button type="button" className="a-canvas-active-file" data-part="canvas-active-file" aria-label={`File details: ${activeFile.displayPath}`} aria-expanded={controls} aria-controls="canvas-options" data-tooltip={activeFile.fullPath} onClick={()=>controls?closeControls():openControls()}><FileText aria-hidden="true"/><span className="a-canvas-active-file-path">{activeFile.dirPath&&<span className="a-canvas-active-file-dir">{activeFile.dirPath}</span>}<span className="a-canvas-active-file-name">{activeFile.leaf}</span></span></button>}
     {resourceView?.versions?.length>0&&canvas.kind!=='context-inspector'&&<button type="button" className="a-canvas-version-shortcut a-soft" aria-label="Choose artifact version" aria-expanded={controls} aria-controls="canvas-options" onClick={()=>openControls('version')}>{canvasVersionLabel(resourceView,canvas.kind)}</button>}
     <div ref={setActionsHost} className="a-canvas-primary-actions"/>
     <button type="button" className="a-soft a-canvas-details" aria-label="Canvas details" aria-expanded={controls} aria-controls="canvas-options" onClick={()=>controls?closeControls():openControls()}><Info/><span>Details</span></button>
