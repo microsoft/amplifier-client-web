@@ -88,6 +88,9 @@
 #amp-one .a-updates .a-update-steps li[data-step="done"] .a-update-step-dot,#amp-one .a-updates .a-update-steps li[data-step="active"] .a-update-step-dot{opacity:1}
 #amp-one .a-updates .a-update-steps li[data-step="active"] .a-update-step-dot{box-shadow:0 0 0 3px color-mix(in srgb,var(--a-accent) 28%,transparent)}
 #amp-one .a-updates .a-update-desktop-callout{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--a-surface);border:1px solid var(--a-line);font-size:var(--a-text-sm,13px)}
+#amp-one .a-updates .a-update-desktop-callout[data-state="working"]{border-color:color-mix(in srgb,var(--a-accent) 35%,var(--a-line))}
+#amp-one .a-updates .a-update-desktop-callout-text{display:inline-flex;align-items:center;gap:8px;min-width:0}
+#amp-one .a-updates .a-update-desktop-callout-text svg{width:15px;height:15px;flex:0 0 15px;color:var(--a-accent)}
 #amp-one .a-updates>.a-update-disclosure{border:0;border-top:1px solid var(--a-line);border-radius:0;margin:0}
 #amp-one .a-updates>.a-update-disclosure>summary{padding:16px 0;border-radius:0}
 #amp-one .a-updates>.a-update-disclosure>.a-update-disclosure-body{padding:0 0 16px}

@@ -16,12 +16,36 @@ import {ReleaseHistory,ReleaseNotices,UpdateReleaseSummary} from './release-note
 import {useNativeWindowState} from './native-window.jsx';
 const INTEGRITY_REASONS=new Set(['bundle-unlisted-file','bundle-missing-file','bundle-file-modified','bundle-manifest-mismatch','launcher-mismatch']);
 const UPDATE_STEPS=[['check','Check'],['download','Download'],['verify','Verify'],['restart','Restart']];
-export function desktopUpdateNotice(nativeUpdates,nativeLocal,deviceName){
+export function desktopUpdateNotice(nativeUpdates,nativeLocal,deviceName,pendingAction=''){
  if(!nativeUpdates)return null;
  const summary=String(nativeUpdates.summary||'');
+ const lines=summary.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+ const target=nativeLocal?'':` on ${deviceName||'this computer'}`;
+ if(lines.some(line=>/\breopening\s+amplifier\s+to\s+finish\b/i.test(line))){
+  return {
+   ready:true,
+   working:true,
+   message:`Reopening Amplifier to finish the desktop app update${target}\u2026`,
+  };
+ }
+ if(pendingAction==='update-install'||lines.some(line=>/\b(?:starting\s+(?:amplifier|desktop(?:\s+app)?)\s+update|preparing\s+(?:the\s+)?desktop(?:\s+app)?\s+update)\b/i.test(line))){
+  return {
+   ready:false,
+   working:true,
+   message:`Starting desktop app update${target}\u2026`,
+  };
+ }
+ if(pendingAction==='update-check'||lines.some(line=>/\b(?:checking\s+(?:app|desktop(?:\s+app)?)\s+updates?|reading\s+this\s+installation['\u2019]s\s+update\s+channel)\b/i.test(line))){
+  return {
+   ready:false,
+   working:true,
+   message:`Checking desktop app update${target}\u2026`,
+  };
+ }
  if(nativeUpdates.canFinish||/continue update|reopen.*finish/i.test(summary)){
   return {
    ready:true,
+   working:false,
    message:'Desktop app update is ready. Reopen Amplifier to finish.',
    button:'Reopen to finish',
    action:nativeUpdates.canFinish||nativeUpdates.canUpdate?'update-install':'update-check',
@@ -29,11 +53,11 @@ export function desktopUpdateNotice(nativeUpdates,nativeLocal,deviceName){
  }
  // macOS sets `canUpdate: true` whenever idle (capability flag, not update availability).
  // Only show a desktop-update callout when the native shell reports an actual update.
- const lines=summary.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
  const explicitlyAvailable=lines.some(line=>/\b(?:app|desktop)\s+update\s+(?:is\s+)?available\b/i.test(line)&&!/\b(?:no|not|un)\w*\b/i.test(line));
  if(nativeUpdates.canUpdate&&explicitlyAvailable){
   return {
    ready:false,
+   working:false,
    message:nativeLocal?'A desktop app update is also available for this computer.':`Desktop app update available on ${deviceName||'this computer'}.`,
    button:'Update desktop app',
    action:'update-install',
@@ -185,14 +209,14 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false}){
  const malformedNotes=application.releaseNotes!==undefined&&(!Array.isArray(application.releaseNotes)||application.releaseNotes.some(entry=>!entry||typeof entry!=='object'||!Array.isArray(entry.changes)));
  const hasImportantNotices=releaseUnread.length>0||!!application.releaseNotesWarning||malformedNotes||!!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))||(Array.isArray(application.releaseNotes)&&application.releaseNotes.some(entry=>Array.isArray(entry?.notices)&&entry.notices.length>0));
  const checkLabel=updates.applicationCheckPending||localAction==='check'||nativeChecking?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':'Finishing update\u2026'):pending?'Waiting for update\u2026':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
- const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName);
+ const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName,native?.pending||'');
  const currentSummary=<div ref={statusRef} className="a-app-update a-update-hero" data-tone={heroTone} data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
    {deviceHeading&&<p className="a-update-hero-device">{deviceHeading}</p>}
    <div className="a-update-overall">{heroTone==='error'?<AlertCircle/>:heroTone==='ready'?<Check/>:heroTone==='available'?<ArrowUpCircle/>:isProcessing?<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>:<Clock3/>}<div><h4>{heroTitle}</h4><p id="update-action-status">{heroDetail}</p></div></div>
    <p className="a-update-version-line">Amplifier {application.current||'version not reported'}{application.latest&&application.latest.replace(/^v/,'')!==application.current?.replace(/^v/,'')?' \u00b7 Latest '+application.latest:''}{nativeLocal&&nativeState?.appVersion?' \u00b7 Desktop app '+nativeState.appVersion:''}{updates.lastCheck?' \u00b7 Checked '+new Date(updates.lastCheck*1000).toLocaleString():''}</p>
    {stepIndex>=1&&heroTone!=='error'&&<ol className="a-update-steps" aria-label="Update progress">{UPDATE_STEPS.map(([key,label],idx)=><li key={key} data-step={idx<stepIndex?'done':idx===stepIndex?'active':'upcoming'}><span className="a-update-step-dot" aria-hidden="true"/><span>{label}</span></li>)}</ol>}
    {application.status==='check_failed'&&['working','available'].includes(overview.tone)&&<p className="a-caption a-wrap" data-part="application-check-attention">Application check needs attention. {application.detail||'The published application release could not be checked.'} Component results are separate.</p>}
-   {desktopNotice&&native&&<div className="a-update-desktop-callout"><span>{desktopNotice.message}</span><button type="button" className={desktopNotice.ready?'a-primary':'a-soft'} disabled={!!native.pending} onClick={()=>native.perform(desktopNotice.action)}>{native.pending===desktopNotice.action?'Working\u2026':desktopNotice.button}</button></div>}
+   {desktopNotice&&native&&<div className="a-update-desktop-callout" data-part="desktop-update-callout" data-state={desktopNotice.working?'working':desktopNotice.ready?'ready':'available'}><span className="a-update-desktop-callout-text">{desktopNotice.working&&<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>}<span>{desktopNotice.message}</span></span>{!desktopNotice.working&&<button type="button" className={desktopNotice.ready?'a-primary':'a-soft'} disabled={!!native.pending} onClick={()=>native.perform(desktopNotice.action)}>{native.pending===desktopNotice.action?'Working\u2026':desktopNotice.button}</button>}</div>}
    {overview.waiting&&!overview.runnerOnlyPending&&<UpdateBlockers updates={updates} act={act}/>}
    <UpdateAction continuation={false}/>
    <div className="a-dialog-actions a-update-hero-actions">
@@ -233,7 +257,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false}){
   <details ref={advancedRef} className="a-update-disclosure" data-part="ecosystem-update-details" open={detailsOpen} id={advancedId} onToggle={event=>setDetailsOpen(event.currentTarget.open)}><summary>{currentIssue?'Advanced details \u00b7 update issue':'Advanced details'}</summary><div className="a-update-disclosure-body">
    {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
    {!updates.safeUpdateStatus&&!updates.updateAction?.requestId&&<UpdateRestart updates={updates} act={act}/>}
-   {native&&nativeState&&(nativeUpdates?.canCheck||nativeUpdates?.canRefresh)&&<div className="a-update-desktop-callout" data-part="desktop-app-update"><span>Desktop app{nativeState.appVersion?` ${nativeState.appVersion}`:''}</span><button type="button" className="a-soft" disabled={!!native.pending} onClick={()=>native.perform('update-check')}>{native.pending==='update-check'?'Checking\u2026':nativeUpdates.canRefresh?'Refresh desktop status':'Check desktop app'}</button></div>}
+   {native&&nativeState&&(nativeUpdates?.canCheck||nativeUpdates?.canRefresh)&&<div className="a-update-desktop-callout" data-part="desktop-app-update"><span>Desktop app{nativeState.appVersion?` ${nativeState.appVersion}`:''}</span><button type="button" className="a-soft" disabled={!!native.pending||!!desktopNotice?.working} onClick={()=>native.perform('update-check')}>{native.pending==='update-check'||desktopNotice?.working?'Checking\u2026':nativeUpdates.canRefresh?'Refresh desktop status':'Check desktop app'}</button></div>}
   <UpdateSupport state={state} act={act}/>
    <UpdateDiagnostics state={state} act={act}/>
   </div></details>

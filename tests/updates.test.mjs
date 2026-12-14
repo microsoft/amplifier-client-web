@@ -1369,3 +1369,57 @@ test('active native desktop check shows Checking immediately in the Updates hero
   assert.equal(root.root.findByProps({'data-action':'updates.check'}).props.disabled,true);
  }finally{await renderAct(async()=>root?.unmount())}
 });
+
+test('desktopUpdateNotice keeps working progress visible across native start/check phases and clears when settled',()=>{
+ const starting=desktopUpdateNotice({summary:'Starting Amplifier update\u2026\nAn app update is available.',canCheck:false,canUpdate:false,canFinish:false},true,'This Mac');
+ assert.equal(starting?.working,true);
+ assert.match(starting?.message||'',/Starting desktop app update/);
+ const remoteChecking=desktopUpdateNotice({summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false,'Brian\u2019s MacBook Pro');
+ assert.equal(remoteChecking?.working,true);
+ assert.match(remoteChecking?.message||'',/Checking desktop app update on Brian\u2019s MacBook Pro/);
+ const channelRead=desktopUpdateNotice({summary:'Application is up to date\nReading this installation\u2019s update channel\u2026',canCheck:false,canUpdate:false,canFinish:false},true,'This Mac');
+ assert.equal(channelRead?.working,true);
+ assert.match(channelRead?.message||'',/Checking desktop app update/);
+ const reopening=desktopUpdateNotice({summary:'Reopening Amplifier to finish the update\u2026',canCheck:false,canUpdate:false,canFinish:false},true,'This Mac');
+ assert.equal(reopening?.working,true);
+ assert.equal(reopening?.ready,true);
+ assert.equal(reopening?.button,undefined);
+ const pendingClick=desktopUpdateNotice({summary:'Application is up to date\nAn app update is available.',canCheck:true,canUpdate:true,canFinish:false},true,'This Mac','update-install');
+ assert.equal(pendingClick?.working,true);
+ assert.match(pendingClick?.message||'',/Starting desktop app update/);
+ assert.equal(desktopUpdateNotice({summary:'Application is up to date\nDesktop app is up to date.',canCheck:true,canUpdate:true,canFinish:false},true,'This Mac'),null);
+ assert.equal(desktopUpdateNotice({summary:'The app update did not finish. You can check again.',canCheck:true,canUpdate:false,canFinish:false},true,'This Mac'),null);
+});
+
+test('clicking Update desktop app stays visible with progress until the native check settles',async()=>{
+ const makeNative=(pending,updates,isLocal=true)=>({
+  available:true,pending,
+  state:{deviceName:'Brian\u2019s MacBook Pro',appVersion:'0.1.30',connectedHost:{id:isLocal?'local':'remote',name:isLocal?'Brian\u2019s MacBook Pro':'ThinkStation',isLocal,available:true},localService:{state:'running',summary:'Running',canRepair:true},updates},
+  perform:async()=>{},
+ });
+ let root;
+ const mount=native=>React.createElement(UpdateSettings,{state:state({currentStatus:hostStatus('current','Application is up to date')}),act:()=>{},native,nativeSettings:true});
+ try{
+  await renderAct(async()=>{root=create(mount(makeNative('',{summary:'Application is up to date\nAn app update is available.',canCheck:true,canUpdate:true,canFinish:false})))});
+  let callout=root.root.findByProps({'data-part':'desktop-update-callout'});
+  assert.equal(callout.props['data-state'],'available');
+  assert.equal(callout.findByType('button').children.join(''),'Update desktop app');
+  // In-flight click keeps callout mounted in working state instead of disappearing.
+  await renderAct(async()=>{root.update(mount(makeNative('update-install',{summary:'Application is up to date\nAn app update is available.',canCheck:true,canUpdate:true,canFinish:false})))});
+  callout=root.root.findByProps({'data-part':'desktop-update-callout'});
+  assert.equal(callout.props['data-state'],'working');
+  assert.equal(callout.findAllByType('button').length,0);
+  // Native shell switches to Starting -> Checking with canUpdate: false; callout stays visible.
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Starting Amplifier update\u2026\nAn app update is available.',canCheck:false,canUpdate:false,canFinish:false})))});
+  callout=root.root.findByProps({'data-part':'desktop-update-callout'});
+  assert.equal(callout.props['data-state'],'working');
+  assert.match(JSON.stringify(root.toJSON()),/Starting desktop app update/);
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false)))});
+  callout=root.root.findByProps({'data-part':'desktop-update-callout'});
+  assert.equal(callout.props['data-state'],'working');
+  assert.match(JSON.stringify(root.toJSON()),/Checking desktop app update on Brian\u2019s MacBook Pro/);
+  // Once native check settles as up to date, the working callout turns off automatically.
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Application is up to date\nDesktop app is up to date.',canCheck:true,canUpdate:true,canFinish:false})))});
+  assert.equal(root.root.findAllByProps({'data-part':'desktop-update-callout'}).length,0);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
