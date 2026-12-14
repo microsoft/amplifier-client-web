@@ -11,7 +11,7 @@ import {ArtifactFileDetails} from './artifact-file-details';
 import './inline-artifacts.css';
 
 const supported=new Set(['markdown','text','code','json','jsonl','image','html','babylon','mermaid','dot']);
-const labels={markdown:'Document',text:'Text',code:'Code',json:'JSON',jsonl:'JSON lines',image:'Image',html:'HTML',babylon:'3D scene',mermaid:'Diagram',dot:'Diagram'};
+const labels={markdown:'Document',text:'Text',code:'Code',json:'JSON',jsonl:'JSON lines',image:'Image',html:'HTML',babylon:'3D scene',mermaid:'Diagram',dot:'Diagram','mcp-app':'MCP App',a2ui:'Interactive view',browser:'Web page',pdf:'PDF'};
 const targetOf=view=>Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(key=>[key,view[key]]));
 const titleOf=({row,version})=>(row.app?.versions||row.versions||[]).find(v=>v.version===version)?.title||row.title;
 
@@ -170,7 +170,9 @@ export function DocumentOutput({item,state,dispatch,messageId,questionBinding,on
   restoreFocus.current=presentation==='saved'&&card.current?.contains(document.activeElement)?{accepted:false,superseded:false}:null;
   inFlight.current=true;setBusy(true);setError('');setReset(null);
   try{
-   const result=await dispatch('canvas.select',{id:row.id,version,...(questionBinding||{messageId}),sessionId:row.sessionId,presentation,...(resetPreview?{resetPreview:true}:{})});
+   const latestVersion=row.app?.revision||row.revision||(row.versions?.length?row.versions[row.versions.length-1].version:1);
+   const openLiveMcp=presentation==='canvas'&&row.kind==='mcp-app'&&!row.app&&version===latestVersion;
+   const result=await dispatch('canvas.select',{id:row.id,...(openLiveMcp?{}:{version}),...(questionBinding||{messageId}),sessionId:row.sessionId,presentation,...(resetPreview?{resetPreview:true}:{})});
    if(!result?.accepted)throw Error('The presentation was not accepted.');
    if(restoreFocus.current)restoreFocus.current.accepted=true;
   }catch(error){
