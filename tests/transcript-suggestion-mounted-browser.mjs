@@ -46,6 +46,10 @@ if(process.argv.includes('--preflight')){
   // Suggestion renders inline as the placeholder with no banner label.
   await expect(page.locator('.a-composer-suggestion-text')).toHaveText('**literal** follow-up');
   await expect(page.locator('.a-composer-suggestion-label')).toHaveCount(0);
+  await expect(page.locator('.a-composer-suggestion-accept kbd')).toBeVisible();
+  await expect(page.locator('.a-composer-suggestion-touch-label')).toBeHidden();
+  await expect(page.locator('.a-composer-suggestion-dismiss')).toBeHidden();
+  assert.match(await editor.getAttribute('aria-description')||'',/Press Tab to use\./);
 
   // Clicking empty space inside the composer surface borders focuses the editor.
   await page.evaluate(()=>document.activeElement?.blur?.());
@@ -80,6 +84,54 @@ if(process.argv.includes('--preflight')){
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toContainText('ChatGPT Plan');
   await expect(trigger).toContainText('gpt-5.4-mini');
+
+  // Coarse pointer (mobile/touch): Use pill + subtle dismiss button with >=44px targets.
+  const touchContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const touchPage=await touchContext.newPage();
+  touchPage.on('pageerror',error=>errors.push(error.message));
+  try{
+   await touchPage.goto(vite.resolvedUrls.local[0]+'suggestion-mounted');
+   assert.equal(await touchPage.evaluate(()=>matchMedia('(pointer: coarse)').matches),true);
+   const touchEditor=touchPage.getByRole('textbox',{name:'Message Amplifier',exact:true});
+   const touchAccept=touchPage.getByRole('button',{name:'Use suggested message'});
+   const touchDismiss=touchPage.getByRole('button',{name:'Dismiss suggested message'});
+   await expect(touchAccept).toBeVisible();
+   await expect(touchDismiss).toBeVisible();
+   await expect(touchPage.locator('.a-composer-suggestion-accept kbd')).toBeHidden();
+   await expect(touchPage.locator('.a-composer-suggestion-touch-label')).toBeVisible();
+   await expect(touchPage.locator('.a-composer-suggestion-touch-label')).toHaveText('Use');
+   assert.match(await touchEditor.getAttribute('aria-description')||'',/Activate Use suggested message to insert\./);
+   const acceptBox=await touchAccept.boundingBox(),dismissBox=await touchDismiss.boundingBox();
+   assert.ok(acceptBox.width>=44&&acceptBox.height>=44,`Expected >=44px accept target, got ${JSON.stringify(acceptBox)}`);
+   assert.ok(dismissBox.width>=44&&dismissBox.height>=44,`Expected >=44px dismiss target, got ${JSON.stringify(dismissBox)}`);
+
+   // Tapping the ghost text focuses the empty editor without accepting the suggestion.
+   const ghostTextBox=await touchPage.locator('.a-composer-suggestion-text').boundingBox();
+   await touchPage.touchscreen.tap(ghostTextBox.x+8,ghostTextBox.y+8);
+   await expect(touchEditor).toBeFocused();
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
+
+   // Blur, then tap Dismiss (×): clears suggestion without inserting text or focusing the editor.
+   await touchPage.evaluate(()=>document.activeElement?.blur?.());
+   await touchDismiss.tap();
+   await expect(touchAccept).toHaveCount(0);
+   await expect(touchDismiss).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
+   assert.equal(await touchPage.evaluate(()=>document.activeElement?.getAttribute?.('role')==='textbox'),false);
+
+   // Switch to a >240-char suggestion on touch, capture visual check, then tap Use to accept in full.
+   await touchPage.evaluate(()=>window.suggestionFixture.select('three'));
+   await expect(touchAccept).toBeVisible();
+   await touchPage.screenshot({path:output+'/touch-suggestion-390.png'});
+   await touchAccept.tap();
+   await expect(touchAccept).toHaveCount(0);
+   await expect(touchEditor).toBeFocused();
+   const snapAfterTouch=await touchPage.evaluate(()=>window.suggestionFixture.snapshot());
+   assert.ok(snapAfterTouch.draft.length>240,`Expected >240 char draft, got ${snapAfterTouch.draft.length}`);
+   assert.match(snapAfterTouch.draft,/every automated test suite passes cleanly\.$/);
+  }finally{
+   await touchContext.close();
+  }
 
   assert.deepEqual(errors,[]);
   await writeFile(output+'/report.json',JSON.stringify({ok:true,errors},null,2));

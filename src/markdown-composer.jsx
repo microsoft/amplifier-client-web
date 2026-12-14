@@ -1,6 +1,6 @@
-import React,{useId,useLayoutEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Link,Bold,Italic,Code,Strikethrough} from 'lucide-react';
+import {Link,Bold,Italic,Code,Strikethrough,X} from 'lucide-react';
 import 'prosemirror-view/style/prosemirror.css';
 import {EditorView} from 'prosemirror-view';
 import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,composerClipboard,composerFormat,composerMarkAvailable,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark} from './markdown-composer.js';
@@ -31,6 +31,16 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   return inserted;
  };
  const {mode:returnMode}=useComposerReturn(),ownReturnHelpId=useId(),returnHelpId=providedReturnHelpId??ownReturnHelpId;
+ const [coarsePointer,setCoarsePointer]=useState(()=>{try{return !!window.matchMedia?.('(pointer: coarse)')?.matches;}catch{return false;}});
+ useEffect(()=>{
+  let media;
+  try{media=window.matchMedia?.('(pointer: coarse)');}catch{return;}
+  if(!media)return;
+  const sync=()=>setCoarsePointer(!!media.matches);
+  sync();
+  media.addEventListener?.('change',sync);
+  return()=>media.removeEventListener?.('change',sync);
+ },[]);
  const [selection,setSelection]=useState(null),[linkOpen,setLinkOpen]=useState(false),[link,setLink]=useState(''),[linkError,setLinkError]=useState('');
  useLayoutEffect(()=>{
   if(selection&&toolbar.current)return observeComposerToolbar(toolbar.current,selection);
@@ -181,12 +191,12 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  },[value,documentValue]);
  useLayoutEffect(()=>{
   const view=editor.current;if(!view)return;
-  if(ghost)view.dom.setAttribute('aria-description',`Suggested message: ${ghost.text}. Press Tab to use.`);
+  if(ghost)view.dom.setAttribute('aria-description',`Suggested message: ${ghost.text}. ${coarsePointer?'Activate Use suggested message to insert.':'Press Tab to use.'}`);
   else view.dom.removeAttribute('aria-description');
- },[ghost]);
+ },[ghost,coarsePointer]);
  const dismiss=()=>{const view=editor.current;dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);view.focus();};
  const mark=name=>toggleComposerMark(editor.current,name);
- return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom)}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span>{' '}<button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>Tab</kbd></button></div>}</div>{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{selection&&!disabled&&!readOnly&&createPortal(
+ return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom)}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span>{' '}<span className="a-composer-suggestion-actions"><button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>Tab</kbd><span className="a-composer-suggestion-touch-label" aria-hidden="true">Use</span></button><button type="button" className="a-composer-suggestion-dismiss" aria-label="Dismiss suggested message" title="Dismiss suggested message" onMouseDown={event=>event.preventDefault()} onClick={()=>{ghost.dismiss?.();invalidateSuggestion('dismiss');}}><X size={16} aria-hidden="true"/></button></span></div>}</div>{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{selection&&!disabled&&!readOnly&&createPortal(
   <div className="a-composer-format" ref={toolbar} style={{left:selection.left,top:selection.top}} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dismiss();}}}>
    <div role="toolbar" aria-label="Format selected text" className="a-composer-format-row">
     <button type="button" aria-label="Link" disabled={!selection.available.link} title="Link (Ctrl/⌘ K)" aria-pressed={selection.link} onMouseDown={e=>e.preventDefault()} onClick={openLink}><Link size={18}/></button>
