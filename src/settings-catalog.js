@@ -212,6 +212,11 @@ export const settingsCatalog={
     keywords:['another Amplifier','remote computer','linked service','Desktop Companion','Tempo'],
     sections:[section('Linked instances',[control('Connections between Amplifiers',['link computer','remote'])])],
    }),
+   page('remote-sign-in','Sign-in from other devices','Browsers on other devices',{
+    parent:'computers',
+    keywords:['password','remote sign-in','another device','browser sign-in','LAN','Tailnet'],
+    sections:[section('Sign-in from other devices',[control('Set or change the password',['password','remote sign-in','other devices'])])],
+   }),
   ]},
   {id:'appearance',title:'Appearance & notifications',pages:[
    page('appearance','Appearance','Global and This browser appearance profiles remain separate',{
