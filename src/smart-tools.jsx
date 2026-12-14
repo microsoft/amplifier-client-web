@@ -23,6 +23,18 @@ const connectionDetailsReady = row => Array.isArray(row?.tools);
 const title = name => name.replace(/[_.-]+/g, ' ').replace(/^./, character => character.toUpperCase());
 const sourceOf = row => row?.repository || row?.repo || row?.url || '';
 const phaseOf = operation => working(operation) ? 'working' : failed(operation) ? 'error' : 'ready';
+const isInternalInstallation = row => !!(row?.runnerCandidate || row?.internalRole === 'test-runner');
+const isInternalServer = row => row?.integration === 'amplifier-reach';
+const isCliReady = item => item?.cliReady === true || (Array.isArray(item?.descriptor?.cli_argv) && item.descriptor.cli_argv.length > 0);
+const everydayStatus = server => {
+  const state = server?.connectionState || server?.status || '';
+  if (state === 'ready' || state === 'connected') return 'Connected';
+  if (state === 'auth-required') return 'Sign-in required';
+  if (state === 'account-review') return 'Review account';
+  if (state === 'error' || server?.error) return 'Needs attention';
+  if (server?.autoConnect && server?.transport === 'stdio' && !server?.userDisconnected) return 'Ready';
+  return 'Not connected';
+};
 const actionMessages = {'smartTools.catalog':'Catalog refreshed', 'smartTools.inspect':'Source inspected', 'smartTools.install':'Installation complete', 'smartTools.configure':'Connection saved', 'smartTools.connect':'Connected', 'smartTools.disconnect':'Disconnected', 'smartTools.remove':'Connection removed', 'smartTools.call':'Tool finished', 'smartTools.open':'Opened in canvas', 'smartTools.reconnect':'Reconnected', 'smartTools.schemas':'Tool fields loaded', 'smartTools.discover':'Tool definitions found', 'smartTools.uninstall':'Package uninstalled', 'smartTools.authStart':'Sign-in started', 'smartTools.authCancel':'Sign-in cancelled', 'smartTools.authForget':'Local sign-in removed', 'smartTools.accountAccept':'Account change accepted; reconnect explicitly'};
 
 function SetupRequirements({value}) {
@@ -154,6 +166,14 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
     argumentForm.current?.querySelectorAll('input,select,textarea').forEach(control => {if(control.id===id||control.id==='smart-tool-json')control.focus();});
   }, [argumentError]);
   const smart = state.smartTools || {}, servers = list(smart.servers), catalog = list(smart.catalog), installations = list(smart.installations).filter(row=>!row.supersededBy&&!row.stagedFrom), operations = list(smart.operations);
+  const simpleInstallations = simple ? installations.filter(row => !isInternalInstallation(row)) : installations;
+  const simpleServers = simple ? servers.filter(row => !isInternalServer(row)) : servers;
+  const linkedServerByInstallId = new Map();
+  for (const row of simpleServers) {
+    if (row.installationId && !linkedServerByInstallId.has(row.installationId)) linkedServerByInstallId.set(row.installationId, row);
+  }
+  const simpleInstallIds = new Set(simpleInstallations.map(item => item.id));
+  const standaloneServers = simple ? simpleServers.filter(row => !row.installationId || !simpleInstallIds.has(row.installationId)) : servers;
   const server = servers.find(item => item.id === editor.serverId);
   const tools = list(server?.tools).filter(item => (item._meta?.ui?.visibility || ['model','app']).includes('model')), selectedTool = tools.find(item => item.name === editor.toolName);
   const tool = selectedTool && {...selectedTool,...(server?.loadedSchemaRevision === server?.catalogRevision ? server?.loadedSchemas?.[editor.toolName] : {})};
@@ -186,7 +206,7 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
     editor.page === 'connection' ? item.action === 'smartTools.configure' && (item.target?.id || '') === connection.id :
     ['server','tool'].includes(editor.page) ? item.target?.id === server?.id : false
   ));
-  const [shownServers, serverFilter] = useListFilter(state, act, 'smart-tool-connections', servers, row => [row.name,row.command,row.status], 'Filter connections');
+  const [shownServers, serverFilter] = useListFilter(state, act, 'smart-tool-connections', simple ? standaloneServers : servers, row => [row.name,row.command,row.status], 'Filter connections');
   const [shownCatalog, catalogFilter, catalogQuery] = useListFilter(state, act, 'smart-tool-catalog', catalog, row => [row.name,row.id,row.description,sourceOf(row)], simple?'Search tools':'Filter catalog',{simple});
   const [shownTools, toolFilter] = useListFilter(state, act, 'smart-tool-actions-'+(server?.id || ''), tools, row => [row.name,row.title,row.description], 'Filter tools');
   const batch=operation('smartTools.installBatch'), batchBusy=working(batch);
@@ -263,9 +283,14 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
       </>:null}
     </ActivityRegion>}
     {simple&&editor.page==='home'&&<section className="a-installed-tools" aria-label="Installed tools">
-      {!installations.length&&!servers.length?<div className="a-ai-welcome"><Box aria-hidden="true"/><h4>No additional tools installed</h4><p>Find tools for your work in the catalog, or add one using its GitHub URL.</p><button className="a-primary" onClick={()=>{navigate('catalog');if(!catalog.length)run('smartTools.catalog')}}>Explore tool catalog</button></div>:<>
-       {!!installations.length&&<div className="a-everyday-list">{installations.map((item,index)=><CollectionRow key={item.id||index} id={item.id||String(index)} label={item.name||item.manifest?.name||sourceOf(item)} description={servers.some(row=>row.installationId===item.id)?'Installed · connection configured':'Installed · finish setup'} onSelect={()=>finishInstallation(item)}/>)}</div>}
-       {!!servers.length&&<><h4>Connected services</h4>{servers.length>6&&serverFilter}<div className="a-everyday-list">{shownServers.map(item=><CollectionRow key={item.id} id={item.id} label={item.name} description={item.connectionState||(item.error?'Needs attention':item.status||'Not connected')} onSelect={()=>navigate('server',{serverId:item.id})}/>)}</div></>}
+      {!simpleInstallations.length&&!standaloneServers.length?<div className="a-ai-welcome"><Box aria-hidden="true"/><h4>No additional tools installed</h4><p>Find tools for your work in the catalog, or add one using its GitHub URL.</p><button className="a-primary" onClick={()=>{navigate('catalog');if(!catalog.length)run('smartTools.catalog')}}>Explore tool catalog</button></div>:<>
+       {!!simpleInstallations.length&&<div className="a-everyday-list">{simpleInstallations.map((item,index)=>{
+         const linked=linkedServerByInstallId.get(item.id);
+         const label=item.name||item.manifest?.name||linked?.name||sourceOf(item);
+         const description=linked?everydayStatus(linked):isCliReady(item)?'Ready':'Installed · finish setup';
+         return <CollectionRow key={item.id||index} id={item.id||String(index)} label={label} description={description} onSelect={()=>linked?navigate('server',{serverId:linked.id}):finishInstallation(item)}/>;
+       })}</div>}
+       {!!standaloneServers.length&&<><h4>Connected services</h4>{standaloneServers.length>6&&serverFilter}<div className="a-everyday-list">{shownServers.map(item=><CollectionRow key={item.id} id={item.id} label={item.name} description={everydayStatus(item)} onSelect={()=>navigate('server',{serverId:item.id})}/>)}</div></>}
       </>}
     </section>}
     {editor.page!=='catalog'&&!(simple&&editor.page==='home')&&<Collection label="configurations" detailOpen={editor.page!=='home'} onBack={()=>navigate('home')} list={<>{servers.length>6&&serverFilter}{servers.length>0&&<div className="a-smart-heading"><h4>Connections</h4><small>{servers.filter(item=>['ready','connected'].includes(item.status)).length} ready · {servers.length} configured</small></div>}{shownServers.map(item=><CollectionRow key={item.id} id={item.id} label={item.name} description={(item.connectionState||(item.error?'Needs attention':item.status||'Not connected'))+(item.tools?.length?` · ${item.tools.length} tools`:'')+(item.uiCapable||item.tools?.some(tool=>tool._meta?.ui?.resourceUri)?' · Canvas views':'')} selected={item.id===server?.id} onSelect={()=>navigate('server',{serverId:item.id})}/>)}<div className="a-smart-heading"><h4>{simple?'Installed tools':'Installed packages'}</h4><small>{installations.length}</small></div>{installations.map((item,index)=><CollectionRow key={item.id||index} id={item.id||String(index)} label={item.name||item.manifest?.name||sourceOf(item)} description={simple?(servers.some(server=>server.installationId===item.id)?'Installed · connection configured':'Installed · finish setup'):item.version||item.commit?.slice(0,8)||'Installed'} selected={editor.page==='source'&&sourceOf(item)===editor.repository} onSelect={()=>finishInstallation(item)}/>)}{!servers.length&&!installations.length&&<div className="a-smart-empty"><h4>No additional tools installed</h4><p>Choose a tool from the catalog, add a GitHub URL, or connect an MCP service.</p></div>}</>}>
