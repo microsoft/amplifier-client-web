@@ -285,6 +285,8 @@ test('Send keeps a focus ring that can be seen; the composer boundary and the ot
  // Send is filled with the accent; its accent ring is only visible outside the fill.
  assert.ok(send>inside,'Send overrides the inside ring after it');
  assert.equal(css.split('.a-send:focus-visible').length,2,'one rule decides the Send ring');
+ const editor=css.indexOf('#amp-one .a-compact-composer .a-compose-surface :is(.a-markdown-composer,textarea):focus-visible{');
+ assert.ok(editor>inside&&/outline:none;box-shadow:none;/.test(css.slice(editor,editor+160)),'the inner composer editor defers focus ring styling to .a-compose-surface:focus-within');
 });
 
 test('dismissing a banner above .a-layout lifts --a-composer-visible-panel-height without a window resize',()=>{
