@@ -49,12 +49,21 @@ test('suggestionsEnabled defaults to ON and respects explicit false',()=>{
  assert.equal(suggestionsEnabled({settings:{chatHelpers:{suggestedMessages:false}}}),false);
 });
 
-test('suggestionText rejects control chars, newlines and overly long text',()=>{
+test('suggestionText rejects control chars and newlines while accepting full-length single-paragraph text',()=>{
  assert.equal(suggestionText('  Run the tests next  '),'Run the tests next');
  assert.equal(suggestionText('   '),null);
  assert.equal(suggestionText('line1\nline2'),null);
- assert.equal(suggestionText('a'.repeat(240)),'a'.repeat(240));
- assert.equal(suggestionText('a'.repeat(241)),null);
+ assert.equal(suggestionText('trailing\n'),null);
+ assert.equal(suggestionText('col1\tcol2'),null);
+ assert.equal(suggestionText('line1\u2028line2'),null);
+ assert.equal(suggestionText('bidi\u202etext'),null);
+ assert.equal(suggestionText('isolate\u2066text'),null);
+ const longSuggestion='Proceed with Option A and keep the rendering pipeline unified across external and local views. Start implementation and local testing first, verify the security and upgrade assumptions before shipping, and prepare the release notes once every check passes.';
+ assert.ok(longSuggestion.length>240);
+ assert.equal(suggestionText(longSuggestion),longSuggestion);
+ const veryLong='word '.repeat(300).trim();
+ assert.equal(suggestionText(veryLong),veryLong);
+ assert.equal(suggestionText('a'.repeat(300)+'\nmore'),null);
  assert.equal(suggestionText(null),null);
 });
 
@@ -113,6 +122,13 @@ test('insertComposerSuggestion inserts literal text in one undoable step',()=>{
  assert.equal(composerMarkdown(state.doc),'');
  assert.equal(redo(state,tr=>view.dispatch(tr)),true);
  assert.equal(composerMarkdown(state.doc),'\\*\\*literal\\*\\* suggestion');
+
+ // Full long suggestion (>240 chars) inserts intact without truncation.
+ state=composerState('');
+ const longText='Step through the migration checklist carefully. '.repeat(12).trim();
+ assert.ok(longText.length>500);
+ assert.equal(insertComposerSuggestion(view,longText),true);
+ assert.equal(composerMarkdown(state.doc),longText);
 });
 
 test('MarkdownComposer renders ghost suggestion inline as the placeholder with Tab hint and no banner',()=>{
