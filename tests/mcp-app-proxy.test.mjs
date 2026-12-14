@@ -8,15 +8,23 @@ const origin='https://sandbox.example',host='https://host.example',nonce='123456
 const ready={jsonrpc:'2.0',method:PROXY_READY,params:{_meta:{[SANDBOX_NONCE]:nonce}}};
 const descriptor=(url=`${origin}/sandbox.html#${new URLSearchParams({parentOrigin:host,nonce})}`)=>({proxyUrl:url,proxyOrigin:new URL(url).origin,hostOrigin:host,nonce,html:'<p>App</p>',csp:{},permissions:{}});
 
-test('proxy descriptor requires real origin and hostname isolation, exact parent/nonce and safe transport',()=>{
+test('proxy descriptor requires real origin isolation, exact parent/nonce and safe transport',()=>{
  assert.equal(sandboxDescriptor(descriptor(),host).nonce,nonce);
- for(const url of [`${host}/sandbox.html#parentOrigin=${host}&nonce=${nonce}`,`https://host.example:9443/sandbox.html#parentOrigin=${host}&nonce=${nonce}`,`${origin}/sandbox.html#parentOrigin=https://wrong.example&nonce=${nonce}`,`${origin}/sandbox.html?token=secret#parentOrigin=${host}&nonce=${nonce}`,`${origin}/document#parentOrigin=${host}&nonce=${nonce}`,'data:text/html,<p>app</p>'])assert.throws(()=>sandboxDescriptor(descriptor(url),host));
+ // Option A: same-hostname different-port is a distinct RFC 6454 origin (for remote/mobile/Tailscale without extra domains).
+ const portIsolated=`https://host.example:9443/sandbox.html#${new URLSearchParams({parentOrigin:host,nonce})}`;
+ assert.equal(sandboxDescriptor(descriptor(portIsolated),host).proxyOrigin,'https://host.example:9443');
+ for(const url of [`${host}/sandbox.html#parentOrigin=${host}&nonce=${nonce}`,`${origin}/sandbox.html#parentOrigin=https://wrong.example&nonce=${nonce}`,`${origin}/sandbox.html?token=secret#parentOrigin=${host}&nonce=${nonce}`,`${origin}/document#parentOrigin=${host}&nonce=${nonce}`,'data:text/html,<p>app</p>'])assert.throws(()=>sandboxDescriptor(descriptor(url),host));
  assert.throws(()=>sandboxDescriptor({...descriptor(),nonce:'other'},host));
  const localHost='http://localhost:8765',localProxy='http://mcp.localhost:8942';
  const local={...descriptor(),hostOrigin:localHost,proxyOrigin:localProxy,proxyUrl:`${localProxy}/sandbox.html#${new URLSearchParams({parentOrigin:localHost,nonce})}`};
  assert.equal(sandboxDescriptor(local,localHost).proxyOrigin,localProxy);
- for(const origin of ['http://localhost:8942','http://127.0.0.1:8942','http://[::1]:8942','http://mcp.localhost.evil.test:8942','http://remote.example:8942']){
-  assert.throws(()=>sandboxDescriptor({...local,proxyOrigin:origin,proxyUrl:`${origin}/sandbox.html#${new URLSearchParams({parentOrigin:localHost,nonce})}`},localHost));
+ // Option A: opposite-loopback and different-port loopback origins are valid distinct origins.
+ for(const allowed of ['http://127.0.0.1:8942','http://[::1]:8942','http://localhost:8942']){
+  assert.equal(sandboxDescriptor({...local,proxyOrigin:allowed,proxyUrl:`${allowed}/sandbox.html#${new URLSearchParams({parentOrigin:localHost,nonce})}`},localHost).proxyOrigin,allowed);
+ }
+ // Same origin on loopback must still be rejected; non-loopback HTTP must still be rejected.
+ for(const rejected of [localHost,'http://mcp.localhost.evil.test:8942','http://remote.example:8942']){
+  assert.throws(()=>sandboxDescriptor({...local,proxyOrigin:rejected,proxyUrl:`${rejected}/sandbox.html#${new URLSearchParams({parentOrigin:localHost,nonce})}`},localHost));
  }
  assert.throws(()=>sandboxDescriptor({...local,hostOrigin:host,proxyUrl:`${localProxy}/sandbox.html#${new URLSearchParams({parentOrigin:host,nonce})}`},host),'HTTPS host cannot embed an HTTP local proxy');
 });
@@ -79,4 +87,36 @@ test('actual static relay accepts one bound resource and only its opaque child, 
  deliver(child,'null',call);assert.equal(posted.length,2);assert.equal(posted[1].origin,host);
  deliver(parent,host,{jsonrpc:'2.0',id:4,result:{content:[]}});assert.equal(childPosts.length,1);
  listeners.pagehide();assert.equal(listeners.message,undefined);
+});
+
+test('static relay admits same-hostname different-port origin while still rejecting same-origin',()=>{
+ const run=(proxyOrigin,proxyHost)=>{
+  const posted=[];
+  const inner={setAttribute(){},contentWindow:{postMessage(){}}};
+  const window={parent:{postMessage:(message,target)=>posted.push({message,target})},addEventListener(){},removeEventListener(){}};
+  const document={body:{appendChild(){}},createElement:()=>inner};
+  vm.runInNewContext(readFileSync(new URL('../public/assets/sandbox-proxy.js',import.meta.url),'utf8'),{window,document,location:{origin:proxyOrigin,hostname:proxyHost,hash:'#'+new URLSearchParams({parentOrigin:host,nonce})},URL,URLSearchParams});
+  return posted;
+ };
+ assert.equal(run('https://host.example:9443','host.example').length,1);
+ assert.equal(run(host,'host.example').length,0);
+});
+
+test('proxy descriptor validates ordered fallbackProxies candidates and rejects invalid fallbacks',()=>{
+ const fbNonce='fedcba0987654321fedcba0987654321';
+ const fbOrigin='https://host.example:9443';
+ const withFallbacks={
+  ...descriptor(),
+  fallbackProxies:[{proxyOrigin:fbOrigin,nonce:fbNonce,proxyUrl:`${fbOrigin}/sandbox.html#${new URLSearchParams({parentOrigin:host,nonce:fbNonce})}`}],
+ };
+ const parsed=sandboxDescriptor(withFallbacks,host);
+ assert.equal(parsed.candidates.length,2);
+ assert.equal(parsed.candidates[0].proxyOrigin,origin);
+ assert.equal(parsed.candidates[1].proxyOrigin,fbOrigin);
+ assert.equal(parsed.candidates[1].nonce,fbNonce);
+ // Same-origin fallback must be rejected.
+ assert.throws(()=>sandboxDescriptor({
+  ...descriptor(),
+  fallbackProxies:[{proxyOrigin:host,nonce:fbNonce,proxyUrl:`${host}/sandbox.html#${new URLSearchParams({parentOrigin:host,nonce:fbNonce})}`}],
+ },host));
 });
