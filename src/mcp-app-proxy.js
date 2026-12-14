@@ -6,15 +6,23 @@ export const PROXY_READY='ui/notifications/sandbox-proxy-ready';
 export const RESOURCE_READY='ui/notifications/sandbox-resource-ready';
 const loopback=hostname=>['localhost','127.0.0.1','[::1]'].includes(hostname)||hostname.endsWith('.localhost');
 
-export function sandboxDescriptor(value,hostOrigin){
- const host=new URL(hostOrigin),proxy=new URL(value?.proxyUrl);
- if(value.hostOrigin!==host.origin||value.proxyOrigin!==proxy.origin||host.origin===proxy.origin||host.hostname===proxy.hostname||['localhost','127.0.0.1','[::1]'].includes(proxy.hostname))throw Error('The tool sandbox must use a dedicated separate hostname from Amplifier.');
+function validateCandidate(candidate,host,hostOrigin){
+ const proxy=new URL(candidate?.proxyUrl);
+ if(candidate.proxyOrigin!==proxy.origin||host.origin===proxy.origin)throw Error('The tool sandbox must use a separate origin from Amplifier.');
  if(proxy.username||proxy.password||proxy.pathname!=='/sandbox.html'||proxy.search)throw Error('The tool sandbox address is invalid.');
  if(proxy.protocol!=='https:'&&!(proxy.protocol==='http:'&&host.protocol==='http:'&&loopback(proxy.hostname)&&loopback(host.hostname)))throw Error('The tool sandbox requires HTTPS outside local development.');
- if(typeof value.html!=='string'||!value.csp||!value.permissions)throw Error('The saved tool resource is incomplete.');
  const parameters=new URLSearchParams(proxy.hash.slice(1)),nonce=parameters.get('nonce');
- if(parameters.get('parentOrigin')!==host.origin||!nonce||!/^[A-Za-z0-9_-]{16,128}$/.test(nonce)||value.nonce!==nonce)throw Error('The tool sandbox frame binding is invalid.');
- return {...value,proxyUrl:proxy.href,nonce};
+ if(parameters.get('parentOrigin')!==hostOrigin||!nonce||!/^[A-Za-z0-9_-]{16,128}$/.test(nonce)||candidate.nonce!==nonce)throw Error('The tool sandbox frame binding is invalid.');
+ return {proxyUrl:proxy.href,proxyOrigin:proxy.origin,nonce};
+}
+
+export function sandboxDescriptor(value,hostOrigin){
+ const host=new URL(hostOrigin);
+ if(value?.hostOrigin!==host.origin)throw Error('The tool sandbox must use a separate origin from Amplifier.');
+ const primary=validateCandidate(value,host,host.origin);
+ if(typeof value.html!=='string'||!value.csp||!value.permissions)throw Error('The saved tool resource is incomplete.');
+ const fallbacks=Array.isArray(value.fallbackProxies)?value.fallbackProxies.map(item=>validateCandidate(item,host,host.origin)):[];
+ return {...value,...primary,candidates:[primary,...fallbacks]};
 }
 
 // The stock SDK transport authenticates the source window, but not its origin.
