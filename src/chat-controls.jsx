@@ -214,7 +214,7 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
  const sliderPosition=defaultPosition?choices.indexOf(draft.effort):Math.max(0,choices.indexOf(effort));
  const touched=useRef(false),draftRevision=useRef({sessionId,revision:nextMessageRevision});
  if(draftRevision.current.sessionId!==sessionId){touched.current=false;draftRevision.current={sessionId,revision:nextMessageRevision}}
- const discovery=useDraftDiscovery({enabled:isDraft,setup,defaults,configurationRevision,hostInstanceId:state.hostInstanceId,act,needsProviders:draftCatalog===EMPTY});
+ const discovery=useDraftDiscovery({enabled:isDraft,setup,defaults,configurationRevision,hostInstanceId:state.client?.hostInstanceId??state.hostInstanceId,act,needsProviders:draftCatalog===EMPTY});
  useEffect(()=>{
   if(open&&!touched.current){draftRevision.current={sessionId,revision:nextMessageRevision};const instance=effective.instance||effective.id||draft.instance||'',row=providers.find(p=>p.id===instance);edit({instance,model:effective.model||draft.model||row?.info?.defaults?.model||'',effort:explicitEffort})}
  },[open,sessionId,nextMessageRevision,providers.map(row=>row.id).join('|'),effective.instance,effective.id,effective.model,explicitEffort]);
