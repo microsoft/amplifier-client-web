@@ -1,23 +1,24 @@
 import React,{useId,useSyncExternalStore} from 'react';
-import {createReadingPreference} from './chat-reading.js';
+import {createReadingPreference,createSendScrollPreference} from './chat-reading.js';
 
-const preference=createReadingPreference();
-export const useReadingPreference=()=>useSyncExternalStore(preference.subscribe,preference.getSnapshot,preference.getSnapshot);
+const sendPreference=createSendScrollPreference();
+const legacyPreference=createReadingPreference();
+export const useSendScrollPreference=()=>useSyncExternalStore(sendPreference.subscribe,sendPreference.getSnapshot,sendPreference.getSnapshot);
+export const useReadingPreference=()=>useSyncExternalStore(legacyPreference.subscribe,legacyPreference.getSnapshot,legacyPreference.getSnapshot);
 export function ReadingSettings(){
- const {value,error}=useReadingPreference(),id=useId();
- return <section className="a-appearance-settings a-appearance-preference-group" aria-labelledby={id}>
-  <h2 id={id}>Reading</h2>
-  <div className="a-appearance-option" data-reading-preference>
-   <div className="a-appearance-option-description">
-    <h3><label htmlFor={id+'-return'}>When returning to a chat</label></h3>
-    <p id={id+'-help'}>This browser only, separate from appearance profiles. Manual scrollback is always restored. End &amp; follow is also available in the chat.</p>
+ const {value,error}=useSendScrollPreference(),id=useId();
+ return <section className="a-writing-settings" aria-labelledby={id}>
+  <h4 id={id}>Reading &amp; scrolling</h4>
+  <div className="a-settings-row" data-reading-preference>
+   <div>
+    <label htmlFor={id+'-send-scroll'}>When sending a message</label>
+    <p id={id+'-help'}>This browser only. Manual scrollback is always remembered; returning to a chat you left at the bottom shows the newest message.</p>
     {error&&<p role="alert">{error}</p>}
    </div>
-   <div className="a-appearance-control">
-    <select id={id+'-return'} value={value} aria-describedby={id+'-help'} onChange={event=>preference.set(event.target.value)}>
-     <option value="unseen">First unseen response</option>
-     <option value="latest">Latest response</option>
-     <option value="follow">End &amp; follow</option>
+   <div>
+    <select id={id+'-send-scroll'} value={value} aria-describedby={id+'-help'} onChange={event=>sendPreference.set(event.target.value)}>
+     <option value="pin">Stay at start of reply</option>
+     <option value="follow">Follow live output</option>
     </select>
    </div>
   </div>

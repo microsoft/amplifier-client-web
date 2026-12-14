@@ -25,11 +25,11 @@ import {suggestionScope,suggestionOutboxPending,chatHelpersSupported,suggestionS
 import {clearChatHelpers} from './chat-helpers-settings.jsx';
 import {ComposerReturnHelp} from './composer-return-preference.jsx';
 import {automaticReturnMode} from './composer-return.js';
-import {ReadingSettings,useReadingPreference} from './chat-reading-preference.jsx';
+import {useSendScrollPreference} from './chat-reading-preference.jsx';
 import {LayoutSettings,useLayoutPreference,useChatColumn} from './chat-layout-preference.jsx';
 import {createLayoutStarts,applyStartingLayout,layoutCommand} from './chat-layout-start.js';
 import {sidebarPreferences} from './sidebar-preferences.js';
-import {readingResponses,transcriptVisible} from './chat-reading.js';
+import {transcriptVisible} from './chat-reading.js';
 import {ReadingSettleBoundary,TranscriptViewport} from './transcript-viewport.jsx';
 import {noticeRowId,interleaveNotices,stableNoticeAnchor} from './transcript-notices.js';
 import {ComposerAdd} from './composer-add.jsx';
@@ -974,8 +974,8 @@ function App(){
 
  const readingWindowLoader=useRef(null),readingReference=useRef(null),revealLoadedMessage=useRef(null),readingContext=useRef(null);
  revealLoadedMessage.current=ensureMessageVisible;
- const readingPreference=useReadingPreference();
- readingContext.current={session,preference:readingPreference.value,state,navigationNarrow,compactCanvas:narrow,peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active};
+ const sendScrollPreference=useSendScrollPreference();
+ readingContext.current={session,sendPreference:sendScrollPreference.value,state,navigationNarrow,compactCanvas:narrow,peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active};
  readingReference.current=(id,messageId)=>session?.id===id?messages.find(row=>row.id===messageId)?.sourceReference:null;
  readingWindowLoader.current=async(id,messageId,isCurrent,reference)=>{
   if(session?.id!==id)return false;
@@ -991,8 +991,7 @@ function App(){
  useLayoutEffect(()=>{if(!messagesPane.current)return;const scroll=createChatScroll(messagesPane.current,stickToBottom,setAwayFromBottom,{
   loadAnchor:(...args)=>readingWindowLoader.current?.(...args),
   readingReference:(...args)=>readingReference.current?.(...args),
-  readingResponses:id=>readingContext.current?.session?.id===id?readingResponses(readingContext.current.session):[],
-  returnPreference:()=>readingContext.current?.preference,
+  sendPreference:()=>readingContext.current?.sendPreference,
   isVisible:()=>transcriptVisible(readingContext.current?.state,{
    ...readingContext.current,canvasOverlay:messagesPane.current?.closest('.a-layout')?.dataset.canvasOverlay==='true',
   }),
@@ -1366,7 +1365,7 @@ function App(){
  };
  const suggestionOwner=suggestionScope(state);
  const helpersSupported=useMemo(()=>suggestionOwner&&suggestionOwner===hostCatalog?.scope?chatHelpersSupported(state,hostCatalog.rows):chatHelpersSupported(state),[hostCatalog,suggestionOwner,state]);
- const settingsSurface=<SettingsExperience chatHelpersSupported={helpersSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><ReadingSettings/><LayoutSettings/></>}/>;
+ const settingsSurface=<SettingsExperience chatHelpersSupported={helpersSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><LayoutSettings/></>}/>;
  const browsing=workSurface(state)!=='chat';
  const beginAnswerFocus=(form,args,scope)=>{
   const pane=messagesPane.current,origin=document.activeElement,section=form?.closest('[data-part="questions"]');
@@ -1625,7 +1624,7 @@ function App(){
      return digest===quote.sourceDigest?'Original revealed. Saved quotation is unchanged.':'Source changed since quoting. The earlier snapshot is retained.';
     }} onFiles={addFiles} disabled={executionUnavailable} readOnly={referencingDraft||!!state?.draftNavigationPending} pasteDisabled={historyPending}/>
     {visibleQuoteNotice(quoteNotice,session?.id)&&<small role="status">{visibleQuoteNotice(quoteNotice,session?.id)}</small>}
-    {quoteReturn&&quoteReturn.sid===session?.id&&<button type="button" className="a-link" onClick={()=>{if(messagesPane.current)messagesPane.current.scrollTop=quoteReturn.top;const button=quoteReturn.button;setQuoteReturn(null);if(button?.isConnected&&button.getClientRects().length)button.focus({preventScroll:true});else composerRef.current?.focus({preventScroll:true});}}>Return to reading position</button>}
+    {quoteReturn&&quoteReturn.sid===session?.id&&<button type="button" className="a-link" onClick={()=>{if(chatScroll.current)chatScroll.current.restoreTop(quoteReturn.top);else if(messagesPane.current)messagesPane.current.scrollTop=quoteReturn.top;const button=quoteReturn.button;setQuoteReturn(null);if(button?.isConnected&&button.getClientRects().length)button.focus({preventScroll:true});else composerRef.current?.focus({preventScroll:true});}}>Return to reading position</button>}
     </div>
     <div role="status" aria-live="polite" aria-atomic="true" className="a-sr-only">{sendingHere?'Sending message…':''}</div>
     {!externalConversation&&<ComposerAdd sessionId={session?.id} panel={settingsRoute||null} disabled={uploading||executionUnavailable||historyPending} accessDisabled={browsing} computerOption={ComputerPicker} onFiles={kind=>{fileInput.current.accept=kind==='image'?'image/*':'';fileInput.current.click()}} onAccess={()=>open('chat-write-files')}><input ref={fileInput} type="file" multiple className="a-file-input" aria-label="Attach files" data-action="attachment.add" onChange={e=>{addFiles([...e.target.files]);e.target.value=''}}/></ComposerAdd>}

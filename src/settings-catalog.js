@@ -16,7 +16,7 @@ export const settingsCatalog={
    page('chat-input','Chat & input','Each option names whether it affects this browser or this Amplifier',{
     readActions:['providers.chatHelpers','providers.list','providers.models'],
     writeActions:['providers.configureChatHelpers'],
-    keywords:['chat helpers','keyboard','Enter','Return','automatic chat names','suggested messages'],
+    keywords:['chat helpers','keyboard','Enter','Return','automatic chat names','suggested messages','scroll','auto-scroll','reading'],
     sections:[
      section('Chat helpers',[
       control('Automatic chat names',['auto name','chat title'],['providers.chatHelpers'],['providers.configureChatHelpers']),
@@ -28,6 +28,9 @@ export const settingsCatalog={
      ]),
      section('Writing',[
       control('Enter / Return key',['Enter key','Return key','send on Enter','new line'],[],[],'This browser'),
+     ]),
+     section('Reading & scrolling',[
+      control('When sending a message',['scroll','auto-scroll','follow live output','stay at start of reply','pinned anchor','reading'],[],[],'This browser'),
      ]),
     ],
    }),

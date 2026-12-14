@@ -204,49 +204,33 @@ try{
   console.log('QUESTION-AND-FOOTER',JSON.stringify({...size,detail,questionNavigation:true,outerScrollTop:0,footerBefore,footerAfter}));
   if(detail!=='standard'){await page.close();continue}
   const append=async(id,text)=>{state={...state,revision:state.revision+1,sessions:state.sessions.map(row=>({...row,messages:[...row.messages,{id,role:'assistant',inputId:id,text}]}))};await page.evaluate(value=>window.emitState(value),shell.state())};
-  const readEnd=async id=>{
-   const answer=pane.locator(`[data-message-id="${id}"]`);
-   await expect(answer).toBeAttached();
-   await answer.evaluate(node=>{
-    const el=node.closest('.a-messages'),bounds=el.getBoundingClientRect();
-    el.scrollTop+=node.getBoundingClientRect().bottom-(bounds.top+bounds.height/2);
-    el.dispatchEvent(new Event('scroll'));
-   });
-   await expect.poll(()=>page.evaluate(id=>!!JSON.parse(sessionStorage.getItem('amplifier.chat-reading.v1')||'{}').chat?.responses?.[id],id)).toBe(true);
-  };
   await append('follow-growth','Synthetic appended response\n\n'.repeat(35));
   await expect(pane.locator('[data-message-id="follow-growth"]')).toBeAttached();
   await expect.poll(()=>pane.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(2);
-  // Decisions can occupy the visible tail. Read this response's actual end
-  // before exercising return to the first unread response.
-  await readEnd('follow-growth');
+  // Leaving the chat at the bottom and returning after a long newer reply lands
+  // at the start of the newest message with End & follow immediately available.
+  state={...state,revision:state.revision+1,selectedSessionId:'other',sessions:[...state.sessions,{id:'other',sessionKind:'root',title:'Other',workspace:'/fixture',workspaceId:'project',status:'idle',historyLoaded:true,messages:[{id:'o1',role:'user',text:'Hi'}],workers:[]}]};
+  await page.evaluate(value=>window.emitState(value),shell.state());
+  await expect(pane.locator('[data-message-id="o1"]')).toBeAttached();
+  await append('newest-away','Newest response while away\n\n'.repeat(50));
+  state={...state,revision:state.revision+1,selectedSessionId:'chat'};
+  await page.evaluate(value=>window.emitState(value),shell.state());
+  await expect(pane.locator('[data-message-id="newest-away"]')).toBeAttached();
+  await expect.poll(()=>pane.evaluate(el=>el.querySelector('[data-message-id="newest-away"]').getBoundingClientRect().top-el.getBoundingClientRect().top)).toBeCloseTo(16,0);
+  await expect(jump).toBeVisible();
   await jump.click();
-  // Hidden DOM does not count as reading. Simulated document visibility is
-  // synthetic browser evidence, not physical OS visibility/AT acceptance.
-  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))});
-  const before=await pane.evaluate(el=>el.scrollTop);
-  await append('first-unseen','First unseen synthetic response\n\n'.repeat(50));
-  await append('second-unseen','Second unseen synthetic response\n\n'.repeat(50));
-  assert.equal(await pane.evaluate(el=>el.scrollTop),before);
-  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'))});
-  await expect.poll(()=>pane.evaluate(el=>el.querySelector('[data-message-id="first-unseen"]').getBoundingClientRect().top-el.getBoundingClientRect().top)).toBeCloseTo(16,0);
-  await expect(jump).toBeVisible();await readEnd('first-unseen');await readEnd('second-unseen');await jump.click();
   await expect.poll(()=>pane.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThan(2);
-  for(const kind of ['modal','native-modal',...(size.width<=640?['canvas','navigation']:[])]){
-   const cover=kind==='modal'?{panel:'chat-help'}:kind==='navigation'?{navExpanded:true}:{};
-   state={...state,revision:state.revision+1,view:{...state.view,...cover},canvas:{...state.canvas,open:kind==='canvas',placeholder:true}};
-   await page.evaluate(value=>window.emitState(value),shell.state());
-   if(kind==='native-modal')await page.evaluate(()=>{const dialog=document.createElement('dialog');dialog.id='synthetic-modal';dialog.innerHTML='<p>Synthetic preview</p><button>Close</button>';document.body.append(dialog);dialog.showModal()});
-   const top=await pane.evaluate(el=>el.scrollTop),id='occluded-'+kind;
-   await append(id,'Occluded synthetic response\n\n'.repeat(35));
-   assert.equal(await pane.evaluate(el=>el.scrollTop),top,'no follow behind '+kind);
-   state={...state,revision:state.revision+1,view:{...state.view,panel:null,navExpanded:false},canvas:{...state.canvas,open:false}};
-   if(kind==='native-modal')await page.evaluate(()=>{const dialog=document.querySelector('#synthetic-modal');dialog.close();dialog.remove()});
-   await page.evaluate(value=>window.emitState(value),shell.state());
-   await expect(pane.locator(`[data-message-id="${id}"]`)).toBeAttached();
-   await expect.poll(()=>pane.evaluate((el,id)=>el.querySelector(`[data-message-id="${id}"]`).getBoundingClientRect().top-el.getBoundingClientRect().top,id)).toBeCloseTo(16,0);
-   await readEnd(id);await jump.click();
-  }
+  // Opening and closing a modal or Canvas never hijacks manual scrollback.
+  await pane.hover();await page.mouse.wheel(0,-400);
+  await expect(jump).toBeVisible();
+  const manualTop=await pane.evaluate(el=>el.scrollTop);
+  state={...state,revision:state.revision+1,view:{...state.view,panel:'chat-help'}};
+  await page.evaluate(value=>window.emitState(value),shell.state());
+  await append('during-modal','Response while modal is open\n\n'.repeat(35));
+  state={...state,revision:state.revision+1,view:{...state.view,panel:null}};
+  await page.evaluate(value=>window.emitState(value),shell.state());
+  await expect(pane.locator('[data-message-id="during-modal"]')).toBeAttached();
+  assert.ok(Math.abs(await pane.evaluate(el=>el.scrollTop)-manualTop)<=2,'closing a modal preserves manual scrollback without auto-jumping');
   await page.close();
  }
  assert.deepEqual(errors,[]);

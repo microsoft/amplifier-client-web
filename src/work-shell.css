@@ -265,7 +265,7 @@
 #amp-one .a-transcript-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;isolation:isolate}
 #amp-one.a-chat-shell .a-conversation>.a-transcript-viewport>.a-messages{flex:1 1 0;min-height:0;min-width:0;max-height:none;scroll-padding-block:16px}
 #amp-one .a-transcript-viewport>.a-conversation-rail{inset:16px auto 16px 4px;max-height:calc(100% - 32px)}
-#amp-one .a-chat-jump{position:absolute;inset:auto 0 12px;z-index:6;display:flex;justify-content:center;pointer-events:none;padding:0}
+#amp-one .a-chat-jump{position:absolute;inset:auto 0 var(--a-chat-jump-offset,12px);z-index:6;display:flex;justify-content:center;pointer-events:none;padding:0}
 #amp-one .a-chat-jump button{pointer-events:auto;position:static;display:inline-flex;align-items:center;justify-content:center;min-width:44px;width:44px;min-height:44px;height:44px;padding:0;border:1px solid var(--a-line);background:var(--a-surface);color:var(--a-ink);box-shadow:0 2px 10px #0004;border-radius:50%}
 #amp-one .a-chat-jump[data-question] button{width:auto;gap:8px;padding-inline:14px;border-radius:24px}
 #amp-one .a-chat-jump button:focus-visible{outline:2px solid var(--a-accent);outline-offset:3px}
