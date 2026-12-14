@@ -716,7 +716,7 @@ html,body,#root{height:100%;height:100dvh;overflow:hidden}
 #amp-one.a-chat-shell .a-canvas-body>.a-canvas-empty,
 #amp-one.a-chat-shell .a-canvas-body>.a-canvas-surface,
 #amp-one.a-chat-shell .a-canvas-body>.a-canvas-library{padding:16px;overflow:auto}
-#amp-one.a-chat-shell .a-canvas-body>.a-mcp-app-viewer{flex:1;min-width:0}
+#amp-one.a-chat-shell .a-canvas-body>.a-mcp-app-viewer,#amp-one.a-chat-shell .a-resource-renderer>.a-mcp-app-viewer{flex:1;min-height:0;min-width:0;width:100%}
 #amp-one.a-chat-shell .a-canvas-html{min-height:0}
 #amp-one.a-chat-shell .a-canvas-panel[data-controls="false"] .a-canvas-toolbar:not(.a-diagram-toolbar),
 #amp-one.a-chat-shell .a-canvas-panel[data-controls="false"] .a-canvas-result.success,

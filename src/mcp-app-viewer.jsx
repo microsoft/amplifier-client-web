@@ -323,7 +323,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
   }
   finally{if(revision===reconnectRevision.current)setRecovering(false)}
  };
- return <div className="a-mcp-app-viewer" style={{display:'flex',flexDirection:'column',height:'100%',minHeight:0}}>
+ return <div className="a-mcp-app-viewer" style={{display:'flex',flexDirection:'column',flex:1,width:'100%',height:'100%',minHeight:0}}>
   <CanvasControl inline={status.phase==='error'}><div data-phase={status.phase} className={`a-mcp-status a-canvas-result ${status.phase==='error'?'error':status.phase==='ready'?'success':''}`} role="status">
    {status.phase==='error'?<AlertCircle/>:status.phase==='ready'?<Check/>:<Loader className="a-progress-spinner"/>}<span>{status.text}</span>
    {!canvas.readOnlyVersion&&recovery?.author!=='agent'&&<button type="button" className="a-icon" aria-label={recovering?'Reconnecting tool view…':'Reconnect tool view'} title={recovery?.canReconnect===false?recovery.message:'Reconnect without resetting unfinished inputs'} data-action="smartTools.reconnectView" disabled={recovering||recovery?.canReconnect===false} onClick={()=>reconnect()}><RefreshCw/></button>}
@@ -332,6 +332,6 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
   <CanvasControl inline={recovery?.status!=='ready'}><McpContractReview canvas={canvas} recovery={recovery} command={command} onApplied={()=>refreshConnection.current?.()}/></CanvasControl>
   {toolOperation&&(toolOperation.pendingInput||toolOperation.task||toolOperation.continuation)&&<CanvasControl inline><McpOperation key={toolOperation.id} operation={toolOperation} act={dispatch}/></CanvasControl>}
   {canvas.sharedToolView&&<p className="a-caption">This view shares tool work with the original conversation.</p>}
-  <iframe key={frameVersion} ref={bindFrame} title={canvas.title||'Interactive tool'} className="a-canvas-html" style={{flex:1,minHeight:0}} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"/>
+  <iframe key={frameVersion} ref={bindFrame} title={canvas.title||'Interactive tool'} className="a-canvas-html" style={{flex:'1 1 auto',width:'100%',height:'100%',minHeight:0}} sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"/>
  </div>;
 }
