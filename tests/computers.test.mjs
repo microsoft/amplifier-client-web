@@ -234,3 +234,26 @@ test('unrelated computer failures keep their own recovery while Connect is uncer
  await f.click('Interrupt');assert.ok(button(f.root,'Refresh computer status'));
  assert.equal(button(f.root,'Check connection'),undefined);assert.equal(storage.size,1);
 });
+
+test('integrated Amplifier host uses seamless computer access copy without Reach plumbing',async t=>{
+ const calls=[];
+ let root;
+ await act(async()=>{
+  root=create(React.createElement(ComputersSettings,{
+   state:{selectedSessionId:'a',client},session:{id:'a'},integrated:true,
+   act:async(name,args,options)=>{
+    calls.push({name,args,options});
+    if(name==='computers.list')return {accepted:true,result:report('a',{devices:[]})};
+    return {accepted:true,result:connection(options.id,{ready:false,url:'https://reach.invalid/setup'})};
+   }
+  }),{createNodeMock:()=>({showModal(){},close(){}})});
+ });
+ t.after(()=>act(()=>root.unmount()));
+ await act(async()=>{button(root,'Set up computer access…').props.onClick()});
+ assert.ok(button(root,'Connect this computer'));
+ assert.equal(button(root,'Connect with Amplifier Reach'),undefined);
+ await act(async()=>{await button(root,'Connect this computer').props.onClick()});
+ const text=content(root.root.findByType('dialog'));
+ assert.match(text,/Open computer setup/);
+ assert.doesNotMatch(text,/Amplifier Reach/);
+});
