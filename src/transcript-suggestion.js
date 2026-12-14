@@ -12,7 +12,7 @@ export const suggestionsEnabled=state=>state?.settings?.chatHelpers?.suggestedMe
 
 // Suggestions are private assistance, not draft content or execution commands.
 export function suggestionText(value){
- if(typeof value!=='string'||Array.from(value).length>240||/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(value))return null;
+ if(typeof value!=='string'||/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(value))return null;
  return value.trim()||null;
 }
 
