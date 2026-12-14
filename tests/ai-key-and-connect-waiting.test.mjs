@@ -23,7 +23,7 @@ test('API key password inputs use one-time-code autocomplete so browsers do not 
  }
 });
 
-test('updateOverview suppresses installable and exposes connect when host reports action=connect',()=>{
+test('updateOverview suppresses installable and processing and exposes connect when host reports action=connect',()=>{
  const overview=updateOverview({
   application:{current:'0.143.0',status:'current'},
   items:[{id:'bundle',kind:'component',status:'update'}],
@@ -31,9 +31,10 @@ test('updateOverview suppresses installable and exposes connect when host report
  });
  assert.equal(overview.connect,true);
  assert.equal(overview.installable,false);
+ assert.equal(overview.processing,false);
 });
 
-test('UpdateSettings offers Set up an AI connection instead of Update Amplifier when action=connect',async()=>{
+test('UpdateSettings offers Set up an AI connection without spinner or busy state when action=connect',async()=>{
  const calls=[];
  const state={
   updates:{
@@ -50,6 +51,9 @@ test('UpdateSettings offers Set up an AI connection instead of Update Amplifier 
   const buttons=root.root.findAllByType('button').map(b=>text(b).trim());
   assert.ok(buttons.some(label=>label.includes('Set up an AI connection')));
   assert.ok(!buttons.some(label=>label.includes('Update Amplifier')));
+  assert.equal(root.root.findAllByProps({className:'a-progress-spinner'}).length,0);
+  const region=root.root.findByProps({'data-part':'updates'});
+  assert.notEqual(region.props['aria-busy'],true);
   const connectBtn=root.root.findByProps({'data-settings-destination':'ai-connections'});
   await act(async()=>connectBtn.props.onClick());
   assert.deepEqual(calls,[{navigate:'ai-connections'}]);

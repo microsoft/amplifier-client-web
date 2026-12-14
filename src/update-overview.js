@@ -70,7 +70,7 @@ export function updateOverview(updates={},options={},attentionItems=[]){
   const failed=!!current.actionRequired;
   const waiting=overview.waiting;
   return {...result,title:current.title,detail:current.detail,tone,current,failed,waiting,
-   busy:overview.busy,processing:!failed&&!waiting&&['working','waiting','retrying'].includes(current.status)};
+   busy:overview.busy,processing:!failed&&!waiting&&!connect&&['working','waiting','retrying'].includes(current.status)};
  }
  return result;
 }
