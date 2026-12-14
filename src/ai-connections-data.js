@@ -2,6 +2,7 @@ import providerSources from '../.build-inputs/amplifier_web/provider_sources.jso
 import services from '../.build-inputs/amplifier_web/ai_services.json' with {type:'json'};
 // Shared with the semantic Settings actions on the host.
 export const aiServices=services;
+export const keyFieldAutoComplete='one-time-code';
 // Canonical known modules in microsoft/amplifier-app-cli/provider_sources.py.
 const providerLabels=[...aiServices,
  {module:'provider-azure-openai',name:'Azure OpenAI'},

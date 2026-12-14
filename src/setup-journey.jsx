@@ -93,7 +93,7 @@ export function AssistedSettingsButton({state,dispatch,disabled=false,onBeforeSt
 export function SetupJourney({state,act,dispatch,onBeforeStart,setupRequest,onSetupError}){
  const [starting,setStarting]=useState(false),[error,setError]=useState(''),startingRef=useRef(false);
  const journey=state.view?.setupJourney,providers=(state.setup?.providers||[]).filter(p=>p.enabled!==false),ready=providers.some(p=>p.config?.chat_enabled!==false&&!p.authenticationRequired&&(p.config?.default_model||p.config?.model));
- const updates=state.updates||{},preparing=updates.initialPreparation&&updates.sequence?.stage!=='complete',failed=updates.error||['error','interrupted'].includes(updates.phase);
+ const updates=state.updates||{},preparing=updates.initialPreparation&&updates.sequence?.stage!=='complete',failed=updates.error||['error','interrupted'].includes(updates.phase),waitingForConnection=updates.currentStatus?.action==='connect';
  async function startChat(){
   if(startingRef.current)return;
   if(onBeforeStart&&!(await onBeforeStart()))return;
@@ -108,7 +108,7 @@ export function SetupJourney({state,act,dispatch,onBeforeStart,setupRequest,onSe
  }
  if(!['welcome','connect'].includes(journey))return null;
  return <section className="a-setup-journey" aria-label="Get started"><h3>{ready?'Your first connection is ready':'Welcome to Amplifier'}</h3><p>{ready?'Finish setting up with your assistant, or jump straight into your own work.':'Connect one AI service to start. You can use an existing account and add more services later.'}</p>
-  {preparing&&<p role="status">{!failed&&<LoaderCircle className="a-progress-spinner"/>}{failed?'Some components need attention. Open Updates for details.':'Getting Amplifier ready. You can set up your connection while components prepare.'}</p>}
+  {waitingForConnection?(!ready&&<p role="status">Amplifier can update its components after you connect an AI service.</p>):preparing&&<p role="status">{!failed&&<LoaderCircle className="a-progress-spinner"/>}{failed?'Some components need attention. Open Updates for details.':'Getting Amplifier ready. You can set up your connection while components prepare.'}</p>}
   {ready&&<div className="a-dialog-actions"><AssistedSettingsButton state={state} dispatch={dispatch} disabled={starting} onBeforeStart={onBeforeStart} setupRequest={setupRequest} onSetupError={onSetupError} label="Set up with the assistant"/><button type="button" className="a-primary" disabled={starting} onClick={startChat}><MessageSquare/>{starting?'Opening chat…':'Start a chat'}</button></div>}
   {error&&<p role="alert">{error}</p>}
   <p className="a-caption">{ready?'The optional assistant starts a setup chat and sends a request. AI service charges may apply. Start a chat opens a blank draft without sending.':'Keys and sign-in details stay in connection settings.'}</p>
