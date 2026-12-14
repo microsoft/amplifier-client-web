@@ -1076,3 +1076,47 @@ test('main settles a work-status change behind the boundary that reads the same 
  assert.ok(main.includes('<ReadingSettleBoundary scroll={chatScroll} sessionId={session?.id} status={session?.workProjection?.status}/>'));
  assert.ok(main.includes('useLayoutEffect(()=>{chatScroll.current?.settleLayout()},[session?.workProjection?.status,session?.id,shell.ready]);'));
 });
+
+test('scroll-to-bottom and overflow fades still report while responseAnchor or restore waits on loadAnchor',async()=>{
+ // Case 1: returning to a chat with a folded/missing unseen response head.
+ let finish;
+ const responses=[];
+ const h=harness({messages:[message('old',0,1800)],scrollHeight:1800,clientHeight:300,
+  controllerOptions:{readingResponses:()=>responses,loadAnchor:()=>new Promise(resolve=>{finish=resolve})}});
+ h.controller.select('alpha');h.settle();
+ h.scrollTo(400);
+ // Switch away while in follow mode with a known seen baseline, then return with an unmounted response head.
+ h.controller.reveal();
+ h.controller.select('beta',false);
+ responses.push({id:'turn-2',messageId:'folded-interim',tailMessageId:'final-2',size:400});
+ h.pane.scrollTop=400; // Reused .a-messages pane sits far above the 1500 max scrollTop.
+ h.controller.select('alpha');h.settle();await Promise.resolve();
+ assert.equal(h.away.at(-1),true,'jump-to-bottom must show immediately while waiting on responseAnchor load');
+ assert.equal(h.pane.dataset.overflowAbove,'true');
+ assert.equal(h.pane.dataset.overflowBelow,'true');
+ // Even if loadAnchor resolves true and the folded message never mounts, the commit timeout releases the wedge.
+ finish(true);await new Promise(resolve=>setImmediate(resolve));h.settle();
+ assert.equal(h.away.at(-1),true,'jump-to-bottom stays visible while waiting for DOM commit');
+ assert.equal(h.timers.size>0,true,'bounded commit-wait timer is armed');
+ for(const [id,callback] of [...h.timers]){h.timers.delete(id);callback()}
+ h.flushFrames();
+ // After fallback, snapshot is restored and flush() is no longer wedged.
+ assert.equal(h.pane.dataset.overflowBelow!==undefined,true);
+ h.controller.dispose();
+
+ // Case 2: manual restore waiting on loadAnchor still reports overflow and scrollbar movement.
+ let finishRestore;
+ const r=harness({messages:[message('tail',0,1800)],scrollHeight:1800,clientHeight:300,
+  controllerOptions:{loadAnchor:()=>new Promise(resolve=>{finishRestore=resolve})}});
+ r.controller.select('alpha');r.settle();r.scrollTo(300);r.controller.select('beta',false);
+ r.rows[0].dataset.messageId='different';r.pane.scrollTop=300;
+ r.controller.select('alpha');r.settle();await Promise.resolve();
+ assert.equal(r.away.at(-1),true,'jump-to-bottom must show while manual restore awaits loadAnchor');
+ assert.equal(r.pane.dataset.overflowAbove,'true');
+ assert.equal(r.pane.dataset.overflowBelow,'true');
+ // Scrollbar drag to bottom while restore is pending updates away immediately.
+ r.pane.scrollTop=1500;r.pane.dispatchEvent(new Event('scroll'));
+ assert.equal(r.away.at(-1),false,'scrollbar move to bottom clears away even while restore is pending');
+ finishRestore(false);await new Promise(resolve=>setImmediate(resolve));
+ r.controller.dispose();
+});
