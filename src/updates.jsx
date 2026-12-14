@@ -1,6 +1,7 @@
 import {AppReloadNotice} from './app-reload.jsx';
 import {AttentionReview,ReadWhenVisible,useReadVisible} from './attention';
 import {updateOverview} from './update-overview';
+import {settingsPatch} from './settings-navigation';
 import {ActivityRegion} from './activity-region';
 import {useListFilter} from './list-filter.jsx';
 import {ResultNotice} from './settings-ui';
@@ -108,7 +109,7 @@ function SourceList({items,state,act,id}){
  {(item.members?.length>1||item.package)&&<details className="a-source-roles"><summary>{item.packageCount?`${item.packageCount} package${item.packageCount===1?'':'s'} · `:''}Source details</summary><p className="a-caption">{item.label}</p><ul>{(item.members||[item]).map(member=><li key={member.id}><strong>{member.package||'Source cache'}</strong>{member.subdirectory&&<code>{member.subdirectory}</code>}<span>{member.kind}{member.usage==='unknown'?' · Usage unknown':''}{componentResultLabels[member.sourceUpdate]?' · '+componentResultLabels[member.sourceUpdate]:''}</span></li>)}</ul></details>}{item.usage&&<p className="a-caption">{item.usage==='configured'?'Configured: '+(item.usageEvidence||[]).join(', '):item.usage==='installed'?'Installed Smart Tool.':'Usage unknown; it may still be needed.'}</p>}{(issue||item.kind==='history'||item.runnerKind)&&<ResultNotice phase={item.status==='check_failed'?'error':'neutral'} message={item.detail||labels[item.status]}/>}{item.sourceIssues?.length>0&&<ul>{item.sourceIssues.map((entry,index)=><li key={index} style={{overflowWrap:'anywhere'}}><strong>{entry.reference||'Settings'}</strong><p>{entry.reason}</p>{entry.workspace&&<p>{entry.workspace}</p>}{entry.sessionId&&<p>Session ID: <code>{entry.sessionId}</code></p>}{entry.appSessionId&&<button type="button" className="a-soft" data-action="session.select" onClick={async()=>{const result=await act('session.select',{id:entry.appSessionId});if(result&&result.accepted!==false)await act('view.update',{patch:{panel:null}})}}>Open conversation</button>}</li>)}</ul>}</li>;
  })}</ul></>;
 }
-export function UpdateSettings({state,act,native=null,nativeSettings=false}){
+export function UpdateSettings({state,act,native=null,nativeSettings=false,navigate}){
  const nativeWindow=useNativeWindowState();
  const nativeState=native?.state||null;
  const nativeUpdates=nativeState?.updates||null;
@@ -221,8 +222,9 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false}){
    <UpdateAction continuation={false}/>
    <div className="a-dialog-actions a-update-hero-actions">
     {needsNativeRepair&&<button type="button" className="a-primary" disabled={!!native.pending} onClick={()=>native.perform('repair')}><Wrench aria-hidden="true"/><span>{native.pending==='repair'?'Opening repair\u2026':'Repair installation\u2026'}</span></button>}
+    {overview.connect&&<button type="button" className="a-primary" data-settings-destination="ai-connections" onClick={()=>navigate?navigate('ai-connections'):act('view.update',{patch:settingsPatch('ai-connections')})}><span>Set up an AI connection</span></button>}
     {!updates.updateAction?.target&&overview.installable&&!controlsBusy&&<button className={needsNativeRepair?'a-soft':'a-primary'} disabled={overview.blocked} aria-describedby={disabledReason?"update-action-status":undefined} data-action="updates.install" onClick={triggerInstall}><Download/><span>{retryInstallation?'Retry installation':overview.tone==='error'?'Try update again':'Update Amplifier'}</span></button>}
-    <button className={overview.installable||needsNativeRepair?'a-soft':'a-primary'} disabled={checkDisabled} aria-describedby={checkDisabled&&disabledReason?"update-action-status":undefined} data-action="updates.check" onClick={triggerCheck}><RefreshCw className={isProcessing?"a-progress-spinner":undefined}/><span>{checkLabel}</span></button>
+    <button className={overview.installable||needsNativeRepair||overview.connect?'a-soft':'a-primary'} disabled={checkDisabled} aria-describedby={checkDisabled&&disabledReason?"update-action-status":undefined} data-action="updates.check" onClick={triggerCheck}><RefreshCw className={isProcessing?"a-progress-spinner":undefined}/><span>{checkLabel}</span></button>
     {['sources','diagnostics'].includes(overview.current?.action)&&<button type="button" className="a-soft" data-recovery-action={overview.current.action} aria-controls={advancedId} aria-expanded={detailsOpen} onClick={revealDetails}>View details</button>}
     {overview.tone==='error'&&<button type="button" className="a-soft" onClick={copyQuickDiagnostics}><Copy aria-hidden="true"/><span>Copy diagnostics</span></button>}
     {installing&&<button className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:null}})}>Return to chat</button>}

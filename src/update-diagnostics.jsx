@@ -5,6 +5,8 @@ const recoveryGuidance={'runtime-installed-source-mismatch':'A component changed
 recoveryGuidance['runtime-source-constraint']='A protected package source declaration conflicts with the checked update. Current components remain active. This does not establish local edits. Unchanged automatic attempts are paused. A compatible update to the declaring component or a deliberate source-configuration change is needed; do not remove pins or caches to bypass this check.';
 recoveryGuidance['runtime-resolution-mismatch']='The prepared component does not match its checked source revision. Current components remain active and unchanged automatic attempts are paused. Check current sources and share the update diagnostics if the mismatch remains.';
 Object.assign(recoveryGuidance,{
+ 'ai-connection-needed':'This update needs an AI connection, and the selected conversation profile has none. Nothing was changed. Set up an AI connection in Settings, then update again.',
+ 'incomplete-conversation-profile':'The selected conversation profile is incomplete. Choose another profile in Bundles & modules, then update again.',
  'package-index-auth-failed':'The package source rejected authentication. Ask the host operator to review uv package-index credentials and access, then retry. Do not share credentials in diagnostics.',
  'package-index-unavailable':'The configured package source is unavailable. Ask the host operator to check its availability and uv index configuration before retrying.',
  'package-not-found':'A required package or version is unavailable from the configured package sources. Ask the host operator to check source coverage and the required version. Reinstalling or resetting app data cannot make a missing package available.',

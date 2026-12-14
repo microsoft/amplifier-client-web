@@ -16,7 +16,8 @@ function sequenceOverview(updates={},options={}){
  const components=Math.max(rows.filter(i=>i.status==='update').length,(seq.included?.available||0)+(seq.other?.available||0));
  // The host alone qualifies retained-source retries. They are not newly
  // available updates, and failed rows or historical receipts cannot qualify them.
- const appAvailable=app.status==='update',installable=appAvailable||components>0||!!updates.pendingApp||!!updates.pendingRelease||updates.currentStatus?.action==='install';
+ const connect=updates.currentStatus?.action==='connect';
+ const appAvailable=app.status==='update',installable=!connect&&(appAvailable||components>0||!!updates.pendingApp||!!updates.pendingRelease||updates.currentStatus?.action==='install');
  const blocked=appAvailable&&app.canInstall===false||updates.pendingReplacement!=null||!!updates.pendingRestart||!!(seq.stage==='included'&&seq.included?.issues&&!updates.includedCanProceed);
  // An unavailable app check is not a failed component operation. Its row stays
  // explicit while preparation, pending adoption and their controls keep running.
@@ -52,13 +53,14 @@ function sequenceOverview(updates={},options={}){
 export function updateOverview(updates={},options={},attentionItems=[]){
  const overview=sequenceOverview(updates,options);
  const app=updates.application||(updates.items||[]).find(item=>item.kind==='app')||{};
+ const connect=updates.currentStatus?.action==='connect';
  const replacement=updates.pendingReplacement!=null&&updates.activation!=='installing';
  const restartFailed=!!updates.pendingRestart&&(!!updates.error||['error','interrupted'].includes(updates.phase)||updates.pendingRestart.requestStatus==='rejected');
  const appState=updates.activation==='installing'?'installing':updates.activation==='starting'?'starting':replacement?'failed':updates.pendingRestart?(restartFailed?'failed':updates.pendingRestart.requestStatus==='uncertain'?'restart_pending':'restarting'):updates.pendingApp?(updates.error?'failed':'staged'):app.status==='check_failed'?'failed':app.releaseBehind?'ahead':app.status||'not_checked';
  const appLabels={starting:'Preparing to restart',installing:'Installing',restarting:'Restarting',restart_pending:'Awaiting restarted host',staged:'Ready to restart',update:'Update available',current:'Latest release installed',failed:'Needs attention',ahead:'Ahead of published release',not_checked:'Not checked',release_channel_needed:'Release channel not configured',historical:'Older saved configuration'};
  const appDetail=['starting','installing'].includes(updates.activation)?updates.currentStatus?.detail:replacement?(updates.error||updates.detail||'The installation outcome is unknown. Work remains paused until the qualified app and dependencies are verified on a new host.'):updates.pendingRestart?(updates.error||updates.detail||(restartFailed?'The app installed, but its restart did not complete. Restart Amplifier manually to continue.':'The app is installed. Waiting for a healthy restarted host before resuming work.')):updates.pendingApp?updates.error||'The app passed validation and will restart when conversations, worker lanes, smart tools, and calls are idle.':app.detail;
  const attention=attentionItems.filter(item=>item.id==='updates:current'&&item.actionRequired);
- const result={...overview,attention,application:{state:appState,label:appLabels[appState]||appState,detail:appDetail}};
+ const result={...overview,connect,attention,application:{state:appState,label:appLabels[appState]||appState,detail:appDetail}};
  // The bundled host owns current health. Historical receipts and read badges
  // cannot override it or independently classify the installation.
  const current=updates.currentStatus;
