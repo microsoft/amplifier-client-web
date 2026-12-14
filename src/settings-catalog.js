@@ -1,5 +1,5 @@
-const control=(label,keywords=[],readActions=[],writeActions=[],storage)=>({
- label,keywords,readActions,writeActions,...(storage?{storage}:{})
+const control=(label,keywords=[],readActions=[],writeActions=[],storage,id)=>({
+ ...(id?{id}:{}),label,keywords,readActions,writeActions,...(storage?{storage}:{})
 });
 const section=(title,controls=[])=>({title,controls});
 const page=(id,title,scope,options={})=>({
@@ -214,6 +214,10 @@ export const settingsCatalog={
     parent:'computers',
     keywords:['another Amplifier','remote computer','linked service','Desktop Companion','Tempo'],
     sections:[section('Linked instances',[control('Connections between Amplifiers',['link computer','remote'])])],
+   }),
+   page('remote-sign-in','Sign-in from other devices','Browsers on other devices',{
+    keywords:['password','remote sign-in','another device','browser sign-in','LAN','Tailnet'],
+    sections:[section('Sign-in from other devices',[control('Set or change the password',['password','remote sign-in','other devices'],[],[],null,'sign-in-password')])],
    }),
   ]},
   {id:'appearance',title:'Appearance & notifications',pages:[

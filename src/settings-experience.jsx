@@ -30,7 +30,7 @@ import {WorkerRetentionSettings} from './worker-retention';
 import {ComputersSettings} from './computers';
 import {WorkspaceSettings} from './workspace-setup';
 import {StarterSettings} from './workspace-starters';
-import {VoiceSettings,InstallAppSettings} from './settings-personal';
+import {VoiceSettings,InstallAppSettings,RemoteSignInSettings} from './settings-personal';
 import {SettingsLayoutContext,settingsScrollOwner,useSettingsCompact,useSettingsHistory,useSettingsViewport} from './settings-layout';
 import {settingsTrail,settingsBaseNavigation,mergeSettingsNavigation} from './settings-mobile';
 import {SettingsDraftProvider,useSettingsDrafts} from './settings-drafts';
@@ -47,7 +47,8 @@ export function SettingsExperience({state,chatHelpersSupported=true,session,act,
  const nativeWindow=useNativeWindowState();
  const native=useNativeSettings();
  const showCompanionTab=native.available&&(!native.state||hasCompanionPreferences(native.state));
- const availableSections=settingsSections.map(section=>({...section,pages:offline?(section.id==='appearance'&&showCompanionTab?[['notifications','Notifications'],['companion','Companion']]:[[section.pages[0][0],section.title]]):section.pages.filter(([id])=>(!nativeWindow||id!=='install-app')&&(id!=='companion'||showCompanionTab)).map(([id,title])=>[id,native.available&&id==='chat-input'?'General':title])}));
+ const showRemoteSignIn=state.client?.passwordSignIn===true;
+ const availableSections=settingsSections.map(section=>({...section,pages:offline?(section.id==='appearance'&&showCompanionTab?[['notifications','Notifications'],['companion','Companion']]:[[section.pages[0][0],section.title]]):section.pages.filter(([id])=>(!nativeWindow||id!=='install-app')&&(id!=='companion'||showCompanionTab)&&(id!=='remote-sign-in'||showRemoteSignIn)).map(([id,title])=>[id,native.available&&id==='chat-input'?'General':title])}));
  const sections=availableSections.map(section=>section.id==='ai'?{...section,pages:[...section.pages,...extensions.map(item=>['shell:'+item.id,shell.data.packages[item.package]?.manifest?.label||item.id])]}:section);
  const [query,setQuery]=useState(''),search=useRef(null),searchId=useId(),results=searchSettings(query,sections);
  const {page,section}=settingsLocation(state.view,sections),heading=useRef(null),body=useRef(null),root=useRef(null),[footer,setFooter]=useState(null),[headerTarget,setHeaderTarget]=useState(null);
@@ -92,6 +93,8 @@ export function SettingsExperience({state,chatHelpersSupported=true,session,act,
  // in component memory, never in shared view state, when changing sections.
  const editors=useRef(new Map());
  const family=page=>['ai-connections','overview'].includes(page)?'ai-connections':page==='appearance'?'appearance':['smart-tools','tool-connections'].includes(page)?'smart-tools':['app-bundles','add-bundles','loaded-modules','share-bundle','registries'].includes(page)?'bundles':['notifications','diagnostics','history','permissions','automation','repair','reset'].includes(page)?'maintenance':page;
+ // A page that is no longer offered must not stay mounted as a retained editor.
+ if(!showRemoteSignIn)editors.current.delete('remote-sign-in');
  const active=family(page);if(!index)editors.current.set(active,page);
  function renderPage(page){
  const localGroup=sections.find(section=>section.pages.some(([id])=>id===page))?.id;
@@ -122,6 +125,7 @@ export function SettingsExperience({state,chatHelpersSupported=true,session,act,
  else if(page==='updates')content=<UpdateSettings {...props} native={native.available?native:null} nativeSettings={native.available&&native.state?.connectedHost?.isLocal===true}/>;
  else if(page==='ready-conversations')content=state.runtime?.retention?<WorkerRetentionSettings {...props}/>:<p>This host does not expose conversation readiness settings.</p>;
  else if(page==='install-app')content=nativeWindow?null:<InstallAppSettings/>;
+ else if(page==='remote-sign-in')content=showRemoteSignIn?<RemoteSignInSettings/>:null;
  else if(page==='computers'||page==='desktop')content=<><ComputersSettings {...props} integrated={native.available}/><details><summary>Advanced connections</summary><button className="a-link" type="button" data-settings-destination="linked-instances" onClick={()=>navigate('linked-instances')}>Connections between Amplifiers</button></details></>;
  else if(page==='repair')content=<>{native.available&&native.state?.localService?.canRepair&&<section className="a-native-settings-block" aria-label="Repair this installation"><h4>Repair this installation</h4><p>Reinstall the Amplifier service files on {native.state.deviceName} if updates or startup aren&rsquo;t working. Repair keeps your chats and settings.</p><div className="a-native-setting-controls"><button type="button" className="a-soft" disabled={!!native.pending} onClick={()=>native.perform('repair')}>{native.pending==='repair'?'Working\u2026':'Open repair\u2026'}</button></div></section>}<MaintenanceSettings {...props}/></>;
  else if(page==='companion')content=native.available?<NativeSettingsContent native={native} group="companion"/>:null;
