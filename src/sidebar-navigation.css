@@ -10,6 +10,9 @@
 #amp-one .a-sidebar-section-heading>.a-recent-filter-toggle[data-active=true]{color:var(--a-accent);background:var(--a-tint,var(--a-soft))}
 #amp-one .a-sidebar-section-heading>.a-recent-filter-toggle[data-active=true]::after{content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:var(--a-accent);box-shadow:0 0 0 2px var(--a-surface)}
 #amp-one .a-sidebar-section [hidden]{display:none!important}
+#amp-one .a-sidebar-history-error{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:2px 4px 8px;padding:7px 9px;border:1px solid color-mix(in srgb,var(--a-danger,#c62828) 28%,transparent);border-radius:8px;background:color-mix(in srgb,var(--a-danger,#c62828) 7%,transparent);color:var(--a-danger,#c62828);font-size:var(--a-text-xs,12px);line-height:1.4}
+#amp-one .a-sidebar-history-error>span{min-width:0;flex:1;overflow-wrap:anywhere}
+#amp-one .a-sidebar-history-error>button{flex:none;font-size:inherit;white-space:nowrap}
 /* Recent's fallback focus target needs the same visible keyboard cue as a row.
    Pointer recovery should not leave the browser's native dark rectangle. */
 #amp-one .a-recent-shortcuts:focus{outline:none}

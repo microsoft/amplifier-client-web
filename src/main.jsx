@@ -172,7 +172,8 @@ function App(){
   return()=>{for(const name of ['pointerdown','keydown','input'])document.removeEventListener(name,supersede,true)};
  },[]);
  const narrow=useNarrowScreen(),navigationNarrow=useNarrowScreen(NAVIGATION_NARROW_QUERY);
- const [creatingWorkspace,setCreatingWorkspace]=useState(false);
+ const [creatingWorkspace,setCreatingWorkspace]=useState(false),[deleteTarget,setDeleteTarget]=useState(null),[deleteBusy,setDeleteBusy]=useState(false);
+ const deleteBusyRef=useRef(false);deleteBusyRef.current=deleteBusy;
  const actionFeedback=useRef(createActionFeedback()),outsidePointer=useRef(false),panelFocus=useRef(createPanelFocus()),settingsNavigation=useRef(null),workspaceSettingsNavigation=useRef(null);
  const dictationControl=useRef(null);
  const suggestionFence=useRef(null),[suggestionComposing,setSuggestionComposing]=useState(false),[dictating,setDictating]=useState(false);
@@ -1031,7 +1032,7 @@ function App(){
  useEffect(()=>{voiceClient.current?.sync(state?.voice,connected)},[state?.voice,connected,voice.id]);
  const modeChange=m=>act('view.update',{patch:{mode:m}});
  const openSettings=useCallback(()=>{panelFocus.current.capture(root.current);setError('');return act('view.update',{patch:settingsOpenPatch(window.matchMedia('(max-width:959px)').matches)})},[act]);
- const open=p=>{if(p==='new-session'){newChat();return;}if(p==='settings'){openSettings();return;}panelFocus.current.capture(root.current);setError('');act('view.update',{patch:{panel:p,toolbarMenuOpen:false}})};
+ const open=p=>{if(p==='new-session'){return newChat();}if(p==='settings'){return openSettings();}panelFocus.current.capture(root.current);setError('');return act('view.update',{patch:{panel:p,toolbarMenuOpen:false}})};
  useEffect(()=>{
   const shortcut=event=>{
    if(event.key!==','||event.altKey||event.shiftKey||event.isComposing)return;
@@ -1077,7 +1078,10 @@ function App(){
    if(document.querySelector('dialog:modal'))return;
    const modal=document.activeElement?.closest('dialog[open],[aria-modal="true"]');
    if(modal&&modal!==dialog)return;
-   if(e.key==='Escape'){if(settingsNavigation.current)settingsNavigation.current.close();else modalInput.current.act('view.update',{patch:{panel:null}})}
+   if(e.key==='Escape'){
+    if(panel==='delete-session'&&deleteBusyRef.current)return;
+    if(settingsNavigation.current)settingsNavigation.current.close();else modalInput.current.act('view.update',{patch:{panel:null}});
+   }
    if(e.key==='Tab'){
     const items=controls(),first=items[0],last=items.at(-1),focused=document.activeElement;
     if(!first){e.preventDefault();return}
@@ -1511,7 +1515,13 @@ function App(){
   const interaction=focusInteraction.current,auth=authenticationBoundary().generation;
   return ()=>interaction===focusInteraction.current&&auth===authenticationBoundary().generation;
  };
- const workNavigation={browse,focusWorkspaceHeading,captureFocusInteraction,create:()=>setCreatingWorkspace(true),newChat,openRecordings,history:destinationTrail,visitHistory,visitRecent,
+ useEffect(()=>{
+  if(panel!=='delete-session'){setDeleteTarget(null);setDeleteBusy(false);return}
+  setDeleteTarget(prev=>prev||(session?{id:session.id,title:session.title,managed:session.location?.kind==='managed'}:null));
+ },[panel]);
+ const effectiveDeleteTarget=deleteTarget||(session?{id:session.id,title:session.title,managed:session.location?.kind==='managed'}:null);
+ const closePanel=()=>{if(panel==='delete-session'&&deleteBusyRef.current)return;close()};
+ const workNavigation={browse,focusWorkspaceHeading,captureFocusInteraction,create:()=>setCreatingWorkspace(true),deleteChat:chat=>{if(!chat?.id)return;const target={id:chat.id,title:chat.title,managed:!!chat.managed};setDeleteTarget(target);Promise.resolve(open('delete-session')).then(r=>{if(!r||r.accepted===false)setDeleteTarget(cur=>cur===target?null:cur)}).catch(()=>setDeleteTarget(cur=>cur===target?null:cur))},newChat,openRecordings,history:destinationTrail,visitHistory,visitRecent,
   sidebarView:view,updateSidebar:patch=>act('view.update',{patch}),peek:navigationPeek,
   home:(extra={})=>act('view.update',{patch:homePatch(presentation,extra,view)}),
   setPresentation:patch=>updatePresentation(patch).catch(reportError)};
@@ -1649,7 +1659,7 @@ function App(){
   {previewVisible&&<PeerPreviewCanvas key={peerPreview.active.source.sourceId} active={peerPreview.active} onClose={peerPreview.close} state={layoutState} dispatch={dispatch}/>}</WorkspaceLayout>
   {creatingWorkspace&&<WorkspaceCreation state={state} act={act} onClose={()=>setCreatingWorkspace(false)}/>}
   <FeedbackNotice state={state} act={act}/>
-  {panel&&<div className={`a-overlay ${panel==='session-details'?'a-chat-info-overlay':''} ${(panel==='settings'||panel==='appearance')?'a-settings-overlay a-settings-redesign-overlay':''}`} data-part="overlay" onPointerDown={e=>{outsidePointer.current=e.target===e.currentTarget}} onClick={e=>{if(outsidePointer.current&&e.target===e.currentTarget)close()}}><section role="dialog" aria-modal="true" aria-labelledby="panel-title" className={`a-dialog ${panel==='appearance'||panel==='agent'||panel==='runtime'||panel==='coordination'||panel==='automation'||Object.hasOwn(chatPageTitles,panel)||panel==='settings'?'wide':''}`} data-part="dialog"><div className="a-dialog-head"><h2 id="panel-title">{{appearance:'Settings',agent:'What the agent sees',settings:'Settings',activity:'Ready for you',automation:'Automation',feedback:'Send feedback',worker:'Give it a worker lane','delete-session':'Delete chat?',runtime:'Advanced',...chatPageTitles,'subagent-history':'Subagent history',coordination:'Chat coordination review'}[panel]||panel}</h2>{(panel==='settings'||panel==='appearance')&&<div className="a-settings-header-assistance" data-settings-help/>}<button className="a-icon" data-action="view.update" aria-label="Close panel" onClick={close}><X/></button></div>
+  {panel&&<div className={`a-overlay ${panel==='session-details'?'a-chat-info-overlay':''} ${(panel==='settings'||panel==='appearance')?'a-settings-overlay a-settings-redesign-overlay':''}`} data-part="overlay" onPointerDown={e=>{outsidePointer.current=e.target===e.currentTarget}} onClick={e=>{if(outsidePointer.current&&e.target===e.currentTarget)closePanel()}}><section role="dialog" aria-modal="true" aria-labelledby="panel-title" className={`a-dialog ${panel==='appearance'||panel==='agent'||panel==='runtime'||panel==='coordination'||panel==='automation'||Object.hasOwn(chatPageTitles,panel)||panel==='settings'?'wide':''}`} data-part="dialog"><div className="a-dialog-head"><h2 id="panel-title">{{appearance:'Settings',agent:'What the agent sees',settings:'Settings',activity:'Ready for you',automation:'Automation',feedback:'Send feedback',worker:'Give it a worker lane','delete-session':'Delete chat?',runtime:'Advanced',...chatPageTitles,'subagent-history':'Subagent history',coordination:'Chat coordination review'}[panel]||panel}</h2>{(panel==='settings'||panel==='appearance')&&<div className="a-settings-header-assistance" data-settings-help/>}<button className="a-icon" data-action="view.update" aria-label="Close panel" disabled={panel==='delete-session'&&deleteBusy} onClick={closePanel}><X/></button></div>
    <ArchiveNotice value={archiveValue}/>
    {(authenticationRequired||error)&&<div className="a-alert" role="alert"><span>{authenticationRequired?'Sign in to reconnect to Amplifier.':error}</span>{authenticationRequired?<button type="button" onClick={signIn}>Sign in</button>:<button type="button" aria-label="Dismiss error" onClick={()=>setError('')}><X/></button>}</div>}
    {(Object.hasOwn(chatPageTitles,panel)||panel==='runtime')&&<ChatPages key={session?.id||'draft'} page={panel} state={state} session={session} act={act} dispatch={dispatch} open={open} working={working} onRecoveryAllowance={choice=>{
@@ -1675,7 +1685,7 @@ function App(){
     operation={agentOperation.current} scope={JSON.stringify([state.client?.hostInstanceId,state.client?.historyScope,session?.id])}
     catalog={catalog} action={agentAction} args={agentArgs} act={dispatch} onAction={value=>{setAgentAction(value);act('view.update',{patch:{agentAction:value}})}} onArgs={value=>{setAgentArgs(value);act('view.update',{patch:{agentArgs:value}})}}/>
    <button type="button" className="a-soft" data-action="state.export" onClick={()=>act('state.export')}><Download/>Export app state</button><p className="a-caption">Also available to integrations as window.amplifier.getState(), getActions(), and dispatch().</p></>}
-   {panel==='delete-session'&&<ChatDelete key={session?.id} id={session?.id} act={dispatch} cancel={close}/>}{(panel==='settings'||panel==='appearance')&&settingsSurface }
+   {panel==='delete-session'&&effectiveDeleteTarget&&<ChatDelete key={effectiveDeleteTarget.id} id={effectiveDeleteTarget.id} title={effectiveDeleteTarget.title} managed={effectiveDeleteTarget.managed} act={dispatch} cancel={close} onBusyChange={setDeleteBusy}/>}{(panel==='settings'||panel==='appearance')&&settingsSurface }
   </section></div>}
  </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider></UpdateActionContext.Provider>;
 }

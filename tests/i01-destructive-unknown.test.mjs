@@ -17,7 +17,7 @@ const click=async(root,label)=>{const node=button(root,label);assert.ok(node,lab
 async function mount(kind,peer){
  let root;
  await act(async()=>root=create(kind==='chat'?React.createElement(ChatDelete,{
-  id:identities.chat,act:peer.dispatch,cancel:()=>peer.state.closed++,onDeleted:()=>peer.state.successCallbacks++,
+  id:identities.chat,detailedReview:true,act:peer.dispatch,cancel:()=>peer.state.closed++,onDeleted:()=>peer.state.successCallbacks++,
  }):kind==='workspace'?React.createElement(WorkspaceCleanup,{
   id:identities.workspace,act:peer.act,onDone:()=>peer.state.successCallbacks++,
  }):React.createElement(StorageSettings,{act:peer.act})));
