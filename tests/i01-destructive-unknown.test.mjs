@@ -38,7 +38,9 @@ for(const kind of ['chat','backup','workspace'])test(`I01.${kind}.unconfirmed409
   if(kind==='backup')await openBackup(root);
   if(kind==='workspace'){
    await click(root,'Review workspace file cleanup');
-   await act(async()=>root.root.findAllByType('input').find(node=>node.props.type==='checkbox').props.onChange({target:{checked:true}}));
+   const confirmation=root.root.findAllByType('input').find(node=>node.props.type==='text');
+   assert.ok(confirmation,'workspace review requires typed folder confirmation');
+   await act(async()=>confirmation.props.onChange({target:{value:'workspace'}}));
   }
   await click(root,kind==='chat'?'Delete permanently':kind==='backup'?'Permanently delete backup':'Permanently delete workspace files');
   assert.equal(peer.state.outcome,'UNKNOWN');

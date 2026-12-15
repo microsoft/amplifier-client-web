@@ -32,6 +32,7 @@ function Fixture({mode,config,serial}){
    return config.tree?.[key]?ok(config.tree[key]):{accepted:false,error:'U05 missing tree node'};
   }
   if(action==='storage.cleanup.read')return ok(config.report||{policy:{revision:4,enabled:false,keepDays:14,maxUnusedBytes:0,workspaceArchiveKeepDays:null,operationOutputKeepDays:null}});
+  if(action==='storage.cleanup.run'&&Object.hasOwn(config,'cleanupResult'))return ok(config.cleanupResult);
   if(action==='storage.cleanup.preview')return ok(config.preview);
   if(action==='storage.cleanup.evidence')return ok(args.before?config.earlierEvidence:config.evidence);
   if(action==='workspace.deleteFilesPreview')return ok(config.workspaceReview);

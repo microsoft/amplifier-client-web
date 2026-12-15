@@ -67,7 +67,7 @@ try{
     const row={id:`I01.DOM.${kind}.unknown409.remount@${width}`,options:{kind,viewport:{width,height:1000},response:{status:409,unconfirmed:true}},expected:'Record original args/token/client-ID absence, mounted behavior and fresh-preview emission after close/remount with original UNKNOWN; never issue another mutation or qualify recovery.',status:'RUNNING'};report.cases.push(row);
     try{
     await page.evaluate(kind=>window.show(kind),kind);await expect(page.locator('[data-kind]')).toHaveAttribute('data-kind',kind);await review(kind);
-    if(kind==='workspace')await page.getByRole('checkbox',{name:'I understand these workspace files will be permanently deleted.'}).check();
+    if(kind==='workspace')await page.getByRole('textbox',{name:'Type workspace to confirm, or paste the full folder path',exact:true}).fill('workspace');
     await button(kind==='chat'?'Delete permanently':kind==='backup'?'Permanently delete backup':'Permanently delete workspace files').click();
     await expect(page.getByRole('alert')).toBeVisible();
     const original=(await proof()).original;

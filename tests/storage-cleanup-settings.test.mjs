@@ -24,7 +24,7 @@ test('the cleanup toggle is plain English, clean up runs directly, and retention
   assert.equal(toggle.props.checked,false);
   await act(async()=>button('Clean up now').props.onClick());
   assert.deepEqual(calls.slice(0,2),[{name:'storage.cleanup.read',args:{}},{name:'storage.cleanup.run',args:{expectedRevision:1}}]);
-  assert.match(label(root.root),/Freed 1\.0 GB — old app versions and caches removed\. Your chats and code were kept\./);
+  assert.match(label(root.root),/Cleanup finished\. Removed 1\.00 GB of unused file content\./);
   await act(async()=>button('Review unused copies').props.onClick());
   assert.equal(calls.at(-1).name,'storage.cleanup.preview','inspection remains optional');
   await act(async()=>toggle.props.onChange({target:{checked:true}}));
@@ -35,6 +35,61 @@ test('the cleanup toggle is plain English, clean up runs directly, and retention
   assert.equal(root.root.findAllByType('input').find(node=>node.props.type==='checkbox'&&node.props['aria-labelledby']).props.checked,false);
   assert.equal(button('Save'),undefined);
   assert.deepEqual(calls.map(call=>call.name),['storage.cleanup.read','storage.cleanup.run','storage.cleanup.preview']);
+ }finally{await act(async()=>root?.unmount())}
+});
+
+test('known cleanup receipts settle pending requests and keep status copy grounded in receipt facts',async()=>{
+ const outcomes=[
+  {result:{status:'completed',removedFileBytes:1024},message:/Cleanup finished\. Removed 1\.0 KB of unused file content\./},
+  {result:{status:'partial',removedFileBytes:512},message:/Cleanup was partial\. The receipt reports 512 B removed from unused file content\./},
+  {result:{status:'failed',removedFileBytes:0},message:/Cleanup failed\. The receipt reports 0 B removed from unused file content\./},
+  {result:{status:'deferred',detail:'Cleanup was deferred for a synthetic settings change.'},message:/Cleanup was deferred for a synthetic settings change\./,saved:/Cleanup was deferred for a synthetic settings change\./},
+  {result:{status:'deferred'},message:/Cleanup was deferred while an update or settings change is in progress\. Existing files were kept\./},
+  {result:{status:'interrupted'},message:/Cleanup stopped early\. Its receipt was saved; do not replay this request\./},
+  {result:{status:'needs-inspection'},message:/Cleanup needs inspection\. Its receipt was saved; do not replay this request\./},
+  {result:{status:'disabled'},message:/Cleanup did not run because it is disabled\./},
+ ];
+ for(const {result,message,saved} of outcomes){
+  let root;const storage=new Map();
+  globalThis.sessionStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
+  const content=()=>root.root.findAllByType('p').map(node=>node.children.map(child=>typeof child==='string'?child:'').join('')).join('\n');
+  const button=name=>root.root.findAllByType('button').find(node=>node.children.map(child=>typeof child==='string'?child:'').join('')===name);
+  const dispatch=async name=>{
+   if(name==='storage.cleanup.read')return {accepted:true,result:{policy}};
+   if(name==='storage.cleanup.run')return {accepted:true,result};
+   if(name==='storage.cleanup.preview')return {accepted:true,result:{unusedFileBytes:0,selectedFileBytes:0,protectedFileBytes:0,complete:true,protectedMeasurementComplete:true,rows:[],protected:[],protectedCount:0}};
+   return {accepted:false,error:'unexpected action'};
+  };
+  try{
+   await act(async()=>{root=create(React.createElement(StorageCleanupSettings,{act:dispatch}))});
+   await act(async()=>button('Clean up now').props.onClick());
+   assert.equal(storage.has('amplifier-storage-cleanup-pending'),false,result.status);
+   assert.equal(button('Check the same request'),undefined,result.status);
+   assert.ok(button('Clean up now'),result.status);
+   assert.match(content(),message,result.status);
+  await act(async()=>button('Review unused copies').props.onClick());
+  assert.match(content(),saved||message,'the settled receipt remains available after its immediate notice');
+  }finally{await act(async()=>root?.unmount())}
+ }
+});
+
+test('dirty Advanced retention actions are rendered outside the collapsible disclosure',async()=>{
+ let root;globalThis.sessionStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
+ const text=node=>node.children.map(child=>typeof child==='string'?child:'').join('');
+ const button=name=>root.root.findAllByType('button').find(node=>text(node)===name);
+ try{
+  await act(async()=>root=create(React.createElement(StorageCleanupSettings,{act:async()=>({accepted:true,result:{policy}})})));
+  const disclosure=()=>root.root.findAllByType('details').find(node=>node.props.className==='a-storage-advanced');
+  assert.ok(disclosure());
+  assert.equal(button('Save'),undefined);
+  const keepDays=root.root.findAllByType('input').find(node=>node.props.type==='number'&&node.props.value===14);
+  await act(async()=>keepDays.props.onChange({target:{value:'21'}}));
+  assert.equal(button('Save').parent.props.className,'a-dialog-actions a-control-actions');
+  assert.equal(button('Discard').parent.props.className,'a-dialog-actions a-control-actions');
+  assert.equal(disclosure().findAllByType('button').some(node=>text(node)==='Save'||text(node)==='Discard'),false);
+  await act(async()=>button('Discard').props.onClick());
+  assert.equal(button('Save'),undefined);
+  assert.equal(button('Discard'),undefined);
  }finally{await act(async()=>root?.unmount())}
 });
 
@@ -138,7 +193,8 @@ test('a cleanup field keeps one name while it is valid, invalid and corrected; i
  }finally{await act(async()=>root?.unmount())}
 });
 
-test('the message beside a cleanup field keeps the label colour',async()=>{
+test('storage feedback and dirty-action styles remain present',async()=>{
  const css=await readFile(new URL('../src/storage-settings.css',import.meta.url),'utf8');
  assert.ok(css.includes('#amp-one .a-storage .a-storage-field-message{color:var(--a-muted)}'));
+ assert.ok(css.includes('#amp-one .a-storage-cleanup-settings>.a-dialog-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}'));
 });

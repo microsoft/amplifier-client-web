@@ -7,23 +7,21 @@ import './storage-settings.css';
 import {formatStorageBytes as bytes} from './storage-bytes';
 function WorkspaceCleanupResult({result}){return <p role="status">{result.status==='completed'?`Workspace files deleted (${bytes(result.deletedBytes)} of file content). Chat history was retained.`:result.message||'Cleanup was interrupted; inspect the recorded folder before proceeding.'}{result.status!=='completed'&&<code style={{display:'block',overflowWrap:'anywhere'}}>{result.cleanupPath}</code>}</p>}
 export function WorkspaceCleanup({id,act,onDone}){
- const [review,setReview]=useState(null),[path,setPath]=useState(''),[managedConfirmed,setManagedConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState(null),[unconfirmed,setUnconfirmed]=useState(false);
+ const [review,setReview]=useState(null),[path,setPath]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState(null),[unconfirmed,setUnconfirmed]=useState(false);
  const pending=useRef(false);
  const folderName=review?.path?.split(/[\\/]+/).filter(Boolean).at(-1)||review?.path||'';
  const folderNameConfirmed=!!folderName&&(path===folderName||path===review?.path);
- const confirmed=review?.managed?managedConfirmed:folderNameConfirmed;
- async function run(confirm=false){if(pending.current||unconfirmed||confirm&&(!review||!confirmed))return;pending.current=true;setBusy(true);setError('');if(!confirm){setReview(null);setPath('');setManagedConfirmed(false)}try{
+ const confirmed=folderNameConfirmed;
+ async function run(confirm=false){if(pending.current||unconfirmed||confirm&&(!review||!confirmed))return;pending.current=true;setBusy(true);setError('');if(!confirm){setReview(null);setPath('')}try{
   const response=await act(confirm?'workspace.deleteFiles':'workspace.deleteFilesPreview',confirm?{id,confirmationToken:review.token,confirmationPath:review.path}:{id},{propagateError:true});
   if(!response?.accepted||!response.result)throw Object.assign(Error(response?.error||'Workspace cleanup could not complete.'),{accepted:response?.accepted,unconfirmed:response?.unconfirmed});
-  if(confirm){setResult(response.result);onDone?.(response.result)}else{setReview(response.result);setPath('');setManagedConfirmed(false)}
- }catch(e){if(confirm&&(e.unconfirmed||e.accepted!==false||e.requestPath&&e.requestPath!=='/api/actions')){setUnconfirmed(true);setError('Workspace cleanup outcome is unknown. Do not repeat deletion or start another review. Ask the host operator to inspect the original operation.')}else{setReview(null);setPath('');setManagedConfirmed(false);setError(e.message||'The folder could not be checked.')}}finally{pending.current=false;setBusy(false)}}
+  if(confirm){setResult(response.result);onDone?.(response.result)}else{setReview(response.result);setPath('')}
+ }catch(e){if(confirm&&(e.unconfirmed||e.accepted!==false||e.requestPath&&e.requestPath!=='/api/actions')){setUnconfirmed(true);setError('Workspace cleanup outcome is unknown. Do not repeat deletion or start another review. Ask the host operator to inspect the original operation.')}else{setReview(null);setPath('');setError(e.message||'The folder could not be checked.')}}finally{pending.current=false;setBusy(false)}}
  return <section aria-label="Workspace file cleanup">
   {!result&&<button type="button" disabled={busy||unconfirmed} onClick={()=>run()}>Review workspace file cleanup</button>}
   {error&&<p role="alert">{error}</p>}
   {review&&!result&&<div className="a-workspace-cleanup-review"><p>{review.description}</p><p><strong>{review.managed?'App-managed workspace':'Project folder'}</strong> · {bytes(review.inventory.fileBytes)} in {review.inventory.fileCount} files. {review.chatCount} {review.chatCount===1?'chat':'chats'} will stay in your archive.</p><code style={{overflowWrap:'anywhere'}}>{review.path}</code>
-   {review.managed
-    ?<label className="a-workspace-cleanup-confirm"><input type="checkbox" checked={managedConfirmed} onChange={e=>setManagedConfirmed(e.target.checked)} disabled={busy||unconfirmed}/>I understand these workspace files will be permanently deleted.</label>
-    :<label className="a-field">Type <code>{folderName}</code> to confirm, or paste the full folder path<input type="text" placeholder={folderName} value={path} onChange={e=>setPath(e.target.value)} disabled={busy||unconfirmed}/></label>}
+   <label className="a-field">Type <code>{folderName}</code> to confirm, or paste the full folder path<input type="text" placeholder={folderName} value={path} onChange={e=>setPath(e.target.value)} disabled={busy||unconfirmed}/></label>
    <button type="button" className="a-danger" disabled={busy||unconfirmed||!confirmed} onClick={()=>run(true)}>Permanently delete workspace files</button></div>}
   {result&&!onDone&&<WorkspaceCleanupResult result={result}/>}
  </section>;

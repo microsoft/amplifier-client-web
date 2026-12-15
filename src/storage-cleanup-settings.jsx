@@ -7,17 +7,23 @@ const pendingSave=()=>{try{return JSON.parse(viewStorage.getItem(key)||'null')}c
 const gib=1024**3;
 import {formatStorageBytes as bytes} from './storage-bytes';
 const policyFields=['enabled','keepDays','maxUnusedBytes','workspaceArchiveKeepDays','operationOutputKeepDays'];
+const cleanupStatuses=new Set(['completed','partial','failed','deferred','interrupted','needs-inspection','disabled']);
 function cleanupSummary(result){
- const amount=Number(result?.removedFileBytes??0),removed=amount>=gib?`${(amount/gib).toFixed(1)} GB`:bytes(amount);
- if(result?.status==='completed')return Number(result?.removedFileBytes)>0
-  ?`Freed ${removed} — old app versions and caches removed. Your chats and code were kept.`
-  :'No unused files needed cleanup. Your chats and code were kept.';
- if(result?.status==='partial')return `Cleanup stopped early. Freed ${removed}; files that may still be in use were kept. Your chats and code were kept.`;
- if(result?.status==='failed')return `Cleanup did not finish. Freed ${removed}; your chats and code were kept.`;
- return `Cleanup status: ${result?.status||'unknown'}. Your chats and code were kept.`;
+ const removed=bytes(result?.removedFileBytes||0);
+ switch(result?.status){
+  case 'completed':return `Cleanup finished. Removed ${removed} of unused file content.`;
+  case 'deferred':return result?.detail||'Cleanup was deferred while an update or settings change is in progress. Existing files were kept.';
+  case 'interrupted':return 'Cleanup stopped early. Its receipt was saved; do not replay this request. Inspect the recorded result before deciding what to do next.';
+  case 'needs-inspection':return 'Cleanup needs inspection. Its receipt was saved; do not replay this request. Review the recorded result before deciding what to do next.';
+  case 'partial':return `Cleanup was partial. The receipt reports ${removed} removed from unused file content. Review the receipt before deciding what to do next.`;
+  case 'failed':return `Cleanup failed. The receipt reports ${removed} removed from unused file content. Review the receipt before deciding what to do next.`;
+  case 'disabled':return 'Cleanup did not run because it is disabled.';
+  default:return `Cleanup status: ${result?.status||'unknown'}.`;
+ }
 }
 function AdvancedRetention({advancedOpen,setAdvancedOpen,dirty,outdated,valid,draft,report,busy,pending,validation,fieldError,edit,discard,save}){
- return <details className="a-storage-advanced" open={advancedOpen||dirty} onToggle={event=>setAdvancedOpen(event.currentTarget.open)}>
+ return <>
+  <details className="a-storage-advanced" open={advancedOpen||dirty} onToggle={event=>setAdvancedOpen(event.currentTarget.open)}>
   <summary>Advanced retention</summary>
   <p className="a-caption">Choose how long unused copies are kept.</p>
   <fieldset disabled={busy||!report||!!pending}>
@@ -34,11 +40,12 @@ function AdvancedRetention({advancedOpen,setAdvancedOpen,dirty,outdated,valid,dr
   {!valid&&draft&&dirty&&<p role="alert">Correct the marked cleanup fields before saving. Your edits are kept.</p>}
   {outdated&&<p role="alert">Settings changed elsewhere. Your edits are kept. Discard them to use the latest saved settings.</p>}
   {dirty&&<p className="a-caption">Clean up now uses your saved settings, not these unsaved changes.</p>}
+  </details>
   {dirty&&<div className="a-dialog-actions a-control-actions">
    <button type="button" className="a-primary" disabled={busy||!!pending||!valid||outdated} onClick={save}>Save</button>
    <button type="button" className="a-link" disabled={busy||!!pending||!report} onClick={discard}>Discard</button>
   </div>}
- </details>;
+ </>;
 }
 function CleanupInspection({preview}){
  if(!preview)return null;
@@ -93,7 +100,7 @@ export function StorageCleanupSettings({act,navigate=()=>{}}){
   try{const response=await act(request.action,request.args,{id:request.id,feedback:false,propagateError:true});if(!response?.accepted){const failure=Error(response?.error||'The request was not confirmed.');failure.status=response?.status;failure.accepted=response?.accepted;failure.unconfirmed=response?.unconfirmed;throw failure}
    if(!mounted.current||version!==epoch.current)return;
    const policyRequest=['storage.cleanup.save','storage.cleanup.applyPreset'].includes(request.action);
-   if(policyRequest?!response.result?.policy:!['completed','partial','failed'].includes(response.result?.status)){setNotice('The outcome is not confirmed. Your original request is saved; check the same request before doing anything else.');return}
+   if(policyRequest?!response.result?.policy:!cleanupStatuses.has(response.result?.status)){setNotice('The outcome is not confirmed. Your original request is saved; check the same request before doing anything else.');return}
    retain(null);
    if(policyRequest){setReport(response.result);setDraft(response.result.policy);setPreview(null);setNotice('Cleanup settings saved.');setAdvancedOpen(false)}
    else{setReport(old=>({...old,lastCleanup:response.result}));setNotice(cleanupSummary(response.result))}
