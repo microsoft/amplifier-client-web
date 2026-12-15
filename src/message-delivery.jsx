@@ -42,6 +42,17 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
  const sourceSteering=JSON.stringify(message.steering||null);
  const sourceHostDelivery=JSON.stringify(message.delivery||null);
  const sourceDelivery=JSON.stringify([delivery?.status,delivery?.error,delivery?.reason,message.delivery||null]);
+ const working=['working','starting','running','stopping'].includes(session.status);
+ const authoritativeActive=working&&session.execution?.currentTurnId===inputId||
+  [delivery,localDelivery,message.delivery].some(row=>['sending','queued','queued_for_update'].includes(row?.status));
+ const superseded=useRef(new WeakSet()),observedWorking=useRef(new WeakSet());
+ const sourceEpoch=useRef(0),lastSource=useRef(null),live=useRef(null);
+ useLayoutEffect(()=>{
+  const next=JSON.stringify([sourceSteering,sourceDelivery]);
+  if(lastSource.current!==null&&lastSource.current!==next)sourceEpoch.current++;
+  lastSource.current=next;
+ },[sourceSteering,sourceDelivery]);
+ live.current={session,working,authoritativeActive,deliveryStatus:delivery?.status};
  const checked=localReport||checkOwner.settled?.result;
  // A passive read describes the evidence it checked, not a later SSE projection.
  // Bind ordinary delivery too, so an old queued check cannot hide a new failure.
@@ -50,7 +61,23 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
  // evidence. Do not revive its stale warning when the saved host row is unchanged.
  const retiredOverlay=checked?.sourceLocalDelivery&&!localDelivery&&checked?.sourceHostDelivery===sourceHostDelivery&&
   (!delivery||JSON.stringify(delivery)===sourceHostDelivery);
- const report=checked?.sourceSteering===sourceSteering&&(checked?.sourceDelivery===sourceDelivery||retiredOverlay)?checked?.result:null,error=localError||checkOwner.settled?.error;
+ const sourceMatches=checked?.sourceSteering===sourceSteering&&(checked?.sourceDelivery===sourceDelivery||retiredOverlay);
+ const pendingReport=['sending','queued'].includes(checked?.result?.delivery);
+ const settledStatus=['error','idle','stopped','ready'].includes(session.status);
+ const settledSending=pendingReport&&!working&&!authoritativeActive&&['unknown','failed'].includes(delivery?.status)&&(
+  observedWorking.current.has(checked)||
+  !!checked?.fromRetry&&session!==checked.sourceSession&&settledStatus
+ );
+ const report=checked&&!superseded.current.has(checked)&&sourceMatches&&!settledSending?checked.result:null,error=localError||checkOwner.settled?.error;
+ useEffect(()=>{
+  if(!checked)return;
+  if(pendingReport&&working)observedWorking.current.add(checked);
+  if(!sourceMatches||settledSending){
+   superseded.current.add(checked);
+   if(localReport===checked)setReport(null);
+   if(checkOwner.settled?.result===checked)checkOwner.clear();
+  }
+ },[checked,localReport,checkOwner.settled,pendingReport,working,sourceMatches,settledSending]);
  const storageKey=session.id&&inputId?'amplifier.deliveryWarning.v1:'+JSON.stringify([session.id,inputId]):null;
  const [dismissed,setDismissed]=useState(()=>{try{return !!storageKey&&sessionStorage.getItem(storageKey)==='dismissed'}catch{return false}});
  const [expanded,setExpanded]=useState(false),summary=useRef(null),mounted=useRef(true);
@@ -70,9 +97,6 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
  const saved=session.messages?.some(m=>m.role==='user'&&m.inputId===inputId);
  const oneTimeAllowance=!!(message.recoveryAllowance||localDelivery?.recoveryAllowance);
  const originalSubmission=!!localDelivery&&!saved;
- const working=['working','starting','running','stopping'].includes(session.status);
- const authoritativeActive=working&&session.execution?.currentTurnId===inputId||
-  [delivery,localDelivery,message.delivery].some(row=>['sending','queued','queued_for_update'].includes(row?.status));
  const steering=report?.steering||message.steering;
  const steeringWarning=!!steering&&!['applied','next_turn','sending','queued'].includes(steering.disposition);
  const active=authoritativeActive||['sending','queued','queued_for_update'].includes(report?.delivery)||
@@ -141,7 +165,19 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
   retryFlight.current=true;setPending(true);setError('');
   try{
    const saved=session.messages?.some(m=>m.role==='user'&&m.inputId===inputId);
-   if(saved){const result=await dispatch('conversation.retry',{sessionId:session.id,inputId,confirmUncertain:true},{feedback:false});setReport({...result,sourceSteering,sourceDelivery,sourceHostDelivery,sourceLocalDelivery:!!localDelivery});}
+   if(saved){
+    const startEpoch=sourceEpoch.current,startSession=session;
+    const result=await dispatch('conversation.retry',{sessionId:session.id,inputId,confirmUncertain:true},{feedback:false});
+    if(mounted.current){
+     checkOwner.clear();
+     const optimistic=['sending','queued'].includes(result?.result?.delivery);
+     const current=live.current;
+     const alreadyMoved=optimistic&&(sourceEpoch.current!==startEpoch||
+      current.session!==startSession&&!current.working&&!current.authoritativeActive&&
+       ['error','idle','stopped','ready'].includes(current.session?.status)&&['unknown','failed'].includes(current.deliveryStatus));
+     setReport(alreadyMoved?null:{...result,sourceSteering,sourceDelivery,sourceHostDelivery,sourceLocalDelivery:!!localDelivery,sourceSession:session,fromRetry:true});
+    }
+   }
    else if(resume)await retry(message,undefined,resume);
    else await retry(message); // The original outbox identity deduplicates a late first receipt.
    setConfirm(null);

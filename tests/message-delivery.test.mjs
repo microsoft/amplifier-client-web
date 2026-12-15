@@ -622,3 +622,116 @@ test('a new pending passive check invalidates open confirmation and its retained
  assert.ok(button(root,'Send again'),'A new explicit confirmation is still possible after the check');
  await act(async()=>root.unmount());
 });
+
+test('retry from unknown returning sending clears when host transitions unknown -> sending -> unknown',async()=>{
+ const message={id:'m',inputId:'retry-roundtrip',role:'user',text:'Request',delivery:{status:'unknown'}};
+ const session={id:'retry-roundtrip-chat',status:'error',messages:[message]};
+ const dispatch=async(action,args)=>({accepted:true,result:action==='conversation.delivery'
+  ?{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown'}
+  :{delivery:'sending',resent:true}});
+ const props={message,session,delivery:message.delivery,dispatch};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ await act(async()=>button(root,'Send again').props.onClick());
+ await act(async()=>button(root,'Send this message again').props.onClick());
+ assert.equal(text(root.toJSON()),'Sending\u2026');
+ const sendingMessage={...message,delivery:{status:'sending'}};
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:sendingMessage,delivery:sendingMessage.delivery,session:{...session,status:'working',messages:[sendingMessage]}})));
+ assert.equal(text(root.toJSON()),'Sending\u2026');
+ const settledMessage={...message,delivery:{status:'unknown'}};
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:settledMessage,delivery:settledMessage.delivery,session:{...session,status:'error',messages:[settledMessage]}})));
+ assert.doesNotMatch(text(root.toJSON()),/Sending\u2026/);
+ assert.match(text(root.toJSON()),/Delivery not confirmed/);
+ assert.ok(button(root,'Check delivery'));
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ assert.ok(button(root,'Send again'));
+ await act(async()=>root.unmount());
+});
+
+test('retry from unknown clears when host already transitioned to sending before retry resolved',async()=>{
+ const message={id:'m',inputId:'retry-inflight-race',role:'user',text:'Request',delivery:{status:'unknown'}};
+ const session={id:'retry-inflight-race-chat',status:'error',messages:[message]};
+ let root,finishRetry;
+ const dispatch=async(action,args)=>{
+  if(action==='conversation.delivery')return {accepted:true,result:{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown'}};
+  return new Promise(resolve=>{finishRetry=()=>resolve({accepted:true,result:{delivery:'sending',resent:true}})});
+ };
+ const props={message,session,delivery:message.delivery,dispatch};
+ await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ await act(async()=>button(root,'Send again').props.onClick());
+ let retrying;await act(async()=>{retrying=button(root,'Send this message again').props.onClick()});
+ const sendingMessage={...message,delivery:{status:'sending'}};
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:sendingMessage,delivery:sendingMessage.delivery,session:{...session,status:'working',messages:[sendingMessage]}})));
+ await act(async()=>{finishRetry();await retrying});
+ assert.equal(text(root.toJSON()),'Sending\u2026');
+ const settledMessage={...message,delivery:{status:'unknown'}};
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:settledMessage,delivery:settledMessage.delivery,session:{...session,status:'error',messages:[settledMessage]}})));
+ assert.doesNotMatch(text(root.toJSON()),/Sending\u2026/);
+ assert.match(text(root.toJSON()),/Delivery not confirmed/);
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ assert.ok(button(root,'Send again'));
+ await act(async()=>root.unmount());
+});
+
+for(const settledStatus of ['error','idle'])test(`retry from unknown returning sending clears on fast settle to ${settledStatus}`,async()=>{
+ const message={id:'m',inputId:`retry-fast-${settledStatus}`,role:'user',text:'Request',delivery:{status:'unknown'}};
+ const session={id:`retry-fast-${settledStatus}-chat`,status:'stopped',messages:[message]};
+ const dispatch=async(action,args)=>({accepted:true,result:action==='conversation.delivery'
+  ?{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown'}
+  :{delivery:'sending',resent:true}});
+ const props={message,session,delivery:message.delivery,dispatch};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ await act(async()=>button(root,'Send again').props.onClick());
+ await act(async()=>button(root,'Send this message again').props.onClick());
+ assert.equal(text(root.toJSON()),'Sending\u2026');
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,session:{...session,status:settledStatus}})));
+ assert.doesNotMatch(text(root.toJSON()),/Sending\u2026/);
+ assert.match(text(root.toJSON()),/Delivery not confirmed/);
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ assert.ok(button(root,'Send again'));
+ await act(async()=>root.unmount());
+});
+
+for(const fastSettle of [false,true])test(`retry from failed returning sending clears when settling back to failed (${fastSettle?'fast':'via sending'})`,async()=>{
+ const message={id:'m',inputId:`retry-failed-${fastSettle}`,role:'user',text:'Request',delivery:{status:'failed'}};
+ const session={id:`retry-failed-${fastSettle}-chat`,status:'error',messages:[message]};
+ const dispatch=async()=>({accepted:true,result:{delivery:'sending',resent:true}});
+ const props={message,session,delivery:message.delivery,dispatch};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Retry').props.onClick());
+ assert.equal(text(root.toJSON()),'Sending\u2026');
+ if(!fastSettle){
+  const sendingMessage={...message,delivery:{status:'sending'}};
+  await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:sendingMessage,delivery:sendingMessage.delivery,session:{...session,status:'working',messages:[sendingMessage]}})));
+  assert.equal(text(root.toJSON()),'Sending\u2026');
+ }
+ const settledMessage={...message,delivery:{status:'failed'}};
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:settledMessage,delivery:settledMessage.delivery,session:{...session,status:'error',messages:[settledMessage]}})));
+ assert.doesNotMatch(text(root.toJSON()),/Sending\u2026/);
+ assert.match(text(root.toJSON()),/Not sent/);
+ assert.ok(button(root,'Retry'));
+ await act(async()=>root.unmount());
+});
+
+for(const activeStatus of ['working','starting'])test(`normal in-flight retry keeps showing Sending while session is ${activeStatus}`,async()=>{
+ const message={id:'m',inputId:`retry-inflight-${activeStatus}`,role:'user',text:'Request',delivery:{status:'unknown'}};
+ const session={id:`retry-inflight-${activeStatus}-chat`,status:'error',messages:[message]};
+ const dispatch=async(action,args)=>({accepted:true,result:action==='conversation.delivery'
+  ?{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown'}
+  :{delivery:'sending',resent:true}});
+ const props={message,session,delivery:message.delivery,dispatch};
+ let root;await act(async()=>{root=create(React.createElement(MessageDelivery,props))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ await act(async()=>button(root,'Send again').props.onClick());
+ await act(async()=>button(root,'Send this message again').props.onClick());
+ assert.equal(text(root.toJSON()),'Sending\u2026');
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,session:{...session,status:activeStatus}})));
+ assert.equal(text(root.toJSON()),'Sending\u2026');
+ const sendingMessage={...message,delivery:{status:'sending'}};
+ await act(async()=>root.update(React.createElement(MessageDelivery,{...props,message:sendingMessage,delivery:sendingMessage.delivery,session:{...session,status:activeStatus,messages:[sendingMessage]}})));
+ assert.equal(text(root.toJSON()),'Sending\u2026');
+ assert.equal(button(root,'Send again'),undefined);
+ await act(async()=>root.unmount());
+});
