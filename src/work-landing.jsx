@@ -1,8 +1,7 @@
 import {viewStorage} from './view-storage.js';
-import React,{useContext,useLayoutEffect,useRef,useState} from 'react';
-import {ArrowLeft,ArrowRight,SlidersHorizontal,X} from 'lucide-react';
-import {WorkNavigationContext} from './work-navigation';
-import {focusPosition,stepFocus,startingWorkView,workViews,rememberHomeScroll,readWorkspaceChatChoices,saveWorkspaceChatChoices} from './adaptive-work.js';
+import React,{useLayoutEffect,useRef,useState} from 'react';
+import {ArrowLeft,ArrowRight,X} from 'lucide-react';
+import {focusPosition,stepFocus,startingWorkView,normalizeWorkView,workViews,rememberHomeScroll,readWorkspaceChatChoices,saveWorkspaceChatChoices} from './adaptive-work.js';
 import {workGroups} from './work-status';
 import './adaptive-work.css';
 
@@ -16,8 +15,8 @@ function readCursor(key){
 export function useLandingLayout(identity,presentation){
  const key='amplifier.work-layout.v1:'+identity;
  const [saved,setSaved]=useState(()=>readLocal(key,null));
- const mode=workViews.includes(saved)?saved:startingWorkView(presentation);
- return [mode,value=>{if(workViews.includes(value)){setSaved(value);writeLocal(key,value)}}];
+ const mode=saved?normalizeWorkView(saved):startingWorkView(presentation);
+ return [mode,value=>{const next=normalizeWorkView(value);setSaved(next);writeLocal(key,next)}];
 }
 
 export function useWorkspaceChatView(workspaceId,mode,setMode){
@@ -31,25 +30,15 @@ export function useWorkspaceChatView(workspaceId,mode,setMode){
  return [{...saved,workHomeScope:workspaceId,workHomeView:mode},update];
 }
 
+const viewLabels={brief:'Overview',focus:'One at a time'};
+
 export function WorkViewSwitcher({value,onChange}){
- return <div className="a-work-layout"><div className="a-work-view-switch" role="group" aria-label="Work view">{workViews.map(key=><button key={key} type="button" aria-pressed={value===key} onClick={()=>onChange(key)}>{key[0].toUpperCase()+key.slice(1)}</button>)}</div></div>;
+ const active=normalizeWorkView(value);
+ return <div className="a-work-layout"><div className="a-work-view-switch" role="group" aria-label="Work view">{workViews.map(key=><button key={key} type="button" aria-pressed={active===key} onClick={()=>onChange(key)}>{viewLabels[key]}</button>)}</div></div>;
 }
 
-export function LandingToolbar({mode,onMode,presentation={},actions,onReset,home=false}){
- const nav=useContext(WorkNavigationContext),trigger=useRef(null),[open,setOpen]=useState(false),id=React.useId();
- const level=presentation.interfaceDetail||presentation.executionDetail||'standard';
- const close=()=>{setOpen(false);trigger.current?.focus()};
- const label=home?'Home appearance':'View appearance';
- return <>
-  <div className="a-home-toolbar"><WorkViewSwitcher value={mode} onChange={onMode}/><div className="a-home-tools">{actions}<button ref={trigger} type="button" className="a-home-settings a-soft" aria-label={label} aria-expanded={open} aria-controls={id} onClick={()=>setOpen(!open)}><SlidersHorizontal/><span>Display</span></button></div></div>
-  {open&&<section id={id} className="a-home-preferences" aria-label={label} onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();close()}}}>
-   <div className="a-home-preferences-heading"><strong>App display detail</strong><button type="button" className="a-icon" aria-label={'Close '+label.toLowerCase()} onClick={close}><X/></button></div>
-   <div className="a-home-levels" role="group" aria-label="App display detail">{[['minimal','Focused'],['standard','Balanced'],['detailed','Detailed']].map(([key,name])=><button type="button" key={key} aria-pressed={level===key} onClick={()=>nav.setPresentation({interfaceDetail:key,executionDetail:key})}>{name}</button>)}</div>
-   <label>Starting layout for work pages<select aria-label="Starting work view" value={presentation.workStartView||'appearance'} onChange={event=>nav.setPresentation({workStartView:event.target.value})}><option value="appearance">Follow display detail</option>{workViews.map(key=><option key={key} value={key}>{key[0].toUpperCase()+key.slice(1)}</option>)}</select></label>
-   <button className="a-link" type="button" onClick={()=>{(onReset||onMode)(startingWorkView(presentation));close()}}>Go to starting view<ArrowRight/></button>
-   <p className="a-caption">Layout arranges this page. Display detail controls how much information the app shows.</p>
-  </section>}
- </>;
+export function LandingToolbar({mode,onMode,actions}){
+ return <div className="a-home-toolbar"><WorkViewSwitcher value={mode} onChange={onMode}/><div className="a-home-tools">{actions}</div></div>;
 }
 
 export function WorkLandingFrame({paneRef,mode,presentation={},title,description,toolbar,children,identity='home',readingKey,ready=true,contentKind='landing'}){
@@ -58,8 +47,11 @@ export function WorkLandingFrame({paneRef,mode,presentation={},title,description
  return <div ref={pane} className={'a-adaptive-home'+(identity!=='home'?' a-work-browser':'')} data-view={mode} data-level={presentation.interfaceDetail||presentation.executionDetail||'standard'} data-landing={identity.split(':')[0]} data-content-kind={contentKind} data-part="work-browser"><div className="a-home-content">{toolbar}<div className="a-home-intro"><h1 tabIndex={-1} data-workspace-editor-fallback>{title}</h1>{description&&<p>{description}</p>}</div>{children}</div></div>;
 }
 
-export function WorkStatusFilters({value='all',counts={},onChange,overview='Overview'}){
- return <div className="a-home-filter-bar"><div className="a-home-filters" role="group" aria-label="Filter work"><button type="button" aria-pressed={value==='all'} onClick={()=>onChange('all')}>{overview}</button>{Object.entries(workGroups).map(([key,group])=><button key={key} type="button" aria-pressed={value===key} title={`${counts[key]||0} ${group.meaning} in this scope`} onClick={()=>onChange(key)}>{group.title}{key!=='idle'&&<span>{counts[key]||0}</span>}</button>)}</div>{value!=='all'&&<button type="button" className="a-active-work-filter" aria-label="Clear status filter" onClick={()=>onChange('all')}>Showing: {workGroups[value]?.title||value}<X size={14}/></button>}</div>;
+export function WorkStatusFilters({value='all',counts={},onChange,overview='All',hideEmpty=false}){
+ const entries=Object.entries(workGroups);
+ const visible=hideEmpty?entries.filter(([key])=>(counts[key]||0)>0||value===key):entries;
+ if(hideEmpty&&visible.length<2&&value==='all')return null;
+ return <div className="a-home-filter-bar"><div className="a-home-filters" role="group" aria-label="Filter work"><button type="button" aria-pressed={value==='all'} onClick={()=>onChange('all')}>{overview}</button>{visible.map(([key,group])=><button key={key} type="button" aria-pressed={value===key} title={`${counts[key]||0} ${group.meaning} in this scope`} onClick={()=>onChange(key)}>{group.title}{key!=='idle'&&<span>{counts[key]||0}</span>}</button>)}</div>{value!=='all'&&<button type="button" className="a-active-work-filter" aria-label="Clear status filter" onClick={()=>onChange('all')}>Showing: {workGroups[value]?.title||value}<X size={14}/></button>}</div>;
 }
 
 export function FocusNavigation({position,total,onPrevious,onNext,previousDisabled,nextLabel='Next',label='Browse Focus items',name}){

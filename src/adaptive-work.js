@@ -1,10 +1,15 @@
 import {viewStorageFor,registerViewStorageFlush} from './view-storage.js';
 import {workGroups} from './work-status.js';
+import {chatAge} from './chat-navigation.js';
 const workKinds=Object.keys(workGroups);
-export const workViews=['focus','brief','studio'];
+export const workViews=['brief','focus'];
+export function normalizeWorkView(value){
+ return value==='focus'?'focus':'brief';
+}
 export function startingWorkView(presentation={}){
- return workViews.includes(presentation.workStartView)?presentation.workStartView:
-  ({minimal:'focus',standard:'brief',detailed:'studio'}[presentation.interfaceDetail||presentation.executionDetail]||'brief');
+ if(presentation.workStartView==='focus')return 'focus';
+ if(presentation.workStartView==='brief'||presentation.workStartView==='studio')return 'brief';
+ return (presentation.interfaceDetail||presentation.executionDetail)==='minimal'?'focus':'brief';
 }
 export function homePatch(presentation={},extra={},view={}){
  return {workSurface:'home',workHomeView:view.workHomeView||startingWorkView(presentation),workHomeFilter:view.workHomeFilter||'all',
@@ -58,6 +63,9 @@ export function rememberHomeScroll(pane,key,storageKey='amplifier.work-home-read
 export function currentWorkPage(value,view={},pinnedScope=null){
  return value?.scope===(pinnedScope||view.workHomeScope||'all')
   &&value?.requestedScope===(view.workHomeScope||'all')&&value?.query===(view.workHomeQuery||'')
+  &&(value.age===undefined||value.age===chatAge(view))
+  &&(value.showAgentCreated===undefined||value.showAgentCreated===(view.navShowAgentCreated===true))
+  &&(value.hidePinned===undefined||value.hidePinned===(view.navHidePinned===true))
   &&workKinds.every(key=>(value.requestedPages?.[key]||0)===(view.workHomePages?.[key]||0));
 }
 export function currentWorkContext(value,view={},pinnedScope=null){

@@ -118,14 +118,16 @@ test('Manage starters is a visible destination, not an API-only shortcut',async(
  assert.deepEqual(button.children,['Manage starters →']);await act(async()=>button.props.onClick());assert.deepEqual(destinations,['workspace-starters']);
  await act(async()=>root.unmount());
 });
-test('Display distinguishes app detail from page layout and uses the shared Detailed label',async()=>{
- let root;const calls=[];
- await act(async()=>{root=create(React.createElement(WorkNavigationContext.Provider,{value:{...navigation,setPresentation:value=>calls.push(value)}},React.createElement(LandingToolbar,{mode:'brief',onMode(){},presentation:{interfaceDetail:'standard'}})))});
- await act(async()=>root.root.findByProps({'aria-label':'View appearance'}).props.onClick());
- assert.ok(root.root.findByProps({'aria-label':'App display detail'}));assert.match(JSON.stringify(root.toJSON()),/Starting layout for work pages/);
- const detailed=root.root.findAllByType('button').find(n=>n.children.includes('Detailed'));
- assert.equal(root.root.findAllByType('button').some(n=>n.children.includes('Everything')),false);
- await act(async()=>detailed.props.onClick());assert.deepEqual(calls,[{interfaceDetail:'detailed',executionDetail:'detailed'}]);await act(async()=>root.unmount());
+test('LandingToolbar offers plain Overview and One at a time views without duplicating Settings',async()=>{
+ let root;const modes=[];
+ await act(async()=>{root=create(React.createElement(WorkNavigationContext.Provider,{value:navigation},React.createElement(LandingToolbar,{mode:'brief',onMode:value=>modes.push(value)})))});
+ const buttons=root.root.findAllByType('button');
+ assert.deepEqual(buttons.map(node=>node.children.join('')),['Overview','One at a time']);
+ assert.equal(buttons[0].props['aria-pressed'],true);
+ assert.equal(buttons[1].props['aria-pressed'],false);
+ await act(async()=>buttons[1].props.onClick());
+ assert.deepEqual(modes,['focus']);
+ await act(async()=>root.unmount());
 });
 // Search is a separate destination: Recent-only filters never hide its results.
 async function searchAgeFixture(navAge,extra={}){

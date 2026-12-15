@@ -13,6 +13,7 @@ const responsive=process.env.AMPLIFIER_SIDEBAR_RESPONSIVE==='1';
 const results=[],errors=[],calls=[],regressions=[],menuRegressions=[],explicitStops=[],attachmentRequests=[],cleanupErrors=[];
 let browser,vite,page,failure,activeMenuProof,menuPhase;
 
+async function openRecentFilters(target){const btn=target.locator('#workspace-navigation').getByRole('button',{name:/^Recent chat filters/});if(await btn.getAttribute('aria-expanded')!=='true')await btn.click()}
 async function visibleGeometry(locator,{tolerance=1,header=false,record=()=>{}}={}){
  await expect(locator).toBeVisible();
  const geometry=await locator.evaluate((node,includeHeader)=>{
@@ -64,7 +65,8 @@ async function menuRegression({page,scenario,readState,emit}){
  // The mobile drawer owns focus/inertness until explicitly closed.
  if(scenario.touch){
   menuPhase='mobile-drawer-escape';
-  await page.getByRole('slider',{name:'Filter conversations by age'}).focus();await page.keyboard.press('Escape');
+  await openRecentFilters(page);
+  await page.getByRole('slider',{name:'Show chats active within'}).focus();await page.keyboard.press('Escape');
   await expect(page.locator('#workspace-navigation')).toBeHidden();
   await expect.poll(()=>readState().view.navExpanded).toBe(false);
  }
@@ -553,13 +555,15 @@ async function responsiveRegression({scenario,readState,emit}){
   const geometry=await capture('modal');
   assert.equal(geometry.modal,'true');assert.equal(geometry.chatInert,true);assert.equal(geometry.scrims,1);
   if(scenario.width<=640)assert.ok(Math.abs(geometry.nav.width-scenario.width)<1);
-  await page.getByRole('slider',{name:'Filter conversations by age'}).focus();
+  await openRecentFilters(page);
+  await page.getByRole('slider',{name:'Show chats active within'}).focus();
   await page.keyboard.press('Escape');await expect(nav).toBeHidden();
   // Initial saved expansion has no user opener. Reopen explicitly to test
   // the real trigger's focus-return contract rather than assuming one.
   await page.locator('#navigation-toggle').focus();await page.locator('#navigation-toggle').press('Enter');
   await expect(nav).toHaveAttribute('aria-modal','true');
-  await page.getByRole('slider',{name:'Filter conversations by age'}).focus();
+  await openRecentFilters(page);
+  await page.getByRole('slider',{name:'Show chats active within'}).focus();
   await page.keyboard.press('Escape');await expect(nav).toBeHidden();
   await expect(page.locator('#navigation-toggle')).toBeFocused();
   assert.equal(await composer.evaluate(node=>!!node.closest('[inert]')),false);
@@ -729,7 +733,8 @@ try{
   });
   if(scenario.forced)await page.emulateMedia({forcedColors:'active'});
   await page.goto(vite.resolvedUrls.local[0]);
-  await page.getByRole('slider',{name:'Filter conversations by age'}).waitFor();
+  await openRecentFilters(page);
+  await page.getByRole('slider',{name:'Show chats active within'}).waitFor();
   await page.locator('.a-sidebar-section').first().waitFor();
   if(scenario.gap){
    await page.addStyleTag({content:`#amp-one .a-layout[data-pane-layout]{gap:${scenario.gap}px!important}`});
@@ -745,7 +750,7 @@ try{
    await responsiveRegression({scenario,readState:()=>state,emit});
    await page.close();page=null;continue;
   }
-  const slider=page.getByRole('slider',{name:'Filter conversations by age'});
+  const slider=page.getByRole('slider',{name:'Show chats active within'});
   const metrics=await page.evaluate(()=>{
    const filter=document.querySelector('.a-chat-age-filter'),label=filter.querySelector('label'),range=filter.querySelector('input'),first=document.querySelector('.a-sidebar-section');
    const rect=node=>{const {x,y,width,height}=node.getBoundingClientRect();return {x,y,width,height}};

@@ -241,7 +241,7 @@ export const settingsCatalog={
       control('Canvas starts',['chat overview','canvas visibility'],[],[],'This browser'),
      ]),
      section('Conversation display',[
-      control('Starting view',['Focus','Brief','Studio'],['appearance.preferences.read'],['appearance.preferences.update']),
+      control('Starting view',['Overview','One at a time'],['appearance.preferences.read'],['appearance.preferences.update']),
       control('Plan location',['inline in chat','Chat overview only'],['appearance.preferences.read'],['appearance.preferences.update']),
      ]),
      section('Work visibility',[

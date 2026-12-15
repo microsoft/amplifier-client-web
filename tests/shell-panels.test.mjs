@@ -96,7 +96,8 @@ for(const outcome of ['accepted-read-failed','unknown','refused'])test('Canvas L
  }
  await renderAct(async()=>root.unmount());
 });
-const initial=()=>({view:{navExpanded:true,navSimple:false},workspaceExplorer:{path:'/',parentPath:null,breadcrumbs:[{name:'/',path:'/'}],filter:'',page:1,pages:1,totalWorkspaces:2,rows:[{path:'/one',name:'one',workspaceId:'one',chatCount:2,canBrowse:false,unread:0},{path:'/two',name:'two',workspaceId:'two',chatCount:1,canBrowse:false,unread:0}]},workspaces:[{id:'one',name:'One',path:'/one',available:true},{id:'two',name:'Two',path:'/two',available:true}],selectedWorkspaceId:'one',sessions:[{id:'a',title:'First plan',workspace:'/one'},{id:'b',title:'Another plan',workspace:'/one'},{id:'c',title:'Other workspace',workspace:'/two'}]});
+const nowSeconds=()=>Math.floor(Date.now()/1000);
+const initial=()=>{const now=nowSeconds();return {view:{navExpanded:true,navSimple:false},workspaceExplorer:{path:'/',parentPath:null,breadcrumbs:[{name:'/',path:'/'}],filter:'',page:1,pages:1,totalWorkspaces:2,rows:[{path:'/one',name:'one',workspaceId:'one',chatCount:2,canBrowse:false,unread:0},{path:'/two',name:'two',workspaceId:'two',chatCount:1,canBrowse:false,unread:0}]},workspaces:[{id:'one',name:'One',path:'/one',available:true},{id:'two',name:'Two',path:'/two',available:true}],selectedWorkspaceId:'one',sessions:[{id:'a',title:'First plan',workspace:'/one',recentActivityAt:now},{id:'b',title:'Another plan',workspace:'/one',recentActivityAt:now-1},{id:'c',title:'Other workspace',workspace:'/two',recentActivityAt:now-2}]}};
 
 test('workspace drill-in filters independently of Recent',async()=>{
  const state=initial();state.view.navWorkspaceList=false;state.view.navFilter='First*';let root;
@@ -133,15 +134,15 @@ test('three sections collapse independently without changing drafts, selection o
 });
 
 test('pin and unpin use shared actions without selecting chats or rewriting activity',async()=>{
- const state=initial(),calls=[];state.view.navChatScope='all';state.pinnedSessionIds=['b'];
- state.sessions[0].recentActivityAt=30;state.sessions[1].recentActivityAt=1;state.sessions[2].recentActivityAt=20;
+ const state=initial(),calls=[],now=nowSeconds();state.view.navChatScope='all';state.pinnedSessionIds=['b'];
+ state.sessions[0].recentActivityAt=now-10;state.sessions[1].recentActivityAt=now-30;state.sessions[2].recentActivityAt=now-20;
  const act=async(name,args)=>{calls.push({name,args});return {accepted:true}};
  let root;const render=()=>React.createElement(WorkspaceRail,{state,act,session:state.sessions[0]});
  await renderAct(async()=>{root=create(render())});
  const rows=()=>root.root.findAll(node=>node.type==='div'&&node.props['data-session-id']).map(node=>node.props['data-session-id']);
  assert.deepEqual(rows(),['b','a','c','b']);
  assert.equal(root.root.findByProps({'aria-label':'Pinned items'}).findAll(node=>node.type==='div'&&node.props['data-session-id']).length,1);
- let detail;const renderDetail=chat=>React.createElement(ChatDetails,{chat,model:{state,act,draft:{},choose:()=>{},setDraft:()=>{}},now:100,close:()=>{}});
+ let detail;const renderDetail=chat=>React.createElement(ChatDetails,{chat,model:{state,act,draft:{},choose:()=>{},setDraft:()=>{}},now:now,close:()=>{}});
  await renderAct(async()=>{detail=create(renderDetail({...state.sessions[1],pinned:true}))});
  const unpin=detail.root.findByProps({'aria-label':'Unpin Another plan'});
  assert.equal(unpin.props['aria-pressed'],true);
@@ -154,7 +155,7 @@ test('pin and unpin use shared actions without selecting chats or rewriting acti
  await renderAct(async()=>detail.root.findByProps({'aria-label':'Pin Other workspace'}).props.onClick());
  await renderAct(async()=>detail.unmount());
  assert.deepEqual(calls.at(-1),{name:'session.pin',args:{id:'c',pinned:true}});
- assert.deepEqual(state.sessions.map(row=>row.recentActivityAt),[30,1,20]);
+ assert.deepEqual(state.sessions.map(row=>row.recentActivityAt),[now-10,now-30,now-20]);
  assert.equal(calls.some(call=>call.name==='session.select'),false);
  await renderAct(async()=>root.unmount());
 });
@@ -588,13 +589,13 @@ test('workspace and managed chat actions both offer Archive and Delete, never Re
 });
 
 test('Recent pagination stays bounded and is shared with agents',async()=>{
- const state=initial();state.selectedSessionId='chat-0';state.sessions=Array.from({length:5000},(_,i)=>({id:'chat-'+i,title:'Saved '+i,workspace:'/one'}));
+ const state=initial(),now=nowSeconds();state.selectedSessionId='chat-0';state.sessions=Array.from({length:5000},(_,i)=>({id:'chat-'+i,title:'Saved '+i,workspace:'/one',recentActivityAt:now-i}));
  const calls=[],act=async(name,args)=>{calls.push({name,args});if(name==='view.update')Object.assign(state.view,args.patch);return {accepted:true}};let root;
  const render=()=>React.createElement(WorkspaceRail,{state,act});
  await renderAct(async()=>{root=create(render())});
  assert.equal(root.root.findAllByProps({className:'a-nav-chat-select'}).length,40);
  await renderAct(async()=>root.root.findByProps({'aria-label':'Show more conversations'}).props.onClick());
- assert.deepEqual(calls.at(-1).args.patch.navRecentView.navChatPage,{mode:'all',workspaceId:null,filter:'',age:'all',selectedSessionId:'chat-0',section:'recent',showAgentCreated:false,index:1});
+ assert.deepEqual(calls.at(-1).args.patch.navRecentView.navChatPage,{mode:'all',workspaceId:null,filter:'',age:'7d',selectedSessionId:'chat-0',section:'recent',showAgentCreated:false,hidePinned:false,index:1});
  await renderAct(async()=>root.update(render()));
  const rows=root.root.findAllByProps({className:'a-nav-chat-select'});
  assert.equal(rows[0].props['aria-label'],'Saved 40');assert.equal(rows.length,40);

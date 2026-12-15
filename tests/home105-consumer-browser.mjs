@@ -225,8 +225,8 @@ async function inspect(page){return page.evaluate(({reviewId,drafts})=>{
   nativeEventSource:/\[native code\]/.test(Function.prototype.toString.call(window.EventSource)),
   fixtureEventShim:typeof window.fixtureEventState!=='undefined'||typeof window.emitFixtureState!=='undefined'};
  },{reviewId,drafts});}
-async function ready(page){await expect(page.locator('#amp-one[data-app-connection="connected"]')).toBeVisible();await expect(home(page)).toBeVisible();await expect(home(page).getByRole('group',{name:'Filter work',exact:true})).toBeVisible();}
-async function chooseLayout(page,label){await home(page).getByRole('group',{name:'Work view',exact:true}).getByRole('button',{name:label,exact:true}).click();await expect(home(page)).toHaveAttribute('data-view',label.toLowerCase());await expect.poll(async()=>clients.get((await inspect(page)).clientId).view.workHomeView).toBe(label.toLowerCase());}
+async function ready(page){await expect(page.locator('#amp-one[data-app-connection="connected"]')).toBeVisible();await expect(home(page)).toBeVisible();await expect(home(page)).not.toContainText('Loading your work\u2026');}
+async function chooseLayout(page,label){const mode=label==='Overview'?'brief':label==='One at a time'?'focus':label.toLowerCase();await home(page).getByRole('group',{name:'Work view',exact:true}).getByRole('button',{name:label,exact:true}).click();await expect(home(page)).toHaveAttribute('data-view',mode);await expect.poll(async()=>clients.get((await inspect(page)).clientId).view.workHomeView).toBe(mode);}
 async function chooseScope(page,value){await home(page).getByRole('combobox',{name:'Work scope',exact:true}).selectOption(value);await expect(home(page).getByRole('searchbox',{name:'Search your work',exact:true})).toHaveValue('');await expect.poll(async()=>(await inspect(page)).resource?.scope).toBe(value);}
 async function search(page,value){await home(page).getByRole('searchbox',{name:'Search your work',exact:true}).fill(value);await expect.poll(async()=>(await inspect(page)).resource?.query).toBe(value);}
 async function filter(page,name,value){await home(page).getByRole('group',{name:'Filter work',exact:true}).getByRole('button',{name:new RegExp('^'+name)}).click();await expect.poll(async()=>clients.get((await inspect(page)).clientId).view.workHomeFilter).toBe(value);await expect.poll(async()=>(await inspect(page)).view.workHomeFilter).toBe(value);}
@@ -254,7 +254,7 @@ async function runCase(id,expected,fn,dependency){
 let pageA,pageB;
 const viewA={workHomeView:'brief',workHomeScope:alpha,workHomeQuery:'Alpha',workHomeFilter:'unread',workHomePages:{}};
 const viewB={workHomeView:'focus',workHomeScope:'managed',workHomeQuery:'Managed',workHomeFilter:'idle',workHomePages:{}};
-const laterA={workHomeView:'studio',workHomeScope:alpha,workHomeQuery:'Alpha ready',workHomeFilter:'unread',workHomePages:{unread:1}};
+const laterA={workHomeView:'brief',workHomeScope:alpha,workHomeQuery:'Alpha ready',workHomeFilter:'unread',workHomePages:{unread:1}};
 try{
  assert.equal(process.getuid?.(),65534,'Run only in the parent-owned UID-65534 isolated runner with mandatory reaper.');
  assert.ok(Number(process.versions.node.split('.')[0])>=22,'Use the maintained Node 22+ runtime.');
@@ -278,8 +278,8 @@ try{
  }
  await runCase('clients-independent-home-choices','Two full App clients use independent per-client HTTP and native SSE resources; literal unsent drafts stay private.',async()=>{
   await pageA.goto(origin);await ready(pageA);await pageB.goto(origin);await ready(pageB);
-  await chooseScope(pageA,alpha);await search(pageA,'Alpha');await filter(pageA,'Ready for you','unread');await chooseLayout(pageA,'Brief');
-  await chooseScope(pageB,'managed');await search(pageB,'Managed');await filter(pageB,'Pick up again','idle');await chooseLayout(pageB,'Focus');
+  await chooseScope(pageA,alpha);await search(pageA,'Alpha');await filter(pageA,'Ready for you','unread');await chooseLayout(pageA,'Overview');
+  await chooseScope(pageB,'managed');await search(pageB,'Managed');await filter(pageB,'Pick up again','idle');await chooseLayout(pageB,'One at a time');
   const a=await checkView(pageA,viewA,'A'),b=await checkView(pageB,viewB,'B');assert.notEqual(a.clientId,b.clientId);
   await expect(home(pageA).locator('[data-session-id="alpha-ready-1"]')).toBeVisible();
   await expect(home(pageB).locator('[data-session-id="managed-idle"]')).toBeVisible();
@@ -295,7 +295,7 @@ try{
   await expect.poll(()=>!!pendingRead).toBe(true);assert.equal(pendingRead.record.id,beforeA.clientId);
   assert.deepEqual(pendingRead.args,{ids:[reviewId],fingerprints:{[reviewId]:firstFingerprint}});
   const oldRevision=pendingRead.state.revision,oldEpoch=pendingRead.state.shellResources.instances.chats.resources.workHome.value.workHome.pageEpoch;
-  await chooseLayout(pageA,'Studio');
+  await chooseLayout(pageA,'One at a time');await chooseLayout(pageA,'Overview');
   world.set(reviewId,{...world.get(reviewId),fingerprint:secondFingerprint,read:false});revision++;
   for(const client of clients.values())client.epoch++;publish('new-occurrence-2');
   await search(pageA,'Alpha ready');await filter(pageA,'Ready for you','unread');
@@ -337,7 +337,7 @@ try{
  },'clients-delayed-old-read');
  for(const [mode,message] of [['refuse','HOME105 literal read refusal'],['malformed','The server returned an unexpected response (200).'],['failure','HOME105 literal read failure']]){
   await runCase('supplemental-read-'+mode,'Actual App alert is visible; refused/invalid/failed exact read stays unread. No component-only card alert claim.',async()=>{
-   await ready(pageA);await chooseScope(pageA,alpha);await search(pageA,'Alpha ready');await filter(pageA,'Ready for you','unread');await chooseLayout(pageA,'Brief');
+   await ready(pageA);await chooseScope(pageA,alpha);await search(pageA,'Alpha ready');await filter(pageA,'Ready for you','unread');await chooseLayout(pageA,'Overview');
    const before=await inspect(pageA),record=clients.get(before.clientId);record.readMode=mode;
    const count=report.commands.filter(row=>row.action==='attention.read').length;
    await home(pageA).getByRole('button',{name:'Mark response reviewed: Alpha ready one',exact:true}).click();

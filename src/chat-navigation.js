@@ -3,6 +3,13 @@ import {activityFor,sessionIdentity} from './navigation-presentation.js';
 
 export const CHAT_PAGE_SIZE=100;
 export const CHAT_AGES=['24h','7d','14d','30d','90d','all'];
+export const DEFAULT_CHAT_AGE='7d';
+export function chatAge(view){
+ return CHAT_AGES.includes(view?.navAge)||view?.navAge==='1y'?view.navAge:DEFAULT_CHAT_AGE;
+}
+export function chatFiltersActive(view){
+ return chatAge(view)!=='all'||view?.navShowAgentCreated!==true||view?.navHidePinned===true;
+}
 const ageLimits={'24h':86400,'7d':7*86400,'14d':14*86400,'30d':30*86400,'90d':90*86400,'1y':365*86400};
 // Date groups retain their established boundaries independently of slider stops.
 const dateSeconds=[86400,7*86400,30*86400,90*86400,365*86400];
@@ -19,10 +26,11 @@ function listGroup(chat,group,now){
 export function recentLimit(value){
  return Number.isSafeInteger(value)&&value>=20&&value%20===0?value:20;
 }
-export function recentPageMatches(page,{limit,showAgentCreated,selectedSessionId,...scope}){
+export function recentPageMatches(page,{limit,showAgentCreated,hidePinned=false,selectedSessionId,...scope}){
  return Array.isArray(page?.items)&&page.scope?.section==='shortcuts'
   &&recentLimit(page.scope.limit)===page.scope.limit&&typeof page.scope.showAgentCreated==='boolean'
   &&page.scope.limit===limit&&page.scope.showAgentCreated===showAgentCreated
+  &&(typeof page.scope.hidePinned==='boolean'?page.scope.hidePinned===hidePinned:!hidePinned)
   &&page.scope.selectedSessionId===(selectedSessionId??null)
   &&Object.entries(scope).every(([key,value])=>page.scope[key]===value);
 }
@@ -60,10 +68,10 @@ export function chatPage(state,workspace,{section=null}={}){
  workspace=visibleWorkspaces(state).find(row=>row.id===(workspace?.id??state.selectedWorkspaceId));
  const scope={mode,workspaceId:mode==='all'?null:workspace?.id??null,filter,selectedSessionId};
  if(section)scope.section=section;
- const grouped=['search','workspace'].includes(section),group=view.navGroup||'recent',age=view.navAge||'all',now=Math.floor(Date.now()/60000)*60;
+ const grouped=['search','workspace'].includes(section),group=view.navGroup||'recent',age=view.navAge||DEFAULT_CHAT_AGE,now=Math.floor(Date.now()/60000)*60;
  if(section==='recent')scope.age=age;
  if(grouped)scope.group=group;
- if(section==='recent')scope.showAgentCreated=view.navShowAgentCreated===true;
+ if(section==='recent'){scope.showAgentCreated=view.navShowAgentCreated===true;scope.hidePinned=view.navHidePinned===true;}
  if(view.navSort&&view.navSort!=='activity')scope.sort=view.navSort;
  if(mode==='all'&&view.navLocationFilter==='managed')scope.locationFilter='managed';
  const statusFilter=view.navStatusFilter||'all';
@@ -84,9 +92,10 @@ export function chatPage(state,workspace,{section=null}={}){
  }
  let chats=filterList(orderedChats(state,workspace,mode,section!=='recent'),filter,chat=>[chat.title||'Untitled conversation',chat.description||'',chat.id,sessionIdentity(chat),chat.workspace,chat.workspaceName]);
  if(section==='pinned')chats=chats.filter(chat=>chat.pinned);
- if(section==='recent')chats=chats.filter(chat=>scope.showAgentCreated||chat.agentCreated!==true);
+ const unfilteredTotal=chats.length;
+ if(section==='recent')chats=chats.filter(chat=>(scope.showAgentCreated||chat.agentCreated!==true)&&(!scope.hidePinned||!chat.pinned));
  const seconds=section==='recent'?ageLimits[age]:undefined;
- if(seconds)chats=chats.filter(chat=>chat.pinned||chat.recentActivityAt>0&&chat.recentActivityAt>=now-seconds);
+ if(seconds)chats=chats.filter(chat=>chat.recentActivityAt>0&&chat.recentActivityAt>=now-seconds);
  const activityCounts={attention:0,working:0,unread:0,idle:0};
  chats=chats.map(chat=>({...chat,activity:activityFor(chat,state)}));
  for(const chat of chats)activityCounts[chat.activity.kind]=(activityCounts[chat.activity.kind]||0)+1;
@@ -102,7 +111,7 @@ export function chatPage(state,workspace,{section=null}={}){
  const requested=section==='pinned'?(view.navPinnedPage||0):matches&&Number.isSafeInteger(saved.index)?saved.index:inferred;
  const pages=Math.max(1,Math.ceil(chats.length/pageSize)),index=Math.max(0,Math.min(pages-1,requested));
  const start=index*pageSize,end=Math.min(chats.length,start+pageSize);
- return {items:chats.slice(start,end),total:chats.length,index,pages,start,end,scope,activityCounts};
+ return {items:chats.slice(start,end),total:chats.length,unfilteredTotal,index,pages,start,end,scope,activityCounts};
 }
 export function subagentCount(state,parent){
  return Number.isSafeInteger(parent?.subagentCount)&&parent.subagentCount>=0?parent.subagentCount:0;

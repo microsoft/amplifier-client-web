@@ -4,19 +4,18 @@ import {startingWorkView,homePatch,readWorkspaceChatChoices,saveWorkspaceChatCho
 test('appearance chooses arrival only; explicit starting preference wins',()=>{
  assert.equal(startingWorkView({interfaceDetail:'minimal'}),'focus');
  assert.equal(startingWorkView({interfaceDetail:'standard'}),'brief');
- assert.equal(startingWorkView({interfaceDetail:'detailed'}),'studio');
- assert.equal(startingWorkView({interfaceDetail:'minimal',workStartView:'studio'}),'studio');
+ assert.equal(startingWorkView({interfaceDetail:'detailed'}),'brief');
+ assert.equal(startingWorkView({interfaceDetail:'minimal',workStartView:'brief'}),'brief');
+ assert.equal(startingWorkView({interfaceDetail:'minimal',workStartView:'studio'}),'brief');
  const patch=homePatch({interfaceDetail:'detailed'},{workHomeFilter:'working'});
- assert.equal(patch.navPinned,true);assert.equal(patch.workHomeView,'studio');
+ assert.equal(patch.navPinned,true);assert.equal(patch.workHomeView,'brief');
  for(const key of ['selectedSessionId','draft','canvas','workHomeScope','workStartView'])assert.equal(Object.hasOwn(patch,key),false);
 });
-test('late pages cannot answer a new project, search or page',()=>{
- const data={scope:'a',requestedScope:'a',query:'launch',requestedPages:{idle:1}};
+test('late pages cannot answer a new project, search, filter or page',()=>{
+ const data={scope:'a',requestedScope:'a',query:'launch',age:'7d',showAgentCreated:false,hidePinned:false,requestedPages:{idle:1}};
  assert.equal(currentWorkPage(data,{workHomeScope:'a',workHomeQuery:'launch',workHomePages:{idle:1}}),true);
- for(const changes of [{workHomeScope:'b'},{workHomeQuery:'offsite'},{workHomePages:{idle:2}}])
+ for(const changes of [{workHomeScope:'b'},{workHomeQuery:'offsite'},{workHomePages:{idle:2}},{navAge:'24h'},{navShowAgentCreated:true},{navHidePinned:true}])
   assert.equal(currentWorkPage(data,{workHomeScope:'a',workHomeQuery:'launch',workHomePages:{idle:1},...changes}),false);
- assert.equal(currentWorkPage(data,{workHomeScope:'a',workHomeQuery:'launch',workHomePages:{idle:1},navAge:'24h'}),true,
-  'The Recent date filter never changes workspace page identity.');
 });
 
 test('A to B to A restores bounded workspace choices and cursor without sharing request keys',()=>{
@@ -45,8 +44,9 @@ test('A to B to A restores bounded workspace choices and cursor without sharing 
  assert.equal(currentWorkPage(page,{...view,workHomePages:{idle:2}},'one'),false);
  const finite={...view,navAge:'24h'};
  assert.equal(currentWorkPage({...page,age:'24h'},finite,'one'),true);
- assert.equal(currentWorkPage({...page,age:'all'},finite,'one'),true,'Recent age never invalidates a workspace page.');
- assert.deepEqual(workspaceChatQuery(finite,'one'),request,'Recent age never enters workspace-local requests');
+ assert.equal(currentWorkPage({...page,age:'all'},finite,'one'),false,'Changed shared chat age fences stale workspace pages.');
+ assert.equal(currentWorkPage({...page,hidePinned:false},{...view,navHidePinned:true},'one'),false);
+ assert.deepEqual(workspaceChatQuery(finite,'one'),request,'Shared chat filters stay on root view, not workspace-local requests');
  saveWorkspaceChatChoices(browser,'one',{...choices,workHomeFilter:'all'});
  assert.equal(readWorkspaceChatChoices(browser,'one').workHomeQuery,'workspace','Clearing status retains workspace search');
  const context={scope:'one',requestedScope:'one',workspace:{id:'one',path:'/one'}};
@@ -87,7 +87,7 @@ test('Home preserves an explicitly opened or closed sidebar independently of app
  assert.equal(pinned.workHomeView,'focus');
  const hidden=homePatch({interfaceDetail:'detailed'},{},{navPinned:false,navExpanded:false});
  assert.equal(hidden.navPinned,false);
- assert.equal(hidden.workHomeView,'studio');
+ assert.equal(hidden.workHomeView,'brief');
  const drawer=homePatch({interfaceDetail:'standard'},{navExpanded:false},{navExpanded:true,navPinned:false});
  assert.equal(drawer.navExpanded,false);
 });

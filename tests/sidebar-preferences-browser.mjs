@@ -128,7 +128,7 @@ try{
   const expected={navPinned:true,navMode:'browse',navSectionsCollapsed:['pinned','recent']};
   await homeLaunch.addInitScript(({storageKey,expected})=>localStorage.setItem(storageKey,JSON.stringify(expected)),{storageKey,expected});
   const {page}=await open(homeLaunch,{home:true});
-  await expect.poll(()=>page.evaluate(()=>window.amplifier.getState().view.workHomeView)).toBe('brief');
+  await expect(page.locator('[data-part="work-browser"]')).toHaveAttribute('data-view','brief');
   await visibleRail(page.locator('#workspace-navigation'));
   await expect(page.getByRole('button',{name:'Recent chats',exact:true})).toHaveAttribute('aria-expanded','false');
   assert.deepEqual(await saved(page),expected,'Home initialization preserves restored pin and disclosure choices');
@@ -159,7 +159,9 @@ try{
   await appOptions.click();await outside(page);await dwell(page);
   await expect(nav.getByRole('group',{name:'App options',exact:true})).toBeVisible();
   await page.keyboard.press('Escape');await expect(appOptions).toBeFocused();await visibleRail(nav);
-  const age=nav.getByRole('slider',{name:'Filter conversations by age'});
+  const openRecentFilters=async()=>{const btn=nav.getByRole('button',{name:/^Recent chat filters/});if(await btn.getAttribute('aria-expanded')!=='true')await btn.click()};
+  await openRecentFilters();
+  const age=nav.getByRole('slider',{name:'Show chats active within'});
   await age.focus();await outside(page);await dwell(page);
   await expect(age).toBeFocused();await visibleRail(nav);
   await page.keyboard.press('Escape');await hiddenRail(nav);await expect(toggle).toBeFocused();
@@ -186,6 +188,7 @@ try{
    const heading=nav.getByRole('button',{name,exact:true});await expect(heading).toHaveAttribute('aria-expanded','true');
    await heading.click();await expect(heading).toHaveAttribute('aria-expanded','false');
   }
+  await openRecentFilters();
   await age.fill('4');
   await nav.getByRole('button',{name:'Status',exact:true}).click();
   const idle=nav.locator('[data-status-group="idle"]');
@@ -210,7 +213,7 @@ try{
   // A fresh real host attachment opens Home without workHomeView. Its Home
   // initialization must not overwrite the sidebar restored before mounting.
   const restarted=await open(context,{runtimeHost:'new-runtime-after-update',home:true});
-  await expect.poll(()=>restarted.page.evaluate(()=>window.amplifier.getState().view.workHomeView)).toBe('brief');
+  await expect(restarted.page.locator('[data-part="work-browser"]')).toHaveAttribute('data-view','brief');
   await visibleRail(restarted.page.locator('#workspace-navigation'));
   await expect(restarted.page.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
   assert.equal(await restarted.page.evaluate(()=>window.amplifier.getState().client.hostInstanceId),'new-runtime-after-update');
@@ -241,7 +244,7 @@ try{
   await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{navFilter:'private search'}}));
   await expect.poll(async()=> (await saved(page))?.navSectionsCollapsed).toEqual(['pinned','recent']);
   const fresh=await open(context,{home:true});
-  await expect.poll(()=>fresh.page.evaluate(()=>window.amplifier.getState().view.workHomeView)).toBe('brief');
+  await expect(fresh.page.locator('[data-part="work-browser"]')).toHaveAttribute('data-view','brief');
   assert.equal(fresh.attachments[0].resumeClientId,undefined,'a new page has no sessionStorage predecessor');
   await visibleRail(fresh.page.locator('#workspace-navigation'));
   assert.equal(await fresh.page.evaluate(()=>window.amplifier.getState().view.navFilter),undefined);

@@ -57,10 +57,10 @@ try{
  await run('C14',['activity','created','name'],async p=>{for(const value of ['created','name','activity']){await pick(p,'Sort conversations',value);await navRecent(p,'navSort',value);assert.equal('navChatPage'in (await lastAction(p,'view.update')).args.patch.navRecentView,false)}});
  await run('C16',['active','archived','all'],async p=>{await p.locator('.a-search-filters summary').click();for(const value of ['archived','all','active']){await pick(p,'Active or archived conversations',value);await navRecent(p,'navArchive',value);assert.equal((await get(p)).calls.filter(c=>c.action==='session.archive').length,0)}});
  await run('C18',['all','managed'],async p=>{await p.locator('.a-search-filters summary').click();for(const value of ['managed','all']){await pick(p,'Filter chats by location',value);await navRecent(p,'navLocationFilter',value);assert.equal((await get(p)).state.selectedWorkspaceId,'w')}});
- await run('C19',['all','attention','unread','working','waiting','paused','idle','clear'],async(p,r)=>{for(const [value,title] of [['attention','Needs you'],['unread','Ready for you'],['working','Working'],['waiting','Waiting'],['paused','Paused'],['idle','Pick up again'],['all','Overview']]){const b=p.getByRole('group',{name:'Filter work',exact:true}).getByRole('button',{name:new RegExp('^'+title)});await b.click();await navRecent(p,'navStatusFilter',value);await expect(b).toHaveAttribute('aria-pressed','true');r.checks.push({value,title:await b.getAttribute('title')})}assert.equal((await get(p)).calls.filter(c=>['attention.read','session.markUnread'].includes(c.action)).length,0);});
+ await run('C19',['all','attention','unread','working','waiting','paused','idle','clear'],async(p,r)=>{for(const [value,title] of [['attention','Needs you'],['unread','Ready for you'],['working','Working'],['waiting','Waiting'],['paused','Paused'],['idle','Pick up again'],['all','All']]){const b=p.getByRole('group',{name:'Filter work',exact:true}).getByRole('button',{name:new RegExp('^'+title)});await b.click();await navRecent(p,'navStatusFilter',value);await expect(b).toHaveAttribute('aria-pressed','true');r.checks.push({value,title:await b.getAttribute('title')})}assert.equal((await get(p)).calls.filter(c=>['attention.read','session.markUnread'].includes(c.action)).length,0);});
  await run('C20',['collapsedAX','queryNotActive','statusActive','explicitCollapse'],async p=>{const q=p.getByRole('searchbox',{name:'Search chats',exact:true});await q.fill('abc');const sum=p.locator('.a-search-filters summary');await expect(sum).toHaveText('Filters');await expect(p.getByRole('combobox',{name:'Filter chats by location'})).toHaveCount(0);await sum.click();await pick(p,'Filter chats by location','managed');await expect(sum).toHaveText('Filters · active');await sum.click();await expect(p.getByRole('combobox',{name:'Filter chats by location'})).toHaveCount(0);});
  await run('C29',['zero','one','many','pending','unavailable'],async(p,r)=>{const seed=(await get(p)).state.sidebarNavigation.search;for(const [n,text] of [[0,'0 chats'],[1,'1 chat'],[3,'3 chats']]){await p.evaluate(([page,n])=>window.fixture.setPage({...page,items:page.items.slice(0,n),total:n,pending:false,unavailable:false}),[seed,n]);await expect(p.locator('.a-search-result-summary [role=status]')).toHaveText(text);await expect(p.locator('.a-landing-chat-item')).toHaveCount(n);r.checks.push(text)}const page=(await get(p)).state.sidebarNavigation.search;for(const [extra,text] of [[{pending:true,unavailable:false},'Searching…'],[{pending:false,unavailable:true},'Search unavailable']]){await p.evaluate(([page,extra])=>window.fixture.setPage({...page,...extra}),[page,extra]);await expect(p.locator('.a-search-result-summary [role=status]')).toHaveText(text);await expect(p.getByRole('heading',{name:'No chats found',exact:true})).toHaveCount(0)}});
- await run('C33',['first','next','previous','onepage','focusNoDuplicate'],async p=>{const more=p.getByRole('button',{name:'Show more conversations',exact:true}),prev=p.getByRole('button',{name:'Show previous conversations',exact:true});await expect(prev).toBeDisabled();await more.click();await expect(more).toBeDisabled();assert.equal((await lastAction(p,'view.update')).args.patch.navRecentView.navChatPage.index,1);await prev.click();assert.equal((await lastAction(p,'view.update')).args.patch.navRecentView.navChatPage.index,0);await p.getByRole('button',{name:'Focus',exact:true}).click();await expect(p.getByRole('button',{name:'Show more conversations',exact:true})).toHaveCount(0);await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toBeVisible();});
+ await run('C33',['first','next','previous','onepage','focusNoDuplicate'],async p=>{const more=p.getByRole('button',{name:'Show more conversations',exact:true}),prev=p.getByRole('button',{name:'Show previous conversations',exact:true});await expect(prev).toBeDisabled();await more.click();await expect(more).toBeDisabled();assert.equal((await lastAction(p,'view.update')).args.patch.navRecentView.navChatPage.index,1);await prev.click();assert.equal((await lastAction(p,'view.update')).args.patch.navRecentView.navChatPage.index,0);await p.getByRole('button',{name:'One at a time',exact:true}).click();await expect(p.getByRole('button',{name:'Show more conversations',exact:true})).toHaveCount(0);await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toBeVisible();});
  await run('C58',['zero','rowDown','rowUp','rowEnter'],async p=>{const q=p.getByRole('searchbox',{name:'Search chats',exact:true});await q.focus();await p.keyboard.press('ArrowDown');const first=p.locator('.a-nav-chat-select').first();await expect(first).toBeFocused();await p.keyboard.press('ArrowUp');await expect(q).toBeFocused();await q.press('ArrowDown');const id=await first.locator('..').getAttribute('data-session-id');await p.keyboard.press('Enter');assert.equal((await lastAction(p,'session.select')).args.id,id);await q.fill('none');await q.press('ArrowDown');await expect(q).toBeFocused();});
  await run('W02',['recent','folders'],async p=>{for(const [title,value]of[['Browse folders','folders'],['Recent','recent']]){await p.getByRole('button',{name:title,exact:true}).click();await expectPatch(p,'navWorkspaceMode',value);await expect(p.getByRole('button',{name:title,exact:true})).toHaveAttribute('aria-pressed','true');assert.equal((await lastAction(p,'view.update')).args.patch.navWorkspacePage,1)}},{scene:'workspaces'});
  await run('W03',['active','archived','all'],async p=>{for(const value of ['archived','all','active']){await pick(p,'Workspace archive filter',value);const a=await lastAction(p,'view.update');assert.deepEqual(a.args.patch,{navWorkspaceArchive:value,navWorkspaceMode:'recent',navWorkspacePage:1})}},{scene:'workspaces'});
@@ -92,7 +92,7 @@ try{
   r.checks.push({resource,oldCompletionDidNotClearNewFlight:true,view});
  },{scene:'retry',resource,pending:{[resource]:{status:'retry'}}});
  await run('C34',['samePage','crossPage','lastStartAgain','nativeFocus'],async p=>{
-  await p.getByRole('button',{name:'Focus',exact:true}).click();await expect(p.locator('.a-landing-chat-item')).toHaveCount(1);
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();await expect(p.locator('.a-landing-chat-item')).toHaveCount(1);
   const next=p.getByRole('button',{name:'Next Focus item',exact:true});const before=(await get(p)).calls.length;
   await next.click();await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toContainText('2 of 65');
   assert.equal((await get(p)).calls.length,before,'same-page reading must be local');
@@ -103,19 +103,16 @@ try{
   await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toContainText('1 of 65');assert.equal((await lastAction(p,'view.update')).args.patch.navRecentView.navChatPage.index,0);
  });
  await run('C35',['layoutChoice','sessionRemount','invalidStorage','queryCursorReset'],async p=>{
-  await p.getByRole('button',{name:'Focus',exact:true}).click();await p.getByRole('button',{name:'Next Focus item',exact:true}).click();
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();await p.getByRole('button',{name:'Next Focus item',exact:true}).click();
   const raw=await p.evaluate(()=>sessionStorage.getItem('amplifier.work-pass.v1:chats'));assert.ok(JSON.parse(raw).id);
   await p.reload();await expect(p.locator('[data-landing=chats]')).toHaveAttribute('data-view','focus');await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toContainText('2 of 65');
   await p.getByRole('searchbox',{name:'Search chats',exact:true}).fill('Report 00');await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toContainText('1 of 9');
  });
- for(const [id,scene]of[['C36','chats'],['W46','workspaces']])await run(id,['minimal','standard','detailed','appearance','focus','brief','studio','Escape','reset'],async p=>{
-  const open=p.getByRole('button',{name:'View appearance',exact:true});await open.click();
-  for(const [name,level]of[['Focused','minimal'],['Balanced','standard'],['Detailed','detailed']]){
-   await p.getByRole('button',{name,exact:true}).click();assert.deepEqual((await lastAction(p,'fixture.presentation')).args,{interfaceDetail:level,executionDetail:level});
-  }
-  for(const mode of ['appearance','focus','brief','studio']){await pick(p,'Starting work view',mode);assert.deepEqual((await lastAction(p,'fixture.presentation')).args,{workStartView:mode})}
-  await p.getByRole('button',{name:'Go to starting view',exact:true}).click();await expect(open).toBeFocused();await expect(p.getByRole('region',{name:'View appearance',exact:true})).toHaveCount(0);
-  await open.click();await open.press('Escape');await expect(open).toBeFocused();
+ for(const [id,scene]of[['C36','chats'],['W46','workspaces']])await run(id,['noDisplayPopover','overview','focus'],async p=>{
+  await expect(p.getByRole('button',{name:'View appearance',exact:true})).toHaveCount(0);
+  await expect(p.getByRole('button',{name:'Studio',exact:true})).toHaveCount(0);
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();await expect(p.locator('[data-part=work-browser]')).toHaveAttribute('data-view','focus');
+  await p.getByRole('button',{name:'Overview',exact:true}).click();await expect(p.locator('[data-part=work-browser]')).toHaveAttribute('data-view','brief');
  },{scene});
  for(const [id,resource]of[['C28-ABA','sidebarSearch'],['W41-ABA','workspaceExplorer']])await run(id,['sameDemandQueryA-B-A','uniqueOldPromise','oldErrorNoBusyRelease'],async p=>{
   const retry=p.getByRole('button',{name:resource==='sidebarSearch'?'Retry chat search':'Retry workspaces',exact:true});
@@ -209,13 +206,13 @@ try{
  },{scene:'workspaces'});
  await run('W44',['FocusOneRow','oneToZeroPageConversion','StartAgain','pathFallback'],async p=>{
   await patch(p,{workspaceExplorer:{mode:'recent',rows:[{workspaceId:'w',name:'A',path:'/literal/a',chatCount:1},{workspaceId:'other',name:'B',path:'/literal/b',chatCount:1}],page:1,pages:2,totalRows:3,start:0,end:2}});
-  await p.getByRole('button',{name:'Focus',exact:true}).click();await expect(p.locator('.a-landing-workspace')).toHaveCount(1);
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();await expect(p.locator('.a-landing-workspace')).toHaveCount(1);
   const next=p.getByRole('button',{name:'Next Focus item',exact:true});await next.click();await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toContainText('2 of 3');await next.click();await expectPatch(p,'navWorkspacePage',2);
   await patch(p,{workspaceExplorer:{mode:'recent',rows:[{name:'C',path:'/literal/c',descendantWorkspaceCount:0}],page:2,pages:2,totalRows:3,start:2,end:3}});
   await expect(p.getByRole('button',{name:'Browse /literal/c',exact:true})).toBeVisible();await p.getByRole('button',{name:'Start Focus pass again',exact:true}).click();await expectPatch(p,'navWorkspacePage',1);
  },{scene:'workspaces'});
  await run('W45',['layoutIdentity','queryKeyReset','returnStoredFocus'],async p=>{
-  await p.getByRole('button',{name:'Focus',exact:true}).click();await p.getByRole('button',{name:'Next Focus item',exact:true}).click();const saved=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('amplifier.work-pass.v1:workspaces')));assert.ok(saved.id);
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();await p.getByRole('button',{name:'Next Focus item',exact:true}).click();const saved=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('amplifier.work-pass.v1:workspaces')));assert.ok(saved.id);
   assert.equal(await p.evaluate(()=>sessionStorage.getItem('amplifier.work-pass.v1:chats')),null);
   await p.reload();await p.evaluate(()=>window.fixture.reset({scene:'workspaces'}));await expect(p.locator('[data-landing=workspaces]')).toHaveAttribute('data-view','focus');
   await p.getByRole('searchbox',{name:'Filter workspaces',exact:true}).fill('other-query');const now=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('amplifier.work-pass.v1:workspaces')));assert.notEqual(now.key,saved.key);assert.equal(now.index,0);
@@ -223,7 +220,7 @@ try{
  for(const [id,scene]of[['C57','chats'],['W45-reading','workspaces']])await run(id,['readyReadingPosition','identityStorage','queryReset'],async(p,r)=>{
   const pane=p.locator('[data-part=work-browser]');await pane.evaluate(el=>{el.style.height='240px';el.style.overflow='auto';const spacer=document.createElement('div');spacer.style.height='1200px';spacer.dataset.testReadingSpacer='true';el.append(spacer);el.scrollTop=180;el.dispatchEvent(new Event('scroll'))});
   await p.waitForTimeout(250);const key='amplifier.work-reading.v1:'+scene;const s=await p.evaluate(k=>JSON.parse(sessionStorage.getItem(k)),key);assert.equal(s.top,180);r.checks.push({key,top:s.top});
-  await p.getByRole('button',{name:'Studio',exact:true}).click();await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBe(0);
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBe(0);
  },{scene});
  await run('C38',['duplicateExactIDs','managedExternalSubtitle','showFullPath','notCurrentInBrowse'],async p=>{
   const old=(await get(p)).state.sessions[0],long='Long café 東京 '.repeat(15);
@@ -238,7 +235,7 @@ try{
   await patch(p,{attention:{sessions:{},items:[]}});await expect(dlg).toBeVisible();await p.keyboard.press('Escape');await expect(dlg).toHaveCount(0);await expect(trigger).toBeFocused();
   await trigger.click();await p.locator('#outside-after').click();await expect(dlg).toHaveCount(0);await expect(p.locator('#outside-after')).toBeFocused();
  },{scene},1440);
- for(const [id,scene]of[['C59','chats'],['W52','workspaces']])for(const layout of ['brief','studio','focus'])await run(id+'-'+layout,['320FirstMountText2x','spacing','eachNewTarget','realScrollOwner','AXNames','longDuplicates',layout],async(p,r)=>{
+ for(const [id,scene]of[['C59','chats'],['W52','workspaces']])for(const layout of ['brief','focus'])await run(id+'-'+layout,['320FirstMountText2x','spacing','eachNewTarget','realScrollOwner','AXNames','longDuplicates',layout],async(p,r)=>{
   if(scene==='chats'){
    const state=(await get(p)).state;const title='Long café 東京 '+ 'repeated words '.repeat(12);
    await patch(p,{sessions:state.sessions.map((x,i)=>i<2?{...x,title,workspaceName:i?'Other same-name workspace':'Primary same-name workspace'}:x)});
@@ -311,7 +308,7 @@ try{
   await p.evaluate(()=>window.fixture.reject('fixture.refresh'));await expect(p.getByText('Literal failed fixture.refresh',{exact:false})).toHaveCount(0);
  },{scene:'retry',resource:id[0]==='C'?'sidebarSearch':'workspaceExplorer',pending:{[id[0]==='C'?'sidebarSearch':'workspaceExplorer']:{status:'retry'}}});
  await run('C34-mutate',['followIDReorder','removedItemSafe','invalidStorageNoCrash'],async p=>{
-  await p.getByRole('button',{name:'Focus',exact:true}).click();await p.getByRole('button',{name:'Next Focus item',exact:true}).click();await expect(p.locator('.a-landing-chat-item [data-session-id=c1]')).toBeVisible();
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();await p.getByRole('button',{name:'Next Focus item',exact:true}).click();await expect(p.locator('.a-landing-chat-item [data-session-id=c1]')).toBeVisible();
   const state=(await get(p)).state;await patch(p,{sessions:[state.sessions[1],state.sessions[0],...state.sessions.slice(2)],view:{navRecentView:{navShowAgentCreated:true,navSort:'name'}}});
   const current=p.locator('.a-landing-chat-item [data-session-id]');await expect(current).toHaveCount(1);
   const id=await current.getAttribute('data-session-id');const nextState=(await get(p)).state;await patch(p,{sessions:nextState.sessions.filter(x=>x.id!==id)});await expect(current).toHaveCount(1);assert.notEqual(await current.getAttribute('data-session-id'),id);
@@ -350,10 +347,10 @@ try{
   await p.evaluate(()=>window.clipFlights[1].resolve());await expect(p.getByRole('status').filter({hasText:/^Copied$/})).toBeVisible();
  },{scene});
  for(const [id,scene]of[['C35-blocked','chats'],['W45-blocked','workspaces']])await run(id,['blockedStorage','layoutMemoryOnly','FocusQuerySafe'],async p=>{
-  await p.getByRole('button',{name:'Focus',exact:true}).click();await expect(p.locator('[data-part=work-browser]')).toHaveAttribute('data-view','focus');
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();await expect(p.locator('[data-part=work-browser]')).toHaveAttribute('data-view','focus');
   await p.getByRole('button',{name:'Next Focus item',exact:true}).click();await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toContainText('2 of ');
   const q=p.getByRole('searchbox',{name:scene==='chats'?'Search chats':'Filter workspaces',exact:true});await q.fill('literal');await expect(q).toHaveValue('literal');
-  await p.getByRole('button',{name:'Brief',exact:true}).click();await expect(p.locator('[data-part=work-browser]')).toHaveAttribute('data-view','brief');await expect(q).toHaveValue('literal');
+  await p.getByRole('button',{name:'Overview',exact:true}).click();await expect(p.locator('[data-part=work-browser]')).toHaveAttribute('data-view','brief');await expect(q).toHaveValue('literal');
  },{scene,storageBlocked:true});
  await run('C64-stale',['fingerprintBound','differentErrorWhilePending','noStaleReviewError'],async p=>{
   await patch(p,{attention:{sessions:{c0:1},items:[{id:'session:c0',sessionId:'c0',fingerprint:'error-old',read:false}]}});
@@ -484,7 +481,7 @@ try{
  await run('C34-held',['heldCrossPageIntent','oneCurrentRequest','matchingPageFocus','noReadMutation'],async p=>{
   const seed=(await get(p)).state.sidebarNavigation.search;
   await p.evaluate(seed=>window.fixture.setPage({...seed,items:seed.items.slice(0,2),total:3,index:0,pages:2,start:0,end:2}),seed);
-  await p.getByRole('button',{name:'Focus',exact:true}).click();const next=p.getByRole('button',{name:'Next Focus item',exact:true});await next.click();
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();const next=p.getByRole('button',{name:'Next Focus item',exact:true});await next.click();
   await p.evaluate(()=>window.fixture.hold('view.update'));await next.click();await next.click();
   const pending=(await get(p)).calls.filter(x=>x.action==='view.update'&&x.args.patch.navRecentView?.navChatPage?.index===1);
   assert.equal(pending.length,1,'A held bounded page transition must not submit a duplicate request');
@@ -495,7 +492,7 @@ try{
  await run('W44-held',['oneBasedHeldPage','oneCurrentRequest','matchingWorkspaceFocus','noExecutionSelection'],async p=>{
   const rows=[...(await get(p)).state.workspaceExplorer.rows,{workspaceId:'third',name:'Third',path:'/literal/third',chatCount:0}];
   await patch(p,{workspaceExplorer:{mode:'recent',filter:'',archive:'active',path:'',rows:rows.slice(0,2),totalRows:3,page:1,pages:2,start:0,end:2}});
-  await p.getByRole('button',{name:'Focus',exact:true}).click();const next=p.getByRole('button',{name:'Next Focus item',exact:true});await next.click();
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();const next=p.getByRole('button',{name:'Next Focus item',exact:true});await next.click();
   await p.evaluate(()=>window.fixture.hold('view.update'));await next.click();await next.click();
   assert.equal((await get(p)).calls.filter(x=>x.action==='view.update'&&x.args.patch.navWorkspacePage===2).length,1,'One bounded page intent while projection is held');
   await p.evaluate(rows=>{window.fixture.release('view.update',{accepted:true});window.fixture.patch({workspaceExplorer:{mode:'recent',filter:'',archive:'active',path:'',rows:[rows[2]],totalRows:3,page:2,pages:2,start:2,end:3}})},rows);
