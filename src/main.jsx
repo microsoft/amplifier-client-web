@@ -1032,7 +1032,7 @@ function App(){
  useEffect(()=>{voiceClient.current?.sync(state?.voice,connected)},[state?.voice,connected,voice.id]);
  const modeChange=m=>act('view.update',{patch:{mode:m}});
  const openSettings=useCallback(()=>{panelFocus.current.capture(root.current);setError('');return act('view.update',{patch:settingsOpenPatch(window.matchMedia('(max-width:959px)').matches)})},[act]);
- const open=p=>{if(p==='new-session'){return newChat();}if(p==='settings'){return openSettings();}panelFocus.current.capture(root.current);setError('');return act('view.update',{patch:{panel:p,toolbarMenuOpen:false}})};
+ const open=p=>{if(p==='new-session'){newChat();return;}if(p==='settings'){openSettings();return;}panelFocus.current.capture(root.current);setError('');return act('view.update',{patch:{panel:p,toolbarMenuOpen:false}})};
  useEffect(()=>{
   const shortcut=event=>{
    if(event.key!==','||event.altKey||event.shiftKey||event.isComposing)return;
