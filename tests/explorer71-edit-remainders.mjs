@@ -38,7 +38,7 @@ export async function runExplorerEditRemainders(h){
   const calls=(await get(p)).calls;assert.equal(calls.filter(x=>x.action==='attention.read').length,1);assert.equal(calls.filter(x=>x.action==='fixture.close').length,0);
  },{scene:'details'});
  await run('W45-query-keys',['workspacePassIdentity','queryModeArchivePathChangesReset','exactCursorStableWorkspaceId','noHomeOrChatsBorrowing'],async p=>{
-  await p.getByRole('button',{name:'Focus',exact:true}).click();const next=p.getByRole('button',{name:'Next Focus item',exact:true});
+  await p.getByRole('button',{name:'One at a time',exact:true}).click();const next=p.getByRole('button',{name:'Next Focus item',exact:true});
   for(const field of ['filter','mode','archive','path']){
    await next.click();await expect(p.getByRole('navigation',{name:'Browse Focus items'})).toContainText('2 of 3');
    const before=await p.evaluate(()=>JSON.parse(sessionStorage.getItem('amplifier.work-pass.v1:workspaces')));assert.equal(before.id,'other');

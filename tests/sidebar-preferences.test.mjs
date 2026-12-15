@@ -34,9 +34,9 @@ test('only the sidebar allowlist is stored; hover, searches, pages, drafts and c
  assert.deepEqual(JSON.parse([...storage.rows.values()][0]),choices);
  assert.equal(owner.begin(client,{navExpanded:true},authentication),null);
  assert.equal(owner.begin(client,{navExpanded:false},authentication),null);
- assert.deepEqual(sidebarPreferencePatch({navPinned:'false',navMode:'typo',navAge:Date.now(),navShowAgentCreated:'yes',navPinnedWorkspaceLocation:'other',navSectionsCollapsed:['unknown']}),{});
- assert.deepEqual(sidebarPreferencePatch({navShowAgentCreated:true,navPinnedWorkspaceLocation:'pinned'}),
-  {navShowAgentCreated:true,navPinnedWorkspaceLocation:'pinned'});
+ assert.deepEqual(sidebarPreferencePatch({navPinned:'false',navMode:'typo',navAge:Date.now(),navShowAgentCreated:'yes',navHidePinned:'yes',navPinnedWorkspaceLocation:'other',navSectionsCollapsed:['unknown']}),{});
+ assert.deepEqual(sidebarPreferencePatch({navShowAgentCreated:true,navHidePinned:true,navPinnedWorkspaceLocation:'pinned'}),
+  {navShowAgentCreated:true,navHidePinned:true,navPinnedWorkspaceLocation:'pinned'});
 });
 test('rejected, unconfirmed and old-authentication choices cannot replace confirmed preferences',()=>{
  const storage=store(),owner=createSidebarPreferences({storage:()=>storage});

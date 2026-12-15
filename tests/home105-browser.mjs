@@ -38,7 +38,7 @@ try{
   server:{host:'127.0.0.1',port:0,hmr:false},optimizeDeps:{entries:['tests/fixtures/home105.html'],include:['react','react-dom','react-dom/client','lucide-react']}});
  vite.middlewares.use('/literal-current.css',(_req,res)=>{res.setHeader('Content-Type','text/css');res.end(cssBytes)});
  await vite.listen();const origin=vite.resolvedUrls.local[0];report.origin=origin;
- browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']});
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']});
  page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
  page.setDefaultTimeout(3000);expect.setState?.({timeout:3000});
  page.on('pageerror',e=>report.pageErrors.push(e.message));
@@ -66,9 +66,10 @@ try{
  const reset=config=>page.evaluate(c=>window.home105.setup(c),config);
  const card=()=>page.locator('.a-work-card');
  const group=kind=>page.getByRole('region',{name:titles[kind],exact:true});
- const filter=kind=>page.getByRole('group',{name:'Filter work'}).getByRole('button',{name:new RegExp('^'+(kind==='all'?'Overview':titles[kind]))});
+ const filter=kind=>page.getByRole('group',{name:'Filter work'}).getByRole('button',{name:new RegExp('^'+(kind==='all'?'All':titles[kind]))});
  const search=()=>page.getByRole('searchbox',{name:'Search your work'});
  const button=name=>page.getByRole('button',{name,exact:true});
+ const filterToggle=()=>page.getByRole('button',{name:/^Chat filters/});
  const setView=view=>page.evaluate(v=>window.home105.view(v),view);
  const cfg=patch=>page.evaluate(p=>window.home105.patchConfig(p),patch);
  const selectedId=()=>card().first().getAttribute('data-session-id');
@@ -95,7 +96,7 @@ try{
  async function appearance(row,name,schemes){
   for(const scheme of schemes)for(const width of [1440,390]){
    await page.setViewportSize({width,height:900});await page.emulateMedia({colorScheme:scheme,reducedMotion:'reduce'});
-   await setup({view:{workHomeView:'studio'}});
+   await setup({view:{workHomeView:'brief'}});
    const css=deltas[name].toString();
    await page.evaluate(({scheme,css})=>window.home105.treatment({scheme,css}),{scheme,css});
    const before=await state();
@@ -104,10 +105,10 @@ try{
    await cfg({pending:'retry'});await expect(button('Retry your work')).toBeVisible();
    await enter(group('unread').getByRole('button',{name:'Mark response reviewed: unread literal 0',exact:true}));
    await expect.poll(async()=>writes(await state(),'attention.read').length).toBe(1);
-   await enter(button('Home appearance'));await expect(page.getByRole('region',{name:'Home appearance'})).toBeVisible();
-   await page.keyboard.press('Escape');await expect(button('Home appearance')).toBeFocused();
+   await enter(filterToggle());await expect(page.getByRole('checkbox',{name:'Hide agent-created chats'})).toBeVisible();
+   await enter(filterToggle());await expect(filterToggle()).toHaveAttribute('aria-expanded','false');
    assert.equal((await state()).snapshot.privateDraft,before.snapshot.privateDraft);
-   await visibleAction(row,button('Home appearance'),'Display '+name);await visibleAction(row,button('Retry your work'),'Retry '+name);
+   await visibleAction(row,filterToggle(),'Filters '+name);await visibleAction(row,button('Retry your work'),'Retry '+name);
    const geometry=await measure(row,name+'-'+scheme+'-'+width);assert.equal(geometry.documentOverflow,false);assert.equal(geometry.paneOverflow,false);
    const palette=await page.locator('#amp-one').evaluate(n=>({scheme:getComputedStyle(n).colorScheme,ink:getComputedStyle(n).color,bg:getComputedStyle(n).backgroundColor}));
    assert.equal(palette.scheme,scheme);row.probes.push({name,scheme,width,palette,geometry,status:'PASS'});
@@ -122,34 +123,39 @@ try{
    const key=id.replace('SH1-H-','');row.before=await state();
    if(key.startsWith('view-')){
     await setView({workHomeQuery:'literal',workHomeFilter:'idle',workHomePages:{idle:1},navPinned:true,navExpanded:false});
-    const preserved=(await state()).view,mode=key.slice(5);await enter(button(mode[0].toUpperCase()+mode.slice(1)));
+    const preserved=(await state()).view,rawMode=key.slice(5),mode=rawMode==='studio'?'brief':rawMode;
+    const label=mode==='focus'?'One at a time':'Overview';
+    await enter(button(label));
     await expect(page.locator('[data-landing=home]')).toHaveAttribute('data-view',mode);
     const after=await state();assert.equal(after.view.workHomeScope,'all');
     for(const k of ['workHomeQuery','workHomeFilter','workHomePages','navPinned','navExpanded'])assert.deepEqual(after.view[k],preserved[k]);
     assert.equal(after.snapshot.privateDraft,row.before.snapshot.privateDraft);
-    await expect(button(mode[0].toUpperCase()+mode.slice(1))).toHaveAttribute('aria-pressed','true');
+    await expect(button(label)).toHaveAttribute('aria-pressed','true');
+    await expect(button('Studio')).toHaveCount(0);
    }else if(groupId==='H-DISPLAY'){
-    await enter(button('Home appearance'));const panel=page.getByRole('region',{name:'Home appearance'});
-    await expect(panel).toBeVisible();
-    if(key==='display-open'){await expect(button('Home appearance')).toHaveAttribute('aria-expanded','true');await expect(panel.getByRole('group',{name:'App display detail'})).toBeVisible()}
-    else if(key.startsWith('detail-')){
-     const v=key.slice(7),text={minimal:'Focused',standard:'Balanced'}[v];await enter(panel.getByRole('button',{name:text,exact:true}));
-     const s=await state();assert.deepEqual(s.calls.at(-1),{action:'INERT_PRESENTATION',args:{interfaceDetail:v,executionDetail:v}});
-     assert.equal(s.view.workHomeView,'brief');
-    }else if(key.startsWith('start-')){
-     const value=key.slice(6);await panel.getByRole('combobox',{name:'Starting work view'}).selectOption(value);
-     const s=await state();assert.equal(s.presentation.workStartView,value);assert.equal(s.view.workHomeView,'brief');
-     await setView({workHomeView:null});await expect(page.locator('[data-landing=home]')).toHaveAttribute('data-view',value==='appearance'?'brief':value);
+    await expect(button('Home appearance')).toHaveCount(0);
+    await enter(filterToggle());
+    const tray=page.locator('.a-home-filter-tray');
+    await expect(tray).toBeVisible();
+    if(key==='display-open'){
+     await expect(filterToggle()).toHaveAttribute('aria-expanded','true');
+     await expect(tray.getByRole('slider',{name:'Show chats active within'})).toBeVisible();
+     await expect(tray.getByRole('checkbox',{name:'Hide agent-created chats'})).toBeChecked();
+     await expect(tray.getByRole('checkbox',{name:'Hide pinned chats'})).not.toBeChecked();
+     await expect(tray.getByRole('button',{name:'Show all'})).toBeVisible();
     }else if(key==='reset'){
-     await cfg({});await page.evaluate(()=>window.home105.view({workHomeScope:'w1',workHomeQuery:'unread',workHomeFilter:'working',workHomeView:'studio'}));
-     await enter(panel.getByRole('button',{name:'Go to starting view',exact:true}));
-     const s=await state();assert.equal(s.view.workHomeView,'brief');assert.equal(s.view.workHomeFilter,'all');assert.equal(s.view.workHomeScope,'w1');assert.equal(s.view.workHomeQuery,'unread');
-     await expect(button('Home appearance')).toBeFocused();
+     await enter(tray.getByRole('button',{name:'Show all'}));
+     const s=await state();assert.equal(s.view.navAge,'all');assert.equal(s.view.navShowAgentCreated,true);assert.equal(s.view.navHidePinned,false);
+     await expect(filterToggle()).toHaveAttribute('data-active','false');
+    }else if(key.startsWith('detail-')){
+     await tray.getByRole('checkbox',{name:'Hide pinned chats'}).click();
+     assert.equal((await state()).view.navHidePinned,true);
+    }else if(key.startsWith('start-')){
+     await tray.getByRole('checkbox',{name:'Hide agent-created chats'}).click();
+     assert.equal((await state()).view.navShowAgentCreated,true);
     }else{
-     if(key==='display-close-button')await enter(button('Close home appearance'));
-     else if(key==='display-Escape'){await panel.getByRole('button',{name:'Focused',exact:true}).focus();await page.keyboard.press('Escape')}
-     else await enter(button('Home appearance'));
-     await expect(panel).toHaveCount(0);await expect(button('Home appearance')).toBeFocused();
+     await enter(filterToggle());
+     await expect(tray).toBeHidden();await expect(filterToggle()).toHaveAttribute('aria-expanded','false');
     }
    }else if(groupId==='H-QUERY'){
     if(key==='query-literalphrase-case-spaces'){
@@ -225,8 +231,8 @@ try{
     for(const kind of kinds)await expect(filter(kind).locator('span')).toHaveCount(kind==='idle'?0:1);
    }else if(key.startsWith('group-')){
     const kind=key.slice(6);
-    for(const mode of ['brief','studio']){
-     await reset({view:{workHomeView:mode},pageSize:10});const expected=kind==='idle'?(mode==='brief'?4:6):mode==='brief'?3:4;
+    for(const mode of ['brief']){
+     await reset({view:{workHomeView:mode},pageSize:10});const expected=kind==='idle'?4:3;
      await expect(group(kind).locator('.a-work-card')).toHaveCount(expected);
      await expect(group(kind).locator('.a-work-group-heading>span')).toHaveCount(kind==='idle'?0:1);
      if(kind!=='idle')await expect(group(kind).locator('.a-work-group-heading>span')).toHaveText('8');
@@ -247,7 +253,7 @@ try{
      await reset({view:{workHomeView:'focus',workHomeFilter:'attention'},counts:{attention:0}});
      await expect(page.getByText('Nothing needs your attention.',{exact:true})).toBeVisible();await expect(card()).toHaveCount(0);
     }else{
-     await reset({view:{workHomeView:key==='composition-studio-sixgroups'?'studio':'brief'}});
+     await reset({view:{workHomeView:'brief'}});
      for(const kind of kinds)await expect(group(kind)).toBeVisible();
     }
    }else if(groupId==='H-PAGES'){
@@ -278,7 +284,7 @@ try{
       await page.evaluate(()=>sessionStorage.removeItem('amplifier.work-home-focus.v1'));
       await reset({view:{workHomeView:'focus',workHomeFilter:'unread'},counts:{unread:7},pageSize:3});
       await enter(next());assert.equal(await selectedId(),'unread-1');
-      await setView({workHomeView:'brief',...change});await enter(button('Focus'));assert.equal(await selectedId(),'unread-0');
+      await setView({workHomeView:'brief',...change});await enter(button('One at a time'));assert.equal(await selectedId(),'unread-0');
       row.probes.push({change});
      }
      await setView({workHomeQuery:'NO SUCH'});await setView({workHomeQuery:''});assert.equal(await selectedId(),'unread-0');
@@ -334,8 +340,8 @@ try{
      const kind=label?'attention':k;
      await page.evaluate(({record,kind,label})=>window.home105.records([{...record,kind,activity:{kind,label:label||kind}}]),{record,kind,label});
      await setView({workHomeFilter:kind});
-     expected={question:'Review question',approval:'Review approval',blocked:'See what’s blocked',other:'See what needs you',unread:'Read response',working:'View progress',waiting:'View dependencies',paused:'Open chat',idle:'Continue chat'}[k];
-     const open=card().getByRole('button',{name:new RegExp(expected)});await enter(open);
+     expected={question:'Review question',approval:'Review approval',blocked:'See what’s blocked',other:'See what needs you',unread:'Read response',working:'View progress',waiting:'View dependencies',paused:'Open chat',idle:null}[k];
+     const open=expected?card().getByRole('button',{name:new RegExp(expected)}):card().getByRole('button').first();await enter(open);
      assert.deepEqual(writes(await state(),'session.select').map(c=>c.args),[{id:record.id}]);
      assert.equal(writes(await state(),'attention.read').length,0);
     }else if(key==='meta-managed-vs-workspace'){
@@ -425,7 +431,7 @@ try{
     }
    }else if(groupId==='H-PERSIST'){
     if(key==='scroll'){
-     await page.setViewportSize({width:390,height:500});await reset({view:{workHomeView:'studio'},counts:Object.fromEntries(kinds.map(k=>[k,25]))});
+     await page.setViewportSize({width:390,height:500});await reset({view:{workHomeView:'brief'},counts:Object.fromEntries(kinds.map(k=>[k,25]))});
      const pane=page.locator('.a-adaptive-home');assert.ok(await pane.evaluate(n=>n.scrollHeight>n.clientHeight));
      await pane.evaluate(n=>{n.scrollTop=400;n.dispatchEvent(new Event('scroll'))});assert.equal(await pane.evaluate(n=>n.scrollTop),400);
      await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));await page.evaluate(()=>window.home105.leave());await page.evaluate(()=>window.home105.return());
@@ -447,9 +453,9 @@ try{
      await page.evaluate(()=>window.home105.return());await expect(card().first()).toBeVisible();
      await page.evaluate(()=>window.home105.restoreStorage());
     }else{
-     await reset({client:'a'});await enter(button('Studio'));await search().fill('unread');await search().blur();
-     await reset({client:'b'});await enter(button('Focus'));await search().fill('working');await search().blur();
-     await reset({client:'a',resume:true});assert.equal((await state()).view.workHomeView,'studio');await expect(search()).toHaveValue('unread');
+     await reset({client:'a'});await enter(button('Overview'));await search().fill('unread');await search().blur();
+     await reset({client:'b'});await enter(button('One at a time'));await search().fill('working');await search().blur();
+     await reset({client:'a',resume:true});assert.equal((await state()).view.workHomeView,'brief');await expect(search()).toHaveValue('unread');
      await reset({client:'b',resume:true});assert.equal((await state()).view.workHomeView,'focus');await expect(search()).toHaveValue('working');
      row.tier='COMPONENT PRIVATE STORAGE NAMESPACES, NOT FULL APP HTTP/SSE OR TWO BROWSER CLIENTS';row.status='PARTIAL';
     }
@@ -462,28 +468,27 @@ try{
      await appearance(row,file,['light','dark']);
     }else if(token==='3detail-levels-independent-workdetail'){
      for(const interfaceDetail of ['minimal','standard','detailed'])for(const executionDetail of ['minimal','standard','detailed']){
-      await reset({presentation:{interfaceDetail,executionDetail},view:{workHomeView:'studio'}});
-      await expect(button('Studio')).toHaveAttribute('aria-pressed','true');await expect(button('New chat')).toBeEnabled();
+      await reset({presentation:{interfaceDetail,executionDetail},view:{workHomeView:'brief'}});
+      await expect(button('Overview')).toHaveAttribute('aria-pressed','true');await expect(button('New chat')).toBeEnabled();
       row.probes.push({interfaceDetail,executionDetail,...await measure(row,'detail')});
       assert.equal((await measure(row,'detail-contained')).paneOverflow,false);
-      await visibleAction(row,button('Home appearance'),'detail Display');
+      await visibleAction(row,filterToggle(),'detail Filters');
      }
     }else if(token==='comfortable-compact'){
      for(const density of ['comfortable','compact']){
-      await reset({presentation:{density},view:{workHomeView:'studio'},pending:'retry'});
-      await expect(button('Retry your work')).toBeVisible();await enter(button('Home appearance'));await expect(button('Close home appearance')).toBeVisible();
+      await reset({presentation:{density},view:{workHomeView:'brief'},pending:'retry'});
+      await expect(button('Retry your work')).toBeVisible();await enter(filterToggle());await expect(page.getByRole('checkbox',{name:'Hide agent-created chats'})).toBeVisible();
       row.probes.push({density,...await measure(row,density)});
-      assert.equal((await measure(row,'density-contained')).paneOverflow,false);await visibleAction(row,button('Close home appearance'),'density Close');
+      assert.equal((await measure(row,'density-contained')).paneOverflow,false);await visibleAction(row,filterToggle(),'density Filters');
      }
     }else if(token==='320CSS-200percenttext-spacing'){
-     await page.setViewportSize({width:320,height:900});await reset({view:{workHomeView:'studio'},pending:'retry'});
+     await page.setViewportSize({width:320,height:900});await reset({view:{workHomeView:'brief'},pending:'retry'});
      const before=await measure(row,'before');
      const treatment='#amp-one{--a-text-base:28px;--a-text-sm:26px;--a-text-xs:24px;--a-text-lg:32px}#amp-one *{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}#amp-one p{margin-bottom:2em!important}';
      row.treatmentSha256=createHash('sha256').update(treatment).digest('hex');await page.addStyleTag({content:treatment});
-     await enter(button('Home appearance'));await expect(button('Close home appearance')).toBeVisible();
-     await visibleAction(row,button('Close home appearance'),'2xnewmounted Close');
-     await visibleAction(row,page.getByRole('combobox',{name:'Starting work view'}),'2xnewmounted select');
-     await enter(button('Close home appearance'));await enter(filter('working'));await expect(card().first()).toBeVisible();
+     await enter(filterToggle());await expect(page.getByRole('checkbox',{name:'Hide agent-created chats'})).toBeVisible();
+     await visibleAction(row,filterToggle(),'2xnewmounted Filters');
+     await enter(filterToggle());await enter(filter('working'));await expect(card().first()).toBeVisible();
      const after=await measure(row,'320spacing-rootfont28');assert.ok(parseFloat(after.font)/parseFloat(before.font)>=1.99);
      assert.equal(after.documentOverflow,false);
      row.overflowNodes=await page.locator('.a-adaptive-home').evaluate(pane=>[...pane.querySelectorAll('*')].map(n=>{
@@ -491,7 +496,7 @@ try{
        scroll:n.scrollWidth,client:n.clientWidth,font:getComputedStyle(n).fontSize,whiteSpace:getComputedStyle(n).whiteSpace};
      }).filter(r=>r.right>innerWidth+1||r.x< -1||r.scroll>r.client+2).slice(0,35));
      assert.equal(after.paneOverflow,false);
-     row.probes.push({treatment:'Root font28 literal style; text spacing on new mounted Display, not browser zoom',before});
+     row.probes.push({treatment:'Root font28 literal style; text spacing on mounted Filters tray, not browser zoom',before});
     }else{
      await page.emulateMedia({forcedColors:'active',reducedMotion:'reduce'});await reset({view:{workHomeView:'focus'},pending:'retry'});
      await expect(button('Retry your work')).toBeVisible();await expect(button('Next Focus item')).toBeVisible();

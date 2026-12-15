@@ -10,7 +10,7 @@ import {navigationResources} from './navigation-demand';
 import {shellScope,resourceSnapshots,matchesResources,retainResourceVersions,pendingSnapshots} from './resources';
 import {createShellDiagnostics} from './diagnostics';
 import {navigationExpanded,useNarrowScreen,NAVIGATION_NARROW_QUERY} from '../responsive-navigation';
-import {chatPage} from '../chat-navigation';
+import {chatPage,DEFAULT_CHAT_AGE} from '../chat-navigation';
 
 export const ShellContext=createContext(null);
 export function useShellContext(){return useContext(ShellContext)}
@@ -35,7 +35,7 @@ export function acceptedNavigationReadQueries(bootstrap,envelope,demand,snapshot
   if(!snapshot||!context?.view||typeof context.view!=='object')return null;
   const base=context.view,identity=[envelope.hostInstanceId,envelope.bootstrapKey,instance.id,snapshot.generation];
   if(resource==='sidebarSearch'){
-   const view={...base,...snapshot.sidebarNavigation?.recentView,...base.navRecentView,navAge:base.navAge||'all',navChatScope:'all'};
+   const view={...base,...snapshot.sidebarNavigation?.recentView,...base.navRecentView,navAge:base.navAge||DEFAULT_CHAT_AGE,navChatScope:'all'};
    const scope=chatPage({...snapshot,...context,view,library:{bounded:true},sidebarNavigation:undefined},undefined,{section:'search'}).scope;
    const saved=view.navChatPage,matches=saved&&(saved.sort||'activity')===(scope.sort||'activity')
     &&(saved.locationFilter||'all')===(scope.locationFilter||'all')&&Object.entries(scope).every(([key,value])=>saved[key]===value);

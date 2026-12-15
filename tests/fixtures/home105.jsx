@@ -36,7 +36,8 @@ function result(){
   const requested=view.workHomePages?.[kind]||0,size=config.pageSize||5,pages=Math.max(1,Math.ceil(all.length/size)),index=Math.min(requested,pages-1),start=index*size;
   return [kind,{items:all.slice(start,start+size),total:all.length,index,pages,start,end:Math.min(all.length,start+size),requestedIndex:requested}];
  }));
- return {scope,requestedScope,query,age:view.navAge||'all',requestedPages:{...view.workHomePages},groups,
+ const total=Object.values(groups).reduce((sum,g)=>sum+g.total,0);
+ return {scope,requestedScope,query,age:view.navAge||'7d',showAgentCreated:!!view.navShowAgentCreated,hidePinned:!!view.navHidePinned,unfilteredTotal:total,requestedPages:{...view.workHomePages},groups,
   unavailable:!!config.unavailable&&scope!=='all'&&scope!=='managed'};
 }
 function context(){
@@ -68,7 +69,7 @@ async function dispatch(action,args){
  calls.push({commandId,action,args:structuredClone(args),epoch});
  if(action==='view.update'){
   const previous=snapshot;
-  const queryChange=['workHomeScope','workHomeQuery','workHomePages','navAge'].some(k=>Object.hasOwn(args.patch,k));
+  const queryChange=['workHomeScope','workHomeQuery','workHomePages','navAge','navShowAgentCreated','navHidePinned'].some(k=>Object.hasOwn(args.patch,k));
   view={...view,...structuredClone(args.patch)};sessionStorage.setItem('home105-view:'+ (config.client||'a'),JSON.stringify(view));
   if(queryChange)epoch++;
   if(config.holdPage&&queryChange){

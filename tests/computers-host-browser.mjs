@@ -35,7 +35,7 @@ try{
  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('/api/actions')&&r.method()==='POST'){const body=r.postDataJSON();actionRequests.push({action:body.action,args:body.args,...(body.id?{id:body.id}:{})})}});
  // A real MediaStream from owned synthetic pixels, not OS chooser qualification.
  await page.addInitScript(()=>{navigator.mediaDevices.getDisplayMedia=async()=>{if(!navigator.userActivation.isActive)throw Error('Sharing lost user activation');const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;canvas.getContext('2d').fillRect(0,0,64,64);return canvas.captureStream(1)}});
- await page.goto(origin);await page.waitForFunction(()=>!!window.amplifier?.getState()?.selectedSessionId);await page.getByRole('button',{name:'Computer chat A Continue chat',exact:true}).click();await expect(page.locator('.a-computer-picker')).toBeVisible({timeout:30000});
+ await page.goto(origin);await page.waitForFunction(()=>!!window.amplifier?.getState()?.selectedSessionId);await page.getByRole('button',{name:/^Computer chat A/}).click();await expect(page.locator('.a-computer-picker')).toBeVisible({timeout:30000});
  await expect.poll(()=>page.evaluate(()=>window.amplifier.getState().selectedSessionId)).toBe(meta.sessions[0]);checks.push('production App boots on actual paired Unified host');
  const picker=page.locator('.a-computer-picker');await picker.click();await page.getByRole('button',{name:'Choose a window or tab'}).click();
  const targets=page.locator('.a-computer-targets button');await expect(targets).toHaveCount(2);await targets.nth(0).click();

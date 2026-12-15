@@ -114,12 +114,12 @@ try{
    const next=chats.getByRole('button',{name:'Next',exact:true});await measured(row,next);await enter(next);
    await expect(chats.locator('[data-session-id="literal-8"]')).toBeVisible();
    await expect(chats.locator('.a-work-pagination')).toContainText('9–12 of 12');
-   await enter(chats.getByRole('button',{name:'Focus',exact:true}));
+   await enter(chats.getByRole('button',{name:'One at a time',exact:true}));
    await expect(chats.locator('.a-work-card')).toHaveCount(1);
    const live=chats.getByRole('navigation',{name:'Browse Focus items'}).getByRole('status');await expect(live).toContainText('9 of 12');
    await enter(chats.getByRole('button',{name:'Next Focus item'}));await expect(live).toContainText('10 of 12');
    await tab('Files');await tab('Chats');
-   await expect(search).toHaveValue('Literal');await expect(chats.getByRole('button',{name:'Focus',exact:true})).toHaveAttribute('aria-pressed','true');
+   await expect(search).toHaveValue('Literal');await expect(chats.getByRole('button',{name:'One at a time',exact:true})).toHaveAttribute('aria-pressed','true');
    assert.equal((await state()).state.view.draft,before.view.draft);
    assert.equal((await state()).state.selectedSessionId,before.selectedSessionId);
    assert.equal((await calls('session.select')).length,0);

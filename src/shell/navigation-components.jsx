@@ -5,8 +5,10 @@ import {WorkNavigationContext,workSurface} from '../work-navigation';
 import {ArchiveButton,ArchiveContext,ArchiveRowFocus} from '../archive-feedback.jsx';
 import React,{useEffect,useLayoutEffect,useRef,useState,useContext,useId,useSyncExternalStore} from 'react';
 import {ShellContext} from './runtime';
-import {MessageCircle,Search,Filter,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus} from 'lucide-react';
-import {chatPage,visibleWorkspaces,movePin,recentLimit,recentPageMatches,CHAT_AGES} from '../chat-navigation';
+import {MessageCircle,Search,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus} from 'lucide-react';
+import {chatPage,visibleWorkspaces,movePin,recentLimit,recentPageMatches,DEFAULT_CHAT_AGE,chatAge,chatFiltersActive} from '../chat-navigation';
+import {ChatAgeFilter,ChatFilterToggle,ChatFilterTray} from '../chat-filters';
+export {ChatAgeFilter};
 import {followLaterHistory} from '../history-scroll';
 import {request} from '../api';
 import {NavigationRow,NavigationStatus,ActivityTime,CopyDetail,WorkspaceDetails,useActivityClock,navigationDetailsContext} from '../navigation-details';
@@ -439,7 +441,7 @@ function ChatPagination({page,onChange,label='conversations'}){
 }
 
 export function useRecentShortcuts(host,state,act){
- const initial={limit:recentLimit(state.recentNavigation?.scope?.limit??state.view?.navRecentLimit),showAgentCreated:state.view?.navShowAgentCreated===true};
+ const initial={limit:recentLimit(state.recentNavigation?.scope?.limit??state.view?.navRecentLimit),showAgentCreated:state.view?.navShowAgentCreated===true,hidePinned:state.view?.navHidePinned===true};
  const [settings,setSettings]=useState(initial),[page,setPage]=useState(state.recentNavigation||{items:[],total:0,remaining:0,limit:initial.limit});
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const ownerFor=current=>JSON.stringify([current?.navigationResourceScope?.[0],current?.navigationResourceScope?.[1],current?.generation,current?.navigationReadingOwner]);
@@ -455,12 +457,12 @@ export function useRecentShortcuts(host,state,act){
     instanceId:latest.current.host.instanceId??current.recentScope.instanceId,
     generation:current.generation??current.recentScope.generation
    }:{}),
-   age:current.view?.navAge||'all',selectedSessionId:current.selectedSessionId??null};
+   age:current.view?.navAge||DEFAULT_CHAT_AGE,selectedSessionId:current.selectedSessionId??null};
  };
  const desired=(value,current=latest.current.state)=>({...scopeFor(current),...value});
  const sameQuery=(scope,current)=>Object.entries(scope).every(([key,value])=>key==='selectedSessionId'||scopeFor(current)[key]===value);
- const queryKey=value=>JSON.stringify(['mode','workspaceId','filter','age','showAgentCreated','section','clientId','instanceId','generation']
-  .map(key=>value?.scope?.[key]??(key==='age'?'all':key==='showAgentCreated'?false:null)));
+ const queryKey=value=>JSON.stringify(['mode','workspaceId','filter','age','showAgentCreated','hidePinned','section','clientId','instanceId','generation']
+  .map(key=>value?.scope?.[key]??(key==='age'?DEFAULT_CHAT_AGE:key==='showAgentCreated'||key==='hidePinned'?false:null)));
  // Catalog revisions are monotonic only within one query. Returning to a
  // cached range may legitimately have an older revision than the range left.
  const newer=candidate=>acceptedOwner.current!==owner||queryKey(candidate)!==queryKey(accepted.current)
@@ -471,7 +473,7 @@ export function useRecentShortcuts(host,state,act){
   acceptedSource.current=candidate;
   candidate={...candidate,items:[...new Map(candidate.items.map(row=>[row.id,row])).values()]};
   acceptedOwner.current=owner;accepted.current=candidate;uncertain.current=false;setPage(candidate);
-  setSettings({limit:candidate.scope.limit,showAgentCreated:candidate.scope.showAgentCreated});
+  setSettings({limit:candidate.scope.limit,showAgentCreated:candidate.scope.showAgentCreated,hidePinned:candidate.scope.hidePinned===true});
  };
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;readWait.current?.abort()}},[]);
  useLayoutEffect(()=>{
@@ -484,7 +486,8 @@ export function useRecentShortcuts(host,state,act){
   if(waiting.current||!candidate||state.navigationResourceRetained?.recentNavigation||!newer(candidate))return;
   const pending=intent.current,wanted=pending?.wanted||{
    limit:recentLimit(state.view?.navRecentLimit??candidate.scope.limit),
-   showAgentCreated:state.view?.navShowAgentCreated===true
+   showAgentCreated:state.view?.navShowAgentCreated===true,
+   hidePinned:state.view?.navHidePinned===true
   };
   if(recentPageMatches(candidate,desired(wanted))
    &&(!pending||sameQuery(pending.scope,state)
@@ -492,12 +495,12 @@ export function useRecentShortcuts(host,state,act){
    accept(candidate);
    if(intent.current){intent.current=null;setError('')}
   }
- },[state.recentNavigation,state.recentScope,state.selectedSessionId,state.view?.navAge,state.navigationResourceRetained,owner,busy]);
+ },[state.recentNavigation,state.recentScope,state.selectedSessionId,state.view?.navAge,state.view?.navShowAgentCreated,state.view?.navHidePinned,state.navigationResourceRetained,owner,busy]);
  const change=async value=>{
   // This ref is set synchronously, before React renders or dispatch can await.
   // Scroll, fallback, toggle and Retry must all share the same flight.
   if(waiting.current||uncertain.current)return;
-  const wanted={limit:accepted.current.limit,showAgentCreated:accepted.current.scope?.showAgentCreated,...value},ticket=++sequence.current;
+  const wanted={limit:accepted.current.limit,showAgentCreated:accepted.current.scope?.showAgentCreated,hidePinned:accepted.current.scope?.hidePinned===true,...value},ticket=++sequence.current;
   const requestOwner=ownerFor(latest.current.state);
  const scope=scopeFor(latest.current.state),minRevision=(accepted.current.scope?.viewRevision??0)+1;
   intent.current={wanted,scope,minRevision};waiting.current=true;setSettings(wanted);setBusy(true);setError('');
@@ -535,7 +538,8 @@ export function useRecentShortcuts(host,state,act){
      const candidate=current.recentNavigation;
      return !current.navigationResourceRetained?.recentNavigation&&!current.navigationResourcePending?.recentNavigation
       &&recentPageMatches(candidate,desired({limit:recentLimit(current.view?.navRecentLimit??candidate?.scope?.limit),
-       showAgentCreated:current.view?.navShowAgentCreated===true},current))&&newer(candidate)?current:null;
+       showAgentCreated:current.view?.navShowAgentCreated===true,
+       hidePinned:current.view?.navHidePinned===true},current))&&newer(candidate)?current:null;
     },{signal:controller.signal});
    }
    if(!mounted.current||ticket!==sequence.current)return;
@@ -547,7 +551,9 @@ export function useRecentShortcuts(host,state,act){
    const savedSettings=(value,snapshot)=>({
     limit:snapshot?.view?.navRecentLimit??value?.scope?.limit,
     showAgentCreated:snapshot?.view&&Object.hasOwn(snapshot.view,'navShowAgentCreated')
-     ?snapshot.view.navShowAgentCreated===true:value?.scope?.showAgentCreated
+     ?snapshot.view.navShowAgentCreated===true:value?.scope?.showAgentCreated,
+    hidePinned:snapshot?.view&&Object.hasOwn(snapshot.view,'navHidePinned')
+     ?snapshot.view.navHidePinned===true:value?.scope?.hidePinned===true
    });
    const matching=(value,snapshot)=>recentPageMatches(value,desired(savedSettings(value,snapshot),current));
    const useLive=matching(live,current)&&(!matching(read,snapshot)||after(live,read));
@@ -564,6 +570,7 @@ export function useRecentShortcuts(host,state,act){
  };
  const queryPending=state.navigationResourcePending?.recentNavigation;
  const matching=acceptedOwner.current===owner&&page.scope?.showAgentCreated===(state.view?.navShowAgentCreated===true)
+  &&(typeof page.scope?.hidePinned==='boolean'?page.scope.hidePinned===(state.view?.navHidePinned===true):state.view?.navHidePinned!==true)
   &&Object.entries(scopeFor(state)).every(([key,value])=>key==='selectedSessionId'||page.scope?.[key]===value);
  // The accepted page can outlive shell reading retention (e.g. interest release
  // or an expansion wait). Only its exact current source grants row fallback;
@@ -614,7 +621,7 @@ function RecentShortcuts({host,model,now}){
  return <div ref={root} tabIndex={-1} className="a-recent-shortcuts" aria-busy={busy} onFocusCapture={e=>{focused.current=e.target}} onBlurCapture={e=>{if(e.relatedTarget&&!root.current?.contains(e.relatedTarget))focused.current=null}}>
   {!error&&<NavigationResourceStatus state={model.state} resource="recentNavigation" label="recent chats" refresh={model.refreshResources}/>}
   {page.items.map(chat=><ChatRow key={chat.id} chat={chat} model={model} now={now}/>)}
-  {!page.items.length&&!busy&&!error&&!model.state.navigationResourcePending?.recentNavigation&&<p className="a-nav-empty">Your recent chats appear here.</p>}
+  {!page.items.length&&!busy&&!error&&!model.state.navigationResourcePending?.recentNavigation&&<p className="a-nav-empty">{chatFiltersActive(model.state.view||{})&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':'Your recent chats appear here.'}</p>}
   {(page.remaining>0||busy||error)&&<div className="a-recent-controls">
    {busy&&!model.state.navigationResourcePending?.recentNavigation&&<small role="status">Loading recent chats…</small>}
    {page.remaining>0&&<button ref={more} type="button" className="a-sidebar-all a-link a-recent-control" style={{minHeight:44}} aria-disabled={busy||blocked} data-action="view.update" onClick={load}>Load older chats</button>}
@@ -708,14 +715,6 @@ export function ChatListViews({page,view,act}){
   <label>Group by<select aria-label="Group conversations" value={view.navGroup||'recent'} data-action="view.update" onChange={e=>change({navGroup:e.target.value})}><option value="recent">Recent / date</option><option value="workspace">Workspace</option><option value="status">Status</option></select></label>
  </div>;
 }
-const chatAge=view=>CHAT_AGES.includes(view.navAge)||view.navAge==='1y'?view.navAge:'all';
-export function ChatAgeFilter({view,act}){
- const age=chatAge(view),id=useId();
- // Preserve an existing/API year filter without silently widening it. Its
- // unticked current position retires on the first explicit six-stop choice.
- const legacy=age==='1y';
- return <div className="a-chat-age-filter"><label htmlFor={id}>Show last <strong>{age==='all'?'All':age}</strong></label><div className="a-chat-age-track"><input id={id} type="range" min="0" max="10" step={legacy?1:2} value={legacy?9:CHAT_AGES.indexOf(age)*2} aria-label="Show chats active within" aria-valuetext={age==='all'?'All activity dates':`Within the last ${({'24h':'24 hours','7d':'7 days','14d':'14 days','30d':'30 days','90d':'90 days','1y':'year'})[age]}`} data-action="view.update" onChange={e=>patch(act,{navAge:CHAT_AGES[Math.round(Number(e.target.value)/2)]})}/><div className="a-chat-age-stops" aria-hidden="true">{CHAT_AGES.map(value=><span key={value}/>)}</div></div></div>;
-}
 export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}){
  const root=useRef(null),input=useRef(null),results=useRef(null),archiveFocus=useRef(null);
  const archive=useContext(ArchiveContext),nav=useContext(WorkNavigationContext),notice=archive?.notice;
@@ -800,7 +799,7 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
   {page.pending&&<p role="status">Loading conversations…</p>}
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>patch(viewAct,{navStatusFilter})}/>}
   {layout?<LandingChats {...{page,model,now,showLocation,planAct,layout,identity}} onPage={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>:<WorkspacePlans ids={page.items.map(chat=>chat.id).slice(0,50)} act={planAct}><div className="a-nav-chats">{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<div><ChatRow chat={chat} model={model} now={now} showLocation={showLocation}/>{planAct&&<WorkspacePlan id={chat.id}/>}</div></React.Fragment>)}</div></WorkspacePlans>}
-  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&chatAge(view)!=='all'?'No chats in this date range. Choose All in Recent chat filters to see older chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'?'No matching chats.':'Your conversations will appear here.'}</p>}
+  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&chatFiltersActive(view)&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'?'No matching chats.':'Your conversations will appear here.'}</p>}
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>}
  </>;
 }
@@ -812,7 +811,7 @@ function LegacyConversationList({host,workspaceHost}){
  const closeCreate=()=>{setCreating(false);requestAnimationFrame(()=>createButton.current?.focus())};
  const sidebar=state.sidebarNavigation;
  const homeView={...HOME_FILTERS,navChatScope:sidebar?.pinned?.scope.mode||'all',navPinnedPage:view.navPinnedPage};
- const recentView={...HOME_FILTERS,...sidebar?.recentView,...view.navRecentView,navAge:view.navAge||'all',navShowAgentCreated:view.navShowAgentCreated===true};
+ const recentView={...HOME_FILTERS,...sidebar?.recentView,...view.navRecentView,navAge:view.navAge||DEFAULT_CHAT_AGE,navShowAgentCreated:view.navShowAgentCreated===true,navHidePinned:view.navHidePinned===true};
  const pins=state.pinnedNavigation||chatPage({...state,view:homeView},workspace,{section:'pinned'});
  const recent=chatPage({...state,view:{...recentView,navChatScope:homeView.navChatScope}},workspace,{section:'recent'});
  const workspaceChats=chatPage({...state,view:{...view,navChatScope:'workspace'}},workspace,{section:'workspace'});
@@ -840,11 +839,8 @@ function LegacyConversationList({host,workspaceHost}){
     <ChatList page={workspaceChats} model={model} view={view} viewAct={act} now={now} showLocation={false}/>
    </div>}
   </SidebarSection>
-  <SidebarSection id="recent" title="Recent chats" count={recent.total} model={model} actions={<button type="button" className="a-icon a-recent-filter-toggle" aria-label={recentFiltersOpen?'Hide recent chat filters':'Show recent chat filters'} title="Recent chat filters" aria-expanded={recentFiltersOpen} aria-controls={recentFilterId} data-active={(recentView.navAge||'all')!=='all'||recentView.navShowAgentCreated===true?'true':'false'} onClick={()=>setRecentFiltersOpen(value=>!value)}><Filter aria-hidden="true"/></button>}>
-   <div id={recentFilterId} className="a-recent-filter-tray" hidden={!recentFiltersOpen}>
-    <ChatAgeFilter view={recentView} act={act}/>
-    <label className="a-recent-agent-filter"><input type="checkbox" checked={recentView.navShowAgentCreated===true} onChange={event=>patch(act,{navShowAgentCreated:event.target.checked})}/>Show agent-created chats</label>
-   </div>
+  <SidebarSection id="recent" title="Recent chats" count={recent.total} model={model} actions={<ChatFilterToggle open={recentFiltersOpen} controlsId={recentFilterId} view={recentView} onToggle={()=>setRecentFiltersOpen(value=>!value)}/>}>
+   <ChatFilterTray id={recentFilterId} open={recentFiltersOpen} view={recentView} act={act}/>
    <ChatList page={recent} model={model} view={recentView} viewAct={recentAct} now={now} showLocation/>
   </SidebarSection>
   {history.loading&&!recent.items.length&&!workspaceChats.items.length&&<p role="status">Finding existing chats…</p>}{history.error&&<p role="alert" className="a-danger">{history.error}</p>}
@@ -900,11 +896,11 @@ function QuietSidebar({host,workspaceHost,navigation}){
  const [recentFiltersOpen,setRecentFiltersOpen]=useState(false),recentFilterId=useId();
  // These disclosures belong to the shared sidebar, not a module instance's
  // search/editor view. Use the same browser-local root view as Browse/Status.
+ const filterView={...view,navAge:view.navAge??model.state.view?.navAge,navShowAgentCreated:view.navShowAgentCreated??model.state.view?.navShowAgentCreated,navHidePinned:view.navHidePinned??model.state.view?.navHidePinned};
  const sectionModel={view,act:(name,args)=>name==='view.update'?navigation.updateSidebar(args.patch):model.act(name,args)};
  const shortcutSource=workspaceState.workspaceShortcuts||[];
  const promotedWorkspaceIds=workspaceLocation==='workspaces'
   ?shortcutSource.filter(row=>row?.pinned===true).map(row=>row.workspaceId).filter(Boolean):[];
- const filterActive=(view.navAge||'all')!=='all'||view.navShowAgentCreated===true;
  const editorActive=useSidebarEditor(model,'chats'),workspaceEditorActive=useSidebarEditor(workspaceModel,'workspaces');
  return <div className={'a-sidebar-navigation a-quiet-sidebar'+(status?' a-status-sidebar':'')}>
   <NavigationEditor model={model} active={editorActive}/>
@@ -917,12 +913,9 @@ function QuietSidebar({host,workspaceHost,navigation}){
    <button type="button" className="a-sidebar-all a-link" data-action="view.update" onClick={()=>navigation.browse('workspaces')}>All workspaces<ChevronRight/></button>
   </SidebarSection>
   <SidebarSection id="recent" title="Recent chats" model={sectionModel} actions={
-   <button type="button" className="a-icon a-recent-filter-toggle" aria-label={recentFiltersOpen?'Hide recent chat filters':'Show recent chat filters'} title="Recent chat filters" aria-expanded={recentFiltersOpen} aria-controls={recentFilterId} data-active={filterActive?'true':'false'} onClick={()=>setRecentFiltersOpen(value=>!value)}><Filter aria-hidden="true"/></button>
+   <ChatFilterToggle open={recentFiltersOpen} controlsId={recentFilterId} view={filterView} onToggle={()=>setRecentFiltersOpen(value=>!value)}/>
   } banner={<SidebarHistoryError error={model.history.error} act={model.act}/>}>
-   <div id={recentFilterId} className="a-recent-filter-tray" hidden={!recentFiltersOpen}>
-    <ChatAgeFilter view={{...view,navAge:view.navAge||'all'}} act={sectionModel.act}/>
-    <label className="a-recent-agent-filter"><input type="checkbox" checked={view.navShowAgentCreated===true} onChange={event=>navigation.updateSidebar({navShowAgentCreated:event.target.checked})}/>Show agent-created chats</label>
-   </div>
+   <ChatFilterTray id={recentFilterId} open={recentFiltersOpen} view={filterView} act={sectionModel.act}/>
    <RecentShortcuts host={host} model={model} now={now}/>
   </SidebarSection>
   </>}

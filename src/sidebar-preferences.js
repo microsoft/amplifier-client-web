@@ -14,6 +14,7 @@ export function sidebarPreferencePatch(value){
  if(['browse','status'].includes(value.navMode))patch.navMode=value.navMode;
  if(['24h','7d','14d','30d','90d','1y','all'].includes(value.navAge))patch.navAge=value.navAge;
  if(typeof value.navShowAgentCreated==='boolean')patch.navShowAgentCreated=value.navShowAgentCreated;
+ if(typeof value.navHidePinned==='boolean')patch.navHidePinned=value.navHidePinned;
  if(['pinned','workspaces'].includes(value.navPinnedWorkspaceLocation))patch.navPinnedWorkspaceLocation=value.navPinnedWorkspaceLocation;
  for(const [name,allowed] of [['navSectionsCollapsed',sections],['navStatusCollapsed',groups],['navStatusExpanded',groups]]){
   if(Array.isArray(value[name])&&value[name].every(item=>allowed.includes(item)))patch[name]=[...new Set(value[name])];

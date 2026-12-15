@@ -21,7 +21,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>vite.close());
 const workspace={id:'b',path:'/research',name:'Research',available:true};
 const row={workspaceId:'b',path:'/research',name:'Research',chatCount:1};
-const scope={mode:'all',workspaceId:null,filter:'',age:'all',selectedSessionId:'a',section:'recent',showAgentCreated:false};
+const scope={mode:'all',workspaceId:null,filter:'',age:'7d',selectedSessionId:'a',section:'recent',showAgentCreated:false};
 const page={items:[{id:'b-chat',title:'Research ideas',workspace:'/research',workspaceId:'b'}],scope,total:1,pages:1,index:0,start:0,end:1};
 const snapshot={navigationResources:['pinnedNavigation','recentNavigation','workspaceShortcuts','workspaceExplorer','sidebarSearch','sidebarRecent','sidebarPinned'],view:{},selectedSessionId:'a',selectedWorkspaceId:'b',workspaces:[workspace],library:{bounded:true,workspaceCount:1},workspaceShortcuts:[row],recentShortcuts:page.items,recentNavigation:{...page,remaining:0,limit:20,scope:{...scope,section:'shortcuts',showAgentCreated:false,limit:20,viewRevision:0}},workspaceExplorer:{rows:[row],mode:'recent'},sidebarNavigation:{pinned:{items:[],total:0,pages:1},recent:page,search:{...page,scope:{...scope,section:'search',group:'recent',age:'all'}},recentView:{}},sharedHistory:{}};
 const host={instanceId:'chats',getSnapshot:()=>snapshot,subscribe:()=>()=>{},dispatch:async()=>({accepted:true})};
@@ -55,36 +55,55 @@ test('compact sidebar has shortcuts; filtering lives in the main surface',()=>{
  assert.match(main,/Research ideas/);assert.match(main,/aria-label="Search chats"/);assert.doesNotMatch(main,/a-browser-pins/);
  assert.match(main,/aria-label="Group conversations"/);assert.doesNotMatch(main,/aria-label="Filter conversations by age"/);
 });
-test('Recent filter drawer is local to the collapsible section and marks active filters',async()=>{
+test('Recent filter drawer defaults to active 7d, Hide agent-created ON, Hide pinned OFF, and Show all resets all filters',async()=>{
  const updates=[];let root;
- const local={...navigation,sidebarView:{navMode:'browse',navAge:'all',navShowAgentCreated:false,navSectionsCollapsed:[]},updateSidebar:async patch=>{
+ const local={...navigation,sidebarView:{navMode:'browse',navSectionsCollapsed:[]},updateSidebar:async patch=>{
   updates.push(patch);local.sidebarView={...local.sidebarView,...patch};return {accepted:true};
  }};
  const element=()=>React.createElement(WorkNavigationContext.Provider,{value:local},React.createElement(ConversationList,{host}));
  try{
   await act(async()=>{root=create(element())});
   let recent=root.root.findByProps({'data-sidebar-section':'recent'}),toggle=recent.findByProps({className:'a-icon a-recent-filter-toggle'});
-  assert.equal(toggle.props['data-active'],'false');assert.equal(toggle.props['aria-expanded'],false);
+  assert.equal(toggle.props['data-active'],'true');assert.equal(toggle.props['aria-expanded'],false);
   await act(async()=>toggle.props.onClick());await act(async()=>root.update(element()));
   recent=root.root.findByProps({'data-sidebar-section':'recent'});
   assert.equal(recent.findByProps({className:'a-recent-filter-tray'}).props.hidden,false);
   const range=recent.findByProps({'aria-label':'Show chats active within'});
-  assert.equal(range.props.value,10);
-  assert.equal(recent.findByProps({type:'checkbox'}).props.checked,false);
-  await act(async()=>range.props.onChange({target:{value:'6'}}));
+  assert.equal(range.props.value,2);
+  const labels=recent.findAllByProps({className:'a-recent-agent-filter'});
+  assert.equal(labels.length,2);
+  assert.match(labels[0].children.join(''),/Hide agent-created chats/);
+  assert.match(labels[1].children.join(''),/Hide pinned chats/);
+  const checkboxes=recent.findAllByProps({type:'checkbox'});
+  assert.equal(checkboxes[0].props.checked,true);
+  assert.equal(checkboxes[1].props.checked,false);
+  await act(async()=>checkboxes[1].props.onChange({target:{checked:true}}));
+  assert.deepEqual(updates.at(-1),{navHidePinned:true});
+  await act(async()=>root.update(element()));
+  recent=root.root.findByProps({'data-sidebar-section':'recent'});
+  assert.equal(recent.findAllByProps({type:'checkbox'})[1].props.checked,true);
+  // One-click Show all clears age, agent-created, and pinned filters together.
+  const reset=recent.findByProps({className:'a-link a-recent-filter-reset'});
+  assert.equal(reset.children.join(''),'Show all');
+  await act(async()=>reset.props.onClick());
+  assert.deepEqual(updates.at(-1),{navAge:'all',navShowAgentCreated:true,navHidePinned:false});
+  await act(async()=>root.update(element()));
+  recent=root.root.findByProps({'data-sidebar-section':'recent'});
+  assert.equal(recent.findByProps({className:'a-icon a-recent-filter-toggle'}).props['data-active'],'false');
+  assert.equal(recent.findAllByProps({className:'a-link a-recent-filter-reset'}).length,0);
+  await act(async()=>recent.findAllByProps({type:'checkbox'})[1].props.onChange({target:{checked:true}}));
+  await act(async()=>root.update(element()));
+  recent=root.root.findByProps({'data-sidebar-section':'recent'});
+  assert.equal(recent.findByProps({className:'a-icon a-recent-filter-toggle'}).props['data-active'],'true','Hide pinned chats marks filters active');
+  await act(async()=>recent.findByProps({'aria-label':'Show chats active within'}).props.onChange({target:{value:'6'}}));
   assert.deepEqual(updates.at(-1),{navAge:'30d'});
   await act(async()=>root.update(element()));
   recent=root.root.findByProps({'data-sidebar-section':'recent'});
   assert.equal(recent.findByProps({className:'a-icon a-recent-filter-toggle'}).props['data-active'],'true');
-  await act(async()=>recent.findByProps({type:'checkbox'}).props.onChange({target:{checked:true}}));
-  assert.deepEqual(updates.at(-1),{navShowAgentCreated:true});
-  await act(async()=>root.update(element()));
-  recent=root.root.findByProps({'data-sidebar-section':'recent'});
-  assert.equal(recent.findByProps({type:'checkbox'}).props.checked,true);
   await act(async()=>recent.findAllByType('button')[0].props.onClick());await act(async()=>root.update(element()));
   recent=root.root.findByProps({'data-sidebar-section':'recent'});
   assert.equal(recent.findAllByType('button')[0].props['aria-expanded'],false);
-  assert.equal(recent.findByProps({className:'a-recent-filter-tray'}).parent.props.hidden,true,'Collapsing Recent hides its filter drawer with the rest of the section.');
+  assert.equal(recent.findByProps({id:recent.findAllByType('button')[0].props['aria-controls']}).props.hidden,true,'Collapsing Recent hides its filter drawer with the rest of the section.');
  }finally{await act(async()=>root?.unmount())}
 });
 test('age is two-line tick-only native range with six choices and truthful saved year',async()=>{
@@ -846,10 +865,10 @@ test('quiet navigation retains rows, reports history failures cleanly below the 
 });
 
 
-function recentFixture(limit=20,showAgentCreated=false,viewRevision=0,total=125){
+function recentFixture(limit=20,showAgentCreated=false,viewRevision=0,total=125,age='7d'){
  const items=Array.from({length:Math.min(limit,total)},(_,i)=>({id:'recent-'+i,title:'Recent '+i,workspace:'/research',workspaceId:'b'}));
  return {items,total,remaining:total-items.length,end:items.length,limit,dataRevision:viewRevision,
-  scope:{mode:'all',workspaceId:null,filter:'',age:'all',selectedSessionId:'a',section:'shortcuts',showAgentCreated,limit,viewRevision}};
+  scope:{mode:'all',workspaceId:null,filter:'',age,selectedSessionId:'a',section:'shortcuts',showAgentCreated,limit,viewRevision}};
 }
 test('quiet Recent grows past 100 to natural exhaustion with only an explicit keyboard fallback',async()=>{
  let state={...snapshot,recentNavigation:recentFixture(20,false,0,101),view:{navRecentView:{navFilter:'retained'}}},root;
@@ -912,7 +931,7 @@ test('failed Recent read retains rows; explicit Retry reads only current resourc
 });
 
 test('Recent accepts cached All after a finite range without admitting stale same-query pages',async()=>{
- let current={...snapshot,view:{navAge:'all'},recentNavigation:{...recentFixture(),dataRevision:10}},api,root;
+ let current={...snapshot,view:{navAge:'all'},recentNavigation:{...recentFixture(20,false,0,125,'all'),dataRevision:10}},api,root;
  const all=current.recentNavigation,finite={...recentFixture(20,false,0,1),dataRevision:11};
  finite.scope={...finite.scope,age:'24h'};
  function Probe(){api=useRecentShortcuts(recentHost({getSnapshot:()=>current}),current,async()=>({accepted:true}));return null}

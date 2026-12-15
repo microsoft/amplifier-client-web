@@ -359,7 +359,7 @@ async function journey(row,theme){
   const all=get('All workspaces');
   if(!await all.isVisible())await activate(get('Open navigation'));
   await activate(all);await expect(heading('All workspaces')).toBeVisible();
-  const brief=get('Brief');
+  const brief=get('Overview');
   if(await brief.isVisible()&&await brief.getAttribute('aria-pressed')!=='true')await activate(brief);
   const open=get('Open chats in '+north),other=get('Open chats in '+south);
   try{await expect(other).toBeVisible()}catch(error){row.pageText=await page.locator('.a-work-browser-host').ariaSnapshot();throw error}

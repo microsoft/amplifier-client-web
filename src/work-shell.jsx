@@ -272,7 +272,7 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
  const viewAct=(name,args)=>{
   if(name!=='view.update'||surface!=='chats')return model.act(name,args);
   const patch=args?.patch||{},snapshot=host.getSnapshot(),next={...snapshot.sidebarNavigation?.recentView,...snapshot.view?.navRecentView,...patch};
-  delete next.navAge;delete next.navShowAgentCreated;
+  delete next.navAge;delete next.navShowAgentCreated;delete next.navHidePinned;
   if(!Object.hasOwn(patch,'navChatPage'))delete next.navChatPage;
   const owner=host,token=++searchUpdateSequence.current,clearing=['navArchive','navStatusFilter','navLocationFilter'].some(key=>Object.hasOwn(patch,key));
   setSearchUpdate(clearing?{owner,pending:true}:null);
@@ -285,7 +285,7 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
   });
  };
  const title=surface==='workspace'?workspacePending?'Loading workspace…':workspace?.name||'Workspace unavailable':surface==='workspaces'?'All workspaces':'All chats';
- const description=surface==='workspace'?'Your chats, files, and related work in one place.':surface==='workspaces'?'Find a workspace, browse its folders, or start something new.':'Find a conversation or see what needs your attention.';
+ const description=surface==='workspace'?null:surface==='workspaces'?'Find a workspace, browse its folders, or start something new.':'Find a conversation or see what needs your attention.';
  const readingKey=JSON.stringify([mode,tab,view.navFilter,view.navStatusFilter,view.navArchive,view.navSort,view.navGroup,view.navLocationFilter,page?.index,workspaceModel.state.workspaceExplorer?.page,workspaceModel.state.workspaceExplorer?.filter,workspaceModel.state.workspaceExplorer?.mode,workspaceModel.state.workspaceExplorer?.archive,workspaceModel.state.workspaceExplorer?.path]);
  return <WorkLandingFrame paneRef={pane} mode={mode} presentation={presentation} identity={identity} contentKind={surface==='workspace'&&tab!=='chats'?'material':'landing'} readingKey={readingKey} ready={!(surface==='workspace'&&tab==='chats')&&!page?.pending&&!workspacePending&&(surface!=='workspaces'||hasNavigationResource(workspaceModel.state,'workspaceExplorer'))} title={title} description={description}
   toolbar={surface!=='workspace'&&<LandingToolbar mode={mode} onMode={setMode} presentation={presentation} actions={<button type="button" className="a-home-create a-soft" aria-label={surface==='workspaces'?'New workspace':'New chat'} onClick={event=>surface==='workspaces'?nav.create():nav.newChat(undefined,event)}><Plus/><span>{surface==='workspaces'?'New workspace':'New chat'}</span></button>}/>}

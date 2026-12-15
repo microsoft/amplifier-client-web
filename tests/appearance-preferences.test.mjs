@@ -1270,21 +1270,17 @@ test('main presentation empty patches return unchanged before storage readiness,
  assert.deepEqual(calls,[]);assert.equal(h.storage.writes.length,0);
 });
 
-test('selected Balanced landing callback is a no-op on Global with a different retained browser profile',async()=>{
+test('selected Balanced presentation update is a no-op on Global with a different retained browser profile',async()=>{
  const retained={...browserValues,interfaceDetail:'detailed',executionDetail:'minimal'};
  const record={version:'retained-v1',activeScope:'shared',values:retained};
  const h=makeHarness({localValues:retained,storageVersion:record.version,record});await connect(h);
  const before=h.server,calls=[],api=mainPreferences(h,async action=>{calls.push(action);throw Error('Unexpected action')});
- const landing=readFileSync(new URL('../src/work-landing.jsx',import.meta.url),'utf8');
- const callback=landing.match(/onClick=\{(\(\)=>nav\.setPresentation\(\{interfaceDetail:key,executionDetail:key\}\))\}/)?.[1];
- assert.ok(callback,'Exercise the real landing detail-button callback.');
- const selectedBalanced=runInNewContext(`(${callback})`,{nav:{setPresentation:api.updatePresentation},key:'standard'});
- assert.equal((await selectedBalanced()).status,'unchanged');
+ assert.equal((await api.updatePresentation({interfaceDetail:'standard',executionDetail:'standard'})).status,'unchanged');
  assert.deepEqual(calls,[]);assert.deepEqual(h.server,before);
  assert.deepEqual(h.storage.parsed(),record);assert.equal(h.storage.writes.length,0);
 });
 
-test('Balanced landing gesture preserves both explicit fields when only one differs on Global',async()=>{
+test('Balanced presentation update preserves both explicit fields when only one differs on Global',async()=>{
  const shared={...globalValues,interfaceDetail:'detailed',executionDetail:'standard'};
  const retained={...browserValues,interfaceDetail:'minimal',executionDetail:'minimal',density:'compact'};
  const record={version:'retained-v1',activeScope:'shared',values:retained};
@@ -1300,11 +1296,7 @@ test('Balanced landing gesture preserves both explicit fields when only one diff
   return h.dispatch(action,args);
  };
  const api=mainPreferences(h,dispatch,shared);
- const landing=readFileSync(new URL('../src/work-landing.jsx',import.meta.url),'utf8');
- const callback=landing.match(/onClick=\{(\(\)=>nav\.setPresentation\(\{interfaceDetail:key,executionDetail:key\}\))\}/)?.[1];
- assert.ok(callback,'Exercise the real Balanced callback, not a hand-written single-field gesture.');
- const balanced=runInNewContext(`(${callback})`,{nav:{setPresentation:api.updatePresentation},key:'standard'});
- assert.equal((await balanced()).status,'stored');
+ assert.equal((await api.updatePresentation({interfaceDetail:'standard',executionDetail:'standard'})).status,'stored');
  assert.deepEqual(patches,[{interfaceDetail:'standard',executionDetail:'standard'}]);
  assert.equal(h.server.activeScope,'client');assert.deepEqual(h.server.shared,before.shared);
  assert.deepEqual(h.server.local.values,{...retained,interfaceDetail:'standard',executionDetail:'standard'});

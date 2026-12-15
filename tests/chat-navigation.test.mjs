@@ -236,8 +236,9 @@ test('Recent age and agent filters do not change Search or workspace results',()
  const now=Math.floor(Date.now()/60000)*60;
  const state={view:{navChatScope:'all',navAge:'24h',navShowAgentCreated:false},
   workspaces:[{id:'w',path:'/w',name:'Workspace',available:true}],selectedWorkspaceId:'w',
-  pinnedSessionIds:['old-pin'],sessions:[
+  pinnedSessionIds:['old-pin','fresh-pin'],sessions:[
    {id:'old-pin',workspaceId:'w',navigationActivityAt:1},
+   {id:'fresh-pin',workspaceId:'w',navigationActivityAt:now-1800},
    {id:'boundary',workspaceId:'w',navigationActivityAt:now-86400},
    {id:'outside',workspaceId:'w',navigationActivityAt:now-86401},
    {id:'unknown',workspaceId:'w',navigationActivityAt:0},
@@ -245,35 +246,54 @@ test('Recent age and agent filters do not change Search or workspace results',()
    {id:'fresh',workspaceId:'w',navigationActivityAt:now-3600},
   ]};
  const recent=chatPage(state,null,{section:'recent'}),recentIds=new Set(recent.items.map(row=>row.id));
- assert.deepEqual([...recentIds].sort(),['boundary','fresh','old-pin']);
+ assert.deepEqual([...recentIds].sort(),['boundary','fresh','fresh-pin']);
+ const pinned=chatPage(state,null,{section:'pinned'}),pinnedIds=new Set(pinned.items.map(row=>row.id));
+ assert.deepEqual([...pinnedIds].sort(),['fresh-pin','old-pin']);
+ const withoutPinned=chatPage({...state,view:{...state.view,navHidePinned:true}},null,{section:'recent'});
+ assert.deepEqual(withoutPinned.items.map(row=>row.id).sort(),['boundary','fresh']);
+ assert.equal(withoutPinned.scope.hidePinned,true);
  const withAgents=chatPage({...state,view:{...state.view,navShowAgentCreated:true}},null,{section:'recent'});
  assert.ok(withAgents.items.some(row=>row.id==='agent'));
  assert.ok(!withAgents.items.some(row=>row.id==='outside'));
+ assert.ok(!withAgents.items.some(row=>row.id==='old-pin'));
  const search=chatPage(state,null,{section:'search'});
- assert.equal(search.total,6);assert.equal(Object.hasOwn(search.scope,'age'),false);
+ assert.equal(search.total,7);assert.equal(Object.hasOwn(search.scope,'age'),false);
  assert.equal(Object.hasOwn(search.scope,'showAgentCreated'),false);
  assert.ok(search.items.some(row=>row.id==='outside'&&row.agentCreated!==true));
  assert.ok(search.items.some(row=>row.id==='agent'&&row.agentCreated===true));
  const workspace=chatPage({...state,view:{...state.view,navChatScope:'workspace'}},null,{section:'workspace'});
- assert.equal(workspace.total,6);assert.ok(workspace.items.some(row=>row.id==='outside'));
+ assert.equal(workspace.total,7);assert.ok(workspace.items.some(row=>row.id==='outside'));
 });
-test('14-day Recent cutoff is inclusive, keeps pins visible, and retains the supported year choice',async()=>{
- const {CHAT_AGES}=await import('../src/chat-navigation.js');
+test('Recent defaults to 7d, 14-day cutoff is inclusive without preserving old pins, and retains the supported year choice',async()=>{
+ const {CHAT_AGES,DEFAULT_CHAT_AGE}=await import('../src/chat-navigation.js');
  assert.deepEqual(CHAT_AGES,['24h','7d','14d','30d','90d','all']);
+ assert.equal(DEFAULT_CHAT_AGE,'7d');
  const now=Math.floor(Date.now()/60000)*60;
- const state={view:{navChatScope:'all',navAge:'14d'},workspaces:[{id:'w',path:'/w',name:'Workspace',available:true}],pinnedSessionIds:['pin'],sessions:[
+ const defaultRecent=chatPage({view:{navChatScope:'all'},workspaces:[{id:'w',path:'/w',name:'Workspace',available:true}],pinnedSessionIds:['old-pin','recent-pin'],sessions:[
+  {id:'old-pin',workspaceId:'w',navigationActivityAt:now-8*86400},
+  {id:'recent-pin',workspaceId:'w',navigationActivityAt:now-3*86400},
+  {id:'week-boundary',workspaceId:'w',navigationActivityAt:now-7*86400},
+  {id:'older',workspaceId:'w',navigationActivityAt:now-7*86400-1},
+ ]},null,{section:'recent'});
+ assert.equal(defaultRecent.scope.age,'7d');
+ assert.deepEqual(defaultRecent.items.map(row=>row.id).sort(),['recent-pin','week-boundary']);
+ const state={view:{navChatScope:'all',navAge:'14d'},workspaces:[{id:'w',path:'/w',name:'Workspace',available:true}],pinnedSessionIds:['pin','fresh-pin'],sessions:[
   ...[-1,0,1].map(delta=>({id:String(delta),workspaceId:'w',navigationActivityAt:now-1209600+delta})),
   {id:'pin',workspaceId:'w',navigationActivityAt:1},
+  {id:'fresh-pin',workspaceId:'w',navigationActivityAt:now-60},
   {id:'unknown',workspaceId:'w',navigationActivityAt:0},
   {id:'year',workspaceId:'w',navigationActivityAt:now-365*86400}
  ]};
  let page=chatPage(state,null,{section:'recent'}),ids=new Set(page.items.map(row=>row.id));
- assert.deepEqual([...ids].sort(),['0','1','pin']);
+ assert.deepEqual([...ids].sort(),['0','1','fresh-pin']);
+ const pinned=chatPage(state,null,{section:'pinned'});
+ assert.deepEqual(pinned.items.map(row=>row.id).sort(),['fresh-pin','pin']);
  state.view.navAge='1y';
  page=chatPage(state,null,{section:'recent'});assert.ok(page.items.some(row=>row.id==='year'));
  assert.ok(!page.items.some(row=>row.id==='unknown'));
+ assert.ok(!page.items.some(row=>row.id==='pin'));
  const search=chatPage(state,null,{section:'search'});
- assert.equal(search.total,6);assert.ok(search.items.some(row=>row.id==='unknown'));
+ assert.equal(search.total,7);assert.ok(search.items.some(row=>row.id==='unknown'));
 });
 test('moving pins retains every filtered or off-page pin',async()=>{
  const {movePin}=await import('../src/chat-navigation.js');
