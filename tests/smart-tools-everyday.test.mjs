@@ -29,6 +29,8 @@ const baseState = () => ({
     operations: [],
     installations: [
       {id: 'runner-1', name: 'digital-twin-universe', internalRole: 'test-runner', descriptor: {cli_argv: ['dtu']}},
+      {id: 'runner-old', name: 'digital-twin-universe', internalRole: 'test-runner', supersededBy: 'runner-1', descriptor: {cli_argv: ['dtu']}},
+      {id: 'runner-staged', name: 'digital-twin-universe', internalRole: 'test-runner', stagedFrom: 'runner-1', descriptor: {cli_argv: ['dtu']}},
       {id: 'runner-2', name: 'digital-twin-universe', runnerCandidate: true, descriptor: {cli_argv: ['dtu']}},
       {id: 'platform-verifier', name: 'reality-check', internalRole: 'platform-verifier', cliReady: true, descriptor: {cli_argv: ['reality-check']}},
       {id: 'platform-builder', name: 'smart-tool-creator', internalRole: 'platform-builder', cliReady: true, descriptor: {cli_argv: ['smart-tool-creator']}},
@@ -39,6 +41,8 @@ const baseState = () => ({
     servers: [
       {id: 'reach-1', name: 'This device', integration: 'amplifier-reach', status: 'disconnected', tools: []},
       {id: 'srv-dtu', name: 'Digital Twin Universe', installationId: 'runner-1', status: 'disconnected', tools: []},
+      {id: 'srv-dtu-old', name: 'Legacy DTU', installationId: 'runner-old', status: 'disconnected', tools: []},
+      {id: 'srv-dtu-staged', name: 'Staged DTU', installationId: 'runner-staged', status: 'disconnected', tools: []},
       {id: 'srv-possibly', name: 'Possibly — demo', installationId: 'linked-tool', status: 'connected', connectionState: 'ready', tools: []},
       {id: 'srv-oreilly', name: "O'Reilly Expert MCP", status: 'disconnected', connectionState: 'disconnected', tools: []},
       {id: 'srv-oauth', name: 'Work IQ', status: 'auth-required', connectionState: 'auth-required', tools: []},
@@ -63,6 +67,8 @@ test('everyday mode hides internal runners and reach, unifies linked tools, and 
     // Internal runners, platform tools, linked internal servers, and amplifier-reach must not clutter Everyday Smart Tools.
     assert.ok(!summaries.some(t => t.includes('digital-twin-universe')));
     assert.ok(!summaries.some(t => t.includes('Digital Twin Universe')));
+    assert.ok(!summaries.some(t => t.includes('Legacy DTU')));
+    assert.ok(!summaries.some(t => t.includes('Staged DTU')));
     assert.ok(!summaries.some(t => t.includes('reality-check')));
     assert.ok(!summaries.some(t => t.includes('smart-tool-creator')));
     assert.ok(!summaries.some(t => t.includes('This device')));
@@ -100,6 +106,8 @@ test('advanced mode retains internal runners and reach connections', async () =>
     const summaries = rows.map(row => textOf(row));
     assert.ok(summaries.some(t => t.includes('digital-twin-universe')));
     assert.ok(summaries.some(t => t.includes('Digital Twin Universe')));
+    assert.ok(summaries.some(t => t.includes('Legacy DTU')));
+    assert.ok(summaries.some(t => t.includes('Staged DTU')));
     assert.ok(summaries.some(t => t.includes('reality-check')));
     assert.ok(summaries.some(t => t.includes('smart-tool-creator')));
     assert.ok(summaries.some(t => t.includes('This device')));

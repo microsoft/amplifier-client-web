@@ -165,8 +165,8 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
     const id = argumentError.field ? `smart-tool-field-${argumentError.field}` : 'smart-tool-json';
     argumentForm.current?.querySelectorAll('input,select,textarea').forEach(control => {if(control.id===id||control.id==='smart-tool-json')control.focus();});
   }, [argumentError]);
-  const smart = state.smartTools || {}, servers = list(smart.servers), catalog = list(smart.catalog), installations = list(smart.installations).filter(row=>!row.supersededBy&&!row.stagedFrom), operations = list(smart.operations);
-  const internalInstallIds = new Set(installations.filter(isInternalInstallation).map(item => item.id));
+  const smart = state.smartTools || {}, servers = list(smart.servers), catalog = list(smart.catalog), allInstallations = list(smart.installations), installations = allInstallations.filter(row=>!row.supersededBy&&!row.stagedFrom), operations = list(smart.operations);
+  const internalInstallIds = new Set(allInstallations.filter(isInternalInstallation).map(item => item.id));
   const simpleInstallations = simple ? installations.filter(row => !isInternalInstallation(row)) : installations;
   const simpleServers = simple ? servers.filter(row => !isInternalServer(row) && !(row.installationId && internalInstallIds.has(row.installationId))) : servers;
   const linkedServerByInstallId = new Map();
