@@ -133,7 +133,7 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
     {!session.externalAgent&&<button onClick={()=>open('chat-advanced')}><Settings/>Advanced<ChevronRight/></button>}
     <hr/>
     <ArchiveButton chat={session} archived={Object.hasOwn(state.conversationOrganization?.archived||{},session.id)}/>
-    {session.location?.kind==='managed'&&isTopLevelChat(session)&&<button className="a-danger" onClick={()=>open('delete-session')}><Trash2/>Delete</button>}
+    {isTopLevelChat(session)&&<button className="a-danger" onClick={()=>{if(nav?.deleteChat)nav.deleteChat({id:session.id,title:displayTitle||session.title,managed:session.location?.kind==='managed'});else open('delete-session')}}><Trash2/>Delete</button>}
    </SessionActionMenu><CanvasToggle state={state} act={act} layout={presentation.layout}/></>}
   </div>
  </header>;

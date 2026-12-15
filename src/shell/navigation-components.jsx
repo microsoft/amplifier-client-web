@@ -113,6 +113,7 @@ export function ChatRename({chat,act,cancel,inputId="nav-workspace-name",ownerTo
 }
 export function useNavigationController(host,kind){
  const state=useNavigation(React,host),act=host.dispatch,prefix=host.instanceId==='workspaces'?'nav-workspace':'nav-'+host.instanceId;
+ const workNav=useContext(WorkNavigationContext);
  const view=state.view||{},savedDraft=view.workspaceDraft||{},draft=(kind==='chats'?savedDraft.mode?.startsWith('chat-'):!savedDraft.mode?.startsWith('chat-'))?savedDraft:{};
  const form=useRef(null),operation=editorOperation(host);
  useSyncExternalStore(listener=>{operation.listeners.add(listener);return()=>operation.listeners.delete(listener)},()=>operation.revision,()=>operation.revision);
@@ -146,7 +147,29 @@ export function useNavigationController(host,kind){
   }catch(error){if(current())operation.error=error.message||'Could not save. Please try again.'}
   finally{operation.saving=false;publishEditor(operation)}
  };
- return {host,state,act,refreshResources:host.refreshResources,prefix,view,draft,form,saving,formError,history,refreshing,workspace,workspaceCount,allChats,setDraft,finishDraft,updateDraft,choose,submit};
+ return {host,state,act,refreshResources:host.refreshResources,prefix,view,draft,form,saving,formError,history,refreshing,workspace,workspaceCount,allChats,setDraft,finishDraft,updateDraft,choose,submit,deleteChat:workNav?.deleteChat};
+}
+function lookupManagedChat(state,id){
+ if(!id||!state)return false;
+ const pools=[state.sessions,state.recentNavigation?.items,state.pinnedNavigation?.items,state.sidebarNavigation?.recent?.items,state.sidebarNavigation?.pinned?.items,state.sidebarNavigation?.search?.items,state.recentShortcuts];
+ for(const list of pools){
+  const found=Array.isArray(list)&&list.find(row=>row?.id===id);
+  if(found)return found.location?.kind==='managed';
+ }
+ return false;
+}
+function FallbackDeleteModal({draft,state,act,onClose}){
+ const [busy,setBusy]=useState(false),busyRef=useRef(false),outsidePointer=useRef(false),dialogRef=useRef(null);
+ busyRef.current=busy;
+ useEffect(()=>{
+  dialogRef.current?.querySelector('button:not(:disabled)')?.focus();
+  if(typeof window==='undefined')return;
+  const onKey=e=>{if(e.key==='Escape'&&!busyRef.current){e.preventDefault();onClose()}};
+  window.addEventListener('keydown',onKey);
+  return()=>window.removeEventListener('keydown',onKey);
+ },[onClose]);
+ const managed=lookupManagedChat(state,draft.id);
+ return <div className="a-overlay" data-part="overlay" onPointerDown={e=>{outsidePointer.current=e.target===e.currentTarget}} onClick={e=>{if(!busy&&outsidePointer.current&&e.target===e.currentTarget)onClose()}}><section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="nav-delete-chat-title" className="a-dialog" data-part="dialog"><div className="a-dialog-head"><h2 id="nav-delete-chat-title">Delete chat?</h2><button className="a-icon" type="button" data-action="view.update" aria-label="Close panel" disabled={busy} onClick={()=>{if(!busy)onClose()}}><X/></button></div><ChatDelete key={draft.id} id={draft.id} title={draft.name} managed={managed} act={act} cancel={onClose} onBusyChange={setBusy}/></section></div>;
 }
 export function NavigationEditor({model,deleteOwner=true,active=true}){
  const editorId=useId(),focusReturn=useRef(null),closingRef=useRef(null);
@@ -216,11 +239,9 @@ export function NavigationEditor({model,deleteOwner=true,active=true}){
   return submit(event,close);
  };
  if(!active)return null;
- // A hidden browser and the sidebar share this draft. Only its active surface
- // may obtain a deletion token; a second preview invalidates the first token.
  if(draft.mode==='chat-delete'&&!deleteOwner)return null;
  if(draft.mode==='add')return <WorkspaceForm state={state} act={act} onDone={()=>setDraft({})} onCancel={()=>setDraft({})}/>;
- return <>{draft.mode==='chat-delete'&&<div className="a-nav-form"><strong>Delete chat?</strong><ChatDelete key={draft.id} id={draft.id} act={act} cancel={()=>setDraft({})}/></div>}    {draft.mode&&draft.mode!=='chat-rename'&&draft.mode!=='chat-delete'&&<form ref={form} className="a-nav-form" aria-busy={busy} onSubmit={save}>
+ return <>{draft.mode==='chat-delete'&&<FallbackDeleteModal draft={draft} state={state} act={act} onClose={()=>setDraft({})}/>}    {draft.mode&&draft.mode!=='chat-rename'&&draft.mode!=='chat-delete'&&<form ref={form} className="a-nav-form" aria-busy={busy} onSubmit={save}>
      <div className="a-nav-form-title"><strong>{draft.mode==='rename'?'Rename workspace':'Remove workspace?'}</strong><button className="a-icon" type="button" aria-label="Cancel navigation edit" disabled={busy} data-action="view.update" onClick={cancel}><X/></button></div>
      {draft.mode==='rename'?<><label htmlFor={editorId+'-name'}>Name</label><input id={editorId+'-name'} maxLength={200} value={draft.name||''} disabled={busy||!!holdsClose} required data-action="view.update" onChange={e=>updateDraft({name:e.target.value})}/></>:<p>Remove {draft.name} from this list? Its files and chats will stay on disk.</p>}
      <button type="submit" disabled={busy||!!holdsClose} className={draft.mode==='remove'?'a-soft a-danger':'a-primary'} data-action={draft.mode==='rename'?'workspace.rename':draft.mode==='remove'?'workspace.remove':'session.rename'}>{busy?'Saving…':draft.mode==='remove'?'Remove workspace':'Save name'}</button>
@@ -243,7 +264,7 @@ function PairedWorkspaceBrowser({host,onOpen}){
  return <WorkspaceExplorer state={model.state} act={model.act} onOpen={onOpen} onEdit={model.setDraft} heading={false} previewLimit={8}/>;
 }
 export function ChatDetails({chat,model,now,close}){
- const {state,act,draft,setDraft,choose,prefix}=model,activity=activityFor(chat,state);
+ const {state,act,draft,setDraft,choose,prefix,deleteChat}=model,activity=activityFor(chat,state);
  const renameInvoker=useRef(null),renameCloseFocus=useRef(null),[renameReturn,setRenameReturn]=useState(null),[renameCloseError,setRenameCloseError]=useState('');
  const renameDraft=useRef(draft);renameDraft.current=draft;
  const renameVisit=useRef({draft,version:0});
@@ -373,15 +394,28 @@ export function ChatDetails({chat,model,now,close}){
    <button type="button" disabled={reading||readUnavailable} data-action={markedUnread?'attention.read':'session.markUnread'} onClick={changeRead}>{reading?'Saving…':markedUnread?'Mark read':'Mark unread'}</button>
    {readError&&<span role="alert">{readError}</span>}
    <ArchiveButton aria-label={(chat.archived?'Restore ':'Archive ')+title} chat={chat} archived={chat.archived}/>
-   {managed&&!chat.parentId&&<button type="button" className="a-danger" aria-label={'Delete '+title} data-action="view.update" onClick={()=>{close();setDraft({mode:'chat-delete',id:chat.id,name:title})}}><Trash2/>Delete</button>}
+   {!chat.parentId&&<button type="button" className="a-danger" aria-label={'Delete '+title} data-action="view.update" onClick={()=>{close();if(deleteChat)deleteChat({id:chat.id,title,managed});else setDraft({mode:'chat-delete',id:chat.id,name:title})}}><Trash2/>Delete</button>}
   </div>}
   {renameCloseError&&<span role="alert">{renameCloseError}</span>}
  </>;
 }
-function SidebarSection({id,title,count,model,actions,children}){
+function SidebarHistoryError({error,act}){
+ const [retrying,setRetrying]=useState(false),pending=useRef(false),alive=useRef(true);
+ useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
+ const retry=async()=>{
+  if(pending.current)return;
+  pending.current=true;setRetrying(true);
+  try{await act('history.refresh')}catch{}
+  finally{pending.current=false;if(alive.current)setRetrying(false)}
+ };
+ if(!error)return null;
+ return <div className="a-sidebar-history-error" role="alert"><span>{error}</span><button type="button" className="a-link" data-action="history.refresh" disabled={retrying} aria-busy={retrying||undefined} onClick={retry}>{retrying?'Retrying\u2026':'Retry'}</button></div>;
+}
+function SidebarSection({id,title,count,model,actions,banner,children}){
  const contentId=React.useId(),collapsed=model.view.navSectionsCollapsed||[],closed=collapsed.includes(id);
  return <section className="a-sidebar-section" aria-label={title==='Pinned'?'Pinned items':title==='Recent'?'Recent chats':title} data-sidebar-section={id}>
   <div className="a-sidebar-section-heading"><button type="button" aria-expanded={!closed} aria-controls={contentId} data-action="view.update" onClick={()=>patch(model.act,{navSectionsCollapsed:closed?collapsed.filter(key=>key!==id):[...collapsed,id]})}><span>{title}</span><ChevronRight className={closed?'':'is-open'}/>{count!=null&&<small>{count}</small>}</button>{actions}</div>
+  {banner}
   <div id={contentId} hidden={closed}>{children}</div>
  </section>;
 }
@@ -859,7 +893,7 @@ function StatusGroup({kind,model,navigation,now}){
 function QuietSidebar({host,workspaceHost,navigation}){
  const controller=useNavigationController(host,'chats'),now=useActivityClock();
  const workspaceController=useNavigationController(workspaceHost||host,'workspaces');
- const model={...controller,state:sidebarReadingSnapshot(controller.state)};
+ const model={...controller,deleteChat:navigation?.deleteChat,state:sidebarReadingSnapshot(controller.state)};
  const workspaceModel={...workspaceController,state:sidebarReadingSnapshot(workspaceController.state)},workspaceState=workspaceModel.state;
  const pins=model.state.pinnedNavigation||model.state.sidebarNavigation?.pinned||{items:[],total:0,pages:1};
  const view=navigation.sidebarView||{},status=view.navMode==='status',workspaceLocation=view.navPinnedWorkspaceLocation==='workspaces'?'workspaces':'pinned';
@@ -882,10 +916,9 @@ function QuietSidebar({host,workspaceHost,navigation}){
    {(hasNavigationResource(workspaceState,'workspaceShortcuts')||workspaceState.navigationResourceRetained?.workspaceShortcuts)?<WorkspaceExplorer state={workspaceState} act={workspaceHost?.dispatch||model.act} compact heading={false} promotedWorkspaceIds={promotedWorkspaceIds} onSelect={row=>navigation.browse('workspace',row.workspaceId)}/>:!workspaceState.navigationResourcePending?.workspaceShortcuts&&<p role="status">Loading workspaces…</p>}
    <button type="button" className="a-sidebar-all a-link" data-action="view.update" onClick={()=>navigation.browse('workspaces')}>All workspaces<ChevronRight/></button>
   </SidebarSection>
-  <SidebarSection id="recent" title="Recent chats" model={sectionModel} actions={<>
-   {model.history.error&&<span role="alert">{model.history.error}</span>}
+  <SidebarSection id="recent" title="Recent chats" model={sectionModel} actions={
    <button type="button" className="a-icon a-recent-filter-toggle" aria-label={recentFiltersOpen?'Hide recent chat filters':'Show recent chat filters'} title="Recent chat filters" aria-expanded={recentFiltersOpen} aria-controls={recentFilterId} data-active={filterActive?'true':'false'} onClick={()=>setRecentFiltersOpen(value=>!value)}><Filter aria-hidden="true"/></button>
-  </>}>
+  } banner={<SidebarHistoryError error={model.history.error} act={model.act}/>}>
    <div id={recentFilterId} className="a-recent-filter-tray" hidden={!recentFiltersOpen}>
     <ChatAgeFilter view={{...view,navAge:view.navAge||'all'}} act={sectionModel.act}/>
     <label className="a-recent-agent-filter"><input type="checkbox" checked={view.navShowAgentCreated===true} onChange={event=>navigation.updateSidebar({navShowAgentCreated:event.target.checked})}/>Show agent-created chats</label>

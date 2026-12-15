@@ -27,10 +27,10 @@ const snapshot={navigationResources:['pinnedNavigation','recentNavigation','work
 const host={instanceId:'chats',getSnapshot:()=>snapshot,subscribe:()=>()=>{},dispatch:async()=>({accepted:true})};
 const navigation={browse(){},create(){},newChat(){},sidebarView:{},updateSidebar(){}};
 const render=child=>React.createElement(WorkNavigationContext.Provider,{value:navigation},child);
-for(const surface of ['chat','chats'])test(`managed delete obtains one confirmation token on the ${surface} surface`,async()=>{
+for(const surface of ['chat','chats'])test(`chat delete renders one modal confirmation and deletes directly on the ${surface} surface`,async()=>{
  const calls=[],current={...snapshot,view:{workSurface:surface,workspaceDraft:{mode:'chat-delete',id:'managed',name:'Reviewed chat'}}};
  const scopedHost={...host,getSnapshot:()=>current,dispatch:async(action,args)=>{
-  calls.push([action,args]);return {accepted:true,result:{confirmationToken:'only-preview',title:'Reviewed chat'}};
+  calls.push([action,args]);return {accepted:true,result:{id:'managed',deleted:true}};
  }};
  const shell={composition:{instances:[{id:'chats',package:'builtin.chats'}]},hostFor:()=>scopedHost};
  let root;
@@ -38,11 +38,11 @@ for(const surface of ['chat','chats'])test(`managed delete obtains one confirmat
   await act(async()=>{root=create(render(React.createElement(React.Fragment,null,
    React.createElement(ConversationList,{host:scopedHost}),
    React.createElement(WorkSurface,{shell,state:{view:{workSurface:surface}},act:scopedHost.dispatch}))));});
-  assert.deepEqual(calls.filter(([name])=>name==='session.deletePreview'),[['session.deletePreview',{id:'managed'}]]);
+  assert.deepEqual(calls.filter(([name])=>name==='session.deletePreview'),[]);
   const remove=root.root.findAll(node=>node.type==='button'&&node.props['data-action']==='session.delete');
   assert.equal(remove.length,1);
   await act(async()=>remove[0].props.onClick());
-  assert.deepEqual(calls.filter(([name])=>name==='session.delete'),[['session.delete',{id:'managed',confirmationToken:'only-preview'}]]);
+  assert.deepEqual(calls.filter(([name])=>name==='session.delete'),[['session.delete',{id:'managed'}]]);
  }finally{if(root)await act(async()=>root.unmount())}
 });
 test('compact sidebar has shortcuts; filtering lives in the main surface',()=>{
@@ -536,8 +536,7 @@ for(const [session,expected] of [
 ])test('Chat copies the underlying ID without a server command: '+expected,async t=>{
  const f=await sessionCopyFixture(t,session);await f.open();
  assert.deepEqual(f.group().findAllByType('button').map(menuText),[
-  'Copy session ID','Rename','Pin','Share or save','Chat info','Help & diagnostics','Advanced','Archive',
-  ...(session.location?.kind==='managed'?['Delete']:[]),
+  'Copy session ID','Rename','Pin','Share or save','Chat info','Help & diagnostics','Advanced','Archive','Delete',
  ]);
  assert.equal(f.group().findAllByType('hr').length,1,'Only the App options divider is removed');
  const {completion}=await f.begin(true);
@@ -825,12 +824,25 @@ test('call work stays stoppable in chat and targets the call even after navigati
  assert.equal(root.root.findAllByProps({'data-action':'conversation.stop'}).length,0);
  await act(async()=>root.unmount());
 });
-test('quiet navigation retains rows, reports history failures, and omits routine refresh chrome',()=>{
- const state={...snapshot,sharedHistory:{loading:true,issueCount:2,error:'History unavailable'}};
- const html=renderToStaticMarkup(render(React.createElement(ConversationList,{host:{...host,getSnapshot:()=>state}})));
+test('quiet navigation retains rows, reports history failures cleanly below the heading with Retry, and omits routine refresh chrome',async()=>{
+ const calls=[],state={...snapshot,sharedHistory:{loading:true,issueCount:2,error:'History unavailable'}};
+ const errorHost={...host,getSnapshot:()=>state,dispatch:async(action,args)=>{calls.push([action,args]);return {accepted:true}}};
+ const html=renderToStaticMarkup(render(React.createElement(ConversationList,{host:errorHost})));
  assert.doesNotMatch(html,/Finding existing chats|Some saved folders or chats need attention/);
  assert.match(html,/Research ideas/);
  assert.match(html,/History unavailable/);assert.doesNotMatch(html,/Refresh workspaces and chats/);
+ // Error must live in the section body (.a-sidebar-history-error), never inside .a-sidebar-section-heading.
+ const headings=[...html.matchAll(/<div class="a-sidebar-section-heading">[\s\S]*?<\/div>/g)].map(m=>m[0]);
+ assert.ok(headings.length>=2);
+ assert.ok(headings.every(h=>!h.includes('History unavailable')));
+ assert.match(html,/class="a-sidebar-history-error" role="alert"><span>History unavailable<\/span>/);
+ let root;
+ try{
+  await act(async()=>{root=create(render(React.createElement(ConversationList,{host:errorHost})))});
+  const retry=root.root.findByProps({'data-action':'history.refresh'});
+  await act(async()=>retry.props.onClick());
+  assert.deepEqual(calls,[['history.refresh',undefined]]);
+ }finally{if(root)await act(async()=>root.unmount())}
 });
 
 
