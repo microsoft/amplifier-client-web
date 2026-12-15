@@ -226,9 +226,21 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
   const nextConnections={...current.connections};
   if(oldKey)delete nextConnections[oldKey];
   delete nextConnections[savedKey];
-  if(tracker.epoch!==editorEpoch.current||currentKey!==oldKey){
+  if(currentKey!==oldKey){
    if(oldKey&&oldKey!==currentKey)delete privateDrafts.current[oldKey];
    if((oldKey&&oldKey in (current.connections||{}))||(savedKey in (current.connections||{})))editDraft({connections:nextConnections});
+   return;
+  }
+  if(tracker.epoch!==editorEpoch.current){
+   // User kept editing the same connection while the rename/save was in flight:
+   // advance saved identity to savedKey so follow-up saves send the new previousId,
+   // without discarding the user's newer draft edits or private input.
+   if(oldKey&&oldKey!==savedKey){
+    privateDrafts.current[savedKey]=privateDrafts.current[oldKey]||{apiKey:apiKeyRef.current,configText:configTextRef.current};
+    delete privateDrafts.current[oldKey];
+   }
+   activeSelection.current=savedKey;
+   editDraft({selectionKey:savedKey,connections:nextConnections});
    return;
   }
   setApiKey('');

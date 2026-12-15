@@ -328,3 +328,58 @@ test('ProviderSettings preserves rename failure error instead of falling back to
   assert.equal(state.view.providerEditor.dirty,true);
  }finally{await act(async()=>renderer?.unmount());}
 });
+
+test('ProviderSettings advances selectionKey when editing the same connection during an in-flight rename',async()=>{
+ const calls=[];
+ const connA={id:'conn-a',module:'provider-anthropic',displayName:'Conn A',enabled:true,credentialsConfigured:true,config:{default_model:'claude-opus-5-5'}};
+ const now=Date.now()/1000;
+ let state={
+  revision:1,
+  client:{hostInstanceId:'host-1'},
+  view:{providerEditor:{id:'conn-a',selectionKey:'conn-a',module:'provider-anthropic',source:'',config:'{"default_model":"claude-opus-5-5"}',scope:'global',model:'claude-opus-5-5',effort:'',credentialMode:'private',envVar:'',detailOpen:true}},
+  setup:{providers:[connA],providersLoadedAt:now,operations:{}},
+  modelCatalogs:{},
+ };
+ const dispatch=async(action,args={})=>{
+  calls.push([action,args]);
+  if(action==='view.update')state={...state,revision:state.revision+1,view:{...state.view,...args.patch}};
+  return {accepted:true,operationId:action+'-inflight-'+calls.length,stateRevision:state.revision,hostInstanceId:'host-1'};
+ };
+ const wrap=element=>React.createElement(SettingsLayoutContext.Provider,{value:{compact:false,active:true,footer:null}},
+  React.createElement(SettingsDraftProvider,{value:{register:()=>{},remove:()=>{}}},element));
+ let renderer;
+ try{
+  await act(async()=>{renderer=create(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+
+  // 1. Submit rename conn-a -> conn-b
+  const idInput=renderer.root.findByProps({placeholder:'openai'});
+  await act(async()=>{idInput.props.onChange({target:{value:'conn-b'}});});
+  const saveBtn=renderer.root.findAllByType('button').find(b=>b.props['data-action']==='providers.save');
+  await act(async()=>{await saveBtn.props.onClick();});
+  const firstOpId='providers.save-inflight-'+calls.length;
+
+  // 2. While conn-a -> conn-b is still in flight, edit instance name to conn-c
+  await act(async()=>{idInput.props.onChange({target:{value:'conn-c'}});});
+
+  // 3. conn-a -> conn-b completes: selectionKey must advance to conn-b while keeping draft.id === 'conn-c' and dirty === true
+  state={
+   ...state,
+   setup:{
+    ...state.setup,
+    providers:[{...connA,id:'conn-b'}],
+    operations:{'providers.save:conn-b':{phase:'ready',commandId:firstOpId,updatedAt:now+10}},
+   },
+  };
+  await act(async()=>{renderer.update(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+  assert.equal(state.view.providerEditor.selectionKey,'conn-b');
+  assert.equal(state.view.providerEditor.id,'conn-c');
+  assert.equal(state.view.providerEditor.dirty,true);
+
+  // 4. Subsequent Save sends id: 'conn-c', previousId: 'conn-b'
+  const saveBtn2=renderer.root.findAllByType('button').find(b=>b.props['data-action']==='providers.save');
+  await act(async()=>{await saveBtn2.props.onClick();});
+  const secondSave=calls.filter(([a])=>a==='providers.save')[1];
+  assert.equal(secondSave[1].id,'conn-c');
+  assert.equal(secondSave[1].previousId,'conn-b');
+ }finally{await act(async()=>renderer?.unmount());}
+});
