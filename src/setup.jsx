@@ -100,7 +100,8 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
  const[selectionNotice,setSelectionNotice]=useState(null);
  useEffect(()=>setSelectionNotice(null),[session?.id]);
  const scope=useConfigurationScope(draft.scope);
- const edit=patch=>editDraft({dirty:true,...patch});
+ const editorEpoch=useRef(0);
+ const edit=patch=>{editorEpoch.current++;editDraft({dirty:true,...patch})};
  const privateDrafts=useRef({});
  const[apiKey,storeApiKey]=useState(''),[configText,storeConfigText]=useState(draft.config);
  const configTextRef=useRef(configText),apiKeyRef=useRef(apiKey),activeSelection=useRef(draft.selectionKey);
@@ -125,6 +126,7 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
  const setup=state.setup||{},providers=(setup.providers||[]).filter(provider=>provider.enabled!==false),savedId=draft.selectionKey||draft.id,selected=providers.find(provider=>provider.id===savedId),activeId=selected?.id||savedId;
  const loadStarted=useRef(Date.now()/1000),initialized=useRef(false),[localOps,setLocalOps]=useState({});
  const pendingSave=useRef(null),pendingRemove=useRef(null);
+ const [lastSave,setLastSave]=useState(null);
  const operation=(action,key=activeId)=>{const name=action+':'+key,remote=setup.operations?.[name],local=localOps[name];return local&&(!remote||remote.commandId!==local.commandId)?local:remote};
  const busy=op=>['queued','working','pending'].includes(op?.phase);
  const run=async(action,args={})=>{
@@ -140,9 +142,9 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
  useEffect(()=>{initialized.current=false;loadStarted.current=setup.providersLoadedAt||Date.now()/1000;run('providers.list')},[session?.workspace]);
  const checked=setup.credentialCheck?.module===draft.module&&(draft.envVar?setup.credentialCheck.envVar===draft.envVar:!setup.credentialCheck.requestedEnvVar)?setup.credentialCheck:null;
  const credential=checked||((selected?.module===draft.module)?selected.credential:null),envVar=draft.envVar||credential?.envVar||'';
- const saveKey=pendingSave.current?.savedKey??activeId;
+ const saveKey=pendingSave.current?pendingSave.current.opKey:(lastSave&&lastSave.ownerKey===(draft.selectionKey||'')?lastSave.opKey:activeId);
  const rawCredentialOp=operation('providers.credentials',draft.module),credentialOp=rawCredentialOp&&rawCredentialOp.envVar===(draft.envVar||'')?rawCredentialOp:null,modelOp=operation('providers.models',activeId),schemaOp=operation('providers.schema',draft.module),testOp=operation('providers.test',activeId),listOp=operation('providers.list','');
- const removeOp=operation('providers.remove',pendingRemove.current?.targetId??activeId);
+ const removeOp=operation('providers.remove',pendingRemove.current?pendingRemove.current.targetId:activeId);
  const saveOp=operation('providers.save',saveKey);
  const keyMode=draft.credentialMode||'environment',usesKey=draft.module!=='provider-openai-chatgpt';
  useEffect(()=>{if(!draft.module||keyMode!=='environment'||!usesKey)return;const timer=setTimeout(()=>run('providers.credentials',{module:draft.module,...(draft.envVar?{envVar:draft.envVar}:{})}),250);return()=>clearTimeout(timer)},[draft.module,draft.envVar,keyMode]);
@@ -156,6 +158,8 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
  const authMode=chatGPTMode(draft.authMode||selected?.config?.auth_mode);
  const selectionBlocked=nextMessage.pending||nextMessageBlocked(session)||state.navigationPending||session?.workspaceAvailable===false||session?.historyReadOnlyReason||conversationHistoryPending(session);
  const choose=provider=>{
+  editorEpoch.current++;
+  setLastSave(null);
   const current=latestDraft.current,oldKey=current.selectionKey??current.id??'';
   privateDrafts.current[oldKey]={apiKey:apiKeyRef.current,configText:configTextRef.current};
   const {connections,...snapshot}=current;
@@ -197,13 +201,15 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
   if(removeOp.phase!=='ready')return;
   pendingRemove.current=null;
   delete privateDrafts.current[tracker.targetId];
-  delete privateDrafts.current[draft.id];
-  if(draft.selectionKey)delete privateDrafts.current[draft.selectionKey];
-  setApiKey('');setConfigText('{}');
-  const nextConnections={...draft.connections};
+  const current=latestDraft.current;
+  const currentKey=current.selectionKey||current.id||'';
+  const nextConnections={...current.connections};
   delete nextConnections[tracker.targetId];
-  delete nextConnections[draft.id];
-  if(draft.selectionKey)delete nextConnections[draft.selectionKey];
+  if(tracker.epoch!==editorEpoch.current||currentKey!==tracker.targetId){
+   if(tracker.targetId in (current.connections||{}))editDraft({connections:nextConnections});
+   return;
+  }
+  setApiKey('');setConfigText('{}');
   editDraft({id:'',selectionKey:'',module:'',source:'',config:'{}',model:'',effort:'',envVar:'',dirty:false,detailOpen:false,connections:nextConnections});
  },[removeOp?.commandId,removeOp?.phase,removeOp?.updatedAt]);
  useEffect(()=>{
@@ -215,13 +221,20 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
   if(saveOp.phase!=='ready')return;
   pendingSave.current=null;
   const {savedKey,oldKey}=tracker;
+  const current=latestDraft.current;
+  const currentKey=current.selectionKey||'';
+  const nextConnections={...current.connections};
+  if(oldKey)delete nextConnections[oldKey];
+  delete nextConnections[savedKey];
+  if(tracker.epoch!==editorEpoch.current||currentKey!==oldKey){
+   if(oldKey&&oldKey!==currentKey)delete privateDrafts.current[oldKey];
+   if((oldKey&&oldKey in (current.connections||{}))||(savedKey in (current.connections||{})))editDraft({connections:nextConnections});
+   return;
+  }
   setApiKey('');
   if(oldKey&&oldKey!==savedKey)delete privateDrafts.current[oldKey];
   privateDrafts.current[savedKey]={apiKey:'',configText:configTextRef.current};
   activeSelection.current=savedKey;
-  const nextConnections={...draft.connections};
-  if(oldKey)delete nextConnections[oldKey];
-  delete nextConnections[savedKey];
   editDraft({dirty:false,id:savedKey,selectionKey:savedKey,connections:nextConnections});
  },[saveOp?.commandId,saveOp?.phase,saveOp?.updatedAt]);
  useEffect(()=>{if(!draft.selectionKey||draft.dirty||hasPrivateDraft||!setup.providersLoadedAt||setup.providersLoadedAt<loadStarted.current)return;if(!providers.some(provider=>provider.id===draft.selectionKey)){delete privateDrafts.current[draft.selectionKey];setApiKey('');setConfigText('{}');const nextConnections={...draft.connections};delete nextConnections[draft.selectionKey];editDraft({id:'',selectionKey:'',module:'',source:'',config:'{}',model:'',effort:'',envVar:'',dirty:false,detailOpen:false,connections:nextConnections})}},[providers.map(p=>p.id).join('\0'),setup.providersLoadedAt]);
@@ -234,8 +247,10 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
   const nextId=draft.id.trim();
   if(selected&&!nextId)return;
   const effectiveId=nextId||draft.module.trim().replace(/^provider-/,'');
-  const tracker={commandId:null,savedKey:effectiveId,oldKey:selected?.id||draft.selectionKey||'',startedAt:Date.now()/1000};
+  const ownerKey=selected?.id||draft.selectionKey||'';
+  const tracker={commandId:null,opKey:nextId,savedKey:effectiveId,oldKey:ownerKey,epoch:editorEpoch.current,startedAt:Date.now()/1000};
   pendingSave.current=tracker;
+  setLastSave({ownerKey,opKey:nextId});
   const result=await run('providers.save',{...(nextId?{id:nextId}:{}),...(selected&&nextId!==selected.id?{previousId:selected.id}:{}),module:draft.module.trim(),...(draft.source.trim()?{source:draft.source.trim()}:{}),config:{...config,...(draft.model?{default_model:draft.model}:{})},scope,...(usesKey&&keyMode==='environment'&&envVar?{apiKeyEnv:envVar}:apiKey&&keyMode==='private'?{apiKey}:{})});
   if(!result||result.accepted===false){if(pendingSave.current===tracker)pendingSave.current=null;return;}
   if(pendingSave.current===tracker&&result.operationId)tracker.commandId=result.operationId;
@@ -243,7 +258,7 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
  const removeProvider=async()=>{
   if(!selected)return;
   const targetId=selected.id;
-  const tracker={commandId:null,targetId,startedAt:Date.now()/1000};
+  const tracker={commandId:null,targetId,epoch:editorEpoch.current,startedAt:Date.now()/1000};
   pendingRemove.current=tracker;
   const result=await run('providers.remove',{id:targetId,scope});
   if(!result||result.accepted===false){if(pendingRemove.current===tracker)pendingRemove.current=null;return;}

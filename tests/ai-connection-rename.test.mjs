@@ -201,3 +201,130 @@ test('ProviderSettings ignores stale save receipts, blocks blank IDs on existing
   assert.equal(state.view.providerEditor.dirty,false);
  }finally{await act(async()=>renderer?.unmount());}
 });
+
+test('ProviderSettings does not let in-flight save/remove receipts clobber a newly selected editor and reconciles blank-ID creation',async()=>{
+ const calls=[];
+ const connA={id:'conn-a',module:'provider-anthropic',displayName:'Conn A',enabled:true,credentialsConfigured:true,config:{default_model:'claude-opus-5-5'}};
+ const connB={id:'conn-b',module:'provider-openai',displayName:'Conn B',enabled:true,credentialsConfigured:true,config:{default_model:'gpt-6.3-astra'}};
+ const now=Date.now()/1000;
+ let state={
+  revision:1,
+  client:{hostInstanceId:'host-1'},
+  view:{providerEditor:{id:'conn-a',selectionKey:'conn-a',module:'provider-anthropic',source:'',config:'{"default_model":"claude-opus-5-5"}',scope:'global',model:'claude-opus-5-5',effort:'',credentialMode:'private',envVar:'',detailOpen:true}},
+  setup:{providers:[connA,connB],providersLoadedAt:now,operations:{}},
+  modelCatalogs:{},
+ };
+ const dispatch=async(action,args={})=>{
+  calls.push([action,args]);
+  if(action==='view.update')state={...state,revision:state.revision+1,view:{...state.view,...args.patch}};
+  return {accepted:true,operationId:action+'-op-'+calls.length,stateRevision:state.revision,hostInstanceId:'host-1'};
+ };
+ const wrap=element=>React.createElement(SettingsLayoutContext.Provider,{value:{compact:false,active:true,footer:null}},
+  React.createElement(SettingsDraftProvider,{value:{register:()=>{},remove:()=>{}}},element));
+ let renderer;
+ try{
+  await act(async()=>{renderer=create(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+
+  // Start saving conn-a, then switch to conn-b before conn-a's save settles
+  const textOf=node=>typeof node==='string'||typeof node==='number'?String(node):Array.isArray(node)?node.map(textOf).join(''):node?.props?.children?textOf(node.props.children):'';
+  const saveBtn=renderer.root.findAllByType('button').find(b=>b.props['data-action']==='providers.save');
+  await act(async()=>{await saveBtn.props.onClick();});
+  const saveOpId=calls.length;
+  const connBRow=renderer.root.findAllByType('button').find(b=>textOf(b.props.children).includes('conn-b'));
+  assert.ok(connBRow,'expected conn-b row button');
+  await act(async()=>{connBRow.props.onClick();});
+  assert.equal(state.view.providerEditor.selectionKey,'conn-b');
+
+  // conn-a's save receipt settles: must NOT redirect selectionKey back to conn-a
+  state={
+   ...state,
+   setup:{
+    ...state.setup,
+    operations:{'providers.save:conn-a':{phase:'ready',commandId:'providers.save-op-'+saveOpId,updatedAt:now+10}},
+   },
+  };
+  await act(async()=>{renderer.update(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+  assert.equal(state.view.providerEditor.selectionKey,'conn-b');
+  assert.equal(state.view.providerEditor.id,'conn-b');
+
+  // Blank-ID creation dispatches with empty id key and reconciles when providers.save: completes
+  const addBtn=renderer.root.findAllByType('button').find(b=>textOf(b.props.children).includes('Add provider'));
+  assert.ok(addBtn,'expected Add provider button');
+  await act(async()=>{addBtn.props.onClick();});
+  const preset=renderer.root.findAllByType('select').find(s=>s.props.value==='custom');
+  await act(async()=>{preset.props.onChange({target:{value:'provider-ollama'}});});
+  const idInput=renderer.root.findByProps({placeholder:'openai'});
+  await act(async()=>{idInput.props.onChange({target:{value:''}});});
+  const saveNewBtn=renderer.root.findAllByType('button').find(b=>b.props['data-action']==='providers.save');
+  await act(async()=>{await saveNewBtn.props.onClick();});
+  const newSaveIdx=calls.map(c=>c[0]).lastIndexOf('providers.save');
+  const newSaveCall=calls[newSaveIdx];
+  assert.equal('id' in newSaveCall[1],false);
+  const blankOpId='providers.save-op-'+(newSaveIdx+1);
+  state={
+   ...state,
+   setup:{
+    ...state.setup,
+    providers:[connA,connB,{id:'ollama',module:'provider-ollama',displayName:'Ollama',enabled:true,credentialsConfigured:true,config:{}}],
+    operations:{'providers.save:':{phase:'ready',commandId:blankOpId,updatedAt:now+20}},
+   },
+  };
+  await act(async()=>{renderer.update(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+  assert.equal(state.view.providerEditor.id,'ollama');
+  assert.equal(state.view.providerEditor.selectionKey,'ollama');
+  assert.equal(state.view.providerEditor.dirty,false);
+ }finally{await act(async()=>renderer?.unmount());}
+});
+
+test('ProviderSettings preserves rename failure error instead of falling back to old saved receipt',async()=>{
+ const calls=[];
+ const connA={id:'conn-a',module:'provider-anthropic',displayName:'Conn A',enabled:true,credentialsConfigured:true,config:{default_model:'claude-opus-5-5'}};
+ const connB={id:'conn-b',module:'provider-anthropic',displayName:'Conn B',enabled:true,credentialsConfigured:true,config:{default_model:'claude-fable-5-2'}};
+ const now=Date.now()/1000;
+ let state={
+  revision:1,
+  client:{hostInstanceId:'host-1'},
+  view:{providerEditor:{id:'conn-a',selectionKey:'conn-a',module:'provider-anthropic',source:'',config:'{"default_model":"claude-opus-5-5"}',scope:'global',model:'claude-opus-5-5',effort:'',credentialMode:'private',envVar:'',detailOpen:true}},
+  setup:{
+   providers:[connA,connB],
+   providersLoadedAt:now,
+   operations:{'providers.save:conn-a':{phase:'ready',commandId:'earlier-save-a',updatedAt:now}},
+  },
+  modelCatalogs:{},
+ };
+ const dispatch=async(action,args={})=>{
+  calls.push([action,args]);
+  if(action==='view.update')state={...state,revision:state.revision+1,view:{...state.view,...args.patch}};
+  return {accepted:true,operationId:action+'-fail-1',stateRevision:state.revision,hostInstanceId:'host-1'};
+ };
+ const wrap=element=>React.createElement(SettingsLayoutContext.Provider,{value:{compact:false,active:true,footer:null}},
+  React.createElement(SettingsDraftProvider,{value:{register:()=>{},remove:()=>{}}},element));
+ let renderer;
+ try{
+  await act(async()=>{renderer=create(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+
+  // Attempt to rename conn-a -> conn-b and receive an async collision error on providers.save:conn-b
+  const idInput=renderer.root.findByProps({placeholder:'openai'});
+  await act(async()=>{idInput.props.onChange({target:{value:'conn-b'}});});
+  const saveBtn=renderer.root.findAllByType('button').find(b=>b.props['data-action']==='providers.save');
+  await act(async()=>{await saveBtn.props.onClick();});
+
+  state={
+   ...state,
+   setup:{
+    ...state.setup,
+    operations:{
+     ...state.setup.operations,
+     'providers.save:conn-b':{phase:'error',commandId:'providers.save-fail-1',error:'A connection named "conn-b" already exists.',updatedAt:now+5},
+    },
+   },
+  };
+  await act(async()=>{renderer.update(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+
+  // Error remains displayed and does not revert to conn-a's old "Provider saved." notice
+  const alerts=renderer.root.findAllByProps({role:'alert'});
+  assert.ok(alerts.some(node=>String(node.props.children).includes('already exists')));
+  assert.equal(state.view.providerEditor.selectionKey,'conn-a');
+  assert.equal(state.view.providerEditor.dirty,true);
+ }finally{await act(async()=>renderer?.unmount());}
+});
