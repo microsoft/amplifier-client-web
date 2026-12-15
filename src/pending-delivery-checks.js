@@ -78,7 +78,7 @@ export function usePendingDeliveryCheck(key){
   if(request.outcome)setSettled(request.outcome);
   return()=>request.observers.delete(setSettled);
  },[request]);
- return {pending:!!request,settled,
+ return {pending:!!request,settled,clear(){setSettled(null)},
   run(operation){
    if(requests.has(key))return requests.get(key).promise;
    setSettled(null);
