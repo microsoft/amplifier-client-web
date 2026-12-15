@@ -4,10 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {nativeDeliverySource,freshRetrySource,deliveryScope,deliveryTargetMatches} from '../src/pending-delivery-checks.js';
-import {draftExternalAgentIds,externalParticipants,externalAgentLabel} from '../src/external-participants.js';
+import {draftExternalAgentIds,externalParticipants,externalAgentLabel,externalAttachmentAvailability,externalAttachmentError,externalMessageError} from '../src/external-participants.js';
+import {afterTurnMessageError} from '../src/queued-messages-policy.js';
 const source=readFileSync(new URL('../src/main.jsx',import.meta.url),'utf8');
 function callback(name,end,bindings){
- bindings={pausedChat:null,granted:null,nativeDeliverySource,freshRetrySource,draftExternalAgentIds,externalParticipants,externalAgentLabel,sharedConversation:false,deliveryTargetMatches:(state,target,id)=>deliveryTargetMatches({...state,client:{hostInstanceId:'host'}},target,id),...bindings};
+ bindings={pausedChat:null,granted:null,nativeDeliverySource,freshRetrySource,draftExternalAgentIds,externalParticipants,externalAgentLabel,externalAttachmentAvailability,externalAttachmentError,externalMessageError,afterTurnMessageError,sharedConversation:false,deliveryTargetMatches:(state,target,id)=>deliveryTargetMatches({...state,client:{hostInstanceId:'host'}},target,id),...bindings};
  const start=source.indexOf(` async function ${name}(`),stop=source.indexOf(end,start);
  assert.ok(start>=0&&stop>start,`Find the maintained ${name} callback`);
  return new Function(...Object.keys(bindings),`${source.slice(start,stop)};return ${name};`)(...Object.values(bindings));
@@ -38,6 +39,36 @@ const scope=(state,session)=>deliveryScope({...state,client:{hostInstanceId:'hos
 const matches=(entry,value)=>entry.scope===value;
 const session={id:'captured-chat',nextMessageRevision:7,interruptionRevision:3,collaborationGeneration:{id:'stale-projection',terminal:false}};
 const document={version:2,segments:[{type:'text',text:'Commentary'},{type:'quote',text:'Captured excerpt',source:{sessionId:'source-chat',messageId:'source-message'}}]};
+
+async function externalSend({session:target,attachments=[],deliveryMode='now',shared=false,text='External input',recipient='soren'}={}){
+ const externalSession=target||{id:'direct-external-chat',nextMessageRevision:4,interruptionRevision:2,externalAgent:{id:'soren',label:'Soren',capabilities:{image:true,embeddedContext:true,audio:false}}};
+ const state={view:{},sessions:externalSession?[externalSession]:[],selectedSessionId:externalSession?.id||null},latest={current:state},box=outbox(),delivered=[],errors=[];
+ const send=callback('send','\n async function submitWorker(',{
+  dictationControl:{current:null},referenceDraftLock:{current:false},draft:text,availableAttachments:attachments,uploadCount:{current:0},busy:false,newChatPending:false,historyPending:false,executionUnavailable:false,
+  granted:null,responseActive:true,callActive:false,setPreparation(){},preserveOtherDraft(){},session:externalSession,quoteApi:{current:null},crypto:{randomUUID:()=> 'external-input'},externalConversation:true,sharedConversation:shared,recipientAgentId:recipient,creationSetup:()=>({workspace:'/work'}),detail:{focused:false},chatScroll:{current:{submitted(){}}},setError:error=>{if(error)errors.push(error)},setQuoteNotice(){},quoteNoticeAfterSend(){},editDraft(){},clearTimeout(){},draftTimer:{current:null},stagedDraft:{current:'draft-token'},outbox:box,deliveryScope:scope,latest,state,mode:'text',Date,stagedDraftPayload:{current:{}},
+  saveDraft:async()=>{},reportError(error){errors.push(error.message)},outboxMatches:matches,ensureSession:async()=>({id:'created-external-chat',nextMessageRevision:0,interruptionRevision:0,externalAgent:{id:'soren',capabilities:{image:true,embeddedContext:true}}}),deliver:async(entry,resume)=>delivered.push({entry,resume}),
+ });
+ await send({preventDefault(){}},deliveryMode);
+ return {delivered,errors,entry:delivered[0]?.entry,resume:delivered[0]?.resume};
+}
+
+test('direct external ACP chats send advertised attachments and queue after-turn follow-ups',async()=>{
+ const attachments=[{id:'image',name:'diagram.png',mime:'image/png'},{id:'notes',name:'notes.txt',mime:'text/plain'}];
+ const result=await externalSend({attachments,deliveryMode:'after_turn'});
+ assert.equal(result.delivered.length,1);assert.deepEqual(result.errors,[]);
+ assert.equal(result.entry.sessionId,'direct-external-chat');assert.equal(result.entry.deliveryMode,'after_turn');
+ assert.deepEqual(result.entry.attachmentIds,['image','notes']);assert.deepEqual(result.entry.attachments,attachments);
+ assert.equal(result.resume,null);
+});
+
+test('external attachments remain honestly gated for unsupported peers and shared rooms',async()=>{
+ const unsupported={id:'direct',nextMessageRevision:1,interruptionRevision:0,externalAgent:{id:'soren',capabilities:{image:false,embeddedContext:false,audio:false}}};
+ const noImage=await externalSend({session:unsupported,attachments:[{id:'image',name:'diagram.png',mime:'image/png'}]});
+ assert.equal(noImage.delivered.length,0);assert.match(noImage.errors[0],/does not advertise image prompt support/);
+ const shared={...unsupported,id:'shared',externalAgent:{id:'soren',participation:'shared',capabilities:{image:true,embeddedContext:true}}};
+ const sharedRoom=await externalSend({session:shared,attachments:[{id:'notes',name:'notes.txt',mime:'text/plain'}],shared:true});
+ assert.equal(sharedRoom.delivered.length,0);assert.match(sharedRoom.errors[0],/shared external-agent rooms/);
+});
 
 for(const kind of ['document','reply','allowance'])test(`composer captures destination/config/text/${kind}/attachments without routing flags`,async()=>{
  const quoted=kind==='document',cleared=[];

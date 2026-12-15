@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {newestMessageIds,completedTurnEnds,MessageEntry,ForkTurn}=await server.ssrLoadModule('/src/message-actions.jsx');
+const {newestMessageIds,completedTurnEnds,outboxMessagePresentation,MessageEntry,ForkTurn}=await server.ssrLoadModule('/src/message-actions.jsx');
 const {PeerPresentation}=await server.ssrLoadModule('/src/peer-message.jsx');
 const {InputStatus}=await server.ssrLoadModule('/src/input-status.jsx');
 const {observePendingMessageEdits}=await server.ssrLoadModule('/src/pending-message-edits.js');
@@ -21,6 +21,22 @@ function failedRetryFixture(inputId='failed-retry'){
 }
 const retryButton=root=>root.root.findAllByType('button').find(button=>button.props['aria-description']==='Run this message again');
 const confirmRetry=root=>root.root.findAllByType('button').find(button=>button.children.includes('Retry message'));
+
+test('owner Outbox messages have a quiet kind/title header and visibly untrusted external content',()=>{
+ const labels={briefing:'Briefing',decision:'Decision',interrupt:'Notice',fyi:'Notice'};
+ for(const [outboxKind,label]of Object.entries(labels)){
+  const message={id:'outbox-'+outboxKind,role:'assistant',via:'owner_outbox',outboxKind,title:'Morning brief',text:'Review this external update.',untrusted:true};
+  const html=renderToStaticMarkup(React.createElement(MessageEntry,{message,session:{id:'chat'},state:{view:{}},act:()=>{},working:false}));
+  assert.ok(html.includes(`class="a-outbox-kind" data-outbox-kind="${outboxKind}">${label}</span>`));
+  assert.ok(html.includes('class="a-outbox-title">Morning brief</strong>'));
+  assert.ok(html.includes('class="a-outbox-untrusted">Untrusted external content</span>'));
+  assert.match(html,/Review this external update/);
+  assert.doesNotMatch(html,/system authority|role="alert"/i);
+  assert.deepEqual(outboxMessagePresentation(message),{label,title:'Morning brief',untrusted:true});
+ }
+ assert.equal(outboxMessagePresentation({role:'user',via:'owner_outbox',outboxKind:'briefing'}),null);
+ assert.equal(outboxMessagePresentation({role:'assistant',via:'external',outboxKind:'briefing'}),null);
+});
 
 test('Retry is visible beside only the current latest failed input without later content',()=>{
  const fixture=failedRetryFixture();

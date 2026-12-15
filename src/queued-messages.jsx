@@ -5,6 +5,7 @@ import {AttachmentStrip} from './chat-controls';
 import {QuoteCard,QuotedDocument} from './message-interactions';
 import {ReorderList} from './reorder-list';
 import {usePendingMessageEdit} from './pending-message-edits';
+import {afterTurnMessageError} from './queued-messages-policy.js';
 import './queued-messages.css';
 
 export function queuedPreview(item){
@@ -33,7 +34,7 @@ export function QueuedMessages({session,state,dispatch,onEdit,onDraftFocus,disab
  const controls=item=><span className="a-queued-actions">
   <button type="button" className="a-icon" aria-label="Cancel queued message" title="Cancel queued message" disabled={busy} onClick={()=>perform('cancel',item)}><X size={16}/></button>
   <button type="button" className="a-icon" aria-label="Edit queued message" title="Edit queued message" disabled={busy} onClick={()=>perform('edit',item)}><Pencil size={16}/></button>
-  {item.canSendNow&&<button type="button" className="a-icon" aria-label="Send queued message now" title="Send now" disabled={busy} onClick={()=>perform('sendNow',item)}><ArrowUp size={16}/></button>}
+  {item.canSendNow&&!session?.externalAgent&&<button type="button" className="a-icon" aria-label="Send queued message now" title="Send now" disabled={busy} onClick={()=>perform('sendNow',item)}><ArrowUp size={16}/></button>}
  </span>;
  const body=item=><div className="a-queued-body">
   <AttachmentStrip items={item.attachments} sessionId={session.id}/>
@@ -62,13 +63,14 @@ export function QueuedMessages({session,state,dispatch,onEdit,onDraftFocus,disab
  </section>;
 }
 
-export function SendTiming({disabled,onSend}){
+export function SendTiming({disabled,onSend,external=false,queueDisabled=disabled}){
  const details=useRef(null);
+ const menuDisabled=disabled&&queueDisabled;
  return <details className="a-send-timing" ref={details} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();details.current.open=false;details.current.querySelector('summary')?.focus()}}}>
-  <summary aria-label="Choose when to send" title="Choose when to send" aria-disabled={disabled||undefined} onClick={event=>{if(disabled)event.preventDefault()}}><ChevronDown size={16}/></summary>
+  <summary aria-label="Choose when to send" title="Choose when to send" aria-disabled={menuDisabled||undefined} onClick={event=>{if(menuDisabled)event.preventDefault()}}><ChevronDown size={16}/></summary>
   <div className="a-send-timing-menu">
    <button type="button" disabled={disabled} onClick={event=>{details.current.open=false;onSend(event,'now')}}>Send now</button>
-   <button type="button" disabled={disabled} onClick={event=>{details.current.open=false;onSend(event,'after_turn')}}>Send after this turn</button>
+   <button type="button" disabled={queueDisabled} onClick={event=>{details.current.open=false;onSend(event,'after_turn')}}>{external?'Queue after this turn':'Send after this turn'}</button>
   </div>
  </details>;
 }

@@ -24,6 +24,12 @@ export function newestMessageIds(messages){
  return new Set(latest.values());
 }
 
+export function outboxMessagePresentation(message){
+ if(message?.role!=='assistant'||message.via!=='owner_outbox')return null;
+ const labels={briefing:'Briefing',decision:'Decision',interrupt:'Notice',fyi:'Notice'};
+ return {label:labels[message.outboxKind]||'Notice',title:typeof message.title==='string'?message.title.trim():'',untrusted:message.untrusted===true};
+}
+
 export function completedTurnEnds(session){
  const messages=session?.messages||[],ends=new Map();
  const numbered=session?.messageWindow?.mode!=='cursor'||Number.isInteger(session?.sharedHistoryUserTurnOffset);
@@ -68,6 +74,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  useEffect(()=>{setLocalCopied(false);setCopying(false);return()=>{copyGeneration.current++}},[session.id,m.id]);
  useEffect(()=>{if(!editing){pendingText.current=null;return}if(pendingText.current===null||edit.text===pendingText.current){setText(edit.text||'');pendingText.current=null}},[editing,edit?.text]);
  const date=m.timestampKnown!==false&&Number.isFinite(m.createdAt)?messageTime(m.createdAt):null;
+ const outbox=outboxMessagePresentation(m);
  const copy=state.view?.messageCopy,copied=copy?.sessionId===session.id&&copy?.messageId===m.id?copy:null;
  const blocked=working||session.configurationBusy||session.workspaceAvailable===false||!!session.historyReadOnlyReason;
  const patch=value=>act('view.update',{patch:{messageEdit:value}});
@@ -178,6 +185,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  const voiceWork=isVoiceWorkMessage(m);
  const content=<>
   <div className="a-message-body" ref={messageBody}>
+  {outbox&&<div className="a-outbox-message-header"><span className="a-outbox-kind" data-outbox-kind={m.outboxKind||'notice'}>{outbox.label}</span>{outbox.title&&<strong className="a-outbox-title">{outbox.title}</strong>}{outbox.untrusted&&<span className="a-outbox-untrusted">Untrusted external content</span>}</div>}
   {m.replyTo?.version!==2&&<QuoteCard quote={m.replyTo} sessionId={session.id} dispatch={dispatch}/>}<AttachmentStrip transcript items={m.attachments} act={act} sessionId={session.id}/>{detailError&&<p role="alert">{detailError}</p>}
   {editing?<form ref={editorRef} className="a-message-editor" aria-busy={saving||undefined} onSubmit={submit}>
    <textarea data-private="true" data-view-label="Edit message" autoFocus aria-label="Edit your message" value={text} readOnly={editLocked} aria-busy={saving||undefined} data-action="view.update" onChange={e=>{if(editLocked||submitting.current||pendingEdit.isPending())return;setText(e.target.value);pendingText.current=e.target.value;patch({...edit,text:e.target.value})}} onKeyDown={e=>{if(e.key==='Escape'||e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();if(e.key==='Escape')cancelEdit(e.currentTarget,true);else if(!editLocked&&!submitting.current&&!pendingEdit.isPending())e.currentTarget.form.requestSubmit()}}}/>
@@ -205,7 +213,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
 
    {(copied?.status==='ready'||localCopied)&&<span role="status" className="a-copy-result success">Copied Markdown</span>}
    {copied?.status==='error'&&<span role="alert" className="a-copy-result error"><AlertCircle/>{copied.message||'Could not copy'}</span>}
-   {!voiceWork&&m.via&&!(m.via==='peer'&&attribution)&&<span className="a-message-channel">{m.via==='observation'?'Background follow-up':`via ${m.via}`}</span>}
+   {!voiceWork&&m.via&&!outbox&&!(m.via==='peer'&&attribution)&&<span className="a-message-channel">{m.via==='observation'?'Background follow-up':`via ${m.via}`}</span>}
    {!voiceWork&&date&&<time className="a-message-date" aria-label={date.full} dateTime={date.iso}>{date.text}</time>}
   </div>}
  </>;

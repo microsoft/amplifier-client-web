@@ -23,9 +23,10 @@ test('create saves private launch fields only through the connection action',asy
  const root=await mount(act);await click(root,'Add external agent');
  await edit(root,'external-agent-name','Constellation');await edit(root,'external-agent-command','/agents/instance');
  await edit(root,'external-agent-arguments','acp\n--token-file\n/private/file with spaces');
- assert.equal(root.root.findAllByProps({type:'checkbox'}).length,0);
+ assert.equal(root.root.findAllByProps({type:'checkbox'}).length,3,'Only the three backend-supported scoped permissions are checkboxes');
+ assert.equal(root.root.findAllByProps({id:'external-agent-include-chat-workspace'}).length,0);
  await edit(root,'external-agent-session-cwd','/remote/project');
- const sharing=root.root.findByProps({type:'checkbox'});
+ const sharing=root.root.findByProps({id:'external-agent-include-chat-workspace'});
  assert.equal(sharing.props.checked,false);
  await renderAct(async()=>sharing.props.onChange({target:{checked:true}}));
  for(const input of root.root.findAll(node=>['input','textarea'].includes(node.type))){
@@ -36,7 +37,66 @@ test('create saves private launch fields only through the connection action',asy
  assert.deepEqual(calls.map(row=>row.name),['externalAgents.list','externalAgents.save']);
  assert.deepEqual(calls[1].args,{agent:{label:'Constellation',command:'/agents/instance',args:['acp','--token-file','/private/file with spaces'],sessionCwd:'/remote/project',includeChatWorkspace:true}});
  assert.ok(calls[1].meta.id);assert.match(JSON.stringify(root.toJSON()),/Connection saved/);
- assert.equal(root.root.findAllByType('input').length,0);await renderAct(async()=>root.unmount());
+ assert.equal(root.root.findAllByProps({id:'external-agent-name'}).length,0);
+ assert.equal(root.root.findAllByProps({id:'external-agent-command'}).length,0);
+ await renderAct(async()=>root.unmount());
+});
+
+test('Instance discovery shows identity and blockers, then saves an opted-in scoped outbox connection',async()=>{
+ const calls=[];let discoveries=0;
+ const instance={instanceId:'soren-instance',name:'Soren',url:'https://spark-1.tail8f3c4e.ts.net:18480'};
+ const entry={id:'soren-instance',instanceId:'soren-instance',label:'Soren',command:'/usr/bin/agent-instance',args:['acp','--url',instance.url,'--token-file','/private/acp-token']};
+ const root=await mount(async(name,args,meta)=>{
+  calls.push({name,args,meta});
+  if(name==='externalAgents.list')return ok({agents:[]});
+  if(name==='externalAgents.discoverInstance'){
+   discoveries++;
+   return ok({instance,entry,attachmentVerified:false,blockers:discoveries===1?['Install the native agent-instance ACP bridge on this Unified host.']:[],saved:false});
+  }
+  return ok({agents:[{id:'soren-instance',label:'Soren'}],savedId:'soren-instance'});
+ });
+ try{
+  await edit(root,'external-agent-discovery-url',instance.url);
+  await edit(root,'external-agent-discovery-token-file','/private/acp-token');
+  await click(root,'Discover instance');
+  assert.match(JSON.stringify(root.toJSON()),/Soren/);assert.match(JSON.stringify(root.toJSON()),/soren-instance/);
+  assert.match(JSON.stringify(root.toJSON()),/Install the native agent-instance ACP bridge/);
+  assert.equal(button(root,'Save verified connection').props.disabled,true,'Missing prerequisites block enrollment');
+  assert.match(JSON.stringify(root.toJSON()),/Canvas.*cannot currently be enabled or disabled/);
+
+  await edit(root,'external-agent-discovery-token-file','/private/acp-token');
+  await click(root,'Discover instance');
+  assert.equal(button(root,'Save verified connection').props.disabled,false);
+  for(const [id,key]of [['instance-discovery-outputs','outputs'],['instance-discovery-questions','questions'],['instance-discovery-owner-outbox','ownerOutbox']]){
+   await renderAct(async()=>root.root.findByProps({id}).props.onChange({target:{checked:true}}));
+  }
+  await renderAct(async()=>root.root.findByProps({id:'instance-discovery-outbox-enabled'}).props.onChange({target:{checked:true}}));
+  await edit(root,'instance-discovery-outbox-url','http://127.0.0.1:47911');
+  await edit(root,'instance-discovery-outbox-token-file','/private/outbox-token');
+  await edit(root,'instance-discovery-outbox-poll-interval','30');
+  assert.equal(root.root.findByProps({id:'instance-discovery-outbox-poll-interval'}).props.value,'30');
+  await click(root,'Save verified connection');
+  assert.deepEqual(calls.map(row=>row.name),['externalAgents.list','externalAgents.discoverInstance','externalAgents.discoverInstance','externalAgents.save']);
+  assert.deepEqual(calls[1].args,{url:instance.url,tokenFile:'/private/acp-token'});
+  assert.deepEqual(calls[3].args.agent,{
+   id:'soren-instance',label:'Soren',command:'/usr/bin/agent-instance',args:entry.args,instanceId:'soren-instance',
+   externalOutputs:true,externalQuestions:true,externalOutbox:true,
+   outbox:{enabled:true,url:'http://127.0.0.1:47911',tokenFile:'/private/outbox-token',pollIntervalSeconds:30},
+  });
+  assert.ok(calls[3].meta.id);assert.doesNotMatch(JSON.stringify(calls[3]),/token-value|secret-value/);
+  assert.match(JSON.stringify(root.toJSON()),/Connection saved/);
+ }finally{await renderAct(async()=>root.unmount())}
+});
+
+test('Instance discovery will not create a second connection with the same identity',async()=>{
+ const calls=[],instance={instanceId:'soren-instance',name:'Soren',url:'https://127.0.0.1:58454'};
+ const root=await mount(async(name,args)=>{calls.push(name);return ok(name==='externalAgents.list'?{agents:[{id:'soren-instance',label:'Soren'}]}:{instance,entry:{id:'soren-instance',instanceId:'soren-instance',label:'Soren',command:'/agent',args:[]},blockers:[],attachmentVerified:false})});
+ try{
+  await edit(root,'external-agent-discovery-url',instance.url);await click(root,'Discover instance');
+  assert.equal(button(root,'Save verified connection').props.disabled,true);
+  assert.match(JSON.stringify(root.toJSON()),/already configured as.*Soren/);
+  assert.deepEqual(calls,['externalAgents.list','externalAgents.discoverInstance']);
+ }finally{await renderAct(async()=>root.unmount())}
 });
 
 test('edit and remove use the loaded revision; removing preserves history wording',async()=>{
