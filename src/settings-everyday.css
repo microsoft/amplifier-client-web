@@ -46,6 +46,10 @@
 #amp-one .a-ai-welcome{padding:24px;background:var(--a-tint);border-radius:12px;margin:18px 0}
 #amp-one .a-ai-welcome h4{font-size:22px;margin:0 0 12px}
 #amp-one .a-ai-step{color:var(--a-muted);font-size:13px;margin-bottom:18px}
+#amp-one .a-ai-heading{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+#amp-one .a-ai-heading h4{margin:0}
+#amp-one .a-ai-rename{margin:0 0 14px;align-items:center}
+#amp-one .a-ai-rename input{margin-top:0}
 #amp-one .a-ai-form{max-width:620px}
 #amp-one .a-ai-form label{display:block;margin-top:18px}
 #amp-one .a-ai-form input,#amp-one .a-ai-form select{width:100%;margin-top:8px}

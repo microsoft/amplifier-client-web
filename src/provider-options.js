@@ -1,7 +1,7 @@
-// Labels may share a provider type; option values always identify a connection.
+// Labels may share a display name; option values always identify a connection.
 export function providerOptions(providers){
- const type=row=>row.module||row.id;
+ const label=row=>row.displayName||row.id;
  const counts=new Map();
- for(const row of providers)counts.set(type(row),(counts.get(type(row))||0)+1);
- return providers.map(row=>({id:row.id,label:(row.displayName||row.id)+(counts.get(type(row))>1?` (${row.id})`:'')}));
+ for(const row of providers)counts.set(label(row),(counts.get(label(row))||0)+1);
+ return providers.map(row=>({id:row.id,label:label(row)+(counts.get(label(row))>1?` (${row.id})`:'')}));
 }

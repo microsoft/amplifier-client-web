@@ -12,6 +12,22 @@ const page=(id,title,scope,options={})=>({
 export const settingsCatalog={
  version:1,
  categories:[
+  {id:'ai',title:'AI connections',pages:[
+   page('ai-connections','AI connections','Across workspaces on this Amplifier',{
+    readActions:['providers.list','providers.decisionModels','providers.models','routing.list'],
+    writeActions:['providers.save','providers.rename','providers.remove','providers.reorder','providers.finishSetup','providers.login','providers.credentials'],
+    keywords:['AI service','provider','API key','account','default model','rename connection'],
+    sections:[section('AI connections',[
+     control('Preferred chat connection',['AI service','default AI'],['providers.list'],['providers.reorder']),
+     control('Connect AI',['connect account','sign in','API key'],['providers.list'],['providers.save','providers.login','providers.credentials']),
+     control('Rename connection',['connection name','custom label','display name'],['providers.list'],['providers.rename']),
+     control('Choose a model',['model selection','available models'],['providers.list','providers.models'],['providers.finishSetup']),
+    ])],
+   }),
+   page('overview','AI connections','Across workspaces on this Amplifier',{
+    keywords:['AI service','provider','API key','account','default model'],
+   }),
+  ]},
   {id:'general',title:'General',pages:[
    page('chat-input','Chat & input','Each option names whether it affects this browser or this Amplifier',{
     readActions:['providers.chatHelpers','providers.list','providers.models'],
@@ -92,29 +108,7 @@ export const settingsCatalog={
     sections:[section('Install app',[control('Install Amplifier',['install app','browser install'])])],
    }),
   ]},
-  {id:'ai',title:'Connected apps',pages:[
-   page('ai-connections','AI connections','Across workspaces on this Amplifier',{
-    readActions:['providers.list','providers.decisionModels','providers.models','routing.list'],
-    writeActions:['providers.save','providers.remove','providers.reorder','providers.finishSetup','providers.login','providers.credentials'],
-    keywords:['AI service','provider','API key','account','default model'],
-    sections:[section('AI connections',[
-     control('Preferred chat connection',['AI service','default AI'],['providers.list'],['providers.reorder']),
-     control('Connect AI',['connect account','sign in','API key'],['providers.list'],['providers.save','providers.login','providers.credentials']),
-     control('Choose a model',['model selection','available models'],['providers.list','providers.models'],['providers.finishSetup']),
-    ])],
-   }),
-   page('overview','AI connections','Across workspaces on this Amplifier',{
-    keywords:['AI service','provider','API key','account','default model'],
-   }),
-   page('testing','Environments','Across workspaces on this Amplifier installation',{
-    parent:'advanced',readActions:['testing.capacity.read','testing.sandbox.read','testing.machine.read'],
-    writeActions:['testing.capacity.save','testing.sandbox.setup','testing.sandbox.check','testing.sandbox.select','testing.machine.save'],
-    keywords:['Sandbox','isolated work','testing','test resources','starting image','CPU','memory'],
-    sections:[section('Development environments',[
-     control('Sandbox',['test runner','starting image'],['testing.sandbox.read'],['testing.sandbox.setup','testing.sandbox.check','testing.sandbox.select']),
-     control('Test execution limits',['CPU','memory','queue','runner resources'],['testing.capacity.read','testing.machine.read'],['testing.capacity.save','testing.machine.save']),
-    ])],
-   }),
+  {id:'connected-apps',title:'Connected apps',pages:[
    page('smart-tools','Smart Tools','Smart Tools installed or connected on this Amplifier',{
     readActions:['smartTools.catalog'],
     writeActions:['smartTools.installBatch','smartTools.configure','smartTools.connect','smartTools.disconnect','smartTools.install','smartTools.uninstall'],
@@ -123,6 +117,15 @@ export const settingsCatalog={
      control('Installed Smart Tools',['installed tools','tool catalog'],[],['smartTools.installBatch','smartTools.uninstall']),
      control('MCP connections',['connected services','MCP servers'],[],['smartTools.configure','smartTools.connect','smartTools.disconnect']),
      control('Add from GitHub URL',['install from Git','repository URL'],['smartTools.inspect'],['smartTools.install']),
+    ])],
+   }),
+   page('testing','Environments','Across workspaces on this Amplifier installation',{
+    parent:'advanced',readActions:['testing.capacity.read','testing.sandbox.read','testing.machine.read'],
+    writeActions:['testing.capacity.save','testing.sandbox.setup','testing.sandbox.check','testing.sandbox.select','testing.machine.save'],
+    keywords:['Sandbox','isolated work','testing','test resources','starting image','CPU','memory'],
+    sections:[section('Development environments',[
+     control('Sandbox',['test runner','starting image'],['testing.sandbox.read'],['testing.sandbox.setup','testing.sandbox.check','testing.sandbox.select']),
+     control('Test execution limits',['CPU','memory','queue','runner resources'],['testing.capacity.read','testing.machine.read'],['testing.capacity.save','testing.machine.save']),
     ])],
    }),
    page('external-agents','External agents','External agent connections on this Amplifier',{
