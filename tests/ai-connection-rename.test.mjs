@@ -135,3 +135,69 @@ test('ProviderSettings sends previousId when renaming an existing connection and
   assert.equal(state.view.providerEditor.detailOpen,false);
  }finally{await act(async()=>renderer?.unmount());}
 });
+
+test('ProviderSettings ignores stale save receipts, blocks blank IDs on existing connections, and binds actions to saved identity',async()=>{
+ const calls=[];
+ const connA={id:'conn-a',module:'provider-anthropic',displayName:'Conn A',enabled:true,credentialsConfigured:true,config:{default_model:'claude-opus-5-5'},credential:{hasStoredKey:true,envVar:'AMPLIFIER_A'}};
+ const connB={id:'conn-b',module:'provider-anthropic',displayName:'Conn B',enabled:true,credentialsConfigured:true,config:{default_model:'claude-fable-5-2'},credential:{hasStoredKey:true,envVar:'AMPLIFIER_B'}};
+ const now=Date.now()/1000;
+ let state={
+  revision:1,
+  client:{hostInstanceId:'host-1'},
+  view:{providerEditor:{id:'conn-a',selectionKey:'conn-a',module:'provider-anthropic',source:'',config:'{"default_model":"claude-opus-5-5"}',scope:'global',model:'claude-opus-5-5',effort:'',credentialMode:'private',envVar:'AMPLIFIER_A',detailOpen:true}},
+  setup:{
+   providers:[connA,connB],
+   providersLoadedAt:now,
+   // Retained earlier save receipt for conn-b must NOT be consumed when editing conn-a's ID to 'conn-b'
+   operations:{'providers.save:conn-b':{phase:'ready',commandId:'old-save-b',updatedAt:now+5}},
+  },
+  modelCatalogs:{},
+ };
+ const dispatch=async(action,args={})=>{
+  calls.push([action,args]);
+  if(action==='view.update')state={...state,revision:state.revision+1,view:{...state.view,...args.patch}};
+  return {accepted:true,operationId:action+'-live-1',stateRevision:state.revision,hostInstanceId:'host-1'};
+ };
+ const wrap=element=>React.createElement(SettingsLayoutContext.Provider,{value:{compact:false,active:true,footer:null}},
+  React.createElement(SettingsDraftProvider,{value:{register:()=>{},remove:()=>{}}},element));
+ let renderer;
+ try{
+  await act(async()=>{renderer=create(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+
+  // 1. Typing 'conn-b' into conn-a's ID field must NOT consume conn-b's stale save receipt or overwrite selectionKey
+  const idInput=renderer.root.findByProps({placeholder:'openai'});
+  await act(async()=>{idInput.props.onChange({target:{value:'conn-b'}});});
+  assert.equal(state.view.providerEditor.selectionKey,'conn-a');
+  assert.equal(state.view.providerEditor.dirty,true);
+
+  // 2. Clearing an existing connection's ID disables Save provider so blank IDs cannot bypass previousId
+  await act(async()=>{idInput.props.onChange({target:{value:'   '}});});
+  const saveBtnDisabled=renderer.root.findAllByType('button').find(b=>b.props['data-action']==='providers.save');
+  assert.equal(Boolean(saveBtnDisabled.props.disabled),true);
+
+  // 3. Typing a new valid ID and completing our own save reconciles selectionKey to the new ID
+  await act(async()=>{idInput.props.onChange({target:{value:'conn-a-renamed'}});});
+  const saveBtn=renderer.root.findAllByType('button').find(b=>b.props['data-action']==='providers.save');
+  assert.equal(Boolean(saveBtn.props.disabled),false);
+  await act(async()=>{await saveBtn.props.onClick();});
+  const saveCall=calls.find(([action])=>action==='providers.save');
+  assert.equal(saveCall[1].id,'conn-a-renamed');
+  assert.equal(saveCall[1].previousId,'conn-a');
+
+  state={
+   ...state,
+   setup:{
+    ...state.setup,
+    providers:[{...connA,id:'conn-a-renamed'},connB],
+    operations:{
+     ...state.setup.operations,
+     'providers.save:conn-a-renamed':{phase:'ready',commandId:'providers.save-live-1',updatedAt:now+10},
+    },
+   },
+  };
+  await act(async()=>{renderer.update(wrap(React.createElement(ProviderSettings,{state,session:null,act:dispatch,navigate:()=>{}})));});
+  assert.equal(state.view.providerEditor.id,'conn-a-renamed');
+  assert.equal(state.view.providerEditor.selectionKey,'conn-a-renamed');
+  assert.equal(state.view.providerEditor.dirty,false);
+ }finally{await act(async()=>renderer?.unmount());}
+});

@@ -173,12 +173,12 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
  const needsEndpoint=service.auth==='optional-key'||service.endpoint===true;
  const endpointKey=service.endpoint_config_key||'base_url',savedEndpoint=selected?.config?.[endpointKey]||'';
  const saveConnection=()=>run('providers.save',{id:d.id,module:d.module,config:{...selected?.config,...(service.decisionOnly?{chat_enabled:false}:{}),...(needsEndpoint?{[endpointKey]:d.baseUrl?.trim()}: {})},scope:scope,...(service.auth==='signin'?{}:credentialMode==='environment'?{apiKeyEnv:credential?.envVar}:credentialMode==='github-cli'?{useGitHubCli:true}:{apiKey:key})},service.decisionOnly?'decisions':service.auth==='signin'?'signin':'models');
- const back=()=>{setError('');edit({step:['services','detail','decisions'].includes(step)?'list':step==='model'?'detail':'services'});};
+ const back=()=>{setError('');setRenaming(false);setRenameDraft('');edit({step:['services','detail','decisions'].includes(step)?'list':step==='model'?'detail':'services'});};
  const advanced=()=>navigate('providers');
- const unsaved=!!key||(step==='connect'&&!!d.baseUrl&&d.baseUrl!==savedEndpoint)||(step==='model'&&!!d.model&&d.model!==(selected?.config?.default_model||selected?.config?.model||''));
+ const unsaved=!!key||(step==='detail'&&renaming&&renameDraft.trim()!==(selected?.displayName||service.name))||(step==='connect'&&!!d.baseUrl&&d.baseUrl!==savedEndpoint)||(step==='model'&&!!d.model&&d.model!==(selected?.config?.default_model||selected?.config?.model||''));
  useSettingsDraft('ai-connections',{label:'AI connection setup',dirty:unsaved,
   review:()=>{navigate('ai-connections');edit({step})},
-  discard:()=>{setKey('');setError('');if(identity(editor.current)===draftIdentity)edit({step:'list',id:'',module:'',model:'',baseUrl:'',saved:false})}});
+  discard:()=>{setKey('');setError('');setRenaming(false);setRenameDraft('');if(identity(editor.current)===draftIdentity)edit({step:'list',id:'',module:'',model:'',baseUrl:'',saved:false})}});
  return <section data-part="ai-connections" className="a-ai-form">
   {step==='list'?<>
    <p className="a-everyday-intro">Connect the AI services Amplifier can use for your work.</p>
@@ -191,9 +191,9 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
    <button className="a-link" data-action="view.update" disabled={busy} onClick={back}><ArrowLeft/>Back</button>
    {step==='services'?<><h4>Which service would you like to use?</h4><div className="a-everyday-list">{services.map(s=><SettingsLink key={s.module} disabled={busy} title={s.name} description={s.description} onClick={()=>choose(s)}/>)}</div><button className="a-link" data-action="view.update" onClick={advanced}>Other provider or custom endpoint</button></>:<>
     <p className="a-ai-step">{step==='connect'?'1 · Connect':step==='model'?'2 · Choose a model':'Saved connection'}</p>
-    {step==='detail'&&selected&&renaming?<form className="a-inline-form a-ai-rename" onSubmit={event=>{event.preventDefault();run('providers.rename',{id:d.id,label:renameDraft.trim(),scope},'rename')}}>
+    {step==='detail'&&selected&&renaming?<form className="a-inline-form a-ai-rename" onSubmit={event=>{event.preventDefault();const trimmed=renameDraft.trim();if(trimmed===(selected.displayName||service.name)||(trimmed===''&&(selected.displayName||service.name)===service.name))return;run('providers.rename',{id:d.id,label:trimmed,scope},'rename')}}>
      <input id={configId('ai-connection-name')} aria-label="Connection name" placeholder={service.name} maxLength={120} autoFocus disabled={busy} value={renameDraft} onChange={event=>setRenameDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();setRenaming(false);setRenameDraft('')}}}/>
-     <button type="submit" className="a-primary" data-action="providers.rename" disabled={busy}>{busy?'Saving…':'Save'}</button>
+     <button type="submit" className="a-primary" data-action="providers.rename" disabled={busy||renameDraft.trim()===(selected.displayName||service.name)||(renameDraft.trim()===''&&(selected.displayName||service.name)===service.name)}>{busy?'Saving…':'Save'}</button>
      <button type="button" className="a-soft" disabled={busy} onClick={()=>{setRenaming(false);setRenameDraft('')}}>Cancel</button>
     </form>:<div className="a-ai-heading"><h4>{labels.get(d.id)||service.name}</h4>{step==='detail'&&selected&&<button type="button" className="a-icon" aria-label="Rename connection" title="Rename connection" disabled={busy} onClick={()=>{setError('');setNotice('');setRenameDraft(selected.displayName||service.name);setRenaming(true)}}><Pencil aria-hidden="true"/></button>}</div>}
     {step==='detail'?<AIConnectionDetail selected={selected} service={service} state={state} session={session} act={act} busy={busy}
