@@ -122,7 +122,7 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
   }
   activeSelection.current=key;
  },[draft.config,draft.selectionKey]);
- const setup=state.setup||{},providers=(setup.providers||[]).filter(provider=>provider.enabled!==false),selected=providers.find(provider=>provider.id===draft.id);
+ const setup=state.setup||{},providers=(setup.providers||[]).filter(provider=>provider.enabled!==false),savedId=draft.selectionKey||draft.id,selected=providers.find(provider=>provider.id===savedId);
  const loadStarted=useRef(Date.now()/1000),initialized=useRef(false),[localOps,setLocalOps]=useState({});
  const operation=(action,key=draft.id)=>{const name=action+':'+key,remote=setup.operations?.[name],local=localOps[name];return local&&(!remote||remote.commandId!==local.commandId)?local:remote};
  const busy=op=>['queued','working','pending'].includes(op?.phase);
@@ -157,7 +157,7 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
   const {connections,...snapshot}=current;
   const drafts={...connections,[oldKey]:snapshot};
   const key=provider?.id||'';
-  const saved=drafts[key];
+  const saved=drafts[key]?.dirty?drafts[key]:null;
   const next=saved|| (provider?{modelEntry:'catalog',dirty:false,authMode:chatGPTMode(provider.config?.auth_mode),credentialMode:provider.credential?.hasStoredKey||(!provider.credential&&provider.credentialsConfigured)?'private':'environment',envVar:provider.credential?.envVar||'',id:provider.id,module:provider.module,source:provider.source||'',config:pretty(provider.config||{}),model:provider.config?.default_model||provider.config?.model||'',effort:provider.config?.reasoning_effort||''}:{modelEntry:'catalog',dirty:false,id:'',module:'',source:'',config:'{}',model:'',effort:'',credentialMode:'environment',envVar:''});
   setApiKey(privateDrafts.current[key]?.apiKey||'');setConfigText(privateDrafts.current[key]?.configText??next.config);
   activeSelection.current=key;
@@ -184,16 +184,18 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
    const text=pretty(next);setConfigText(text);editDraft({config:text,authMode:chatGPTMode(selected.config?.auth_mode)});
   }catch{/* Preserve an unfinished JSON edit; saved credentials remain authoritative. */}
  },[login?.loginId,login?.status,selected?.config?.auth_mode]);
- const removeOp=operation('providers.remove');
- useEffect(()=>{if(removeOp?.phase==='ready'&&removeOp.updatedAt>=loadStarted.current){delete privateDrafts.current[draft.id];setApiKey('');setConfigText('{}');editDraft({id:'',module:'',config:'{}',model:'',dirty:false,detailOpen:false,connections:{...draft.connections,[draft.id]:undefined}})}},[removeOp?.updatedAt]);
+ const removeTargetId=selected?.id||draft.selectionKey||draft.id;
+ const removeOp=operation('providers.remove',removeTargetId);
+ useEffect(()=>{if(removeOp?.phase==='ready'&&removeOp.updatedAt>=loadStarted.current){delete privateDrafts.current[draft.id];if(draft.selectionKey)delete privateDrafts.current[draft.selectionKey];setApiKey('');setConfigText('{}');const nextConnections={...draft.connections};delete nextConnections[draft.id];if(draft.selectionKey)delete nextConnections[draft.selectionKey];editDraft({id:'',selectionKey:'',module:'',source:'',config:'{}',model:'',effort:'',envVar:'',dirty:false,detailOpen:false,connections:nextConnections})}},[removeOp?.updatedAt]);
  const saveOp=operation('providers.save');
- useEffect(()=>{if(saveOp?.phase==='ready'&&saveOp.updatedAt>=loadStarted.current){setApiKey('');privateDrafts.current[draft.selectionKey??draft.id]={apiKey:'',configText};edit({dirty:false,connections:{...draft.connections,[draft.selectionKey??draft.id]:undefined}})}},[saveOp?.updatedAt]);
+ useEffect(()=>{if(saveOp?.phase==='ready'&&saveOp.updatedAt>=loadStarted.current){const savedKey=draft.id.trim()||draft.id,oldKey=draft.selectionKey??draft.id;setApiKey('');if(oldKey&&oldKey!==savedKey)delete privateDrafts.current[oldKey];privateDrafts.current[savedKey]={apiKey:'',configText};activeSelection.current=savedKey;const nextConnections={...draft.connections};if(oldKey)delete nextConnections[oldKey];delete nextConnections[savedKey];editDraft({dirty:false,id:savedKey,selectionKey:savedKey,connections:nextConnections})}},[saveOp?.updatedAt]);
+ useEffect(()=>{if(!draft.selectionKey||draft.dirty||hasPrivateDraft||!setup.providersLoadedAt||setup.providersLoadedAt<loadStarted.current)return;if(!providers.some(provider=>provider.id===draft.selectionKey)){delete privateDrafts.current[draft.selectionKey];setApiKey('');setConfigText('{}');const nextConnections={...draft.connections};delete nextConnections[draft.selectionKey];editDraft({id:'',selectionKey:'',module:'',source:'',config:'{}',model:'',effort:'',envVar:'',dirty:false,detailOpen:false,connections:nextConnections})}},[providers.map(p=>p.id).join('\0'),setup.providersLoadedAt]);
  useEffect(()=>{if(operation('providers.reorder','')?.phase==='ready'&&draft.order)editDraft({order:null})},[operation('providers.reorder','')?.updatedAt]);
- const perform=(action,args={})=>run(action,{id:draft.id,...args});
+ const perform=(action,args={})=>run(action,{id:selected?.id||draft.id,...args});
  // ChatGPT mode changes are login intent until the new account is verified.
  const fields=providerFields(metadata,{...config,default_model:draft.model,model:draft.model}).filter(field=>draft.module!=='provider-openai-chatgpt'||field.id!=='auth_mode');
  const updateConfig=(field,value)=>{let next;try{next={...providerConfig(configTextRef.current)}}catch{return}if(value===''&&field==='reasoning_effort')next[field]=null;else if(value==='')delete next[field];else next[field]=value;const text=pretty(next);setConfigText(text);edit({config:text,dirty:true,...(field==='reasoning_effort'?{effort:value}: {})})};
- const save=async()=>{const result=await run('providers.save',{...(draft.id?{id:draft.id}:{}),module:draft.module.trim(),...(draft.source.trim()?{source:draft.source.trim()}:{}),config:{...config,...(draft.model?{default_model:draft.model}:{})},scope,...(usesKey&&keyMode==='environment'&&envVar?{apiKeyEnv:envVar}:apiKey&&keyMode==='private'?{apiKey}:{})});if(!result)return};
+ const save=async()=>{const nextId=draft.id.trim();const result=await run('providers.save',{...(nextId?{id:nextId}:{}),...(selected&&nextId&&nextId!==selected.id?{previousId:selected.id}:{}),module:draft.module.trim(),...(draft.source.trim()?{source:draft.source.trim()}:{}),config:{...config,...(draft.model?{default_model:draft.model}:{})},scope,...(usesKey&&keyMode==='environment'&&envVar?{apiKeyEnv:envVar}:apiKey&&keyMode==='private'?{apiKey}:{})});if(!result)return};
  const unsaved=!!draft.dirty||hasPrivateDraft||Object.values(draft.connections||{}).some(item=>item?.dirty);
  useSettingsDraft('providers',{label:'Provider configuration',dirty:unsaved,
   review:()=>{navigate('providers');const other=Object.entries(draft.connections||{}).find(([,item])=>item?.dirty);if(!draft.dirty&&!hasPrivateDraft&&other)choose(providers.find(provider=>provider.id===other[0])||null);else editDraft({detailOpen:true})},
@@ -247,7 +249,7 @@ export function ProviderSettings({state,session,act,navigate=()=>{}}){
  {['providers.save','providers.remove'].map(action=>{const op=operation(action);return op&&<p className={op.error?'a-danger':'a-caption'} role={op.error?'alert':'status'} key={action}>{op.error||(busy(op)?'Saving provider settings…':action==='providers.save'?'Provider saved. New conversations will use these settings.':'Provider removed.')}</p>})}
  <SettingsActions active={!!draft.detailOpen}>
   <button className="a-primary" disabled={!draft.module.trim()||!!error||pending||(usesKey&&keyMode==='environment'&&!/^[A-Za-z_][A-Za-z0-9_]*$/.test(envVar))} data-operation-pending={busy(saveOp)||undefined} aria-busy={busy(saveOp)||undefined} data-action="providers.save" onClick={save}><Check/>Save provider</button>
-  <button className="a-soft a-danger" disabled={!selected||pending} data-operation-pending={busy(operation('providers.remove'))||undefined} aria-busy={busy(operation('providers.remove'))||undefined} data-action="providers.remove" onClick={()=>run('providers.remove',{id:draft.id,scope})}><Trash2/>Remove</button>
+  <button className="a-soft a-danger" disabled={!selected||pending} data-operation-pending={busy(removeOp)||undefined} aria-busy={busy(removeOp)||undefined} data-action="providers.remove" onClick={()=>run('providers.remove',{id:removeTargetId,scope})}><Trash2/>Remove</button>
  </SettingsActions>
  {session&&selected&&<div className="a-provider-session"><NextMessageImpact impact={session.nextMessageImpact} kind={selectionImpact(session.nextMessageImpact,draft.id,draft.model)}/><button className="a-soft" disabled={!draft.model||selectionBlocked||pending} data-action="conversation.configure" onClick={async()=>{
   setSelectionNotice(null);

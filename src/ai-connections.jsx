@@ -4,7 +4,7 @@ import {ProviderKeyPreview} from './provider-key-preview';
 import {DeviceSignIn} from './device-sign-in';
 import {ChatGPTSignInChoice,chatGPTMode} from './chatgpt-sign-in';
 import React,{useEffect,useRef,useState,useContext} from 'react';
-import {Plus,ArrowLeft,RefreshCw,Sparkles,ExternalLink} from 'lucide-react';
+import {Plus,ArrowLeft,RefreshCw,Sparkles,ExternalLink,Pencil} from 'lucide-react';
 import {SettingsLink} from './settings-everyday';
 import {SettingsActions,SettingsLayoutContext} from './settings-layout';
 import {useSettingsDraft,useGuardedSettingsDraft} from './settings-drafts';
@@ -52,7 +52,7 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
  const authMode=chatGPTMode(d.authMode||selected?.config?.auth_mode);
  const loginArgs={id:d.id,authMode,scope:scope};
  const draftIdentity=identity(d);
- const [privateKey,setPrivateKey]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[pending,setPending]=useState(null),[completed,setCompleted]=useState(false),[transitionPending,setTransitionPending]=useState(false);
+ const [privateKey,setPrivateKey]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[pending,setPending]=useState(null),[completed,setCompleted]=useState(false),[transitionPending,setTransitionPending]=useState(false),[renaming,setRenaming]=useState(false),[renameDraft,setRenameDraft]=useState('');
  // An agent may select a different connection while this component stays
  // mounted. A private key belongs only to the exact editor that received it.
  const key=privateKey?.identity===draftIdentity?privateKey.value:'';
@@ -68,7 +68,7 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;requestVersion.current++}},[]);
  // A completed removal returns to the empty list. Keep its result there;
  // opening another editor still clears the previous connection's notice.
- useEffect(()=>{requestVersion.current++;setPrivateKey(null);setCompleted(false);setPending(null);setError('');if(d.id||step!=='list')setNotice('');sending.current=false;},[draftIdentity]);
+ useEffect(()=>{requestVersion.current++;setPrivateKey(null);setCompleted(false);setPending(null);setError('');setRenaming(false);setRenameDraft('');if(d.id||step!=='list')setNotice('');sending.current=false;},[draftIdentity]);
  useEffect(()=>{if(context.current!==session?.workspace){requestVersion.current++;context.current=session?.workspace;setCompleted(false);setKey('');setPending(null);sending.current=false;edit({step:'list',id:'',model:''});}act('providers.list',session?{sessionId:session.id}:{});act('providers.decisionModels',session?{sessionId:session.id}:{});act('routing.list');},[session?.workspace]);
  async function run(action,args={},next=''){
   if(sending.current)return;
@@ -119,6 +119,8 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
    if(next==='signin')run('providers.login',loginArgs);
    else if(next==='models')run('providers.models',{id:d.id});
    else if(next==='decisions'){edit({step:'decisions',saved:true});setNotice('Connection saved.');}
+  }else if(action==='providers.rename'){
+   setRenaming(false);setRenameDraft('');setNotice('Connection name saved.');
   }else if(action==='providers.remove'){
    setCompleted(false);setKey('');edit({step:'list',id:'',saved:false});setNotice('Connection removed. Chats that used it will need a replacement connection when resumed.');
   }else if(action==='providers.reorder'){setNotice('Preferred chat connection saved. Existing chats and model rules are unchanged.');
@@ -188,7 +190,12 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
   </>:<>
    <button className="a-link" data-action="view.update" disabled={busy} onClick={back}><ArrowLeft/>Back</button>
    {step==='services'?<><h4>Which service would you like to use?</h4><div className="a-everyday-list">{services.map(s=><SettingsLink key={s.module} disabled={busy} title={s.name} description={s.description} onClick={()=>choose(s)}/>)}</div><button className="a-link" data-action="view.update" onClick={advanced}>Other provider or custom endpoint</button></>:<>
-    <p className="a-ai-step">{step==='connect'?'1 · Connect':step==='model'?'2 · Choose a model':'Saved connection'}</p><h4>{labels.get(d.id)||service.name}</h4>
+    <p className="a-ai-step">{step==='connect'?'1 · Connect':step==='model'?'2 · Choose a model':'Saved connection'}</p>
+    {step==='detail'&&selected&&renaming?<form className="a-inline-form a-ai-rename" onSubmit={event=>{event.preventDefault();run('providers.rename',{id:d.id,label:renameDraft.trim(),scope},'rename')}}>
+     <input id={configId('ai-connection-name')} aria-label="Connection name" placeholder={service.name} maxLength={120} autoFocus disabled={busy} value={renameDraft} onChange={event=>setRenameDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();setRenaming(false);setRenameDraft('')}}}/>
+     <button type="submit" className="a-primary" data-action="providers.rename" disabled={busy}>{busy?'Saving…':'Save'}</button>
+     <button type="button" className="a-soft" disabled={busy} onClick={()=>{setRenaming(false);setRenameDraft('')}}>Cancel</button>
+    </form>:<div className="a-ai-heading"><h4>{labels.get(d.id)||service.name}</h4>{step==='detail'&&selected&&<button type="button" className="a-icon" aria-label="Rename connection" title="Rename connection" disabled={busy} onClick={()=>{setError('');setNotice('');setRenameDraft(selected.displayName||service.name);setRenaming(true)}}><Pencil aria-hidden="true"/></button>}</div>}
     {step==='detail'?<AIConnectionDetail selected={selected} service={service} state={state} session={session} act={act} busy={busy}
      onModel={()=>{edit({step:'model',settingDefault:true});run('providers.models',{id:d.id})}}
      onDecisions={()=>edit({step:'decisions'})}

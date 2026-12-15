@@ -15,11 +15,12 @@ export const settingsCatalog={
   {id:'ai',title:'AI connections',pages:[
    page('ai-connections','AI connections','Across workspaces on this Amplifier',{
     readActions:['providers.list','providers.decisionModels','providers.models','routing.list'],
-    writeActions:['providers.save','providers.remove','providers.reorder','providers.finishSetup','providers.login','providers.credentials'],
-    keywords:['AI service','provider','API key','account','default model'],
+    writeActions:['providers.save','providers.rename','providers.remove','providers.reorder','providers.finishSetup','providers.login','providers.credentials'],
+    keywords:['AI service','provider','API key','account','default model','rename connection'],
     sections:[section('AI connections',[
      control('Preferred chat connection',['AI service','default AI'],['providers.list'],['providers.reorder']),
      control('Connect AI',['connect account','sign in','API key'],['providers.list'],['providers.save','providers.login','providers.credentials']),
+     control('Rename connection',['connection name','custom label','display name'],['providers.list'],['providers.rename']),
      control('Choose a model',['model selection','available models'],['providers.list','providers.models'],['providers.finishSetup']),
     ])],
    }),
