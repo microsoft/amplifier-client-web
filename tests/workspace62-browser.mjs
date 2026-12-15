@@ -159,8 +159,10 @@ try{
   });
   await check('workspace-cleanup-review-only.'+width,['/surfaces/7/classes/2','/surfaces/7/classes/3'],async row=>{
    await show();await tab('Details');await enter(btn('Review workspace file cleanup'));
-   const field=page.getByRole('textbox',{name:'Confirm workspace folder path'}),confirm=btn('Permanently delete workspace files');
-   await expect(confirm).toBeDisabled();await field.fill('/literal/workspace/A/');await expect(confirm).toBeDisabled();
+   const field=page.getByRole('textbox',{name:'Type A to confirm, or paste the full folder path',exact:true}),confirm=btn('Permanently delete workspace files');
+   await expect(confirm).toBeDisabled();
+   for(const wrong of ['workspace','A/extra',' A','/literal/workspace/A/']){await field.fill(wrong);await expect(confirm).toBeDisabled()}
+   await field.fill('A');await expect(confirm).toBeEnabled();
    await field.fill('/literal/workspace/A');await expect(confirm).toBeEnabled();
    assert.deepEqual(await calls('workspace.deleteFilesPreview'),[{action:'workspace.deleteFilesPreview',args:{id:'literal-w1'}}]);
    await tab('Chats');assert.equal((await calls('workspace.deleteFiles')).length,0);

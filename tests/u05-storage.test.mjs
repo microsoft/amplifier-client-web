@@ -37,114 +37,141 @@ async function mount(Component,props){
   content:()=>text(tree.toJSON()),
  };
 }
-
-for(const [id,label,preset] of [
- ['U05-P01','Use seven-day temporary test cleanup','temporary-test-workspaces'],
- ['U05-P02','Use 30-day operation output cleanup','temporary-operation-output'],
-]){
- test(`${id} preset records exact revision and explicit refusal without changing saved policy`,async()=>{
-  storage();const calls=[];
-  const h=await mount(StorageCleanupSettings,{act:async(action,args,options)=>{calls.push({action,args,options});return action==='storage.cleanup.read'?{accepted:true,result:report}:refused}});
-  try{
-   await h.click(label);
-   assert.deepEqual(calls.at(-1).args,{expectedRevision:4,preset});
-   assert.equal(calls.at(-1).action,'storage.cleanup.applyPreset');
-   assert.ok(calls.at(-1).options.id);
-   assert.match(h.content(),/fixture refuses effects/);
-   assert.equal(h.field('Automatically clean').props.checked,false);
-   assert.equal(sessionStorage.getItem('amplifier-storage-cleanup-pending'),null);
-  }finally{await h.close()}
- });
+async function typeWorkspaceConfirmation(h,value){
+ const input=h.tree.root.findAllByType('input').find(node=>node.props.type==='text');
+ assert.ok(input,'workspace cleanup uses typed folder confirmation');
+ await act(async()=>input.props.onChange({target:{value}}));
 }
 
-test('U05-P03 unknown policy request preserves exact ID and args across remount/readback',async()=>{
+test('U05-P01 Clean up now runs against the saved revision without a preview gate',async()=>{
+ storage();const calls=[];
+ const h=await mount(StorageCleanupSettings,{act:async(action,args,options)=>{calls.push({action,args,options});return action==='storage.cleanup.read'?{accepted:true,result:report}:{accepted:true,result:{status:'completed',removedFileBytes:256}}}});
+ try{
+  await h.click('Clean up now');
+  assert.deepEqual(calls.map(call=>call.action),['storage.cleanup.read','storage.cleanup.run']);
+  assert.deepEqual(calls.at(-1).args,{expectedRevision:4});
+  assert.ok(calls.at(-1).options.id);
+  assert.match(h.content(),/Cleanup finished\. Removed 256 B of unused file content\./);
+ }finally{await h.close()}
+});
+
+test('U05-P02 optional inspection does not disable Clean up now for an empty or stale preview',async()=>{
+ for(const result of [
+  {...preview,complete:true,protectedMeasurementComplete:true,selectedFileBytes:0},
+  {...preview,policy:{...policy,revision:3}},
+ ]){
+  storage();const calls=[];
+  const h=await mount(StorageCleanupSettings,{act:async(action,args)=>{calls.push({action,args});return {accepted:true,result:action==='storage.cleanup.read'?report:result}}});
+  try{
+   assert.equal(h.button('Clean up now').props.disabled,false);
+   await h.click('Review unused copies');
+   assert.equal(calls.at(-1).action,'storage.cleanup.preview');
+   assert.equal(h.button('Clean up now').props.disabled,false,'preview completeness and revision never gate cleanup');
+  }finally{await h.close()}
+ }
+});
+
+test('U05-P03 unknown cleanup request preserves exact ID and args across remount/readback',async()=>{
  const saved=storage(),calls=[];let check=false;
  const dispatch=async(action,args,options)=>{
   calls.push({action,args,options});
   if(action==='storage.cleanup.read')return {accepted:true,result:report};
-  return check?{accepted:true,result:report}:{unconfirmed:true,status:503,error:'Synthetic acknowledgement unknown'};
+  return check?{accepted:true,result:{status:'completed',removedFileBytes:128}}:{unconfirmed:true,status:503,error:'Synthetic acknowledgement unknown'};
  };
  let h=await mount(StorageCleanupSettings,{act:dispatch});
  try{
-  await h.click('Use seven-day temporary test cleanup');
+  await h.click('Clean up now');
   const intent=JSON.parse(saved.get('amplifier-storage-cleanup-pending'));
-  assert.equal(intent.action,'storage.cleanup.applyPreset');
-  assert.equal(h.button('Use 30-day operation output cleanup').props.disabled,true);
+  assert.equal(intent.action,'storage.cleanup.run');
+  assert.deepEqual(intent.args,{expectedRevision:4});
+  assert.equal(h.button('Review unused copies').props.disabled,true);
   await h.close();h=await mount(StorageCleanupSettings,{act:dispatch});
-  assert.equal(calls.filter(c=>c.action==='storage.cleanup.applyPreset').length,1,'mount only reads');
+  assert.equal(calls.filter(c=>c.action==='storage.cleanup.run').length,1,'mount only reads');
   check=true;await h.click('Check the same request');
-  const effects=calls.filter(c=>c.action==='storage.cleanup.applyPreset');
+  const effects=calls.filter(c=>c.action==='storage.cleanup.run');
   assert.equal(effects.length,2);
   assert.deepEqual(effects[0],effects[1],'explicit check binds exact original request, not a fresh effect');
   assert.equal(saved.has('amplifier-storage-cleanup-pending'),false);
  }finally{await h.close()}
 });
 
-test('U05-P04 unavailable browser recovery storage refuses submission',async()=>{
+test('U05-P04 unavailable browser recovery storage refuses cleanup submission',async()=>{
  storage();const calls=[];
  const h=await mount(StorageCleanupSettings,{act:async action=>{calls.push(action);return {accepted:true,result:report}}});
  try{
   globalThis.sessionStorage.setItem=()=>{throw Error('not available')};
-  await h.click('Use seven-day temporary test cleanup');
+  await h.click('Clean up now');
   assert.deepEqual(calls,['storage.cleanup.read']);
   assert.match(h.content(),/Nothing was submitted/);
  }finally{await h.close()}
 });
 
-for(const [id,variant,enabled] of [
- ['U05-C01',preview,true],
- ['U05-C02',{...preview,complete:true,protectedMeasurementComplete:true,selectedFileBytes:0},false],
- ['U05-C03',{...preview,policy:{...policy,revision:3}},false],
+for(const [id,variant] of [
+ ['U05-C01',preview],
+ ['U05-C02',{...preview,complete:true,protectedMeasurementComplete:true,selectedFileBytes:0}],
+ ['U05-C03',{...preview,policy:{...policy,revision:3}}],
 ]){
- test(`${id} eligible limited protected and stale policy preview gates`,async()=>{
+ test(`${id} optional preview does not gate direct cleanup`,async()=>{
   storage();const calls=[];
-  const h=await mount(StorageCleanupSettings,{act:async(action,args)=>{calls.push({action,args});return {accepted:true,result:action==='storage.cleanup.read'?report:variant}}});
+  const h=await mount(StorageCleanupSettings,{act:async(action,args)=>{calls.push({action,args});return {accepted:true,result:action==='storage.cleanup.read'?report:action==='storage.cleanup.preview'?variant:{status:'completed',removedFileBytes:128}}}});
   try{
+   assert.equal(h.button('Clean up now').props.disabled,false);
    await h.click('Review unused copies');
-   assert.equal(h.button('Clean unused copies now').props.disabled,!enabled);
-   assert.match(h.content(),/Live copy: active worker/);
-   if(!variant.complete)assert.match(h.content(),/inspection was limited/);
-   assert.deepEqual(calls.map(c=>c.action),['storage.cleanup.read','storage.cleanup.preview']);
+   assert.equal(h.button('Clean up now').props.disabled,false);
+   if(variant.protected?.length)assert.match(h.content(),/Live copy: active worker/);
+   if(!variant.complete)assert.match(h.content(),/This check was limited/);
+   await h.click('Clean up now');
+   assert.deepEqual(calls.map(c=>c.action),['storage.cleanup.read','storage.cleanup.preview','storage.cleanup.run']);
+   assert.deepEqual(calls.at(-1).args,{expectedRevision:4});
   }finally{await h.close()}
  });
 }
 
-test('U05-C04 dirty edits fence reviewed cleanup, projected partial report is not completion',async()=>{
- storage();
- const h=await mount(StorageCleanupSettings,{act:async action=>({accepted:true,result:action==='storage.cleanup.read'?{...report,lastCleanup:{status:'partial',removedFileBytes:512}}:preview})});
+test('U05-C04 unsaved retention edits do not gate cleanup and use the saved revision',async()=>{
+ storage();const calls=[];
+ const h=await mount(StorageCleanupSettings,{act:async(action,args)=>{calls.push({action,args});return {accepted:true,result:action==='storage.cleanup.read'?{...report,lastCleanup:{status:'partial',removedFileBytes:512}}:{status:'completed',removedFileBytes:256}}}});
  try{
-  await h.click('Review unused copies');
-  await act(async()=>h.field('Automatically clean').props.onChange({target:{checked:true}}));
-  assert.equal(h.button('Clean unused copies now').props.disabled,true);
-  assert.match(h.content(),/Last cleanup: partial/);
-  assert.doesNotMatch(h.content(),/Cleanup completed/);
+  await act(async()=>h.field('Automatic storage cleanup').props.onChange({target:{checked:true}}));
+  assert.match(h.content(),/Cleanup was partial\. The receipt reports 512 B removed from unused file content\./);
+  assert.equal(h.button('Clean up now').props.disabled,false);
+  await h.click('Clean up now');
+  assert.deepEqual(calls.at(-1),{action:'storage.cleanup.run',args:{expectedRevision:4}});
+  assert.match(h.content(),/Cleanup finished\. Removed 256 B of unused file content/);
  }finally{await h.close()}
 });
 
-test('U05-W01 workspace requires exact path and carries exact token; refusal invalidates review',async()=>{
- const calls=[];
- const h=await mount(WorkspaceCleanup,{id:'workspace-A',act:async(action,args)=>{calls.push({action,args});return action.endsWith('Preview')?{accepted:true,result:review}:refused}});
- try{
-  await h.click('Review workspace file cleanup');
-  const input=()=>h.tree.root.findByProps({'aria-label':'Confirm workspace folder path'});
-  for(const value of ['/fixture',' /fixture/project','/fixture/project/']){
-   await act(async()=>input().props.onChange({target:{value}}));
-   assert.equal(h.button('Permanently delete workspace files').props.disabled,true);
-  }
-  await act(async()=>input().props.onChange({target:{value:review.path}}));
-  await h.click('Permanently delete workspace files');
-  assert.deepEqual(calls.at(-1),{action:'workspace.deleteFiles',args:{id:'workspace-A',confirmationToken:review.token,confirmationPath:review.path}});
-  assert.ok(!h.button('Permanently delete workspace files'),'explicitly refused attempt invalidates its review');
-  assert.match(h.content(),/fixture refuses effects/);
- }finally{await h.close()}
-});
+for(const [kind,workspace] of [
+ ['managed',review],
+ ['external',{...review,path:'/fixture/project/A',managed:false}],
+]){
+ const folderName=workspace.path.split(/[\\/]+/).filter(Boolean).at(-1);
+ for(const [confirmationKind,value] of [['folder-name',folderName],['full-path',workspace.path]]){
+  test(`U05-W01 ${kind} workspace accepts exact ${confirmationKind} only and carries the reviewed identity`,async()=>{
+   const calls=[];
+   const h=await mount(WorkspaceCleanup,{id:'workspace-A',act:async(action,args)=>{calls.push({action,args});return action.endsWith('Preview')?{accepted:true,result:workspace}:refused}});
+   try{
+    await h.click('Review workspace file cleanup');
+    const input=()=>h.field(`Type ${folderName} to confirm, or paste the full folder path`);
+    assert.equal(input().props.type,'text');
+    for(const wrong of [`${folderName}-wrong`,`${folderName}/extra`,` ${folderName}`,`${workspace.path}/`]){
+     await act(async()=>input().props.onChange({target:{value:wrong}}));
+     assert.equal(h.button('Permanently delete workspace files').props.disabled,true,`${kind}: rejected ${wrong}`);
+    }
+    await act(async()=>input().props.onChange({target:{value}}));
+    await h.click('Permanently delete workspace files');
+    assert.deepEqual(calls.at(-1),{action:'workspace.deleteFiles',args:{id:'workspace-A',confirmationToken:workspace.token,confirmationPath:workspace.path}});
+    assert.ok(!h.button('Permanently delete workspace files'),'explicit refusal invalidates the reviewed token');
+   }finally{await h.close()}
+  });
+ }
+}
 
 test('U05-W02 same-tick workspace confirmation gestures cannot duplicate submission',async()=>{
  const finishes=[];let count=0;
  const h=await mount(WorkspaceCleanup,{id:'workspace-A',act:async action=>action.endsWith('Preview')?{accepted:true,result:review}:new Promise(resolve=>{count++;finishes.push(resolve)})});
  try{
   await h.click('Review workspace file cleanup');
-  await act(async()=>h.tree.root.findByProps({'aria-label':'Confirm workspace folder path'}).props.onChange({target:{value:review.path}}));
+  await typeWorkspaceConfirmation(h,'project');
   const gesture=h.button('Permanently delete workspace files').props.onClick;
   await act(async()=>{void gesture();void gesture()});
   assert.equal(count,1);
@@ -156,7 +183,7 @@ test('U05-W03 failed workspace re-review cannot leave the previous confirmation 
  const h=await mount(WorkspaceCleanup,{id:'workspace-A',act:async()=>++reads===1?{accepted:true,result:review}:refused});
  try{
   await h.click('Review workspace file cleanup');
-  await act(async()=>h.tree.root.findByProps({'aria-label':'Confirm workspace folder path'}).props.onChange({target:{value:review.path}}));
+  await typeWorkspaceConfirmation(h,'project');
   await h.click('Review workspace file cleanup');
   assert.ok(!h.button('Permanently delete workspace files'));
   assert.match(h.content(),/fixture refuses effects/);
@@ -167,7 +194,7 @@ test('U05-W04 interrupted workspace cleanup reports exact residual path, never c
  const h=await mount(WorkspaceCleanup,{id:'workspace-A',act:async action=>({accepted:true,result:action.endsWith('Preview')?review:{status:'interrupted',message:'Synthetic interruption; inspect retained folder',cleanupPath:'/fixture/residual'}})});
  try{
   await h.click('Review workspace file cleanup');
-  await act(async()=>h.tree.root.findByProps({'aria-label':'Confirm workspace folder path'}).props.onChange({target:{value:review.path}}));
+  await typeWorkspaceConfirmation(h,'project');
   await h.click('Permanently delete workspace files');
   assert.match(h.content(),/Synthetic interruption/);assert.match(h.content(),/\/fixture\/residual/);
   assert.doesNotMatch(h.content(),/Workspace files deleted/);assert.ok(!h.button('Permanently delete workspace files'));
@@ -183,7 +210,7 @@ test('U05-W05 unknown workspace acknowledgement fences this mounted review witho
  }});
  try{
   await h.click('Review workspace file cleanup');
-  await act(async()=>h.tree.root.findByProps({'aria-label':'Confirm workspace folder path'}).props.onChange({target:{value:review.path}}));
+  await typeWorkspaceConfirmation(h,'project');
   await h.click('Permanently delete workspace files');
   assert.match(h.content(),/outcome is unknown/);
   assert.equal(h.button('Permanently delete workspace files').props.disabled,true);
@@ -200,7 +227,7 @@ test('U05-W06 follow-up state refusal cannot be mistaken for workspace deletion 
  }});
  try{
   await h.click('Review workspace file cleanup');
-  await act(async()=>h.tree.root.findByProps({'aria-label':'Confirm workspace folder path'}).props.onChange({target:{value:review.path}}));
+  await typeWorkspaceConfirmation(h,'project');
   await h.click('Permanently delete workspace files');
   assert.equal(h.button('Permanently delete workspace files')?.props.disabled,true);
   assert.equal(h.button('Review workspace file cleanup').props.disabled,true);
@@ -233,13 +260,19 @@ test('U05-BK01 older backup duplicate confirmation is single-flight and refusal 
  }finally{await act(async()=>finishes.forEach(finish=>finish(refused)));await h.close()}
 });
 
-test('U05-P05 clean revision mismatch always offers saved-policy recovery',async()=>{
- storage();let reads=0;
- const h=await mount(StorageCleanupSettings,{act:async()=>({accepted:true,result:{policy:{...policy,revision:++reads===1?4:5}}})});
+test('U05-P05 a 409 refreshes saved policy while preserving edits for discard',async()=>{
+ storage();let reads=0;const calls=[];
+ const h=await mount(StorageCleanupSettings,{act:async(action,args)=>{calls.push({action,args});if(action==='storage.cleanup.read')return {accepted:true,result:{policy:{...policy,revision:++reads===1?4:5}}};return {accepted:false,status:409,error:'Synthetic revision conflict'}}});
  try{
-  await h.click('Reload cleanup settings');
-  await h.click('Discard edits and use saved settings');
-  assert.equal(h.button('Use seven-day temporary test cleanup').props.disabled,false);
+  await act(async()=>h.field('Automatic storage cleanup').props.onChange({target:{checked:true}}));
+  await h.click('Save');
+  assert.deepEqual(calls.map(call=>call.action),['storage.cleanup.read','storage.cleanup.save','storage.cleanup.read']);
+  assert.equal(h.button('Save').props.disabled,true,'edits remain visible but cannot overwrite a newer revision');
+  assert.match(h.content(),/Settings changed elsewhere/);
+  assert.equal(h.field('Automatic storage cleanup').props.checked,true);
+  await h.click('Discard');
+  assert.equal(h.field('Automatic storage cleanup').props.checked,false,'discard uses the latest saved policy');
+  assert.equal(h.button('Save'),undefined);
  }finally{await h.close()}
 });
 
@@ -250,21 +283,21 @@ test('U05-P06 malformed 409 acknowledgement retains pending identity rather than
   throw Object.assign(Error('Synthetic unreadable acknowledgement'),{status:409,unconfirmed:true});
  }});
  try{
-  await h.click('Use 30-day operation output cleanup');
+  await h.click('Clean up now');
   assert.ok(saved.has('amplifier-storage-cleanup-pending'));
   assert.ok(h.button('Check the same request'));
-  assert.equal(h.button('Use seven-day temporary test cleanup').props.disabled,true);
+  assert.equal(h.button('Review unused copies').props.disabled,true);
  }finally{await h.close()}
 });
 
-test('U05-P07 two same-render policy gestures share one in-flight request',async()=>{
+test('U05-P07 two same-render cleanup gestures share one in-flight request',async()=>{
  storage();const finishes=[],calls=[];
  const h=await mount(StorageCleanupSettings,{act:async(action,args,options)=>{
   if(action==='storage.cleanup.read')return {accepted:true,result:report};
   calls.push({action,args,options});return new Promise(resolve=>finishes.push(resolve));
  }});
  try{
-  const gesture=h.button('Use seven-day temporary test cleanup').props.onClick;
+  const gesture=h.button('Clean up now').props.onClick;
   await act(async()=>{void gesture();void gesture()});
   assert.equal(calls.length,1);
  }finally{await act(async()=>finishes.forEach(finish=>finish(refused)));await h.close()}
@@ -277,10 +310,10 @@ test('U05-P10 follow-up state read refusal retains the original cleanup request 
   throw Object.assign(Error('Synthetic following state read refused'),{requestPath:'/api/state',status:403,accepted:false});
  }});
  try{
-  await h.click('Use seven-day temporary test cleanup');
+  await h.click('Clean up now');
   assert.ok(saved.has('amplifier-storage-cleanup-pending'));
   assert.ok(h.button('Check the same request'));
-  assert.equal(h.button('Use 30-day operation output cleanup').props.disabled,true);
+  assert.equal(h.button('Review unused copies').props.disabled,true);
  }finally{await h.close()}
 });
 
@@ -292,33 +325,45 @@ for(const [id,accepted] of [['U05-P08',false],['U05-P09',true]]){
    return action==='storage.cleanup.read'?{accepted:true,result:report}:accepted?{accepted:true,result:{policy:{...policy,...args,revision:5}}}:refused;
   }});
   try{
-   await act(async()=>h.field('Automatically clean').props.onChange({target:{checked:true}}));
-   await h.click('Save cleanup settings');
+   await act(async()=>h.field('Automatic storage cleanup').props.onChange({target:{checked:true}}));
+   await h.click('Save');
    assert.deepEqual(calls.at(-1).args,{expectedRevision:4,enabled:true,keepDays:14,maxUnusedBytes:0,workspaceArchiveKeepDays:null,operationOutputKeepDays:null});
-   assert.equal(h.field('Automatically clean').props.checked,true);
-   if(accepted){assert.equal(h.button('Save cleanup settings').props.disabled,true);assert.match(h.content(),/Cleanup settings saved/)}
-   else{assert.equal(h.button('Save cleanup settings').props.disabled,false);assert.match(h.content(),/fixture refuses effects/)}
+   assert.equal(h.field('Automatic storage cleanup').props.checked,true);
+   if(accepted){assert.equal(h.button('Save'),undefined);assert.match(h.content(),/Cleanup settings saved/)}
+   else{assert.equal(h.button('Save').props.disabled,false);assert.match(h.content(),/fixture refuses effects/)}
   }finally{await h.close()}
  });
 }
 
-for(const [id,status] of [['U05-C05','completed'],['U05-C06','partial'],['U05-C07','unknown']]){
- test(`${id} synthetic ${status} cleanup receipt remains distinct and unknown keeps recovery ID`,async()=>{
+for(const [id,result,pattern,settled] of [
+ ['U05-C05',{status:'completed',removedFileBytes:512},/Cleanup finished\. Removed 512 B of unused file content/,true],
+ ['U05-C06',{status:'partial',removedFileBytes:512},/Cleanup was partial\. The receipt reports 512 B removed from unused file content/,true],
+ ['U05-C07',{removedFileBytes:512},/outcome is not confirmed/,false],
+ ['U05-C08',{status:'deferred'},/Cleanup was deferred while an update or settings change is in progress\. Existing files were kept/,true],
+ ['U05-C09',{status:'interrupted'},/Cleanup stopped early\. Its receipt was saved; do not replay this request/,true],
+ ['U05-C10',{status:'needs-inspection'},/Cleanup needs inspection\. Its receipt was saved; do not replay this request/,true],
+ ['U05-C11',{status:'failed',removedFileBytes:128},/Cleanup failed\. The receipt reports 128 B removed from unused file content/,true],
+ ['U05-C12',{status:'disabled'},/Cleanup did not run because it is disabled/,true],
+]){
+ test(`${id} synthetic cleanup receipt ${settled?'settles':'without status retains'} request identity`,async()=>{
   const saved=storage(),calls=[];
   const h=await mount(StorageCleanupSettings,{act:async(action,args,options)=>{
    calls.push({action,args,options});
-   return {accepted:true,result:action==='storage.cleanup.read'?report:action==='storage.cleanup.preview'?preview:{status,removedFileBytes:512}};
+   return {accepted:true,result:action==='storage.cleanup.read'?report:action==='storage.cleanup.preview'?preview:result};
   }});
   try{
-   await h.click('Review unused copies');await h.click('Clean unused copies now');
+   await h.click('Clean up now');
    assert.deepEqual(calls.at(-1).args,{expectedRevision:4});
    assert.equal(calls.filter(c=>c.action==='storage.cleanup.run').length,1);
-   if(status==='completed')assert.match(h.content(),/Cleanup completed/);
-   else assert.doesNotMatch(h.content(),/Cleanup completed/);
-   if(status==='unknown'){
+   assert.match(h.content(),pattern);
+   if(!settled){
     assert.ok(saved.has('amplifier-storage-cleanup-pending'));
     assert.ok(h.button('Check the same request'));
-   }else assert.equal(saved.has('amplifier-storage-cleanup-pending'),false);
+   }else{
+    assert.equal(saved.has('amplifier-storage-cleanup-pending'),false);
+    assert.equal(h.button('Check the same request'),undefined);
+    assert.ok(h.button('Clean up now'));
+   }
   }finally{await h.close()}
  });
 }
@@ -423,5 +468,21 @@ test('U05-S01 storage measurement refusal exposes refresh without fabricated tot
   await h.click('Refresh storage');
   assert.equal(calls.filter(c=>c.action==='storage.inspect').length,2);
   assert.ok(calls.filter(c=>c.action==='storage.inspect').every(c=>c.args.progressive===true));
+ }finally{await h.close()}
+});
+
+test('U05-S02 overview keeps the storage map and collapses saved test and tool details',async()=>{
+ storage();const calls=[];
+ const h=await mount(StorageSettings,{act:async(action,args)=>{calls.push({action,args});return action==='storage.inspect'?{accepted:true,result:{label:'Storage',bytes:4096,rows:[{id:'workspaces',label:'Workspace folders',bytes:4096,description:'fixture'}]}}:{accepted:true,result:report}}});
+ try{
+  assert.ok(h.tree.root.findByProps({className:'a-storage-summary'}));
+  assert.ok(h.tree.root.findByProps({className:'a-storage-donut'}));
+  assert.ok(h.tree.root.findByProps({className:'a-storage-categories'}));
+  assert.ok(h.tree.root.findAllByType('nav').some(node=>node.props['aria-label']==='Storage navigation'));
+  const saved=h.tree.root.findAllByType('summary').find(node=>text(node)==='Saved test & tool storage');
+  assert.ok(saved,'saved test and tool storage has a named disclosure');
+  assert.notEqual(saved.parent.props.open,true,'the dense details start collapsed');
+  assert.match(h.content(),/Deleting work always starts with a review\. Automatic cleanup removes old app versions and temporary caches while keeping your chats and code safe\./);
+  assert.equal(calls.some(call=>call.action==='storage.cleanup.evidence'),false,'the disclosure does not fetch details until requested');
  }finally{await h.close()}
 });

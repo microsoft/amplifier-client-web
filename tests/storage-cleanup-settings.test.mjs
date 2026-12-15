@@ -10,22 +10,86 @@ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>vite.close());
 const policy={revision:1,enabled:false,keepDays:14,maxUnusedBytes:0,workspaceArchiveKeepDays:null,operationOutputKeepDays:null};
 
-test('cleanup save, reload, discard and review share a bounded action group without changing draft semantics',async()=>{
+test('the cleanup toggle is plain English, clean up runs directly, and retention edits stay separate',async()=>{
  let root;const calls=[],storage=new Map();
  globalThis.sessionStorage={getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
- const dispatch=async(name,args)=>{calls.push({name,args});assert.equal(name,'storage.cleanup.read','this test never changes cleanup policy or deletes data');return {accepted:true,result:{policy}}};
+ const dispatch=async(name,args)=>{calls.push({name,args});if(name==='storage.cleanup.read')return {accepted:true,result:{policy}};if(name==='storage.cleanup.run')return {accepted:true,result:{status:'completed',removedFileBytes:1024**3}};if(name==='storage.cleanup.preview')return {accepted:true,result:{unusedFileBytes:2048,selectedFileBytes:1024,protectedFileBytes:0,complete:true,protectedMeasurementComplete:true,rows:[],protected:[],protectedCount:0}};return {accepted:false,error:'unexpected action'}};
  try{
   await act(async()=>{root=create(React.createElement(StorageCleanupSettings,{act:dispatch}))});
-  const group=()=>root.root.findByProps({className:'a-dialog-actions a-control-actions'});
-  const text=node=>node.children.join('');
-  assert.deepEqual(group().findAllByType('button').map(text),['Save cleanup settings','Reload cleanup settings','Review unused copies']);
-  await act(async()=>root.root.findAllByType('input').find(node=>node.props.type==='checkbox').props.onChange({target:{checked:true}}));
-  assert.deepEqual(group().findAllByType('button').map(text),['Save cleanup settings','Reload cleanup settings','Discard edits and use saved settings','Review unused copies']);
-  assert.equal(group().findAllByType('button')[0].props.disabled,false);
-  await act(async()=>group().findAllByType('button').find(node=>text(node)==='Discard edits and use saved settings').props.onClick());
-  assert.equal(root.root.findAllByType('input').find(node=>node.props.type==='checkbox').props.checked,false);
-  assert.equal(group().findAllByType('button')[0].props.disabled,true);
-  assert.deepEqual(calls,[{name:'storage.cleanup.read',args:{}}]);
+  const label=node=>node.children.map(child=>typeof child==='string'?child:label(child)).join('');
+  const button=name=>root.root.findAllByType('button').find(node=>label(node)===name);
+  const toggle=root.root.findAllByType('input').find(node=>node.props.type==='checkbox'&&node.props['aria-labelledby']);
+  assert.equal(label(root.root.findByProps({id:toggle.props['aria-labelledby']})),'Automatic storage cleanup');
+  assert.equal(label(root.root.findByProps({id:toggle.props['aria-describedby']})),'Automatically removes old app versions, temporary caches, and unused files. Your chats and saved work stay safe.');
+  assert.equal(toggle.props.checked,false);
+  await act(async()=>button('Clean up now').props.onClick());
+  assert.deepEqual(calls.slice(0,2),[{name:'storage.cleanup.read',args:{}},{name:'storage.cleanup.run',args:{expectedRevision:1}}]);
+  assert.match(label(root.root),/Cleanup finished\. Removed 1\.00 GB of unused file content\./);
+  await act(async()=>button('Review unused copies').props.onClick());
+  assert.equal(calls.at(-1).name,'storage.cleanup.preview','inspection remains optional');
+  await act(async()=>toggle.props.onChange({target:{checked:true}}));
+  assert.ok(button('Save'),'Save appears only when an edit is dirty');
+  assert.ok(button('Discard'));
+  assert.equal(button('Clean up now').props.disabled,false,'cleanup remains available with unsaved retention edits');
+  await act(async()=>button('Discard').props.onClick());
+  assert.equal(root.root.findAllByType('input').find(node=>node.props.type==='checkbox'&&node.props['aria-labelledby']).props.checked,false);
+  assert.equal(button('Save'),undefined);
+  assert.deepEqual(calls.map(call=>call.name),['storage.cleanup.read','storage.cleanup.run','storage.cleanup.preview']);
+ }finally{await act(async()=>root?.unmount())}
+});
+
+test('known cleanup receipts settle pending requests and keep status copy grounded in receipt facts',async()=>{
+ const outcomes=[
+  {result:{status:'completed',removedFileBytes:1024},message:/Cleanup finished\. Removed 1\.0 KB of unused file content\./},
+  {result:{status:'partial',removedFileBytes:512},message:/Cleanup was partial\. The receipt reports 512 B removed from unused file content\./},
+  {result:{status:'failed',removedFileBytes:0},message:/Cleanup failed\. The receipt reports 0 B removed from unused file content\./},
+  {result:{status:'deferred',detail:'Cleanup was deferred for a synthetic settings change.'},message:/Cleanup was deferred for a synthetic settings change\./,saved:/Cleanup was deferred for a synthetic settings change\./},
+  {result:{status:'deferred'},message:/Cleanup was deferred while an update or settings change is in progress\. Existing files were kept\./},
+  {result:{status:'interrupted'},message:/Cleanup stopped early\. Its receipt was saved; do not replay this request\./},
+  {result:{status:'needs-inspection'},message:/Cleanup needs inspection\. Its receipt was saved; do not replay this request\./},
+  {result:{status:'disabled'},message:/Cleanup did not run because it is disabled\./},
+ ];
+ for(const {result,message,saved} of outcomes){
+  let root;const storage=new Map();
+  globalThis.sessionStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)};
+  const content=()=>root.root.findAllByType('p').map(node=>node.children.map(child=>typeof child==='string'?child:'').join('')).join('\n');
+  const button=name=>root.root.findAllByType('button').find(node=>node.children.map(child=>typeof child==='string'?child:'').join('')===name);
+  const dispatch=async name=>{
+   if(name==='storage.cleanup.read')return {accepted:true,result:{policy}};
+   if(name==='storage.cleanup.run')return {accepted:true,result};
+   if(name==='storage.cleanup.preview')return {accepted:true,result:{unusedFileBytes:0,selectedFileBytes:0,protectedFileBytes:0,complete:true,protectedMeasurementComplete:true,rows:[],protected:[],protectedCount:0}};
+   return {accepted:false,error:'unexpected action'};
+  };
+  try{
+   await act(async()=>{root=create(React.createElement(StorageCleanupSettings,{act:dispatch}))});
+   await act(async()=>button('Clean up now').props.onClick());
+   assert.equal(storage.has('amplifier-storage-cleanup-pending'),false,result.status);
+   assert.equal(button('Check the same request'),undefined,result.status);
+   assert.ok(button('Clean up now'),result.status);
+   assert.match(content(),message,result.status);
+  await act(async()=>button('Review unused copies').props.onClick());
+  assert.match(content(),saved||message,'the settled receipt remains available after its immediate notice');
+  }finally{await act(async()=>root?.unmount())}
+ }
+});
+
+test('dirty Advanced retention actions are rendered outside the collapsible disclosure',async()=>{
+ let root;globalThis.sessionStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
+ const text=node=>node.children.map(child=>typeof child==='string'?child:'').join('');
+ const button=name=>root.root.findAllByType('button').find(node=>text(node)===name);
+ try{
+  await act(async()=>root=create(React.createElement(StorageCleanupSettings,{act:async()=>({accepted:true,result:{policy}})})));
+  const disclosure=()=>root.root.findAllByType('details').find(node=>node.props.className==='a-storage-advanced');
+  assert.ok(disclosure());
+  assert.equal(button('Save'),undefined);
+  const keepDays=root.root.findAllByType('input').find(node=>node.props.type==='number'&&node.props.value===14);
+  await act(async()=>keepDays.props.onChange({target:{value:'21'}}));
+  assert.equal(button('Save').parent.props.className,'a-dialog-actions a-control-actions');
+  assert.equal(button('Discard').parent.props.className,'a-dialog-actions a-control-actions');
+  assert.equal(disclosure().findAllByType('button').some(node=>text(node)==='Save'||text(node)==='Discard'),false);
+  await act(async()=>button('Discard').props.onClick());
+  assert.equal(button('Save'),undefined);
+  assert.equal(button('Discard'),undefined);
  }finally{await act(async()=>root?.unmount())}
 });
 
@@ -65,22 +129,22 @@ test('cleanup validation explains correction, preserves blank drafts and prevent
  try{
   await act(async()=>root=create(React.createElement(StorageCleanupSettings,{act:async(name,args)=>{calls.push([name,args]);return {accepted:true,result:{policy}}}})));
   for(const [label,values] of [
-   ['Keep unused copies for days',['','-1','0.5','3651']],
-   ['Size target for unused copies (GiB)',['','-1','100000000000']],
+   ['Keep unused files for days',['','-1','0.5','3651']],
+   ['Size limit for unused files (GB)',['','-1','100000000000']],
   ]){
    for(const value of values){
     await act(async()=>field(label).props.onChange({target:{value}}));
     assert.equal(field(label).props['aria-invalid'],true);
     assert.match(root.root.findByProps({id:field(label).props['aria-describedby']}).children.join(''),/Enter/);
     if(value==='')assert.equal(field(label).props.value,'','empty size is not rendered as zero');
-    assert.equal(button('Save cleanup settings').props.disabled,true);
-    await act(async()=>button('Save cleanup settings').props.onClick());
+    assert.equal(button('Save').props.disabled,true);
+    await act(async()=>button('Save').props.onClick());
     assert.deepEqual(calls.map(([name])=>name),['storage.cleanup.read']);
    }
    await act(async()=>field(label).props.onChange({target:{value:'0'}}));
    assert.equal(field(label).props['aria-invalid'],undefined,'zero duration/size remains supported');
   }
-  for(const [toggle,label] of [['Expire temporary test workspace copies','Keep temporary test workspaces for days'],['Expire saved operation output','Keep operation output for days']]){
+  for(const [toggle,label] of [['Remove temporary test workspaces','Keep temporary test workspaces for days'],['Remove saved operation output','Keep saved operation output for days']]){
    await act(async()=>field(toggle).props.onChange({target:{checked:true}}));
    for(const value of ['','0','1.5','3651']){
     await act(async()=>field(label).props.onChange({target:{value}}));
@@ -104,10 +168,10 @@ test('a cleanup field keeps one name while it is valid, invalid and corrected; i
  try{
   await act(async()=>root=create(React.createElement(StorageCleanupSettings,{act:async()=>({accepted:true,result:{policy}})})));
   for(const [name,invalid,valid,switchOn] of [
-   ['Keep unused copies for days','-1','14',null],
-   ['Size target for unused copies (GiB)','-1','2',null],
-   ['Keep temporary test workspaces for days','0','45','Expire temporary test workspace copies'],
-   ['Keep operation output for days','0','45','Expire saved operation output'],
+   ['Keep unused files for days','-1','14',null],
+   ['Size limit for unused files (GB)','-1','2',null],
+   ['Keep temporary test workspaces for days','0','45','Remove temporary test workspaces'],
+   ['Keep saved operation output for days','0','45','Remove saved operation output'],
   ]){
    if(switchOn)await act(async()=>toggle(switchOn).props.onChange({target:{checked:true}}));
    const input=()=>label(name).findByType('input');
@@ -129,7 +193,8 @@ test('a cleanup field keeps one name while it is valid, invalid and corrected; i
  }finally{await act(async()=>root?.unmount())}
 });
 
-test('the message beside a cleanup field keeps the label colour',async()=>{
+test('storage feedback and dirty-action styles remain present',async()=>{
  const css=await readFile(new URL('../src/storage-settings.css',import.meta.url),'utf8');
  assert.ok(css.includes('#amp-one .a-storage .a-storage-field-message{color:var(--a-muted)}'));
+ assert.ok(css.includes('#amp-one .a-storage-cleanup-settings>.a-dialog-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}'));
 });

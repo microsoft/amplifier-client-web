@@ -186,7 +186,7 @@ try{
     await measure(cell,'breadcrumb',breadcrumb);
     await page.keyboard.press('Space');
     await expect(category).toBeVisible();
-    await observeHeading(page,cell,'breadcrumbHandoff','Storage on this host');
+    await observeHeading(page,cell,'breadcrumbHandoff','Storage on this computer');
     cell.cachedReturnCalls=await calls(page);
     assert.equal(cell.cachedReturnCalls.filter(c=>c.action==='storage.inspect').length,2);
     await category.click();

@@ -72,7 +72,7 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   assert.deepEqual(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.inspect').at(-1).args),{category:'workspaces',rootId:'w0',path:'nested',progressive:true,fromScanId:'u05-scan'});
   const readsBeforeReturn=await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.inspect').length);
   await page.getByRole('navigation',{name:'Storage navigation'}).getByRole('button',{name:'Storage',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Storage on this host'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Storage on this computer'})).toBeVisible();
   assert.equal(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.inspect').length),readsBeforeReturn);
   await mark('U05-B03','root breadcrumb returns cached overview');
 
@@ -87,20 +87,35 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   assert.deepEqual(await page.evaluate(()=>window.u05Calls.find(c=>c.action==='storage.backupDelete').args),{id:'older',confirmationToken:'older-token'});
   await mark('U05-B04','newest backup protected; older preview exact token explicit refusal');
 
-  await mount('workspace',{workspaceReview});
-  await page.getByRole('button',{name:'Review workspace file cleanup'}).click();
-  await page.getByRole('textbox',{name:'Confirm workspace folder path'}).fill('/fixture/project-00/');
-  await expect(page.getByRole('button',{name:'Permanently delete workspace files'})).toBeDisabled();
-  await page.getByRole('textbox',{name:'Confirm workspace folder path'}).fill('/fixture/project-00');
-  await page.getByRole('button',{name:'Permanently delete workspace files'}).click();
-  await expect(page.getByRole('alert')).toContainText('fixture refuses effects');
-  await expect(page.getByRole('button',{name:'Permanently delete workspace files'})).toHaveCount(0);
-  await mark('U05-B05','exact path required and refusal invalidates token');
+  for(const [kind,review] of [
+   ['managed',{...workspaceReview,path:'/fixture/managed-project',managed:true}],
+   ['external',{...workspaceReview,path:'/fixture/external-project',managed:false}],
+  ]){
+   assert.equal(review.managed,kind==='managed');
+   const folderName=review.path.split(/[\\/]+/).filter(Boolean).at(-1);
+   for(const confirmation of [folderName,review.path]){
+    await mount('workspace',{workspaceReview:review});
+    await page.getByRole('button',{name:'Review workspace file cleanup'}).click();
+    const input=page.getByRole('textbox',{name:`Type ${folderName} to confirm, or paste the full folder path`,exact:true});
+    const remove=page.getByRole('button',{name:'Permanently delete workspace files'});
+    for(const wrong of [`${folderName}-wrong`,`${folderName}/extra`,` ${folderName}`,`${review.path}/`]){
+     await input.fill(wrong);
+     await expect(remove).toBeDisabled();
+    }
+    await input.fill(confirmation);
+    await expect(remove).toBeEnabled();
+    await remove.click();
+    await expect(page.getByRole('alert')).toContainText('fixture refuses effects');
+    await expect(page.getByRole('button',{name:'Permanently delete workspace files'})).toHaveCount(0);
+    assert.deepEqual(await page.evaluate(()=>window.u05Calls.find(c=>c.action==='workspace.deleteFiles').args),{id:'workspace-A',confirmationToken:review.token,confirmationPath:review.path});
+   }
+  }
+  await mark('U05-B05','managed and external workspaces require the exact folder name or full path; mismatches are rejected and the exact reviewed token/path is submitted');
 
   await mount('storage',{tree:{...tree,overview:{...tree.overview,scanning:true,incomplete:true}}});
-  await expect(page.getByRole('status').filter({hasText:'Measuring sizes'})).toBeVisible();
+  await expect(page.getByRole('status').filter({hasText:'Checking file sizes'})).toBeVisible();
   await page.getByRole('button',{name:'Runtime',exact:false}).click();
-  await expect(page.getByText('Totals are lower bounds',{exact:false})).toBeVisible();
+  await expect(page.getByText('Some files could not be checked',{exact:false})).toBeVisible();
   await mark('U05-B06','progressive category navigation and incomplete measurement caution');
   await mount('storage',{measurementError:true});
   await expect(page.getByRole('alert').filter({hasText:'measurement error'})).toBeVisible();
@@ -110,6 +125,7 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
 
   const evidencePage={recordedBytes:4096,accountedCount:1,unaccountedCount:1,pageSize:2,note:'Synthetic page',items:[{position:1,id:'test-A',label:'Retained test A',totalBytes:4096,sourceBytes:1024,workspaceBytes:2048,resultBytes:1024,workspaceAvailability:'expired'}],nextBefore:'before-test-A'};
   await mount('storage',{tree,evidence:evidencePage,earlierEvidence:{...evidencePage,items:[],nextBefore:null}});
+  await page.getByText('Saved test & tool storage',{exact:true}).click();
   await page.getByRole('button',{name:'Review saved test sizes'}).click();
   await expect(page.getByText('incomplete size records.',{exact:false})).toBeVisible();
   await page.getByText('Retained test A',{exact:false}).click();
@@ -123,13 +139,13 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
   // invalid and corrected. Its message is its description, outside the label.
   await mount('cleanup',{preview});
   {
-   const section=page.getByRole('region',{name:'Automatic cleanup',exact:true});
-   await section.getByText('Retention and size',{exact:true}).click();
+   const section=page.getByRole('region',{name:'Automatic storage cleanup',exact:true});
+   await section.getByText('Advanced retention',{exact:true}).click();
    for(const [name,invalid,valid,switchOn] of [
-    ['Keep unused copies for days','-1','21',null],
-    ['Size target for unused copies (GiB)','-1','2',null],
-    ['Keep temporary test workspaces for days','0','45','Expire temporary test workspace copies'],
-    ['Keep operation output for days','0','45','Expire saved operation output'],
+    ['Keep unused files for days','-1','21',null],
+    ['Size limit for unused files (GB)','-1','2',null],
+    ['Keep temporary test workspaces for days','0','45','Remove temporary test workspaces'],
+    ['Keep saved operation output for days','0','45','Remove saved operation output'],
    ]){
     if(switchOn)await section.getByLabel(switchOn,{exact:true}).check();
     const field=section.getByLabel(name,{exact:true});
@@ -154,29 +170,63 @@ test('U05-DOM finite storage/history inert loopback packet',async()=>{
    await mark('U05-B08a','each cleanup field keeps one accessible name valid, invalid and corrected; its message is its description, shown outside the label');
   }
   await mount('cleanup',{preview});
+  {
+   const section=page.getByRole('region',{name:'Automatic storage cleanup',exact:true});
+   const advanced=section.locator('details.a-storage-advanced');
+   await advanced.locator('summary').click();
+   await section.getByLabel('Keep unused files for days',{exact:true}).fill('28');
+   await expect(section.getByRole('button',{name:'Save',exact:true})).toBeVisible();
+   await expect(section.getByRole('button',{name:'Discard',exact:true})).toBeVisible();
+   await advanced.locator('summary').click();
+   await expect.poll(()=>advanced.evaluate(node=>node.open)).toBe(false);
+   await expect(section.getByRole('button',{name:'Save',exact:true})).toBeVisible();
+   await expect(section.getByRole('button',{name:'Discard',exact:true})).toBeVisible();
+   await section.getByRole('button',{name:'Discard',exact:true}).click();
+   await expect(section.getByRole('button',{name:'Save',exact:true})).toHaveCount(0);
+   await expect(section.getByRole('button',{name:'Discard',exact:true})).toHaveCount(0);
+   await mark('U05-B08b','dirty retention Save and Discard remain visible outside Advanced retention after its native details disclosure closes');
+  }
+  await mount('cleanup',{preview});
   await page.getByRole('button',{name:'Review unused copies'}).click();
-  await expect(page.getByText('The inspection was limited.',{exact:false})).toBeVisible();
+  await expect(page.getByText('This check was limited.',{exact:false})).toBeVisible();
   await page.getByText('What stays protected (1)').click();
   await expect(page.getByText('Active runtime: worker still uses it')).toBeVisible();
-  await page.getByRole('button',{name:'Clean unused copies now'}).click();
+  await page.getByRole('button',{name:'Clean up now'}).click();
   await expect(page.getByRole('alert')).toContainText('fixture refuses effects');
   assert.deepEqual(await page.evaluate(()=>window.u05Calls.find(c=>c.action==='storage.cleanup.run').args),{expectedRevision:4});
-  await mark('U05-B09','eligible/limited/protected preview exact run revision refused');
+  await mark('U05-B09','optional limited/protected inspection and direct cleanup with exact saved revision');
   await mount('cleanup',{preview:{...preview,policy:{...policy,revision:3}}});
   await page.getByRole('button',{name:'Review unused copies'}).click();
-  await expect(page.getByRole('button',{name:'Clean unused copies now'})).toBeDisabled();
-  await mark('U05-B10','stale preview policy disables run');
-  await mount('cleanup',{unknownAction:'storage.cleanup.applyPreset'});
-  await page.getByRole('button',{name:'Use seven-day temporary test cleanup'}).click();
+  await expect(page.getByRole('button',{name:'Clean up now'})).toBeEnabled();
+  await page.getByRole('button',{name:'Clean up now'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.u05Calls.find(c=>c.action==='storage.cleanup.run').args),{expectedRevision:4});
+  await mark('U05-B10','stale inspection does not gate direct run against saved revision');
+  await mount('cleanup',{unknownAction:'storage.cleanup.run'});
+  await page.getByRole('button',{name:'Clean up now'}).click();
   await expect(page.getByRole('button',{name:'Check the same request'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Use 30-day operation output cleanup'})).toBeDisabled();
-  const original=await page.evaluate(()=>window.u05Calls.find(c=>c.action==='storage.cleanup.applyPreset'));
-  assert.equal(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.applyPreset').length),1);
+  await expect(page.getByRole('button',{name:'Review unused copies'})).toBeDisabled();
+  const original=await page.evaluate(()=>window.u05Calls.find(c=>c.action==='storage.cleanup.run'));
+  assert.equal(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.run').length),1);
   await page.getByRole('button',{name:'Check the same request'}).click();
-  await expect.poll(()=>page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.applyPreset').length)).toBe(2);
-  const checked=await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.applyPreset').at(-1));
+  await expect.poll(()=>page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.run').length)).toBe(2);
+  const checked=await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.run').at(-1));
   assert.deepEqual(checked,original);
-  await mark('U05-B11','unknown preset freezes new edits and explicit check preserves request ID');
+  await mark('U05-B11','unknown direct cleanup freezes new requests and explicit check preserves request ID and args');
+
+  for(const [status,result,message] of [
+   ['deferred',{status:'deferred',detail:'Cleanup was deferred while a host update is in progress.'},'Cleanup was deferred while a host update is in progress.'],
+   ['interrupted',{status:'interrupted'},'Cleanup stopped early. Its receipt was saved; do not replay this request.'],
+   ['needs-inspection',{status:'needs-inspection'},'Cleanup needs inspection. Its receipt was saved; do not replay this request.'],
+  ]){
+   await mount('cleanup',{cleanupResult:result});
+   await page.getByRole('button',{name:'Clean up now'}).click();
+   await expect(page.getByRole('status').filter({hasText:message})).toBeVisible();
+   await expect(page.getByRole('button',{name:'Clean up now'})).toBeEnabled();
+   await expect(page.getByRole('button',{name:'Check the same request'})).toHaveCount(0);
+   assert.equal(await page.evaluate(()=>sessionStorage.getItem('amplifier-storage-cleanup-pending')),null,status);
+   assert.equal(await page.evaluate(()=>window.u05Calls.filter(c=>c.action==='storage.cleanup.run').length),1,status+' does not replay');
+  }
+  await mark('U05-B11a','deferred, interrupted and needs-inspection receipts clear pending and show non-replay recovery notices');
 
   await mount('history');
   for(const [name,content,expected] of [['empty.jsonl',' ',/empty/],['wrong.txt','x',/JSON or JSONL/]]){

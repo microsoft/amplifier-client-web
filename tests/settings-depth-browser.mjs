@@ -264,13 +264,14 @@ try{
   });
   await check(`cleanup-invalid-size-keeps-blank-${width}`,async()=>{
    await page.evaluate(()=>window.show('cleanup'));
-   await page.getByText('Retention and size',{exact:true}).click();
-   const value=page.getByRole('spinbutton',{name:'Size target for unused copies (GiB)',exact:false});
+   await page.getByText('Advanced retention',{exact:true}).click();
+   const value=page.getByRole('spinbutton',{name:'Size limit for unused files (GB)',exact:false});
    await value.fill('');await expect(value).toHaveValue('');
    await expect(value).toHaveAttribute('aria-invalid','true');
    await expect(value).toHaveAccessibleDescription(/Enter zero or a positive size/);
-   await expect(page.getByRole('button',{name:'Save cleanup settings',exact:true})).toBeDisabled();
+   await expect(page.getByRole('button',{name:'Save',exact:true})).toBeDisabled();
    await value.fill('1.5');await expect(value).not.toHaveAttribute('aria-invalid','true');
+   await expect(page.getByRole('button',{name:'Save',exact:true})).toBeEnabled();
    assert.deepEqual(await page.evaluate(()=>window.calls.map(c=>c.name)),['storage.cleanup.read']);
   });
   await check(`history-preview-invalidates-without-effect-${width}`,async()=>{
@@ -295,7 +296,7 @@ try{
    await expect(page.getByRole('button',{name:'Check again',exact:true})).toBeVisible();
    await page.locator('[data-settings-section=privacy]').click();
    await page.locator('[data-settings-destination=storage]').click();
-   await expect(page.getByRole('button',{name:'Save cleanup settings',exact:true})).toBeVisible();
+   await expect(page.getByRole('button',{name:'Clean up now',exact:true})).toBeVisible();
    await expect(page.getByRole('button',{name:'Refresh storage',exact:true})).toBeVisible();
    await page.locator('[data-settings-section=privacy]').click();
    await page.locator('[data-settings-section=updates]').click();

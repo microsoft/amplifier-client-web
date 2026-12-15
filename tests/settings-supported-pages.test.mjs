@@ -52,7 +52,8 @@ test('mounted Repair → Storage → other page → back uses supported reads on
   for(const label of ['Create full backup','Check again'])assert.ok(root.root.findAllByType('button').some(node=>text(node)===label),label);
   await route('storage');
   assert.ok(root.root.findAllByType('button').some(node=>text(node)==='Refresh storage'));
-  assert.ok(root.root.findAllByType('button').some(node=>text(node)==='Save cleanup settings'));
+  assert.ok(root.root.findAllByType('button').some(node=>text(node)==='Clean up now'));
+  assert.ok(!root.root.findAllByType('button').some(node=>text(node)==='Save'),'retention Save is hidden until an edit is made');
   assert.ok(root.root.findAllByType('button').some(node=>text(node)==='Review unused copies'));
   await route('privacy');await route('repair');await route('storage');await route('repair');
   assert.ok(!calls.some(call=>call.name.startsWith('maintenance.optimize.')),'no unsupported optimizer read or mutation is dispatched');
