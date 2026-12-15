@@ -61,7 +61,7 @@ test('Reset names both scopes without changing its route',()=>{
 test('Environments is nested under Advanced while its saved route and scope remain valid',()=>{
  assert.equal(settingsTitle('testing'),'Environments');
  assert.equal(settingsParent('testing'),'advanced');
- assert.ok(!settingsSectionPages(settingsSections.find(section=>section.id==='ai')).some(([page])=>page==='testing'));
+ assert.ok(!settingsSectionPages(settingsSections.find(section=>section.id==='connected-apps')).some(([page])=>page==='testing'));
  assert.ok(advancedGroups.find(group=>group.title==='Development & agents').pages.includes('testing'));
  assert.equal(settingsEntry('?settings=testing'),'testing');
  const saved={settingsSection:'setup',settingsExpanded:['testing']};
@@ -78,7 +78,7 @@ test('saved and agent navigation from the old hierarchy stays meaningful',()=>{
  assert.equal(settingsPatch('loaded-modules').panel,'chat-models');
  assert.equal(settingsPatch('recall').panel,'chat-memory');
  assert.equal(settingsPatch('conversation').panel,'session-details');
- assert.equal(settingsLocation({settingsSection:'capabilities',settingsExpanded:['registries']}).section.id,'ai');
+ assert.equal(settingsLocation({settingsSection:'capabilities',settingsExpanded:['registries']}).section.id,'connected-apps');
  assert.equal(settingsLocation({panel:'appearance',settingsExpanded:['providers']}).page,'appearance');
  assert.equal(settingsLocation({settingsExpanded:['unknown','routing']}).page,'routing');
  assert.equal(settingsLocation({settingsSection:'maintenance',settingsExpanded:[]}).page,'updates');
@@ -86,10 +86,10 @@ test('saved and agent navigation from the old hierarchy stays meaningful',()=>{
  assert.equal(settingsLocation({settingsExpanded:[]}).page,'ai-connections');
 });
 test('unread items follow their destination and are counted exactly once',()=>{
- const state={attention:{pages:{providers:2,routing:1,notifications:4,registries:3,'smart-tools':5}}};
+ const state={attention:{pages:{'ai-connections':2,providers:2,routing:1,notifications:4,registries:3,'smart-tools':5}}};
  const counts=Object.fromEntries(settingsSections.map(s=>[s.id,settingsUnread(state,s)]));
- assert.equal(counts.ai,11);assert.equal(counts.appearance,4);assert.equal(counts.privacy,0);
- assert.equal(Object.values(counts).reduce((a,b)=>a+b,0),15);
+ assert.equal(counts.ai,2);assert.equal(counts['connected-apps'],11);assert.equal(counts.appearance,4);assert.equal(counts.privacy,0);
+ assert.equal(Object.values(counts).reduce((a,b)=>a+b,0),17);
 });
 
 test('retired image settings fall back to AI connections without changing provider drafts',()=>{
@@ -127,8 +127,10 @@ test('appearance profiles stay on one settings page and retired appearance subpa
 
 test('old desktop destination opens the single Computers page',()=>{assert.equal(settingsLocation({settingsExpanded:['desktop']}).page,'computers');assert.deepEqual(settingsPatch('desktop'),settingsPatch('computers'))});
 
-test('six ordinary groups keep distinct editors and meaningful nested destinations',()=>{
- assert.deepEqual(settingsSections.map(section=>section.title),['General','Connected apps','Computers & connections','Appearance & notifications','Updates & repair','Privacy & data']);
+test('seven ordinary groups keep AI connections first and separate from Connected apps',()=>{
+ assert.deepEqual(settingsSections.map(section=>section.title),['AI connections','General','Connected apps','Computers & connections','Appearance & notifications','Updates & repair','Privacy & data']);
+ assert.deepEqual(settingsSectionPages(settingsSections.find(section=>section.id==='ai')),[['ai-connections','AI connections']]);
+ assert.deepEqual(settingsSectionPages(settingsSections.find(section=>section.id==='connected-apps')),[['smart-tools','Smart Tools'],['advanced','Advanced']]);
  for(const section of settingsSections){
   const pages=settingsSectionPages(section).map(([id])=>id);
   assert.ok(pages.includes(section.pages[0][0]));

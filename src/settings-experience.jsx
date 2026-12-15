@@ -11,7 +11,7 @@ import {createPortal} from 'react-dom';
 import {SetupJourney,AssistedSettingsButton} from './setup-journey';
 import {ShellSlot,useShellContext} from './shell/runtime';
 import React,{useCallback,useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
-import {SlidersHorizontal,Palette,Network,Layers,Download,Archive,ArrowLeft,X,Monitor} from 'lucide-react';
+import {SlidersHorizontal,Palette,Network,Layers,Download,Archive,ArrowLeft,X,Monitor,Sparkles} from 'lucide-react';
 import {settingsSections,settingsLocation,settingsUnread,settingsTitle,settingsParent,settingsScope,settingsSectionPages,searchSettings} from './settings-navigation';
 import {AIConnections} from './ai-connections';
 import {PrivacySettings,AdvancedSettings} from './settings-everyday';
@@ -39,7 +39,7 @@ import {useNativeWindowState} from './native-window.jsx';
 import {nativeSettingsEvent} from './native-window.js';
 import {useNativeSettings,NativeSettingsContent,NativeSettingsFeedback,OfflineSettingsNotice,hasCompanionPreferences} from './native-settings.jsx';
 
-const icons={general:SlidersHorizontal,computers:Monitor,ai:Network,privacy:Archive,appearance:Palette,updates:Download};
+const icons={ai:Sparkles,general:SlidersHorizontal,'connected-apps':Network,computers:Monitor,privacy:Archive,appearance:Palette,updates:Download};
 export function SettingsExperience({state,chatHelpersSupported=true,session,act,dispatch,open,close=()=>act('view.update',{patch:{panel:null}}),navigationRef,appearance,instanceAccent,setupRequest,onSetupError,offline=false}){
  useEffect(()=>{const legacy=state.view?.settingsExpanded?.find(page=>['conversation','runtime','outputs','publishing','loaded-modules','share-bundle','recall'].includes(page));if(legacy)act('view.update',{patch:{panel:'settings',settingsExpanded:[legacy]}})},[]);
  const shell=useShellContext();
@@ -49,7 +49,7 @@ export function SettingsExperience({state,chatHelpersSupported=true,session,act,
  const showCompanionTab=native.available&&(!native.state||hasCompanionPreferences(native.state));
  const showRemoteSignIn=state.client?.passwordSignIn===true;
  const availableSections=settingsSections.map(section=>({...section,pages:offline?(section.id==='appearance'&&showCompanionTab?[['notifications','Notifications'],['companion','Companion']]:[[section.pages[0][0],section.title]]):section.pages.filter(([id])=>(!nativeWindow||id!=='install-app')&&(id!=='companion'||showCompanionTab)&&(id!=='remote-sign-in'||showRemoteSignIn)).map(([id,title])=>[id,native.available&&id==='chat-input'?'General':title])}));
- const sections=availableSections.map(section=>section.id==='ai'?{...section,pages:[...section.pages,...extensions.map(item=>['shell:'+item.id,shell.data.packages[item.package]?.manifest?.label||item.id])]}:section);
+ const sections=availableSections.map(section=>section.id==='connected-apps'?{...section,pages:[...section.pages,...extensions.map(item=>['shell:'+item.id,shell.data.packages[item.package]?.manifest?.label||item.id])]}:section);
  const [query,setQuery]=useState(''),search=useRef(null),searchId=useId(),results=searchSettings(query,sections);
  const {page,section}=settingsLocation(state.view,sections),heading=useRef(null),body=useRef(null),root=useRef(null),[footer,setFooter]=useState(null),[headerTarget,setHeaderTarget]=useState(null);
  useLayoutEffect(()=>{setHeaderTarget(root.current?.closest('.a-dialog')?.querySelector('[data-settings-help]')||null)},[]);

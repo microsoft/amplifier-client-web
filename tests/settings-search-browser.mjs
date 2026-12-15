@@ -122,10 +122,10 @@ try{
   cases.push(width+': nested deep-link, search-away/back and private draft preserved');
   phase=width+' groups/search';await index();
   const input=page.getByRole('searchbox',{name:'Find a setting',exact:true});
-  await expect(page.locator('[data-settings-section]')).toHaveCount(6);
+  await expect(page.locator('[data-settings-section]')).toHaveCount(7);
   await input.fill('doesnotexist');await expect(page.getByRole('status').filter({hasText:'No matching settings'})).toBeVisible();
   await input.press('Escape');await expect(input).toHaveValue('');await expect(input).toBeFocused();
-  await expect(root()).toBeVisible();await expect(page.locator('[data-settings-section]')).toHaveCount(6);
+  await expect(root()).toBeVisible();await expect(page.locator('[data-settings-section]')).toHaveCount(7);
   await input.fill('reset preferences');await expect(page.locator('.a-settings-search-result')).toHaveCount(1);
   await expect(page.locator('.a-settings-search-result')).toContainText('Reset');
   await page.getByRole('button',{name:'Clear search',exact:true}).click();await expect(input).toBeFocused();
