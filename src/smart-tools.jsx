@@ -23,7 +23,7 @@ const connectionDetailsReady = row => Array.isArray(row?.tools);
 const title = name => name.replace(/[_.-]+/g, ' ').replace(/^./, character => character.toUpperCase());
 const sourceOf = row => row?.repository || row?.repo || row?.url || '';
 const phaseOf = operation => working(operation) ? 'working' : failed(operation) ? 'error' : 'ready';
-const isInternalInstallation = row => !!(row?.runnerCandidate || row?.internalRole === 'test-runner');
+const isInternalInstallation = row => !!(row?.runnerCandidate || row?.internalRole);
 const isInternalServer = row => row?.integration === 'amplifier-reach';
 const isCliReady = item => item?.cliReady === true || (Array.isArray(item?.descriptor?.cli_argv) && item.descriptor.cli_argv.length > 0);
 const everydayStatus = server => {
@@ -35,7 +35,7 @@ const everydayStatus = server => {
   if (server?.autoConnect && server?.transport === 'stdio' && !server?.userDisconnected) return 'Ready';
   return 'Not connected';
 };
-const actionMessages = {'smartTools.catalog':'Catalog refreshed', 'smartTools.inspect':'Source inspected', 'smartTools.install':'Installation complete', 'smartTools.configure':'Connection saved', 'smartTools.connect':'Connected', 'smartTools.disconnect':'Disconnected', 'smartTools.remove':'Connection removed', 'smartTools.call':'Tool finished', 'smartTools.open':'Opened in canvas', 'smartTools.reconnect':'Reconnected', 'smartTools.schemas':'Tool fields loaded', 'smartTools.discover':'Tool definitions found', 'smartTools.uninstall':'Package uninstalled', 'smartTools.authStart':'Sign-in started', 'smartTools.authCancel':'Sign-in cancelled', 'smartTools.authForget':'Local sign-in removed', 'smartTools.accountAccept':'Account change accepted; reconnect explicitly'};
+const actionMessages = {'smartTools.catalog':'Catalog refreshed', 'smartTools.inspect':'Source inspected', 'smartTools.install':'Installation complete', 'smartTools.ensure':'Tool ready', 'smartTools.configure':'Connection saved', 'smartTools.connect':'Connected', 'smartTools.disconnect':'Disconnected', 'smartTools.remove':'Connection removed', 'smartTools.call':'Tool finished', 'smartTools.open':'Opened in canvas', 'smartTools.reconnect':'Reconnected', 'smartTools.schemas':'Tool fields loaded', 'smartTools.discover':'Tool definitions found', 'smartTools.uninstall':'Package uninstalled', 'smartTools.authStart':'Sign-in started', 'smartTools.authCancel':'Sign-in cancelled', 'smartTools.authForget':'Local sign-in removed', 'smartTools.accountAccept':'Account change accepted; reconnect explicitly'};
 
 function SetupRequirements({value}) {
   if(typeof value==='string')return <p>{value}</p>;
@@ -166,8 +166,9 @@ export function SmartToolsSettings({state, act, simple=false, navigateSettings})
     argumentForm.current?.querySelectorAll('input,select,textarea').forEach(control => {if(control.id===id||control.id==='smart-tool-json')control.focus();});
   }, [argumentError]);
   const smart = state.smartTools || {}, servers = list(smart.servers), catalog = list(smart.catalog), installations = list(smart.installations).filter(row=>!row.supersededBy&&!row.stagedFrom), operations = list(smart.operations);
+  const internalInstallIds = new Set(installations.filter(isInternalInstallation).map(item => item.id));
   const simpleInstallations = simple ? installations.filter(row => !isInternalInstallation(row)) : installations;
-  const simpleServers = simple ? servers.filter(row => !isInternalServer(row)) : servers;
+  const simpleServers = simple ? servers.filter(row => !isInternalServer(row) && !(row.installationId && internalInstallIds.has(row.installationId))) : servers;
   const linkedServerByInstallId = new Map();
   for (const row of simpleServers) {
     if (row.installationId && !linkedServerByInstallId.has(row.installationId)) linkedServerByInstallId.set(row.installationId, row);
