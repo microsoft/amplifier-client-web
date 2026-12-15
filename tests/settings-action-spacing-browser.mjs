@@ -118,8 +118,9 @@ try{
    const preferences=page.getByRole('region',{name:'Saved preference actions',exact:true});
    await expect(preferences.locator('#model-capacity-max-waiting')).toHaveValue('256');
    await preferences.locator('#model-capacity-max-waiting').fill('300');
-   await preferences.getByRole('checkbox',{name:'Automatically clean up unused copies',exact:true}).check();
-   await expect(preferences.getByRole('button',{name:'Discard edits and use saved settings',exact:true})).toHaveCount(2);
+   await preferences.getByRole('checkbox',{name:'Automatic storage cleanup',exact:true}).check();
+   await expect(preferences.getByRole('button',{name:'Discard edits and use saved settings',exact:true})).toHaveCount(1);
+   await expect(preferences.getByRole('button',{name:'Save',exact:true})).toBeVisible();
    const initialReads=await page.evaluate(()=>window.calls.map(call=>call.name));
    assert.deepEqual([...initialReads].sort(),['modelCapacity.read','storage.cleanup.read']);
     await page.locator('#amp-one').evaluate((node,{dir,density,enlarged})=>{

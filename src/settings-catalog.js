@@ -343,7 +343,7 @@ export const settingsCatalog={
     sections:[section('Storage & cleanup',[
      control('Automatic cleanup',['unused copies','retention','size target'],['storage.cleanup.read'],['storage.cleanup.save']),
      control('Review unused copies',['cleanup preview'],['storage.cleanup.preview'],[]),
-     control('Clean unused copies now',['remove unused copies'],['storage.cleanup.preview'],['storage.cleanup.run']),
+     control('Clean up now',['remove unused copies'],['storage.cleanup.preview'],['storage.cleanup.run']),
     ])],
    }),
    page('reset','Reset','Preferences or saved setup and access; chats and files stay',{

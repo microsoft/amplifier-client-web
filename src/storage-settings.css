@@ -10,3 +10,26 @@
 
 /* A cleanup field's message stands beside its label, not inside it. It keeps the label's colour. */
 #amp-one .a-storage .a-storage-field-message{color:var(--a-muted)}
+
+#amp-one .a-storage-cleanup-settings{display:grid;gap:.9rem;margin:1rem 0 1.5rem;padding:1rem;border:1px solid var(--a-line);border-radius:12px}
+#amp-one .a-storage-cleanup-toggle-group{min-width:0;margin:0;padding:0;border:0}
+#amp-one .a-storage-cleanup-toggle{display:flex;align-items:flex-start;gap:.75rem;cursor:pointer}
+#amp-one .a-storage-cleanup-toggle input,#amp-one .a-storage-retention-toggle input,#amp-one .a-workspace-cleanup-confirm input{flex:none;margin:.2rem 0 0}
+#amp-one .a-storage-cleanup-toggle>span{display:grid;gap:.25rem}
+#amp-one .a-storage-cleanup-main-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+#amp-one .a-storage-advanced,#amp-one .a-storage-cleanup-preview,#amp-one .a-storage-saved-details{border-top:1px solid var(--a-line);padding-top:.75rem}
+#amp-one .a-storage-advanced>summary,#amp-one .a-storage-cleanup-preview>summary,#amp-one .a-storage-saved-details>summary{cursor:pointer;font-weight:600}
+#amp-one .a-storage-advanced>p,#amp-one .a-storage-cleanup-preview>p{margin:.75rem 0}
+#amp-one .a-storage-advanced fieldset{display:grid;gap:.75rem;min-width:0;margin:.75rem 0;padding:0;border:0}
+#amp-one .a-storage-advanced .a-field{display:grid;gap:.35rem;max-width:28rem}
+#amp-one .a-storage-advanced .a-field input{max-width:100%;box-sizing:border-box}
+#amp-one .a-storage-retention-toggle,#amp-one .a-workspace-cleanup-confirm{display:flex;align-items:flex-start;gap:.6rem;cursor:pointer}
+#amp-one .a-storage-advanced .a-dialog-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.75rem}
+#amp-one .a-storage-cleanup-error{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem}
+#amp-one .a-storage-cleanup-preview{max-width:100%;overflow-wrap:anywhere}
+#amp-one .a-storage-saved-details{margin:1rem 0}
+#amp-one .a-storage-saved-details[open]>summary{margin-bottom:1rem}
+#amp-one .a-workspace-cleanup-review{display:grid;gap:.75rem;min-width:0}
+#amp-one .a-workspace-cleanup-review .a-field{display:grid;gap:.35rem;max-width:36rem}
+#amp-one .a-workspace-cleanup-review .a-field code{overflow-wrap:anywhere}
+@media(max-width:550px){#amp-one .a-storage-cleanup-settings{padding:.8rem}#amp-one .a-storage-cleanup-main-actions{align-items:stretch}#amp-one .a-storage-cleanup-main-actions>*{max-width:100%}}
