@@ -2,12 +2,6 @@ export const SEND_SCROLL_STORAGE='amplifier.chat.sendScroll.v1';
 export const READING_RETURN_STORAGE='amplifier.chat.return.v1';
 export const sendScrollValue=value=>value==='follow'?'follow':'pin';
 export const readingReturnValue=value=>['unseen','latest','follow'].includes(value)?value:'unseen';
-// Content-addressed detail references, never response bodies or arbitrary
-// reference properties. Stable ordering ignores unrelated projection changes.
-const detailIdentity=reference=>Object.fromEntries(
- ['sessionId','part','id','field','digest','sha256','length','bytes','kind','type','mediaType','version','revision']
-  .filter(key=>['string','number','boolean'].includes(typeof reference?.[key]))
-  .map(key=>[key,reference[key]]));
 export function transcriptVisible(state,{navigationNarrow=false,compactCanvas=false,canvasOverlay=false,peerPreview=false,stepInspector=false}={}) {
  const view=state?.view||{};
  const inChat=(view.workSurface||'chat')==='chat';
@@ -103,7 +97,7 @@ export function createReadingPreference({storage=()=>globalThis.localStorage,eve
 // responses. Input identity wins; generation/message identity is the fallback
 // for a bounded window with no known input, never a guessed global read receipt.
 export function readingResponses(session){
- const groups=new Map(),details=new Map();let input=null;
+ const groups=new Map();let input=null;
  const add=(message,streaming=false)=>{
   if(message.role==='user'&&!message.observation){input=message.inputId||message.commandId||message.id;return}
   if(message.role!=='assistant'||message.observation)return;
@@ -111,10 +105,8 @@ export function readingResponses(session){
   if(!id||!message.id)return;
   const previous=groups.get(id);
   const size=typeof message.text==='string'?message.text.length:0;
-  const detailMessageIds=[...(previous?.detailMessageIds||[]),...(message.textDetail?[message.id]:[])];
-  if(message.textDetail)details.set(id,[...(details.get(id)||[]),[message.id,detailIdentity(message.textDetail)]]);
-  const signature=JSON.stringify([message.id,streaming,detailMessageIds,...(details.has(id)?[details.get(id)]:[])]);
-  groups.set(id,{id,messageId:previous?.messageId||message.id,tailMessageId:message.id,size:(previous?.size||0)+size,streaming,signature,...(detailMessageIds.length?{detailMessageIds}:{})});
+  const signature=JSON.stringify([message.id,streaming]);
+  groups.set(id,{id,messageId:previous?.messageId||message.id,tailMessageId:message.id,size:(previous?.size||0)+size,streaming,signature});
  };
  for(const message of session?.messages||[])add(message);
  if(session?.streaming&&session.streamingId)add({id:session.streamingId,role:'assistant',inputId:session.streamingInputId,text:session.streaming},true);

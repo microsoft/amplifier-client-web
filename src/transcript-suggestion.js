@@ -67,6 +67,6 @@ export function lastAssistantMessageId(state){
  }
  if(!tail||tail.role!=='assistant'||typeof tail.id!=='string'||!tail.id)return null;
  if(tail.streaming||tail.localDelivery||tail.response?.phase==='interim'||['running','working'].includes(tail.response?.status))return null;
- const hasText=Boolean(tail.textDetail||(typeof tail.text==='string'&&tail.text.trim()));
+ const hasText=Boolean(typeof tail.text==='string'&&tail.text.trim());
  return hasText?tail.id:null;
 }

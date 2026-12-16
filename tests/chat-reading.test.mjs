@@ -45,18 +45,8 @@ test('one input response head survives tool bursts, stream sealing and old-input
   {id:'late',role:'assistant',inputId:'input-one',generationId:'gen',text:'tail'},
  ],streaming:'stream',streamingId:'stream-id',streamingInputId:'input-one'};
  const rows=readingResponses(session);
- assert.deepEqual(rows,[{id:'input-one',messageId:'head',tailMessageId:'stream-id',size:17,streaming:true,signature:JSON.stringify(['stream-id',true,[]])}]);
+ assert.deepEqual(rows,[{id:'input-one',messageId:'head',tailMessageId:'stream-id',size:17,streaming:true,signature:JSON.stringify(['stream-id',true])}]);
  assert.doesNotMatch(JSON.stringify(rows),/private|secret|tail"/);
-});
-test('same ID and preview with replaced canonical detail content is a different unseen identity',()=>{
- const detail=digest=>({sessionId:'chat',part:'messages',id:'answer',field:'text',digest,length:100,type:'text'});
- const session={messages:[{role:'user',id:'input'},{role:'assistant',id:'answer',text:'preview',textDetail:detail('first')}]};
- const first=readingResponses(session)[0];
- const second=readingResponses({...session,messages:[session.messages[0],{...session.messages[1],textDetail:detail('second')}]})[0];
- assert.notEqual(first.signature,second.signature);
- assert.equal(first.messageId,second.messageId);assert.equal(first.size,second.size);
- const poisoned=readingResponses({...session,messages:[session.messages[0],{...session.messages[1],textDetail:{...detail('first'),body:'secret body',authorization:'secret credential'}}]})[0];
- assert.equal(poisoned.signature,first.signature);assert.doesNotMatch(poisoned.signature,/secret|authorization|body/);
 });
 test('modal panel, focused/overlay Canvas and narrow navigation occlude local transcript visibility',()=>{
  const state={selectedSessionId:'chat',view:{},canvas:{open:false}};

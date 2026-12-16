@@ -70,7 +70,6 @@ import {checkedDelivery,deliveryRecovery,deliveryScope,deliverySourceScope,deliv
 import {clientId,clientUrl,attachClient,draftJournal,clientResume} from './api';
 import {checkpointSurfaces} from './surface-checkpoint';
 import {useConversationDetail} from './conversation-detail';
-import {readDetail} from './detail-read.js';
 import {trackAction,setFeedbackEventStream} from './feedback-diagnostics';
 import {ContextDegradationNotice,ConversationError} from './conversation-controls';
 import {useShell,ShellContext,ShellSlot} from './shell/runtime';
@@ -396,11 +395,8 @@ function App(){
    addingQuote.current=true;setQuoteNotice(makeQuoteNotice(sessionId,'Adding quote…'));
    return (async()=>{
     let prepared={...args,snapshotOnly:true};
-    const source=meta.quoteDetail?await readDetail(meta.quoteDetail,async(url,options)=>{
-     const page=await request(url,options);
-     if(page.total>12000)throw Error('Choose a passage of at most 12,000 characters. Nothing was shortened.');
-     return page;
-    }):meta.quoteSource;
+    const source=meta.quoteSource;
+    if(!args.selection&&typeof source==='string'&&[...source].length>12000)throw Error('Choose a passage of at most 12,000 characters. Nothing was shortened.');
     if(typeof source==='string'){
      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source));
      const digest=[...new Uint8Array(bytes)].map(n=>n.toString(16).padStart(2,'0')).join('');
@@ -1642,7 +1638,7 @@ function App(){
      setQuoteReturn({sid,top,button});
      chatScroll.current?.jump(quote.messageId);
      const source=session.messages?.find(row=>row.id===quote.messageId);
-     if(!source||source.textDetail)return 'Saved quotation retained; source version could not be compared.';
+     if(!source)return 'Saved quotation retained; source version could not be compared.';
      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source.text||''));
      const digest=[...new Uint8Array(bytes)].map(n=>n.toString(16).padStart(2,'0')).join('');
      return digest===quote.sourceDigest?'Original revealed. Saved quotation is unchanged.':'Source changed since quoting. The earlier snapshot is retained.';

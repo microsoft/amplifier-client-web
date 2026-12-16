@@ -1,6 +1,5 @@
 import React,{createContext,useContext,useEffect,useId,useState} from 'react';
 import {ChevronRight,GitBranch,Copy,Check,ExternalLink} from 'lucide-react';
-import {readDetail} from './conversation-detail';
 import {MessageText} from './message-text';
 import {QuoteCard,MessageInteractions} from './message-interactions';
 import {AttachmentStrip} from './chat-controls';
@@ -45,7 +44,7 @@ export function PeerMessage({message,session,state,act,dispatch,date,label,attri
  async function copy(){
   setCopying(true);setError('');
   try{if(!message.displayOnly)await act('message.copy',{sessionId:session.id,messageId:message.id});
-   else{await navigator.clipboard.writeText(message.textDetail?await readDetail(message.textDetail):message.text||'');setCopied(true)}}
+   else{await navigator.clipboard.writeText(message.text||'');setCopied(true)}}
   catch(e){setError(e.message)}finally{setCopying(false)}
  }
  async function preview(){if(opening)return;setOpening(true);setError('');try{await presentation.preview({peer,sourceSessionId:session.id,messageId:message.id})}catch(e){setError(e.message)}finally{setOpening(false)}}
@@ -64,7 +63,7 @@ export function PeerMessage({message,session,state,act,dispatch,date,label,attri
    <div className="a-message-body">
    <QuoteCard quote={message.replyTo} sessionId={session.id} dispatch={dispatch}/>
    <AttachmentStrip items={message.attachments} act={act} sessionId={session.id}/>
-   <MessageText text={message.text||''} reference={message.textDetail} role="user" sessionId={session.id} messageId={message.id} workspace={session.workspace} act={act} displayOnly={message.displayOnly}/>
+   <MessageText text={message.text||''} role="user" sessionId={session.id} messageId={message.id} workspace={session.workspace} act={act} displayOnly={message.displayOnly}/>
    </div>
    <div className="a-message-actions"><button type="button" className="a-icon" aria-label="Copy peer message as Markdown" title="Copy original message" disabled={copying} onClick={copy}>{copied||copyResult?.status==='ready'?<Check/>:<Copy/>}</button>{!message.displayOnly&&<MessageInteractions message={message} sessionId={session.id} dispatch={dispatch}/>}</div>
    {(copied||copyResult?.status==='ready')&&<p role="status" className="a-caption">Copied Markdown</p>}

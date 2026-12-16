@@ -347,7 +347,7 @@ export function createChatScroll(pane,following={current:true},optionsOrOnAway={
  };
  const mutations=new view.MutationObserver(()=>{observeChildren();modalChanged();update()});
  resize.observe(pane);observeChildren();
- mutations.observe(pane,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','data-reading-complete']});
+ mutations.observe(pane,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});
  if(document.documentElement)mutations.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['open','inert']});
 
  pane.addEventListener('scroll',scroll,{passive:true});
