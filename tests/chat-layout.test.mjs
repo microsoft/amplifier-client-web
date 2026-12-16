@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {chatColumnWidth,createLayoutPreference,CHAT_LAYOUT_STORAGE,DEFAULT_CHAT_LAYOUT} from '../src/chat-layout.js';
 
 test('width is relative to the conversation panel, from comfortable through full width',()=>{
- assert.equal(chatColumnWidth(DEFAULT_CHAT_LAYOUT,3840),820);
+ assert.equal(chatColumnWidth(DEFAULT_CHAT_LAYOUT,3840),960);
  assert.equal(chatColumnWidth({width:1200},3840),1200);
  assert.equal(chatColumnWidth({widthMode:'percentage',percentage:50},3840),1896);
  assert.equal(chatColumnWidth({widthMode:'percentage',percentage:100},3840),3792);

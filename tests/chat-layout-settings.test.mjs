@@ -15,7 +15,7 @@ test('one mode reveals only its value controls; invalid editing preserves last v
   const mode=()=>root.root.findByProps({'aria-label':'Chat width'});
   assert.equal(mode().props.value,'fixed');
   const number=()=>root.root.findAllByType('input').find(row=>row.props.type==='number');
-  assert.equal(number().props.value,'820');assert.equal(root.root.findAllByProps({type:'range'}).length,0);
+  assert.equal(number().props.value,'960');assert.equal(root.root.findAllByProps({type:'range'}).length,0);
   await act(async()=>number().props.onChange({target:{value:'1200'}}));
   assert.equal(JSON.parse(values.get('amplifier.chat.layout.v1')).width,1200);
   await act(async()=>number().props.onChange({target:{value:'12'}}));

@@ -84,7 +84,7 @@
 #amp-one.a-approachable-shell .a-work-menu-items>button{display:flex;align-items:center;justify-content:flex-start;gap:11px;width:100%;padding:11px 10px;text-align:left;background:none;border:0;border-radius:7px;font-size:14px;color:inherit}
 #amp-one.a-approachable-shell .a-work-menu-items>button:hover{background:var(--a-soft)}
 #amp-one.a-approachable-shell .a-work-footer .a-work-menu-items{top:auto;bottom:calc(100% + 8px)}
-#amp-one.a-approachable-shell .a-messages{padding:24px max(22px,calc((100% - 820px)/2))}
+#amp-one.a-approachable-shell .a-messages{padding:24px max(22px,calc((100% - 960px)/2))}
 #amp-one.a-approachable-shell .is-empty .a-messages{margin-top:auto}
 #amp-one.a-approachable-shell .is-empty .a-messages{width:100%;flex:0 1 auto;padding:28px 20px}
 #amp-one.a-approachable-shell .a-new-chat-setup{text-align:center;margin:0 auto;max-width:720px;padding:0;border:0;background:none}
@@ -92,7 +92,7 @@
 #amp-one.a-approachable-shell .a-new-chat-setup h2,#amp-one.a-approachable-shell .a-empty h2{font-size:26px;font-weight:550;letter-spacing:-.5px;margin:0 0 10px;line-height:1.35}
 #amp-one.a-approachable-shell .a-new-chat-setup p,#amp-one.a-approachable-shell .a-empty p{color:var(--a-muted);margin:0;font-size:14px}
 #amp-one.a-approachable-shell .a-empty{gap:0}
-#amp-one.a-approachable-shell .a-composer{max-width:820px;width:calc(100% - 40px);padding:12px 14px;margin-bottom:22px;border-radius:var(--a-radius,16px);border:1px solid var(--a-line)}
+#amp-one.a-approachable-shell .a-composer{max-width:960px;width:calc(100% - 40px);padding:12px 14px;margin-bottom:22px;border-radius:var(--a-radius,16px);border:1px solid var(--a-line)}
 #amp-one.a-approachable-shell .a-composer-workspace{display:flex;align-items:center;gap:7px;max-width:100%;padding:5px 6px;margin-bottom:7px;font-size:12px;border:0;background:none;color:var(--a-muted)}
 #amp-one.a-approachable-shell .a-composer-workspace span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #amp-one.a-approachable-shell .a-composer-workspace svg{width:15px;height:15px}
@@ -277,7 +277,7 @@
 /* This browser's chat width overrides only the reading column, after skin
    geometry. Its measured source is the conversation panel, not window/vw.
    Extra scope intentionally beats main-refresh's later comfortable insets. */
-#amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width]{--a-reading-width:var(--a-chat-column-width,820px);--a-chat-column-edge:24px}
+#amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width]{--a-reading-width:var(--a-chat-column-width,960px);--a-chat-column-edge:24px}
 #amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width] .a-messages{padding-inline:max(var(--a-chat-column-edge),calc((100% - var(--a-reading-width))/2))}
 #amp-one.a-chat-shell.a-approachable-shell .a-conversation[data-chat-width] .a-messages>*{max-width:min(100%,var(--a-reading-width))}
 /* Wide top-level assistant tables can expand symmetrically into unused chat
