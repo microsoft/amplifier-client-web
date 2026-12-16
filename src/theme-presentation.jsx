@@ -10,10 +10,10 @@ export function useThemeScheme(requested){
 
 // Preview CSS is visible in this document, but must not replace the last
 // confirmed appearance used by installed-app metadata.
-export function useInstanceAccent({root,ready,namespace,confirmed,preview,css,scheme,accent,compositionId}){
+export function useInstanceAccent({root,rootNode,ready,namespace,confirmed,preview,css,scheme,accent,compositionId}){
  const [colors,setColors]=useState({namespace:null,rendered:null,committed:null});
  useLayoutEffect(()=>{
-  const app=root.current;
+  const app=rootNode??root?.current;
   if(!app||!ready){
    // Even while no root is mounted, a known new owner cannot inherit the
    // former owner's installed accent if its identity later becomes unknown.
@@ -45,7 +45,7 @@ export function useInstanceAccent({root,ready,namespace,confirmed,preview,css,sc
   for(const query of media)query.addEventListener('change',schedule);
   window.addEventListener('resize',schedule);
   return()=>{active=false;observer.disconnect();for(const query of media)query.removeEventListener('change',schedule);window.removeEventListener('resize',schedule);if(frame!==null)window.cancelAnimationFrame(frame)};
- },[root,ready,namespace,confirmed,preview,css,scheme,accent,compositionId]);
+ },[root,rootNode,ready,namespace,confirmed,preview,css,scheme,accent,compositionId]);
  // An unavailable appearance is not an instruction to replace confirmed
  // install metadata. A known new namespace must not reuse the old color.
  return !namespace||colors.namespace===namespace?colors:{rendered:null,committed:null};
@@ -62,11 +62,12 @@ export function effectiveChromeColor(root){
  return opaque(background)?background:(root.dataset.themeScheme==='dark'?'#151b31':'#e8eeff');
 }
 
-export function useWindowChrome({root,shell,mode,compositionId}){
+export function useWindowChrome({root,rootNode,shell,mode,compositionId}){
  useLayoutEffect(()=>{
-  if(!root.current||!shell.ready||!compositionId)return;
+  const app=rootNode??root?.current;
+  if(!app||!shell.ready||!compositionId)return;
   const sync=()=>{
-   const app=root.current,header=app.querySelector('[data-part="header"]'),layer=app.querySelector('.a-window-chrome-blend');
+   const header=app.querySelector('[data-part="header"]'),layer=app.querySelector('.a-window-chrome-blend');
    const meta=document.querySelector('meta[name="theme-color"]');
    if(meta)meta.content=effectiveChromeColor(app);
    // Edge's native controls accept only an opaque color. Join that flat
@@ -91,14 +92,13 @@ export function useWindowChrome({root,shell,mode,compositionId}){
   // Focused Canvas, custom header slots and portal dialogs may change painted
   // chrome. Observe only the root's presentation, not every message mutation.
   const observer=new MutationObserver(sync);
-  const app=root.current;
   observer.observe(app,{attributes:true,attributeFilter:['data-theme-scheme','data-decorations','data-layout','data-density','style']});
   window.addEventListener('resize',sync);
   return()=>{observer.disconnect();window.removeEventListener('resize',sync);delete app.dataset.windowChromeBlend;app.querySelector('.a-window-chrome-blend')?.style.removeProperty('--a-window-chrome-color')};
- },[root,shell.ready,mode,compositionId]);
+ },[root,rootNode,shell.ready,mode,compositionId]);
 }
 
-export function useAppearanceCache({root,shell,namespace,scheme,mode,preview,compositionId,activeScope,storageVersion,confirmed=false,invalidate=false}){
+export function useAppearanceCache({root,rootNode,shell,namespace,scheme,mode,preview,compositionId,activeScope,storageVersion,confirmed=false,invalidate=false}){
  useLayoutEffect(()=>{
   if(preview)return;
   let cached=null;
@@ -114,17 +114,18 @@ export function useAppearanceCache({root,shell,namespace,scheme,mode,preview,com
    documentRoot.style.removeProperty('--boot-bg');documentRoot.style.removeProperty('--boot-ink');
    documentRoot.style.removeProperty('color-scheme');delete documentRoot.dataset.bootScheme;
   }
-  if(!confirmed||!root.current||!shell.ready||!/^amplifier\.appearance\.v2:[a-f0-9]{32}$/.test(namespace||'')||!compositionId||!['shared','client'].includes(activeScope)||typeof storageVersion!=='string'||!storageVersion)return;
-  const style=getComputedStyle(root.current),themeKey=String(compositionId),colors={};
+  const app=rootNode??root?.current;
+  if(!confirmed||!app||!shell.ready||!/^amplifier\.appearance\.v2:[a-f0-9]{32}$/.test(namespace||'')||!compositionId||!['shared','client'].includes(activeScope)||typeof storageVersion!=='string'||!storageVersion)return;
+  const style=getComputedStyle(app),themeKey=String(compositionId),colors={};
   try{
    const saved=JSON.parse(sessionStorage.getItem('amplifier.appearance-composition.v4')||'null');
    if(saved?.version===4&&saved.namespace===namespace&&saved.activeScope===activeScope&&saved.storageVersion===storageVersion&&saved.compositionId===compositionId&&saved.themeKey===themeKey&&saved.colors&&typeof saved.colors==='object')Object.assign(colors,saved.colors);
   }catch{}
-  colors[mode]={background:style.backgroundColor,foreground:style.color,chrome:effectiveChromeColor(root.current)};
+  colors[mode]={background:style.backgroundColor,foreground:style.color,chrome:effectiveChromeColor(app)};
   const appearance={version:4,namespace,activeScope,storageVersion,compositionId,themeKey,scheme:['light','dark','system'].includes(scheme)?scheme:'light',colors};
   try{sessionStorage.setItem('amplifier.appearance-composition.v4',JSON.stringify(appearance))}catch{}
   document.documentElement.style.colorScheme=mode;
   document.documentElement.style.setProperty('--boot-bg',colors[mode].background);
   document.documentElement.style.setProperty('--boot-ink',colors[mode].foreground);
- },[root,shell.ready,namespace,scheme,mode,preview,compositionId,activeScope,storageVersion,confirmed,invalidate]);
+ },[root,rootNode,shell.ready,namespace,scheme,mode,preview,compositionId,activeScope,storageVersion,confirmed,invalidate]);
 }
