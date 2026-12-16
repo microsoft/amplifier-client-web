@@ -127,7 +127,7 @@ test('source integration retains scroll owner, removes pinned cluster and dedupl
  assert.match(main,/state\?\.view\?\.panel,state\?\.view\?\.settingsCanvas,state\?\.view\?\.canvasFocused/);
  assert.match(main,/useLayoutEffect\(\(\)=>\{chatScroll\.current\?\.update\(\)\},\[[^\]]*state\?\.canvas\?\.open/,'closing Canvas already schedules the reading visibility return');
  assert.doesNotMatch(main,/<QuestionNotice|className="a-chat-jump"/);assert.equal((main.match(/<ChatPlan\b/g)||[]).length,1);
- assert.match(viewport,/className="a-messages" ref=\{messagesPane\}/);assert.match(viewport,/role="log"/);
+ assert.match(viewport,/className="a-messages" ref=\{setMessagesPane\}/);assert.match(viewport,/role="log"/);
  assert.doesNotMatch(main,/messagesEnd/,'An unused empty flex end-marker must not add another message gap');
  const settings=await readFile(new URL('../src/appearance-settings.jsx',import.meta.url),'utf8');
  assert.doesNotMatch(settings,/Above composer/);assert.match(settings,/valueFor\('planPlacement'\)==='overview'\?'overview':'inline'/);

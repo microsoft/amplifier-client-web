@@ -99,7 +99,7 @@ try {
   pane.innerHTML='<article class="reply" data-message-id="tail">Tail</article>';
   const {createChatScroll}=await import('data:text/javascript;base64,'+btoa(source));
   window.loads=0;window.finishLoad=null;window.loadCurrent=null;
-  window.makeController=()=>createChatScroll(pane,following,()=>{},{loadAnchor:(sessionId,messageId,current)=>{loads++;loadCurrent=current;return new Promise(resolve=>{finishLoad=resolve})}});
+  window.makeController=()=>createChatScroll(pane,following,{loadAnchor:(sessionId,messageId,current)=>{loads++;loadCurrent=current;return new Promise(resolve=>{finishLoad=resolve})}});
   controller=makeController();controller.select('gamma');
  },source);
  await expect.poll(()=>page.evaluate(()=>loads)).toBe(1);

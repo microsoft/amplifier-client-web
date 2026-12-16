@@ -18,7 +18,7 @@ function reading(pane){
 
 // Only the transition is deferred. Scrolling through already folded history
 // must not unfold everything. No reading state is sent to the runtime.
-export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act){
+export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,paneKey){
  const saved=useRef(null),[revision,refresh]=useState(0);
  if(!saved.current||saved.current.sessionId!==sessionId)saved.current={sessionId,seen:new Set(),deferred:new Set(),rows:[]};
  const state=saved.current;
@@ -45,7 +45,7 @@ export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act)
   };
   element.addEventListener('focusout',focusout);
   return()=>{cancelAnimationFrame(frame);element.removeEventListener('scroll',release);element.ownerDocument.removeEventListener('selectionchange',release);element.removeEventListener('focusout',focusout)};
- },[state,pane,enabled]);
+ },[state,pane,enabled,paneKey]);
  // Until the first layout effect has checked reading intent, retain live rows.
  const deferred=new Set([...state.deferred,...[...candidates].filter(id=>!state.seen.has(id))]);
  const folded=useMemo(()=>retainInterimIds(retainVoiceWorkIds(foldInterimRows(rows,data,enabled,{deferred}),state.rows),state.rows),[rows,data,enabled,state,revision]);
