@@ -94,6 +94,33 @@ function ExpandedTableDialog({children,tableProps,copyPayload,onClose}){
  );
 }
 
+export function shouldBreakoutTable({topLevelAssistant,proseWidth,breakoutWidth,tableWidth,colCount,prevWide}){
+ // Breakout adds 26px horizontal frame chrome (12px padding + 1px border per side).
+ // Only break out when unused chat margins widen the table beyond the prose column,
+ // with a 20px hysteresis band (> classic scrollbar width) so neither frame chrome
+ // nor scrollbar toggling can oscillate data-wide.
+ if(!topLevelAssistant||proseWidth<=0)return false;
+ if(breakoutWidth<proseWidth+(prevWide?28:48))return false;
+ return prevWide
+  ?tableWidth>proseWidth-18||(colCount>=3&&tableWidth>=proseWidth-44)
+  :tableWidth>proseWidth+1||(colCount>=3&&tableWidth>=proseWidth-24);
+}
+
+function measureBreakoutSpace(element,view){
+ const frame=element.closest?.('.a-table-frame');
+ const prose=frame?.parentElement;
+ const proseWidth=prose?.clientWidth||0;
+ const conversation=frame?.closest?.('.a-conversation[data-chat-width]');
+ const topLevelAssistant=!!(conversation&&prose?.classList?.contains?.('a-markdown')&&frame.closest?.('.a-message.a-assistant'));
+ if(!topLevelAssistant||proseWidth<=0)return {topLevelAssistant:false,proseWidth,breakoutWidth:0};
+ const messages=element.closest?.('.a-messages')||conversation.querySelector?.('.a-messages');
+ const panelWidth=Math.min(conversation.clientWidth||0,messages?.clientWidth||conversation.clientWidth||0);
+ const edge=(conversation.clientWidth||0)<=520?14:24;
+ const cssAvailable=parseFloat(view?.getComputedStyle?.(conversation)?.getPropertyValue('--a-chat-available-width'))||0;
+ const availableWidth=panelWidth>0?Math.max(0,panelWidth-edge*2):cssAvailable;
+ return {topLevelAssistant:true,proseWidth,breakoutWidth:Math.min(Math.max(0,availableWidth-28),1240)};
+}
+
 function MarkdownTable({node,children,copyPayload,...props}){
  const scrollRef=useRef(null),expandRef=useRef(null);
  const [metrics,setMetrics]=useState({overflow:false,wide:false,stickyFirst:false,scrollStart:false,scrollEnd:false});
@@ -112,17 +139,22 @@ function MarkdownTable({node,children,copyPayload,...props}){
    const colCount=element.querySelectorAll?.('thead tr:first-child th, tbody tr:first-child > *').length||0;
    const firstCellWidth=element.querySelector?.('thead tr:first-child th, tbody tr:first-child > *')?.getBoundingClientRect?.().width||0;
    const stickyFirst=overflow&&colCount>=2&&firstCellWidth>0&&firstCellWidth<=clientWidth*0.38;
-   const frame=element.closest?.('.a-table-frame');
-   const proseWidth=frame?.parentElement?.clientWidth||0;
    const tableWidth=tableEl?.scrollWidth||scrollWidth;
-   const wide=proseWidth>0&&(tableWidth>proseWidth+1||(colCount>=3&&tableWidth>=proseWidth-24));
-   setMetrics(prev=>prev.overflow===overflow&&prev.wide===wide&&prev.stickyFirst===stickyFirst&&prev.scrollStart===scrollStart&&prev.scrollEnd===scrollEnd
-    ?prev:{overflow,wide,stickyFirst,scrollStart,scrollEnd});
+   const space=measureBreakoutSpace(element,view);
+   setMetrics(prev=>{
+    const wide=shouldBreakoutTable({...space,tableWidth,colCount,prevWide:prev.wide});
+    return prev.overflow===overflow&&prev.wide===wide&&prev.stickyFirst===stickyFirst&&prev.scrollStart===scrollStart&&prev.scrollEnd===scrollEnd
+     ?prev:{overflow,wide,stickyFirst,scrollStart,scrollEnd};
+   });
   };
   update();
   const observer=view?.ResizeObserver?new view.ResizeObserver(update):null;
   observer?.observe(element);
   if(element.firstElementChild)observer?.observe(element.firstElementChild);
+  const frame=element.closest?.('.a-table-frame');
+  if(frame?.parentElement)observer?.observe(frame.parentElement);
+  const conversation=frame?.closest?.('.a-conversation[data-chat-width]');
+  if(conversation&&conversation!==frame?.parentElement)observer?.observe(conversation);
   element.addEventListener?.('scroll',update,{passive:true});
   view?.addEventListener('resize',update);
   return()=>{

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {Markdown} from '../src/markdown.js';
+import {Markdown,shouldBreakoutTable} from '../src/markdown.js';
 const render=text=>renderToStaticMarkup(React.createElement(Markdown,{text}));
 test('assistant and worker Markdown renders headings, code, lists, and GFM tables',()=>{
  const html=render('# Summary\n\n**Ready** with `code`.\n\n- One\n- Two\n\n| Task | Status |\n|---|---|\n| Build | Done |\n\n```python\nprint("hello")\n```');
@@ -167,4 +167,72 @@ test('formatted copy shares safe inline HTML and single-tilde rules with the vie
  assert.match(formattedCopySource,/from '\.\/markdown-plugins\.js'/);
  assert.match(formattedCopySource,/\[remarkGfm,GFM_OPTIONS\],remarkSafeHtml/);
  assert.match(formattedCopySource,/'sup','sub','kbd','details','summary'/);
+});
+
+test('wide table breakout requires genuine margin headroom and keeps hysteresis against oscillation',()=>{
+ // Full-width or narrow-pane layouts where breakout cannot widen the table past 26px frame chrome must stay off.
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:1364,breakoutWidth:1240,tableWidth:1364,colCount:5,prevWide:false}),false);
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:784,breakoutWidth:784,tableWidth:784,colCount:5,prevWide:false}),false);
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:792,breakoutWidth:824,tableWidth:792,colCount:5,prevWide:false}),false);
+
+ // Genuine unused side margin activates breakout for wide tables and keeps narrow tables in-column.
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:792,breakoutWidth:1240,tableWidth:792,colCount:5,prevWide:false}),true);
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:792,breakoutWidth:1240,tableWidth:320,colCount:5,prevWide:false}),false);
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:792,breakoutWidth:1240,tableWidth:860,colCount:2,prevWide:false}),true);
+
+ // Hysteresis band (20px) absorbs a 15-17px classic vertical scrollbar appearing or disappearing.
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:792,breakoutWidth:840,tableWidth:792,colCount:3,prevWide:false}),true);
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:792,breakoutWidth:823,tableWidth:797,colCount:3,prevWide:true}),true);
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:792,breakoutWidth:819,tableWidth:793,colCount:3,prevWide:true}),false);
+ assert.equal(shouldBreakoutTable({topLevelAssistant:true,proseWidth:792,breakoutWidth:836,tableWidth:792,colCount:3,prevWide:false}),false);
+
+ // Non-top-level or non-assistant tables never claim breakout.
+ assert.equal(shouldBreakoutTable({topLevelAssistant:false,proseWidth:792,breakoutWidth:1240,tableWidth:792,colCount:5,prevWide:false}),false);
+});
+
+test('MarkdownTable observes conversation width changes and never oscillates in full-width mode',async()=>{
+ const {default:Renderer,act}=await import('react-test-renderer');
+ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+ const observers=[];
+ const conversation={clientWidth:1440};
+ const messages={clientWidth:1440};
+ const prose={clientWidth:1364,classList:{contains:name=>name==='a-markdown'}};
+ const assistant={};
+ const frame={
+  parentElement:prose,
+  closest:selector=>selector==='.a-conversation[data-chat-width]'?conversation:selector==='.a-message.a-assistant'?assistant:null,
+ };
+ const tableEl={scrollWidth:1364};
+ const element={
+  clientWidth:1364,
+  scrollWidth:1364,
+  firstElementChild:tableEl,
+  querySelectorAll:()=>[{},{},{}],
+  querySelector:()=>({getBoundingClientRect:()=>({width:120})}),
+  closest:selector=>selector==='.a-table-frame'?frame:selector==='.a-messages'?messages:null,
+  ownerDocument:{defaultView:{
+   ResizeObserver:class{constructor(callback){this.callback=callback;this.targets=[];observers.push(this)}observe(node){this.targets.push(node)}disconnect(){this.disconnected=true}},
+   addEventListener(){},removeEventListener(){},
+  }},
+ };
+ const source='| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |\n';
+ let renderer;
+ try{
+  await act(async()=>{renderer=Renderer.create(React.createElement(Markdown,{text:source}),{createNodeMock:node=>node.props.className==='a-table-scroll'?element:null})});
+  const tableFrame=()=>renderer.root.findByProps({className:'a-block-copy a-copy-frame a-table-frame'});
+  assert.deepEqual(observers.at(-1).targets,[element,tableEl,prose,conversation]);
+  assert.equal(tableFrame().props['data-wide'],undefined,'full-width table does not enable breakout');
+
+  // Switch to fixed reading column with ample margins: breaks out once and stays stable.
+  prose.clientWidth=792;element.clientWidth=792;element.scrollWidth=792;tableEl.scrollWidth=792;
+  await act(async()=>observers.at(-1).callback());
+  assert.equal(tableFrame().props['data-wide'],'true','wide-margin table enables breakout');
+
+  // Opening a side panel shrinks available width so breakout no longer widens the table: cleanly exits.
+  conversation.clientWidth=860;messages.clientWidth=860;prose.clientWidth=784;
+  await act(async()=>observers.at(-1).callback());
+  assert.equal(tableFrame().props['data-wide'],undefined,'shrinking conversation disables breakout');
+ }finally{
+  if(renderer)await act(async()=>renderer.unmount());
+ }
 });
