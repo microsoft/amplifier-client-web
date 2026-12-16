@@ -200,7 +200,7 @@ export class VoiceClient {
       }
       if(voice.error)this.report(call,voice.error);
     }
-    if (!hostConnected || voice.id === call.id && voice.controlStatus && voice.controlStatus !== 'ready') {
+    if (!hostConnected) {
       if(this.state.controlStatus!=='reconnecting')this.update({controlStatus:'reconnecting'});
       void this.cancelPushToTalk();
       call.hostTimer ||= setTimeout(()=>this.fail(call,'The connection to Amplifier did not recover. Your background work continues.'),this.timeouts.health);

@@ -247,20 +247,38 @@ test('idle cancel sends no control request and leaves the assistant reply alone'
  assert.deepEqual(f.actions(),[]);assert.equal(f.tracks[0].enabled,false);
 });
 
-for(const disconnected of ['transport','control'])for(const phase of ['pending','held','tail'])test(`${disconnected} readiness loss cancels ${phase} PTT without a hot mic`,async t=>{
+for(const phase of ['pending','held','tail'])test(`transport readiness loss cancels ${phase} PTT without a hot mic`,async t=>{
  const ack=deferred();
  const f=fixture(t,{request:(path,options)=>phase==='pending'&&path.endsWith('/ptt')&&options.body.action==='begin'?ack.promise:undefined});
  await f.start();const beginning=f.client.beginPushToTalk();await flush();
  if(phase!=='pending')await beginning;
  let committing=Promise.resolve();
  if(phase==='tail'){await f.tick(20);committing=f.client.commitPushToTalk()}
- f.client.sync({id:'ptt-call',controlStatus:disconnected==='control'?'reconnecting':'ready'},disconnected!=='transport');
+ f.client.sync({id:'ptt-call',status:'connected',controlStatus:'connected'},false);
  assert.equal(f.tracks[0].enabled,false);assert.equal(f.client.call.pttPending,false);
  assert.equal(f.client.state.controlStatus,'reconnecting');assert.equal(f.client.state.pttTalking,false);
  ack.resolve({accepted:true});await beginning;await committing;await flush();
  assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);
  if(phase==='pending')assert.equal(f.tracks[0].enabledChanges.includes(true),false);
  await f.client.beginPushToTalk();assert.equal(f.actions().length,2);
+});
+
+for(const micMode of ['open_mic','push_to_talk'])test(`host connected control status keeps ${micMode} ready past the health timeout`,async t=>{
+ const f=fixture(t);await f.start({micMode});const call=f.client.call;
+ f.client.sync({id:call.id,status:'connected',controlStatus:'connected'},true);
+ assert.equal(f.client.state.controlStatus,'ready');
+ await f.tick(f.client.timeouts.health+1);
+ assert.equal(f.client.call,call);assert.equal(f.client.state.status,'connected');
+ assert.equal(f.client.state.controlStatus,'ready');assert.deepEqual(f.errors,[]);
+ assert.equal(f.requests.some(([path])=>path==='/api/voice/end'),false);
+ assert.equal(f.tracks[0].readyState,'live');
+ assert.equal(f.tracks[0].enabled,micMode==='open_mic');
+ if(micMode==='push_to_talk'){
+  await f.client.beginPushToTalk();
+  assert.equal(f.client.state.pttTalking,true);assert.equal(f.tracks[0].enabled,true);
+  assert.deepEqual(f.actions(),[{id:call.id,action:'begin'}]);
+  await f.client.cancelPushToTalk();
+ }
 });
 
 for(const method of ['end','finish','pagehide'])for(const phase of ['held','tail'])test(`${method} clears ${phase} PTT timers without later requests`,async t=>{
