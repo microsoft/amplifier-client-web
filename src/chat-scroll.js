@@ -151,7 +151,7 @@ export function createChatScroll(pane,following={current:true},optionsOrOnAway={
  const report=(notify=true)=>{
   syncFollowing();
   schedulePersist();
-  if(legacyAway)legacyAway(!scrollMetrics(pane).nearEnd);
+  if(legacyAway)legacyAway(ready&&!scrollMetrics(pane).nearEnd);
   if(notify)pane.dispatchEvent(new Event(SCROLL_APPLIED_EVENT));
  };
 
@@ -256,7 +256,8 @@ export function createChatScroll(pane,following={current:true},optionsOrOnAway={
 
  const flush=()=>{
   frame=0;
-  if(disposed||!visible())return;
+  if(disposed)return;
+  if(!visible()){if(legacyAway)legacyAway(ready&&!scrollMetrics(pane).nearEnd);return}
   resolveReturnToNewest();
   if(state.kind==='follow-tail'){
    clearAnchorLoad();
@@ -309,6 +310,7 @@ export function createChatScroll(pane,following={current:true},optionsOrOnAway={
  const touchMove=()=>{enterManualReading()};
 
  const scroll=()=>{
+  if(legacyAway)legacyAway(ready&&!scrollMetrics(pane).nearEnd);
   if(!visible())return;
   if(lastAppliedTop===null||(state.kind==='manual-reading'&&state.restoring))return;
   if(pane.scrollTop===lastAppliedTop)return;
