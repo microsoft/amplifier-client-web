@@ -333,17 +333,18 @@ function PushToTalkButton({voice,act}){
  useEffect(()=>()=>{if(held.current!==null)send('cancel')},[]);
  return <button type="button" className="a-soft" data-action="call.ptt"
   aria-pressed={Boolean(voice.pttTalking)} title="Hold to talk, or hold Space while focused. Escape cancels."
-  disabled={voice.status!=='connected'} style={{touchAction:'none',userSelect:'none'}}
+  disabled={voice.status!=='connected'||voice.controlStatus!=='ready'} style={{touchAction:'none',userSelect:'none'}}
   onPointerDown={event=>{
    if(event.button!==0||held.current!==null)return;
    event.preventDefault();event.currentTarget.focus();
-   held.current=event.pointerId;event.currentTarget.setPointerCapture(event.pointerId);send('begin');
+   try{event.currentTarget.setPointerCapture(event.pointerId)}catch{return}
+   held.current=event.pointerId;send('begin');
   }}
   onPointerUp={event=>{if(held.current!==event.pointerId)return;held.current=null;send('commit')}}
-  onPointerCancel={cancel}
-  onLostPointerCapture={()=>{if(held.current!==null)cancel()}}
+  onPointerCancel={event=>{if(held.current===event.pointerId)cancel()}}
+  onLostPointerCapture={event=>{if(held.current===event.pointerId)cancel()}}
   onKeyDown={event=>{
-   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancel()}
+   if(event.key==='Escape'){if(held.current===null)return;event.preventDefault();event.stopPropagation();cancel()}
    else if(event.key===' '){event.preventDefault();if(!event.repeat&&held.current===null){held.current='keyboard';send('begin')}}
   }}
   onKeyUp={event=>{if(event.key===' '){event.preventDefault();if(held.current==='keyboard'){held.current=null;send('commit')}}}}
@@ -362,7 +363,8 @@ export function LiveChatActivity({voice={},callSession,callActive,act,children})
    {callWorking&&callSession&&<button type="button" className="a-soft" data-action="conversation.stop" title={'Stop work in '+(callSession.title||'this call’s conversation')+'; keep the call connected'} disabled={callSession.status==='stopping'||callUnavailable} onClick={()=>act('conversation.stop',{sessionId:callSession.id})}>{callSession.status==='stopping'?'Stopping work…':'Stop work'}</button>}
    {voice.controlStatus==='reconnecting'&&<small role="status">Reconnecting to Amplifier. {voice.micMode==='push_to_talk'?'End call remains available.':'Mute and End call remain available.'}</small>}
    {voice.mediaStatus==='reconnecting'&&<small role="status">Voice audio is reconnecting.</small>}
-   {voice.muted&&<small role="status">Microphone muted. Replies and work continue.</small>}
+   {voice.muted&&voice.micMode!=='push_to_talk'&&<small role="status">Microphone muted. Replies and work continue.</small>}
+   {voice.pttNotice&&<small role="status">{voice.pttNotice}</small>}
    <button className="a-link" data-action="call.keepAwake" aria-pressed={voice.keepAwake!==false} onClick={()=>act('call.keepAwake',{enabled:voice.keepAwake===false})}>{voice.wakeLock==='active'?'Screen staying awake':'Keep screen awake'}</button>
    {voice.keepAwake!==false&&['unsupported','unavailable','released'].includes(voice.wakeLock)&&<small role="status">Screen may lock. Keep this page visible; battery-saving settings can prevent staying awake.</small>}
    {voice.audioSessionState==='interrupted'&&<small role="status">Call audio interrupted by your device. Waiting for audio to become available.</small>}

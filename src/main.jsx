@@ -1039,9 +1039,9 @@ function App(){
  useEffect(()=>{
   voiceClient.current=new VoiceClient({request,onAction:(name,args)=>dispatch(name,args),onState:value=>{setVoice(value);if(value.status!=='connected')visualClient.current?.stop()},onError:reportError});
   const ptt=window.__amplifierVoicePTT={
-   begin:()=>voiceClient.current?.beginPushToTalk(),
-   commit:()=>voiceClient.current?.commitPushToTalk(),
-   cancel:()=>voiceClient.current?.cancelPushToTalk(),
+   begin:()=>{void voiceClient.current?.beginPushToTalk()},
+   commit:()=>{void voiceClient.current?.commitPushToTalk()},
+   cancel:()=>{void voiceClient.current?.cancelPushToTalk()},
    state:()=>({status:voiceClient.current?.state?.status||'idle',micMode:voiceClient.current?.state?.micMode||'open_mic',pttTalking:Boolean(voiceClient.current?.state?.pttTalking)}),
   };
   visualClient.current=new VoiceVisualClient({request,onState:setVisual,getVoice:()=>({...voiceClient.current?.state,sessionId:latest.current?.voice?.sessionId})});

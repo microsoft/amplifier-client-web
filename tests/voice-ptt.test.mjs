@@ -12,7 +12,9 @@ function fixture(t,{config={},answer={},request,timeouts={}}={}){
  const requests=[],tracks=[],errors=[];
  const window=new EventTarget(),document=new EventTarget();document.visibilityState='visible';
  class Track extends EventTarget {
-  enabled=true;readyState='live';muted=false;
+  _enabled=true;enabledChanges=[];readyState='live';muted=false;
+  get enabled(){return this._enabled}
+  set enabled(value){this.enabledChanges.push(value);this._enabled=value}
   stop(){this.readyState='ended'}
  }
  class Peer extends EventTarget {
@@ -91,19 +93,43 @@ test('host-negotiated PTT is reflected and cannot leave a live track',async t=>{
  assert.equal(f.client.state.muted,true);
 });
 
-test('begin opens media immediately; tail closes it before FIFO commit dispatch',async t=>{
+test('delayed begin opens media only after ACK while held; tail mutes before FIFO commit',async t=>{
  const begin=deferred();
  const f=fixture(t,{request:(path,options)=>path.endsWith('/ptt')&&options.body.action==='begin'?begin.promise:undefined});
  await f.start();const beginning=f.client.beginPushToTalk();
- assert.equal(f.tracks[0].enabled,true);assert.equal(f.client.state.pttTalking,true);
+ assert.equal(f.tracks[0].enabled,false);assert.equal(f.client.call.pttPending,true);
+ assert.equal(f.client.state.pttTalking,false);assert.equal(f.client.callAudio.muted,true);
+ await flush();await f.tick(50);
+ assert.equal(f.tracks[0].enabledChanges.includes(true),false);
+ begin.resolve({accepted:true});await beginning;
+ assert.equal(f.tracks[0].enabled,true);assert.equal(f.client.call.pttPending,false);
+ assert.equal(f.client.state.pttTalking,true);assert.equal(f.client.call.pttStartedAt,Date.now());
  assert.equal(f.client.callAudio.muted,false);
- await flush();await f.tick(20);
+ await f.tick(20);
  const committed=f.client.commitPushToTalk();
  await f.tick(9);assert.equal(f.tracks[0].enabled,true);assert.deepEqual(f.actions(),[{id:'ptt-call',action:'begin'}]);
  await f.tick(1);assert.equal(f.tracks[0].enabled,false);assert.equal(f.client.state.pttTalking,false);
- assert.equal(f.client.callAudio.muted,true);assert.deepEqual(f.actions(),[{id:'ptt-call',action:'begin'}]);
- begin.resolve({accepted:true});await beginning;await committed;
+ assert.equal(f.client.callAudio.muted,true);assert.equal(f.client.call.pttStartedAt,null);
+ await committed;
  assert.deepEqual(f.actions(),[{id:'ptt-call',action:'begin'},{id:'ptt-call',action:'commit'}]);
+});
+
+for(const action of ['commitPushToTalk','cancelPushToTalk'])test(`release via ${action} before delayed begin ACK never opens the mic and clears host speech`,async t=>{
+ const begin=deferred();let speaking=false;
+ const f=fixture(t,{request:(path,options)=>{
+  if(!path.endsWith('/ptt'))return;
+  if(options.body.action==='begin')return begin.promise.then(()=>{speaking=true;return {accepted:true}});
+  if(options.body.action==='cancel'){speaking=false;return {accepted:true}}
+ }});
+ await f.start();const beginning=f.client.beginPushToTalk();await flush();
+ const seq=f.client.call.pttHoldSeq;
+ await f.tick(20);const released=f.client[action]();
+ assert.equal(f.client.call.pttPending,false);assert.equal(f.client.call.pttHoldSeq,seq+1);
+ assert.equal(f.tracks[0].enabled,false);
+ await f.tick(30);begin.resolve({accepted:true});await beginning;await released;
+ assert.equal(f.tracks[0].enabledChanges.includes(true),false);
+ assert.equal(speaking,false);assert.equal(f.client.state.pttTalking,false);
+ assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);
 });
 
 test('short taps cancel without an empty-buffer commit',async t=>{
@@ -122,13 +148,34 @@ test('cancel aborts a pending tail, resolves its waiter and silences immediately
  assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);
 });
 
-test('re-press during the tail continues speech without a stale commit',async t=>{
- const f=fixture(t);await f.start();await f.client.beginPushToTalk();await f.tick(20);
- const prior=f.client.commitPushToTalk();await f.tick(5);
- await f.client.beginPushToTalk();await prior;await f.tick(15);
+test('tail re-press preserves the original 5s utterance start and does not trip the short-tap guard',async t=>{
+ const f=fixture(t,{timeouts:{pttTail:220,pttMinHold:250,pttMaxHold:60000}});
+ await f.start();await f.client.beginPushToTalk();const started=f.client.call.pttStartedAt;
+ await f.tick(5000);const prior=f.client.commitPushToTalk();await f.tick(100);
+ await f.client.beginPushToTalk();await prior;
+ assert.equal(f.client.call.pttStartedAt,started);
  assert.equal(f.tracks[0].enabled,true);assert.deepEqual(f.actions().map(row=>row.action),['begin']);
- await f.tick(5);const committing=f.client.commitPushToTalk();await f.tick(10);await committing;
+ const committing=f.client.commitPushToTalk();await f.tick(220);await committing;
  assert.deepEqual(f.actions().map(row=>row.action),['begin','commit']);
+});
+
+test('tail re-press keeps the original absolute max-hold deadline',async t=>{
+ const f=fixture(t,{timeouts:{pttTail:220,pttMinHold:250,pttMaxHold:60000}});
+ await f.start();await f.client.beginPushToTalk();const watchdog=f.client.call.pttWatchdogTimer;
+ await f.tick(59900);const prior=f.client.commitPushToTalk();await f.tick(50);
+ await f.client.beginPushToTalk();await prior;
+ assert.equal(f.client.call.pttWatchdogTimer,watchdog);
+ await f.tick(49);assert.equal(f.tracks[0].enabled,true);
+ await f.tick(1);assert.equal(f.tracks[0].enabled,false);
+ assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);
+ assert.match(f.client.state.pttNotice,/60 seconds.*canceled/);
+});
+
+test('max-hold watchdog remains active during the release tail',async t=>{
+ const f=fixture(t);await f.start();await f.client.beginPushToTalk();await f.tick(75);
+ const committing=f.client.commitPushToTalk();await f.tick(5);await committing;await f.tick(10);
+ assert.equal(f.tracks[0].enabled,false);
+ assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);
 });
 
 test('max-hold watchdog cancels if release never arrives',async t=>{
@@ -136,6 +183,7 @@ test('max-hold watchdog cancels if release never arrives',async t=>{
  await f.tick(79);assert.equal(f.tracks[0].enabled,true);
  await f.tick(1);assert.equal(f.tracks[0].enabled,false);assert.equal(f.client.state.pttTalking,false);
  assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);
+ assert.match(f.client.state.pttNotice,/60 seconds.*canceled/);
 });
 
 test('mute controls cannot open an idle PTT mic, and muting during speech cancels',async t=>{
@@ -146,22 +194,73 @@ test('mute controls cannot open an idle PTT mic, and muting during speech cancel
  assert.equal(f.tracks[0].enabled,false);assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);
 });
 
-for(const status of [404,409,'network'])test(`PTT ${status} errors are quiet and do not poison the FIFO`,async t=>{
- const f=fixture(t,{request:path=>path.endsWith('/ptt')?Promise.reject(Object.assign(Error(String(status)),{status})):undefined});
- await f.start();await f.client.beginPushToTalk();await f.tick(20);
- const committing=f.client.commitPushToTalk();await f.tick(10);await committing;
- await f.client.cancelPushToTalk();
- assert.equal(f.tracks[0].enabled,false);assert.deepEqual(f.actions().map(row=>row.action),['begin','commit','cancel']);
+for(const status of [404,409,'network'])test(`failed begin (${status}) stays muted, reports a notice and leaves the FIFO usable`,async t=>{
+ let fail=true;
+ const f=fixture(t,{request:(path,options)=>{
+  if(path.endsWith('/ptt')&&options.body.action==='begin'&&fail){fail=false;return Promise.reject(Object.assign(Error(String(status)),{status}))}
+ }});
+ await f.start();await f.client.beginPushToTalk();
+ assert.equal(f.tracks[0].enabledChanges.includes(true),false);assert.equal(f.client.call.pttPending,false);
+ assert.match(f.client.state.pttNotice,/Could not start/);
+ await f.client.commitPushToTalk();await f.client.cancelPushToTalk();
+ assert.deepEqual(f.actions().map(row=>row.action),['begin']);
+ await f.client.beginPushToTalk();assert.equal(f.tracks[0].enabled,true);assert.equal(f.client.state.pttNotice,null);
+ await f.tick(20);const committing=f.client.commitPushToTalk();await f.tick(10);await committing;
+ assert.deepEqual(f.actions().map(row=>row.action),['begin','begin','commit']);
  assert.deepEqual(f.errors,[]);
 });
 
-test('a stalled begin times out quietly and releases the FIFO after watchdog mute',async t=>{
+for(const status of [404,409,'network'])test(`failed commit (${status}) reports lost speech without replay and leaves FIFO usable`,async t=>{
+ let fail=true;
+ const f=fixture(t,{request:(path,options)=>{
+  if(path.endsWith('/ptt')&&options.body.action==='commit'&&fail){fail=false;return Promise.reject(Object.assign(Error(String(status)),{status}))}
+ }});
+ await f.start();await f.client.beginPushToTalk();await f.tick(20);
+ const first=f.client.commitPushToTalk();await f.tick(10);await first;
+ assert.equal(f.tracks[0].enabled,false);assert.match(f.client.state.pttNotice,/could not send/);
+ await f.client.beginPushToTalk();assert.equal(f.client.state.pttNotice,null);await f.tick(20);
+ const second=f.client.commitPushToTalk();await f.tick(10);await second;
+ assert.deepEqual(f.actions().map(row=>row.action),['begin','commit','begin','commit']);
+ assert.deepEqual(f.errors,[]);
+});
+
+test('a stalled begin times out with notice and never opens the microphone',async t=>{
  const f=fixture(t,{timeouts:{request:100},request:(path,options)=>path.endsWith('/ptt')&&options.body.action==='begin'?new Promise(()=>{}):undefined});
  await f.start();const beginning=f.client.beginPushToTalk();await flush();
  await f.tick(80);assert.equal(f.tracks[0].enabled,false);
  assert.deepEqual(f.actions().map(row=>row.action),['begin']);
  await f.tick(20);await beginning;await flush();
+ assert.equal(f.client.call.pttPending,false);assert.equal(f.tracks[0].enabledChanges.includes(true),false);
+ assert.match(f.client.state.pttNotice,/Could not start/);assert.deepEqual(f.errors,[]);
+});
+
+test('release while begin is stalled keeps the mic closed and dispatches cancel once FIFO times out',async t=>{
+ const f=fixture(t,{timeouts:{request:100},request:(path,options)=>path.endsWith('/ptt')&&options.body.action==='begin'?new Promise(()=>{}):undefined});
+ await f.start();const beginning=f.client.beginPushToTalk();await flush();
+ const releasing=f.client.commitPushToTalk();await f.tick(100);await beginning;await releasing;
+ assert.equal(f.tracks[0].enabledChanges.includes(true),false);
  assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);assert.deepEqual(f.errors,[]);
+});
+
+test('idle cancel sends no control request and leaves the assistant reply alone',async t=>{
+ const f=fixture(t);await f.start();await f.client.cancelPushToTalk();await f.client.cancelPushToTalk();
+ assert.deepEqual(f.actions(),[]);assert.equal(f.tracks[0].enabled,false);
+});
+
+for(const disconnected of ['transport','control'])for(const phase of ['pending','held','tail'])test(`${disconnected} readiness loss cancels ${phase} PTT without a hot mic`,async t=>{
+ const ack=deferred();
+ const f=fixture(t,{request:(path,options)=>phase==='pending'&&path.endsWith('/ptt')&&options.body.action==='begin'?ack.promise:undefined});
+ await f.start();const beginning=f.client.beginPushToTalk();await flush();
+ if(phase!=='pending')await beginning;
+ let committing=Promise.resolve();
+ if(phase==='tail'){await f.tick(20);committing=f.client.commitPushToTalk()}
+ f.client.sync({id:'ptt-call',controlStatus:disconnected==='control'?'reconnecting':'ready'},disconnected!=='transport');
+ assert.equal(f.tracks[0].enabled,false);assert.equal(f.client.call.pttPending,false);
+ assert.equal(f.client.state.controlStatus,'reconnecting');assert.equal(f.client.state.pttTalking,false);
+ ack.resolve({accepted:true});await beginning;await committing;await flush();
+ assert.deepEqual(f.actions().map(row=>row.action),['begin','cancel']);
+ if(phase==='pending')assert.equal(f.tracks[0].enabledChanges.includes(true),false);
+ await f.client.beginPushToTalk();assert.equal(f.actions().length,2);
 });
 
 for(const method of ['end','finish','pagehide'])for(const phase of ['held','tail'])test(`${method} clears ${phase} PTT timers without later requests`,async t=>{
@@ -173,8 +272,20 @@ for(const method of ['end','finish','pagehide'])for(const phase of ['held','tail
  else f.window.dispatchEvent(new Event('pagehide'));
  await committing;const count=f.requests.length;await f.tick(100);
  assert.equal(f.tracks[0].enabled,false);assert.equal(f.tracks[0].readyState,'ended');
- assert.equal(call.pttWatchdog,null);assert.equal(call.pttTailTimer,null);
+ assert.equal(call.pttWatchdogTimer,null);assert.equal(call.pttTailTimer,null);
  assert.equal(f.client.state.pttTalking,false);assert.equal(f.requests.length,count);
+ assert.deepEqual(f.actions().map(row=>row.action),['begin']);
+});
+
+for(const method of ['end','finish','pagehide'])test(`${method} before begin ACK invalidates the pending hold and never enables media`,async t=>{
+ const ack=deferred(),f=fixture(t,{request:(path,options)=>path.endsWith('/ptt')&&options.body.action==='begin'?ack.promise:undefined});
+ await f.start();const call=f.client.call,beginning=f.client.beginPushToTalk();await flush();
+ if(method==='end')await f.client.end();
+ else if(method==='finish')f.client.finish(call,{closed:true,finalized:true});
+ else f.window.dispatchEvent(new Event('pagehide'));
+ ack.resolve({accepted:true});await beginning;
+ assert.equal(call.pttPending,false);assert.equal(call.pttStartedAt,null);
+ assert.equal(f.tracks[0].enabledChanges.includes(true),false);
  assert.deepEqual(f.actions().map(row=>row.action),['begin']);
 });
 
@@ -195,7 +306,7 @@ test('PTT ignores duplicate holds/releases and calls before readiness or after t
  assert.equal(f.tracks[0].enabled,false);assert.deepEqual(f.actions(),[]);
  ready.resolve({ready:true});await flush();
  await f.client.beginPushToTalk();await f.client.beginPushToTalk();await f.tick(20);
- const a=f.client.commitPushToTalk(),b=f.client.commitPushToTalk();assert.equal(a,b);
+ const a=f.client.commitPushToTalk(),b=f.client.commitPushToTalk();await b;
  await f.tick(10);await a;await b;await f.client.commitPushToTalk();
  assert.deepEqual(f.actions().map(row=>row.action),['begin','commit']);
  await f.client.end();await f.client.beginPushToTalk();assert.equal(f.client.state.status,'ended');
