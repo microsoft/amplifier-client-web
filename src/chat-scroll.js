@@ -69,7 +69,9 @@ export const isNearBottom=pane=>scrollMetrics(pane).nearEnd;
 //   - manual-reading: preserves the reader's topmost visible message across layout shifts
 // Passive UI affordances (jump-to-bottom button, edge fades, gutter insets) live
 // in observeTranscriptOverflow (src/transcript-overflow.js) and stay decoupled.
-export function createChatScroll(pane,following={current:true},{loadAnchor,readingReference,sendPreference=()=>'pin',isVisible=()=>true}={}){
+export function createChatScroll(pane,following={current:true},optionsOrOnAway={},legacyOptions){
+ const legacyAway=typeof optionsOrOnAway==='function'?optionsOrOnAway:null;
+ const {loadAnchor,readingReference,sendPreference=()=>'pin',isVisible=()=>true}=(legacyAway?legacyOptions:optionsOrOnAway)||{};
  const document=pane.ownerDocument,view=document.defaultView;
  const previousOverflowAnchor=pane.style.overflowAnchor;pane.style.overflowAnchor='none';
  let storage;try{storage=viewStorageFor(view)}catch{}
@@ -149,6 +151,7 @@ export function createChatScroll(pane,following={current:true},{loadAnchor,readi
  const report=(notify=true)=>{
   syncFollowing();
   schedulePersist();
+  if(legacyAway)legacyAway(!scrollMetrics(pane).nearEnd);
   if(notify)pane.dispatchEvent(new Event(SCROLL_APPLIED_EVENT));
  };
 
