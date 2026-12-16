@@ -14,7 +14,6 @@ const sid='chat38-c-native-http',other='chat38-c-other';
 const pagedText='Header 😀 café 東京\n'+'Synthetic immutable source 😀. '.repeat(180);
 const revealEndMarker='QR66 original full-body marker only beyond the bounded preview Ω';
 const revealText=pagedText+'\n\n'+revealEndMarker;
-const detailBodies=new Map([pagedText,revealText].map(text=>[createHash('sha256').update(text).digest('hex'),text]));
 const pagedRequests=[];
 const provider={id:'synthetic-metadata-only',info:{display_name:'Inert local metadata',defaults:{model:'never-invoked'},config_fields:[]},configSchema:{fields:[]}};
 const catalog={configurationRevision:0,nextMessageRevision:0,providers:[provider],effective:{instance:provider.id,model:'never-invoked'}};
@@ -33,7 +32,7 @@ async function api(req,res,next){
  if(url.pathname==='/api/conversation/navigation'&&mode==='held-original-read'&&url.searchParams.get('window')==='true'){
   const query=Object.fromEntries(url.searchParams);
   assert.deepEqual(query,{sessionId:sid,messageId:savedRevealSource.id,window:'true'});
-  const row={query,sourceDigest:savedRevealSource.textDetail.digest,sourceLength:savedRevealSource.textDetail.length,arrivedAt:Date.now(),closed:false,replied:false};revealReads.push(row);
+  const row={query,sourceDigest:createHash('sha256').update(savedRevealSource.text).digest('hex'),sourceLength:[...savedRevealSource.text].length,arrivedAt:Date.now(),closed:false,replied:false};revealReads.push(row);
   res.on('close',()=>{row.closed=true;row.closedAt=Date.now();row.closedBeforeReply=!row.replied});
   heldReveal={row,reply(status){
    row.replyAttemptedAt=Date.now();row.attemptedStatus=status;row.clientAlreadyClosed=res.destroyed;
@@ -48,11 +47,7 @@ async function api(req,res,next){
  if(url.pathname==='/api/conversation/navigation'&&mode==='missing-original')return json(res,{error:'Synthetic original no longer available'},404);
  if(url.pathname==='/api/conversation/detail'){
   const query=Object.fromEntries(url.searchParams);pagedRequests.push(query);
-  assert.ok(detailBodies.has(query.digest));assert.equal(query.sessionId,sid);
-  const offset=Number(query.offset),characters=[...detailBodies.get(query.digest)],cut=17;
-  assert.equal(Number(query.length),characters.length);assert.equal(query.part,'messages');assert.equal(query.field,'text');
-  if(mode==='page-failure'&&offset>0)return json(res,{error:'Synthetic later source page unavailable'},503);
-  return json(res,{value:characters.slice(offset,offset===0?cut:undefined).join(''),total:characters.length,nextOffset:offset===0?cut:null});
+  return json(res,{error:'Unexpected message detail request'},403);
  }
  if(url.pathname==='/api/view')return json(res,{accepted:true});
  if(url.pathname==='/api/outputs/media')return json(res,{items:[],overflow:false,mediaRevision:0});
@@ -82,7 +77,7 @@ async function api(req,res,next){
  if(action==='message.reply'){
   const source=state.sessions.find(row=>row.id===args.sessionId)?.messages.find(row=>row.id===args.messageId);
   if(!source)return json(res,{accepted:false,error:'Original unavailable; draft kept.',state:shell.state()},404);
-  const full=source.textDetail?detailBodies.get(source.textDetail.digest):source.text,digest=createHash('sha256').update(full).digest('hex');
+  const full=source.text,digest=createHash('sha256').update(full).digest('hex');
   if(args.expectedSourceDigest&&digest!==args.expectedSourceDigest)return json(res,{accepted:false,error:'Source changed; select the passage again.',state:shell.state()},409);
   const quote={id:'quote-c-'+(++version),sessionId:args.sessionId,messageId:args.messageId,role:'assistant',origin:'assistant',speaker:'Amplifier',kind:'whole',excerpt:full,sourceDigest:digest,spans:[{start:0,end:[...full].length}]};
   const reply=()=>json(res,{accepted:true,result:{quote}});
@@ -109,12 +104,12 @@ async function prepareOriginalRead(){
  await start();draftStates.clear();revealReads.length=0;revealTransport.length=0;pagedRequests.length=0;heldReveal=null;
  page.on('requestfailed',request=>{if(request.url().includes('/api/conversation/navigation?')&&request.url().includes('window=true'))revealTransport.push({event:'requestfailed',url:request.url(),failure:request.failure(),at:Date.now()})});
  page.on('response',response=>{if(response.url().includes('/api/conversation/navigation?')&&response.url().includes('window=true'))revealTransport.push({event:'response',url:response.url(),status:response.status(),at:Date.now()})});
- const source=state.sessions[0].messages[0];source.text=[...revealText].slice(0,4096).join('');source.textDetail={sessionId:sid,part:'messages',id:source.id,field:'text',digest:createHash('sha256').update(revealText).digest('hex'),length:[...revealText].length};savedRevealSource=structuredClone(source);assert.ok(!source.text.includes(revealEndMarker),'Positive marker must not exist in the bounded preview');
+ const source=state.sessions[0].messages[0];source.text=revealText;savedRevealSource=structuredClone(source);const revealDigest=createHash('sha256').update(revealText).digest('hex');
  state.sessions[1].messages=Array.from({length:30},(_,index)=>({id:other+'-reading-'+index,role:'assistant',text:'Synthetic other reading paragraph '+index+' — private fixture, no user content.\n\n'+'Reading content Ω '.repeat(12)}));
  bump();await expect(page.locator(`[data-message-id="${source.id}"]`)).toBeVisible();
  await page.getByRole('button',{name:'Reply to message',exact:true}).click();await expect(editor().locator('[data-quote-instance]')).toHaveCount(1);
  await expect.poll(()=>!!state.view.draftDocument?.segments?.some(segment=>segment.type==='quote')).toBe(true);
- assert.equal(state.view.draftDocument.segments.find(segment=>segment.type==='quote').quote.sourceDigest,source.textDetail.digest);
+ assert.equal(state.view.draftDocument.segments.find(segment=>segment.type==='quote').quote.sourceDigest,revealDigest);
  const draft=structuredClone({draft:state.view.draft,document:state.view.draftDocument});
  state.sessions[0].messages=[{id:sid+'-tail',role:'assistant',text:'Later saved reading context\n\n'+'Original is outside this bounded tail. Ω\n\n'.repeat(80)}];
  state.sessions[0].messageWindow={status:'ready',offset:1,total:2,before:sid+'-tail'};bump();await expect(page.locator(`[data-message-id="${source.id}"]`)).toHaveCount(0);await expect(page.locator(`[data-message-id="${sid}-tail"]`)).toBeVisible();
@@ -157,9 +152,10 @@ try{
  await record('QR66-current-read-positive',{query:'original A/window=true',digest:createHash('sha256').update(revealText).digest('hex'),length:[...revealText].length,uniqueBeyondPreview:revealEndMarker},'Actual onReveal current read reveals full saved source, focuses exact original article and explicit Return preserves quoted draft/reading origin',async()=>{
   const before=await prepareOriginalRead();const held=await beginOriginalRead();held.reply(200);
   const article=page.locator(`[data-message-id="${savedRevealSource.id}"]`);await expect(article).toBeVisible();await expect(returnToReading()).toBeVisible();await expect(article.locator('.a-detail-text .a-markdown')).toContainText(revealEndMarker);await expect(article).toBeFocused();
-  const exactDetails=pagedRequests.filter(query=>query.digest===savedRevealSource.textDetail.digest);assert.ok(exactDetails.some(query=>query.offset==='0')&&exactDetails.some(query=>query.offset==='17'));for(const query of exactDetails)assert.deepEqual({...query,offset:undefined},{...Object.fromEntries(Object.entries(savedRevealSource.textDetail).map(([key,value])=>[key,String(value)])),offset:undefined});
+  assert.equal(pagedRequests.length,0);
+  const fullDigest=createHash('sha256').update(revealText).digest('hex');
   await returnToReading().press('Enter');await expect(editor().getByRole('button',{name:'Go to original quoted message',exact:true})).toBeFocused();assert.ok(Math.abs((await readingState()).scrollTop-held.beforeGesture.scrollTop)<1);assert.deepEqual({draft:state.view.draft,document:state.view.draftDocument},before);assert.equal(revealReads.length,1);assert.equal(requests.filter(row=>row.action==='conversation.send').length,0);
-  return {reads:structuredClone(revealReads),transport:structuredClone(revealTransport),fullSourceDigest:savedRevealSource.textDetail.digest,uniqueBeyondPreview:revealEndMarker,exactDetails,originalArticleFocusedBeforeReturn:true,beforeGesture:held.beforeGesture,privateDraft:'unchanged',returnFocus:'original quoted source control',returnScrollTop:(await readingState()).scrollTop,nativeEventSource:await page.evaluate(()=>EventSource.toString().includes('[native code]'))};
+  return {reads:structuredClone(revealReads),transport:structuredClone(revealTransport),fullSourceDigest:fullDigest,uniqueBeyondPreview:revealEndMarker,exactDetails:pagedRequests,originalArticleFocusedBeforeReturn:true,beforeGesture:held.beforeGesture,privateDraft:'unchanged',returnFocus:'original quoted source control',returnScrollTop:(await readingState()).scrollTop,nativeEventSource:await page.evaluate(()=>EventSource.toString().includes('[native code]'))};
  });
  await record('QR66-current-read-refused',{status:404},'Current-invocation known original-read failure remains local and preserves quote/private draft without Return',async()=>{
   const before=await prepareOriginalRead();const held=await beginOriginalRead();held.reply(404);await expect(editor()).toContainText('Original unavailable. The saved quotation remains.');await expect(returnToReading()).toHaveCount(0);assert.deepEqual({draft:state.view.draft,document:state.view.draftDocument},before);assert.equal(revealReads.length,1);
@@ -220,11 +216,10 @@ try{
  await record('C19-fullapp-missing-original',{},'Original-message read failure retains immutable quote and private draft',async()=>{
   await start();await page.getByRole('button',{name:'Reply to message',exact:true}).click();const editor=page.getByRole('textbox',{name:'Message Amplifier',exact:true});await expect(editor.locator('[data-quote-instance]')).toHaveCount(1);const excerpt=await editor.locator('.a-composer-quote-text').textContent();mode='missing-original';state.sessions[0].messages=[];bump();await expect(page.locator('[data-message-id]')).toHaveCount(0);await editor.getByRole('button',{name:'Go to original quoted message'}).press('Enter');await expect(editor).toContainText('Original unavailable. The saved quotation remains.');assert.equal(await editor.locator('.a-composer-quote-text').textContent(),excerpt);await expect(editor).toContainText('Private retained draft');return {excerpt,draft:'retained',read:'known404, no replacement source'};
  });
- for(const failure of [false,true])await record('C19-fullapp-paged:'+failure,{failure,total:[...pagedText].length,firstNextOffset:17},'Valid Unicode codepoint pagination produces one exact snapshot/digest; later page failure preserves draft without snapshot command',async()=>{
-  await start();pagedRequests.length=0;mode=failure?'page-failure':'normal';const source=state.sessions[0].messages[0];source.text=[...pagedText].slice(0,4096).join('');source.textDetail={sessionId:sid,part:'messages',id:source.id,field:'text',digest:createHash('sha256').update(pagedText).digest('hex'),length:[...pagedText].length};bump();await page.getByRole('button',{name:'Reply to message',exact:true}).click();const editor=page.getByRole('textbox',{name:'Message Amplifier',exact:true});
-  if(failure){await expect(page.getByText(/Synthetic later source page unavailable/).first()).toBeVisible();await expect(editor.locator('[data-quote-instance]')).toHaveCount(0);assert.equal(requests.filter(row=>row.action==='message.reply').length,0)}
-  else{await expect(editor.locator('[data-quote-instance]')).toHaveCount(1);const commands=requests.filter(row=>row.action==='message.reply');assert.equal(commands.length,1);assert.equal(commands[0].args.expectedSourceDigest,source.textDetail.digest);assert.equal(await editor.locator('.a-composer-quote-text').textContent(),pagedText)}
-  await expect(editor).toContainText('Private retained draft');assert.ok(pagedRequests.some(row=>row.offset==='0')&&pagedRequests.some(row=>row.offset==='17'));return {queries:pagedRequests,quoteCommands:requests.filter(row=>row.action==='message.reply'),draft:'preserved'};
+ await record('C19-fullapp-long-inline',{total:[...pagedText].length},'Long >4096-character inline message produces one exact snapshot/digest without detail paging',async()=>{
+  await start();pagedRequests.length=0;const source=state.sessions[0].messages[0];source.text=pagedText;const expectedDigest=createHash('sha256').update(pagedText).digest('hex');bump();await page.getByRole('button',{name:'Reply to message',exact:true}).click();const editor=page.getByRole('textbox',{name:'Message Amplifier',exact:true});
+  await expect(editor.locator('[data-quote-instance]')).toHaveCount(1);const commands=requests.filter(row=>row.action==='message.reply');assert.equal(commands.length,1);assert.equal(commands[0].args.expectedSourceDigest,expectedDigest);assert.equal(await editor.locator('.a-composer-quote-text').textContent(),pagedText);
+  await expect(editor).toContainText('Private retained draft');assert.equal(pagedRequests.length,0);return {queries:pagedRequests,quoteCommands:commands,draft:'preserved'};
  });
 }finally{await context?.close();for(const stream of streams)stream.end();streams.clear();await browser?.close();await vite?.close();await writeFile(out+'/app-result.json',JSON.stringify({cases,errors,requests,forbidden,blockedOutbound,revealReads,revealTransport,closed:true,streamsRemaining:streams.size,limits:['Inert synthetic producer, not real backend/provider acceptance.','Legacy B17/UNKNOWN/Stop/I01 untouched.','QR66 navigation abort is normal production read cancellation; a closed late response is not claimed consumed.']},null,2))}
 if(cases.some(row=>row.status!=='PASS')||errors.length||forbidden.length||blockedOutbound.length)process.exitCode=1;

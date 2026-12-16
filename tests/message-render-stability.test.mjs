@@ -62,7 +62,7 @@ test('media keeps current dispatch and revision outside the memoized text body',
  }finally{await act(async()=>root?.unmount())}
 });
 
-test('text, detail, role, workspace, identity and action changes remain live',async()=>{
+test('text, role, workspace, identity and action changes remain live',async()=>{
  let root,props=initial();globalThis.messageParseVisits=[];
  try{
   await act(async()=>{root=create(render(props))});
@@ -78,10 +78,6 @@ test('text, detail, role, workspace, identity and action changes remain live',as
    await act(async()=>root.update(render(props)));
    assert.ok(globalThis.messageParseVisits.length>before,'changed body input must invalidate');
   }
-  const reference={sessionId:props.session.id,part:'messages',id:props.message.id,field:'text',digest:'changed',length:100};
-  props={...props,message:{...props.message,textDetail:reference}};
-  await act(async()=>root.update(render(props)));
-  assert.equal(root.root.find(row=>row.type?.name==='DetailText').props.reference,reference);
   assert.ok(JSON.stringify(root.toJSON()).includes('Edited'));
  }finally{await act(async()=>root?.unmount())}
 });
@@ -100,29 +96,22 @@ test('edit permission and empty working placeholder update independently of memo
  }finally{await act(async()=>root?.unmount())}
 });
 
-test('loaded detail survives unrelated updates and late replaced detail cannot win',async()=>{
- let root,props=initial(),pending=[];const fetch=globalThis.fetch;
- const response=value=>new Response(JSON.stringify({value,nextOffset:null}));
- globalThis.fetch=()=>new Promise(resolve=>pending.push(resolve));
- const ref=digest=>({sessionId:'chat',part:'messages',id:'answer',field:'text',digest,length:100});
- props.message={...props.message,role:'user',textDetail:ref('first')};globalThis.messageParseVisits=[];
- const button=()=>root.root.findAllByType('button').find(row=>row.children.includes('Show full text'));
- const contains=text=>JSON.stringify(root.toJSON()).includes(text);
+test('long messages render completely inline without deferred detail fetches or placeholders',async()=>{
+ let root,fetches=0;const fetch=globalThis.fetch;
+ globalThis.fetch=()=>{fetches++;return Promise.reject(new Error('unexpected detail fetch'))};
+ const longText='Section start. '+'word '.repeat(2000)+'FINAL_INLINE_END';
+ const props={...initial(),message:{id:'long',role:'assistant',text:longText}};
+ globalThis.messageParseVisits=[];
  try{
   await act(async()=>{root=create(render(props))});
-  let load;await act(async()=>{load=button().props.onClick()});
-  await act(async()=>{pending.shift()(response('Complete first body'));await load});
-  assert.ok(contains('Complete first body'));
+  const json=JSON.stringify(root.toJSON());
+  assert.ok(json.includes('FINAL_INLINE_END'));
+  assert.ok(!json.includes('Complete response loads when visible.'));
+  assert.ok(!json.includes('Loading complete response'));
+  assert.ok(!json.includes('Show full text'));
+  assert.equal(fetches,0);
   const count=globalThis.messageParseVisits.length;
-  props={...props,state:{view:{draft:'Unrelated'}}};await act(async()=>root.update(render(props)));
-  assert.ok(contains('Complete first body'));assert.equal(globalThis.messageParseVisits.length,count);
-  props={...props,message:{...props.message,textDetail:ref('second')}};await act(async()=>root.update(render(props)));
-  await act(async()=>{load=button().props.onClick()});
-  props={...props,message:{...props.message,textDetail:ref('third')}};await act(async()=>root.update(render(props)));
-  await act(async()=>{pending.shift()(response('Stale second body'));await load});
-  assert.ok(!contains('Stale second body'));
-  await act(async()=>{load=button().props.onClick()});
-  await act(async()=>{pending.shift()(response('Complete third body'));await load});
-  assert.ok(contains('Complete third body'));
+  await act(async()=>root.update(render({...props,state:{view:{draft:'Unrelated'}}})));
+  assert.equal(globalThis.messageParseVisits.length,count);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=fetch}
 });

@@ -1,7 +1,6 @@
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {X,RefreshCw,ArrowUpRight,Copy} from 'lucide-react';
 import {request} from './api';
-import {DetailText,readDetail} from './conversation-detail';
 import {usePanelLayout,PaneResizer} from './panel-layout';
 import {useModalFocus} from './responsive-navigation';
 import {messageTime} from './message-time';
@@ -38,17 +37,13 @@ export function usePeerPreview(state,dispatch){
  return {active:active?.sourceSessionId===state?.selectedSessionId?active:null,open,close};
 }
 function PreviewMessage({message,proof,onUnavailable}){
- const [error,setError]=useState(''),[copied,setCopied]=useState(false),[copying,setCopying]=useState(false),[loaded,setLoaded]=useState(null),[loading,setLoading]=useState(false);
- const contentKey=message.textDetail?.digest||message.text,current=useRef(contentKey);current.current=contentKey;
- const full=loaded?.key===contentKey?loaded.value:null;
+ const [error,setError]=useState(''),[copied,setCopied]=useState(false),[copying,setCopying]=useState(false);
  const date=message.timestampKnown!==false&&Number.isFinite(message.createdAt)?messageTime(message.createdAt):null;
- async function text(){await request('/api/peer/preview?'+new URLSearchParams({proof,metadata:'true'}));return message.textDetail?await readDetail(message.textDetail):message.text||''}
+ async function text(){await request('/api/peer/preview?'+new URLSearchParams({proof,metadata:'true'}));return message.text||''}
  function failed(e){setError(e.message);if([403,404].includes(e.status))onUnavailable(e)}
  async function copy(){setCopying(true);setError('');try{await navigator.clipboard.writeText(await text());setCopied(true)}catch(e){failed(e)}finally{setCopying(false)}}
- async function load(){const key=contentKey;setLoading(true);setError('');try{const value=await text();if(current.current===key)setLoaded({key,value})}catch(e){failed(e)}finally{setLoading(false)}}
  return <article data-preview-message-id={message.id} className="a-peer-preview-message"><header>{message.attribution?.caption||(message.role==='assistant'?'Amplifier':message.inputOrigin==='peer'?'Peer message':'User')} {date&&<time dateTime={date.iso} title={date.full}>{date.text}</time>}</header>
-  <Markdown text={full??message.text??''} userContent/>
-  {message.textDetail&&full===null&&<button type="button" className="a-link" disabled={loading} onClick={load}>{loading?'Loading full text…':'Show full text'}</button>}
+  <Markdown text={message.text??''} userContent/>
   <div className="a-message-actions"><button className="a-icon" type="button" aria-label="Copy preview original as Markdown" disabled={copying} onClick={copy}><Copy/></button>{copied&&<span role="status">Copied Markdown</span>}</div>{error&&<p role="alert">{error}</p>}
  </article>;
 }
