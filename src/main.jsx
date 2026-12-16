@@ -380,6 +380,12 @@ function App(){
    return workspaceGuard.confirmClose().then(accepted=>accepted?dispatch(action,args,{...meta,workspaceSettingsConfirmed:true}):{accepted:false,error:'Workspace settings changes were kept.'});
   if(!meta.workspaceLink&&(isNavigationAction(action,args)||action==='session.create'||action==='view.update'&&['panel','settingsCanvas','settingsSection','settingsExpanded'].some(key=>Object.hasOwn(args.patch||{},key))))workspaceLinkReceiver.current?.dismiss();
   if(action==='call.resumeAudio')voiceClient.current?.callAudio.resumePlayback(); // Preserve a click's user activation.
+  if(action==='call.ptt'){
+   if(args.action==='begin')return voiceClient.current?.beginPushToTalk()||Promise.resolve();
+   if(args.action==='commit')return voiceClient.current?.commitPushToTalk()||Promise.resolve();
+   if(args.action==='cancel')return voiceClient.current?.cancelPushToTalk()||Promise.resolve();
+   return Promise.resolve();
+  }
   if(action==='call.start')args={attemptId:crypto.randomUUID(),...args};
   const localVoiceControl=action==='call.mute'||action==='call.end';
   if(localVoiceControl){
@@ -1030,7 +1036,18 @@ function App(){
     .catch(()=>{/* Platform delivery is best-effort; never replay or affect work. */});
   }
  };
- useEffect(()=>{voiceClient.current=new VoiceClient({request,onAction:(name,args)=>dispatch(name,args),onState:value=>{setVoice(value);if(value.status!=='connected')visualClient.current?.stop()},onError:reportError});visualClient.current=new VoiceVisualClient({request,onState:setVisual,getVoice:()=>({...voiceClient.current?.state,sessionId:latest.current?.voice?.sessionId})});computerClient.current=new ComputerVisualClient({request,onState:setComputerVisual,getSession:()=>latest.current?.selectedSessionId});return()=>{computerClient.current?.dispose();visualClient.current?.dispose();voiceClient.current?.dispose()}},[]);
+ useEffect(()=>{
+  voiceClient.current=new VoiceClient({request,onAction:(name,args)=>dispatch(name,args),onState:value=>{setVoice(value);if(value.status!=='connected')visualClient.current?.stop()},onError:reportError});
+  const ptt=window.__amplifierVoicePTT={
+   begin:()=>voiceClient.current?.beginPushToTalk(),
+   commit:()=>voiceClient.current?.commitPushToTalk(),
+   cancel:()=>voiceClient.current?.cancelPushToTalk(),
+   state:()=>({status:voiceClient.current?.state?.status||'idle',micMode:voiceClient.current?.state?.micMode||'open_mic',pttTalking:Boolean(voiceClient.current?.state?.pttTalking)}),
+  };
+  visualClient.current=new VoiceVisualClient({request,onState:setVisual,getVoice:()=>({...voiceClient.current?.state,sessionId:latest.current?.voice?.sessionId})});
+  computerClient.current=new ComputerVisualClient({request,onState:setComputerVisual,getSession:()=>latest.current?.selectedSessionId});
+  return()=>{if(window.__amplifierVoicePTT===ptt)delete window.__amplifierVoicePTT;computerClient.current?.dispose();visualClient.current?.dispose();voiceClient.current?.dispose()};
+ },[]);
  useEffect(()=>{computerClient.current?.sync(null,connected,state?.computerVisual)},[connected,state?.computerVisual,state?.selectedSessionId]);
  useEffect(()=>{visualClient.current?.sync(voice,connected,state?.voice?.visual)},[voice,connected,state?.voice?.visual]);
  useEffect(()=>{voiceClient.current?.sync(state?.voice,connected)},[state?.voice,connected,voice.id]);

@@ -1,7 +1,7 @@
 import {CallWakeLock} from './call-wake-lock.js';
 import {CallAudioSession} from './call-audio-session.js';
 
-const defaults = {ice: 10000, connect: 45000, request: 12000, health: 10000, close: 12000, closeFallback: 2000};
+const defaults = {ice: 10000, connect: 45000, request: 12000, health: 10000, close: 12000, closeFallback: 2000, pttTail: 220, pttMinHold: 250, pttMaxHold: 60000};
 const deferred = () => {let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};
 
 /** Browser media belongs to one setup attempt; accepted work belongs to the host. */
@@ -9,7 +9,7 @@ export class VoiceClient {
   constructor({request, onState = () => {}, onError = () => {}, onAction, timeouts = {}}) {
     Object.assign(this, {request, onState, onError});
     this.timeouts = {...defaults, ...timeouts};
-    this.state = {status: 'idle', muted: false, keepAwake: true, wakeLock: 'off'};
+    this.state = {status: 'idle', muted: false, micMode: 'open_mic', pttTalking: false, keepAwake: true, wakeLock: 'off'};
     this.wakeLock = new CallWakeLock({onState: wakeLock => this.update({wakeLock})});
     this.generation = 0;
     this.call = null;
@@ -25,7 +25,7 @@ export class VoiceClient {
     window.addEventListener('pagehide', this.onPageHide);
   }
 
-  current(call) {return this.call === call && !call.closed;}
+  current(call) {return !!call && this.call === call && !call.closed;}
   scope() {return this.call ? {attemptId:this.call.attemptId,...(this.call.id?{callId:this.call.id}:{})} : null;}
   identity(call) {return {attemptId:call.attemptId,...(call.id?{id:call.id}:{})};}
   matches(scope = {}) {
@@ -68,17 +68,20 @@ export class VoiceClient {
     });
   }
 
-  async start({provider = 'auto', sessionId = null, attemptId = crypto.randomUUID()} = {}) {
+  async start({provider = 'auto', sessionId = null, attemptId = crypto.randomUUID(), micMode} = {}) {
     if (this.call || this.retiredAttempts.has(attemptId)) return this.state;
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
       throw new Error('Voice needs a browser with microphone and WebRTC support, on localhost or HTTPS.');
     }
     const call = this.call = {generation:++this.generation,attemptId,sessionId,controls:new Set(),final:deferred()};
-    this.update({status:'connecting',id:null,attemptId,sessionId,error:null,muted:false,finalized:false,controlStatus:'connecting',provider:null,model:null,fallbackReason:null});
+    this.update({status:'connecting',id:null,attemptId,sessionId,error:null,muted:false,micMode:'open_mic',pttTalking:false,finalized:false,controlStatus:'connecting',provider:null,model:null,fallbackReason:null});
     try {
       const config = await this.requestWithin('/api/voice/config');
       if (!this.current(call)) return this.state;
       if (!config.available) throw new Error(config.reason || 'Voice is not configured on the host.');
+      const effectiveMicMode = micMode === 'push_to_talk' || micMode === 'open_mic' ? micMode : (config.micMode === 'push_to_talk' ? 'push_to_talk' : 'open_mic');
+      call.micMode = effectiveMicMode;
+      this.update({muted:effectiveMicMode==='push_to_talk'||this.state.muted,micMode:effectiveMicMode,pttTalking:false});
       this.callAudio.start();
       this.callAudio.setMuted(this.state.muted);
       const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
@@ -141,14 +144,20 @@ export class VoiceClient {
       // Keep receiving a late creation response so cancellation can clean up
       // precisely the session it created, without touching a replacement call.
       call.connecting = true;
-      const answer = await this.request('/api/voice/connect',{method:'POST',body:{sdp:peer.localDescription.sdp,provider,sessionId,attemptId}});
+      const answer = await this.request('/api/voice/connect',{method:'POST',body:{sdp:peer.localDescription.sdp,provider,sessionId,attemptId,...(effectiveMicMode==='push_to_talk'?{micMode:'push_to_talk'}:{})}});
       call.id = answer.id;
       if (!this.current(call) || call.closing) {
         this.requestWithin('/api/voice/end',{method:'POST',body:this.identity(call)}).catch(()=>{});
         return this.state;
       }
       call.provider = answer.provider;
-      this.update({id:answer.id,provider:answer.provider,model:answer.model,voice:answer.voice,preferredModel:answer.preferredModel,fallbackReason:answer.fallbackReason||null});
+      call.micMode = answer.micMode || effectiveMicMode;
+      // A host may negotiate PTT even when this caller did not request it.
+      if(call.micMode==='push_to_talk') {
+        call.stream.getAudioTracks().forEach(track=>{track.enabled=false;});
+        this.callAudio.setMuted(true);
+      }
+      this.update({id:answer.id,provider:answer.provider,model:answer.model,voice:answer.voice,preferredModel:answer.preferredModel,fallbackReason:answer.fallbackReason||null,micMode:call.micMode,pttTalking:false,...(call.micMode==='push_to_talk'?{muted:true}:{})});
       await peer.setRemoteDescription({type:'answer',sdp:answer.sdp});
       this.ready(call);
       return this.state;
@@ -214,9 +223,82 @@ export class VoiceClient {
     const call = this.call;
     if (!call || call.closing) return;
     const value = Boolean(muted);
+    if(call.micMode==='push_to_talk') {
+      if(value && call.pttTalking)return this.cancelPushToTalk();
+      // Only an explicit hold can open a PTT microphone, including OS mute controls.
+      if(!call.pttTalking) {
+        call.stream?.getAudioTracks().forEach(track=>{track.enabled=false;});
+        this.update({muted:true,pttTalking:false});
+        this.callAudio.setMuted(true);
+      }
+      return;
+    }
     call.stream?.getAudioTracks().forEach(track=>{track.enabled=!value;});
     this.update({muted:value});
     this.callAudio.setMuted(value);
+  }
+
+  /** Control requests stay ordered; media gating never waits on HTTP. */
+  enqueuePushToTalk(call, action) {
+    call.pttQueue = (call.pttQueue || Promise.resolve()).then(()=>{
+      if(!this.current(call) || call.closing || !call.id)return;
+      return this.requestWithin('/api/voice/ptt',{method:'POST',body:{id:call.id,action}});
+    }).catch(()=>{}); // Older hosts, busy responses and network loss are quiet.
+    return call.pttQueue;
+  }
+
+  clearPushToTalkTimers(call) {
+    clearTimeout(call.pttWatchdog);call.pttWatchdog=null;
+    clearTimeout(call.pttTailTimer);call.pttTailTimer=null;
+    call.pttTailDone?.();call.pttTailDone=null;call.pttTailPromise=null;
+    call.pttSeq = (call.pttSeq || 0) + 1;
+  }
+
+  beginPushToTalk() {
+    const call = this.call;
+    if(!this.current(call) || call.closing || !call.id || call.micMode!=='push_to_talk' || this.state.status!=='connected' || this.state.controlStatus!=='ready')return Promise.resolve();
+    // Re-pressing during the tail continues the same utterance, not a stale commit.
+    const continuing = call.pttTailTimer != null;
+    if(call.pttTalking && !continuing)return Promise.resolve();
+    this.clearPushToTalkTimers(call);
+    call.pttTalking=true;call.pttStartedAt=Date.now();
+    call.stream?.getAudioTracks().forEach(track=>{track.enabled=true;});
+    this.update({muted:false,pttTalking:true});
+    this.callAudio.setMuted(false);
+    call.pttWatchdog=setTimeout(()=>{if(this.current(call) && !call.closing)this.cancelPushToTalk();},this.timeouts.pttMaxHold);
+    return continuing ? Promise.resolve() : this.enqueuePushToTalk(call,'begin');
+  }
+
+  commitPushToTalk() {
+    const call = this.call;
+    if(!this.current(call) || call.closing || call.micMode!=='push_to_talk' || !call.pttTalking)return Promise.resolve();
+    if(call.pttTailPromise)return call.pttTailPromise;
+    clearTimeout(call.pttWatchdog);call.pttWatchdog=null;
+    if(Date.now()-(call.pttStartedAt || 0)<this.timeouts.pttMinHold)return this.cancelPushToTalk();
+    const seq=call.pttSeq,tail=deferred();
+    call.pttTailPromise=tail.promise;call.pttTailDone=tail.resolve;
+    call.pttTailTimer=setTimeout(()=>{
+      call.pttTailTimer=null;call.pttTailDone=null;call.pttTailPromise=null;
+      if(!this.current(call) || call.closing || call.pttSeq!==seq){tail.resolve();return;}
+      call.stream?.getAudioTracks().forEach(track=>{track.enabled=false;});
+      call.pttTalking=false;
+      this.update({muted:true,pttTalking:false});
+      this.callAudio.setMuted(true);
+      this.enqueuePushToTalk(call,'commit').then(tail.resolve);
+    },this.timeouts.pttTail);
+    return tail.promise;
+  }
+
+  cancelPushToTalk() {
+    const call = this.call;
+    if(!call)return Promise.resolve();
+    this.clearPushToTalkTimers(call);
+    if(!this.current(call) || call.closing || call.micMode!=='push_to_talk')return Promise.resolve();
+    call.stream?.getAudioTracks().forEach(track=>{track.enabled=false;});
+    call.pttTalking=false;
+    this.update({muted:true,pttTalking:false});
+    this.callAudio.setMuted(true);
+    return this.enqueuePushToTalk(call,'cancel');
   }
 
   fail(call, message) {
@@ -238,13 +320,14 @@ export class VoiceClient {
     const call = this.call;
     if (call.ending) return call.ending;
     call.closing = true;
+    this.clearPushToTalkTimers(call);call.pttTalking=false;
     call.cancelIce?.();
     clearTimeout(call.connectionTimer);clearTimeout(call.mediaTimer);clearTimeout(call.hostTimer);
     // A local hangup never waits for HTTP before silencing microphone/speaker.
     call.stream?.getAudioTracks().forEach(track=>{track.enabled=false;});
     if(call.audio){call.audio.muted=true;call.audio.pause();}
     this.callAudio.setMuted(true);
-    this.update({status:'ending',muted:true,controlStatus:'ending',mediaStatus:'ending'});
+    this.update({status:'ending',muted:true,pttTalking:false,controlStatus:'ending',mediaStatus:'ending'});
     if(!call.connecting && !call.id){const result={closed:true,finalized:true,workContinues:true};this.finish(call,result);return Promise.resolve(result);}
     const controller = new AbortController();
     let timer, fallback;
@@ -269,13 +352,15 @@ export class VoiceClient {
 
   finish(call, result) {
     if (!this.current(call)) return;
+    this.clearPushToTalkTimers(call);call.pttTalking=false;
+    if(call.micMode==='push_to_talk')call.stream?.getAudioTracks().forEach(track=>{track.enabled=false;});
     call.closed = true;
     ++this.generation;
     this.retiredAttempts.add(call.attemptId);
     if(this.retiredAttempts.size>100)this.retiredAttempts.delete(this.retiredAttempts.values().next().value);
     this.release(call);
     this.call = null;
-    this.update({status:'ended',id:null,attemptId:null,finalized:result.finalized===true,controlStatus:'ended',mediaStatus:'ended'});
+    this.update({status:'ended',id:null,attemptId:null,pttTalking:false,finalized:result.finalized===true,controlStatus:'ended',mediaStatus:'ended'});
     call.final.resolve(result);
   }
 
