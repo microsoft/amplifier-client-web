@@ -93,6 +93,7 @@ export const settingsCatalog={
      ]),
      section('Voice calls',[
       control('Voice model',['speaking voice','voice preview'],['voice.configuration'],['voice.configure']),
+      control('Microphone mode',['Open mic','Push-to-talk','hold to talk'],['voice.configuration'],['voice.configure']),
      ]),
     ],
    }),
