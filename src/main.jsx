@@ -34,6 +34,7 @@ import {ReadingSettleBoundary,TranscriptViewport} from './transcript-viewport.js
 import {noticeRowId,interleaveNotices,stableNoticeAnchor} from './transcript-notices.js';
 import {ComposerAdd} from './composer-add.jsx';
 import {QueuedMessages,SendTiming} from './queued-messages.jsx';
+import {afterTurnMessageError} from './queued-messages-policy.js';
 import {ButtonTooltips} from './tooltips';
 import {ConversationRail} from './conversation-rail.jsx';
 import {ConversationStatus} from './conversation-usage.jsx';
@@ -94,7 +95,7 @@ import {WorkspaceLayout} from './panel-layout';
 import {AttachmentStrip,readAttachment} from './chat-controls';
 import {useChatFileDrop} from './chat-file-drop.js';
 import {ComposerOptions} from './composer-options';
-import {draftExternalAgentIds,externalParticipants,externalAgentLabel,isSharedExternalConversation} from './external-participants';
+import {draftExternalAgentIds,externalParticipants,externalAgentLabel,isSharedExternalConversation,externalAttachmentAvailability,externalAttachmentError,externalMessageError} from './external-participants';
 import {CoordinationPanel,selectWorkspaceChat} from './coordination';
 import {ActivityPanel,useReadCompletion} from './attention';
 import {ChatDelete} from './chat-delete';
@@ -907,6 +908,7 @@ function App(){
  useEffect(()=>{setPreparation(previous=>previous?.scope===preparationScope?previous:null)},[preparationScope]);
  const recipientKey=JSON.stringify([outboxSource,session?.id]);
  const recipientAgentId=recipientChoices[recipientKey]??session?.messages?.findLast(row=>row.recipientAgentId)?.recipientAgentId??externalParticipants(session)[0]?.id??'';
+ const attachmentSupport=externalAttachmentAvailability(session,recipientAgentId,{external:externalConversation,shared:sharedConversation});
  const messages=useMemo(()=>outboxMessages(session?.messages||[],outbox.entries,session?.id,outboxSource,session?.queuedMessages?.items),[session?.messages,session?.queuedMessages,outbox.entries,session?.id,outboxSource]);
  const historyPending=conversationHistoryPending(session,state?.navigationPending,messages),ownership=ownershipState(session),executionUnavailable=session?.workspaceAvailable===false||!!session?.historyReadOnlyReason||ownership.blocked;
  // Pending New chat fences input without replacing the current transcript.
@@ -1175,8 +1177,12 @@ function App(){
  function addFiles(files){
   if(!files?.length||executionUnavailable||historyPending)return;
   suggestionFence.current?.invalidate();
-  if(externalConversation){setError("This agent currently accepts text messages. Paste the relevant text instead.");return;}
-  const target=latest.current?.selectedSessionId??null,selected=Array.from(files),expectedDraftId=target===null?latest.current?.attachmentDraftId:undefined;
+  const selected=Array.from(files);
+  if(externalConversation){
+   const unsupported=externalAttachmentError(session,recipientAgentId,selected,{external:true,shared:sharedConversation});
+   if(unsupported){setError(unsupported);return;}
+  }
+  const target=latest.current?.selectedSessionId??null,expectedDraftId=target===null?latest.current?.attachmentDraftId:undefined;
   const admittedClient=latest.current?.client?.id,admittedHost=latest.current?.client?.hostInstanceId;
   if(target===null&&!expectedDraftId){setError('The new-chat draft is not ready. Try attaching again after it loads.');return;}
   uploadCount.current++;setUploading(true);setError('');
@@ -1194,7 +1200,7 @@ function App(){
   }finally{uploadCount.current--;setUploading(uploadCount.current>0)}};
   uploadQueue.current=uploadQueue.current.then(run,run);
  }
- const chatDrop=useChatFileDrop({ownerKey:JSON.stringify([session?.id??null,state?.attachmentDraftId,state?.selectedWorkspaceId]),enabled:!!state&&workSurface(state)==='chat'&&!externalConversation&&!executionUnavailable&&!historyPending&&!referencingDraft,onFiles:addFiles,onError:setError});
+ const chatDrop=useChatFileDrop({ownerKey:JSON.stringify([session?.id??null,state?.attachmentDraftId,state?.selectedWorkspaceId]),enabled:!!state&&workSurface(state)==='chat'&&!executionUnavailable&&!historyPending&&!referencingDraft,onFiles:addFiles,onError:setError});
  async function deliver(entry,resume){
   if(deliveries.current.has(entry.id))return;
   const previouslyUncertain=entry.status==='unknown';
@@ -1245,18 +1251,20 @@ function App(){
   preserveOtherDraft(session?.id??null);
   const submittedText=draft,editorDocument=quoteApi.current?.document(),id=crypto.randomUUID(),attachments=availableAttachments;
   const submittedDocument=editorDocument?.segments.some(part=>part.type==='quote')?editorDocument:null;
-  if(externalConversation&&(attachments.length||submittedDocument||state.view?.messageReply)){setError('This agent currently accepts text messages. Remove attachments or quotations before sending.');return;}
   if(externalConversation&&!session&&!creationSetup().workspace){setError('Choose an existing workspace before starting a chat with an external agent.');return;}
-  if(deliveryMode==='after_turn'&&(!session||externalConversation||granted)){setError('Send this message now. This chat cannot queue it for a later turn.');return;}
+  const queueError=afterTurnMessageError(deliveryMode,session,sharedConversation,granted);
+  if(queueError){setError(queueError);return;}
   const setup=!session?creationSetup():null;
   const recipient=externalConversation&&!sharedConversation?(session?recipientAgentId:draftExternalAgentIds(setup)[0]):null;
   if(session?.externalAgent&&!sharedConversation&&!externalParticipants(session).some(agent=>agent.id===recipient)){setError('Choose an agent in this conversation before sending.');return;}
+  const externalError=externalMessageError({external:externalConversation,shared:sharedConversation,session,recipientAgentId:recipient,attachments,quoted:!!(submittedDocument||state.view?.messageReply)});
+  if(externalError){setError(externalError);return;}
   if(!submittedText.trim()&&!attachments.length)return;
   if(granted&&(!submittedText.trim()||responseActive||callActive)){setError('Send a new text message after current work finishes to use the preparation allowance.');return;}
   if(detail.focused)detail.latest(false);
   chatScroll.current?.submitted(id);setError('');setQuoteNotice(notice=>quoteNoticeAfterSend(notice,session?.id));editDraft('');clearTimeout(draftTimer.current);
   const blankToken=stagedDraft.current;
-  let entry=outbox.update(id,{commandId:id,sessionId:session?.id??null,scope:deliveryScope(latest.current,session),...(!externalConversation?{expectedSource:nativeDeliverySource(session)}:{}),...(granted?{recoveryAllowance:{offerId:granted.offerId,additionalCalls:granted.additionalCalls}}:{}),expectedInterruptionRevision:granted?.expectedInterruptionRevision??session?.interruptionRevision??0,expectedConfigurationRevision:session?session.nextMessageRevision??0:null,...(!session?{creation:{id:crypto.randomUUID(),setup}}:{}),...(recipient?{recipientAgentId:recipient,recipientAgentLabel:externalAgentLabel(session,recipient)}:{}),text:submittedText,...(!externalConversation?{deliveryMode}:{}),...(submittedDocument?{document:submittedDocument,replyTo:{version:2,segments:submittedDocument.segments}}:state.view?.messageReply?{replyTo:state.view.messageReply}:{}),via:!granted&&mode==='text'?'text':'chat',attachmentIds:attachments.map(file=>file.id),attachments,status:'sending',createdAt:Date.now()/1000});
+  let entry=outbox.update(id,{commandId:id,sessionId:session?.id??null,scope:deliveryScope(latest.current,session),...(!externalConversation?{expectedSource:nativeDeliverySource(session)}:{}),...(granted?{recoveryAllowance:{offerId:granted.offerId,additionalCalls:granted.additionalCalls}}:{}),expectedInterruptionRevision:granted?.expectedInterruptionRevision??session?.interruptionRevision??0,expectedConfigurationRevision:session?session.nextMessageRevision??0:null,...(!session?{creation:{id:crypto.randomUUID(),setup}}:{}),...(recipient?{recipientAgentId:recipient,recipientAgentLabel:externalAgentLabel(session,recipient)}:{}),text:submittedText,...(!externalConversation||deliveryMode==='after_turn'?{deliveryMode}:{}),...(submittedDocument?{document:submittedDocument,replyTo:{version:2,segments:submittedDocument.segments}}:state.view?.messageReply?{replyTo:state.view.messageReply}:{}),via:!granted&&mode==='text'?'text':'chat',attachmentIds:attachments.map(file=>file.id),attachments,status:'sending',createdAt:Date.now()/1000});
   try{
    if(granted)setPreparation(null);
    const clearingDraft=saveDraft(stagedDraftPayload.current,blankToken);
@@ -1333,6 +1341,9 @@ function App(){
  const responseActive=working||retainedExecution(session)||(session?.workers||[]).some(worker=>['queued','starting','working','running','stopping'].includes(worker.status));
  const sendingHere=outbox.entries.some(row=>outboxMatches(row,outboxSource)&&row.sessionId===(session?.id??null)&&row.status==='sending');
  const primaryAction=composerPrimaryAction({draft,attachments:availableAttachments,uploading,working,responseActive,stopping:session?.status==='stopping',voiceStatus:voice.status,voiceStarting,voiceAvailable:!externalConversation,busy,newChatPending,sending:sendingHere,historyPending,executionUnavailable});
+ const queueTimingDisabled=externalConversation
+  ?busy||uploading||newChatPending||historyPending||executionUnavailable||referencingDraft||session?.status==='stopping'
+  :primaryAction.disabled||referencingDraft;
  const resumeSend=pausedChat&&primaryAction.action==='conversation.send'&&!!(draft.trim()||availableAttachments.length);
  const appReload=useAppReload({client:streamClient,canvasWorkspace:state?.canvasWorkspace,blocked:callActive||voiceStarting?'Finish your voice call, then reload.':uploading||sendingHere||busy?'Wait for the current upload or send to finish.':'',
   restartBlocked:()=>hasUnsavedScheduleDrafts()?'unsaved-editor':['pending','opening'].includes(workspaceLinkCurrent.current?.status)?'local-effect':null,
@@ -1638,12 +1649,12 @@ function App(){
     {quoteReturn&&quoteReturn.sid===session?.id&&<button type="button" className="a-link" onClick={()=>{if(chatScroll.current)chatScroll.current.restoreTop(quoteReturn.top);else if(messagesPane.current)messagesPane.current.scrollTop=quoteReturn.top;const button=quoteReturn.button;setQuoteReturn(null);if(button?.isConnected&&button.getClientRects().length)button.focus({preventScroll:true});else composerRef.current?.focus({preventScroll:true});}}>Return to reading position</button>}
     </div>
     <div role="status" aria-live="polite" aria-atomic="true" className="a-sr-only">{sendingHere?'Sending message…':''}</div>
-    {!externalConversation&&<ComposerAdd sessionId={session?.id} panel={settingsRoute||null} disabled={uploading||executionUnavailable||historyPending} accessDisabled={browsing} computerOption={ComputerPicker} onFiles={kind=>{fileInput.current.accept=kind==='image'?'image/*':'';fileInput.current.click()}} onAccess={()=>open('chat-write-files')}><input ref={fileInput} type="file" multiple className="a-file-input" aria-label="Attach files" data-action="attachment.add" onChange={e=>{addFiles([...e.target.files]);e.target.value=''}}/></ComposerAdd>}
+    <ComposerAdd sessionId={session?.id} panel={settingsRoute||null} disabled={uploading||executionUnavailable||historyPending} accessDisabled={browsing} external={externalConversation} fileDisabled={externalConversation&&!attachmentSupport.files} imageDisabled={externalConversation&&!attachmentSupport.images} fileReason={externalConversation?attachmentSupport.fileReason:''} imageReason={externalConversation?attachmentSupport.imageReason:''} computerOption={ComputerPicker} onFiles={kind=>{fileInput.current.accept=kind==='image'?'image/*':externalConversation?attachmentSupport.fileAccept:'';fileInput.current.click()}} onAccess={()=>open('chat-write-files')}><input ref={fileInput} type="file" multiple className="a-file-input" aria-label="Attach files" data-action="attachment.add" onChange={e=>{addFiles([...e.target.files]);e.target.value=''}}/></ComposerAdd>
     <div className="a-compose-configuration">
      {session&&responseActive&&!callActive&&primaryAction.action!=='conversation.stop'&&<button type="button" className="a-compose-stop" aria-label={session.status==='stopping'?'Cancelling response…':'Cancel response'} data-action="conversation.stop" disabled={session.status==='stopping'||executionUnavailable} onClick={()=>act('conversation.stop',{sessionId:session.id})}>{session.status==='stopping'?'Cancelling…':'Cancel'}</button>}
-     <ShellSlot name="composer.actions">{!(panel==='chat-models'&&session?.failure?.code==='transition_intent_required')&&<ComposerOptions state={state} session={session} act={act} working={working} detail={presentation.interfaceDetail||presentation.executionDetail} recipientAgentId={recipientAgentId} onRecipientChange={id=>setRecipientChoices(current=>({...current,[recipientKey]:id}))}/>}</ShellSlot>
+     <ShellSlot name="composer.actions">{!(panel==='chat-models'&&session?.failure?.code==='transition_intent_required')&&<ComposerOptions state={state} session={session} act={act} working={working} detail={presentation.interfaceDetail||presentation.executionDetail} recipientAgentId={recipientAgentId} onRecipientChange={id=>setRecipientChoices(current=>({...current,[recipientKey]:id}))} attachmentSupport={attachmentSupport}/>}</ShellSlot>
     </div>
-    <div className="a-compose-end"><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.invalidate();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onClick={primaryAction.action==='call.start'?startCall:primaryAction.action==='call.end'?()=>act('call.end'):primaryAction.action==='conversation.stop'?()=>act('conversation.stop',{sessionId:session.id}):undefined}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!externalConversation&&!granted&&primaryAction.action==='conversation.send'&&<SendTiming disabled={primaryAction.disabled||referencingDraft} onSend={send}/>}</div>
+    <div className="a-compose-end"><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.invalidate();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onClick={primaryAction.action==='call.start'?startCall:primaryAction.action==='call.end'?()=>act('call.end'):primaryAction.action==='conversation.stop'?()=>act('conversation.stop',{sessionId:session.id}):undefined}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send}/>}</div>
     </div>
     <ComposerReturnHelp id={composerReturnHelpId}/>
     </ComposerOwnership>

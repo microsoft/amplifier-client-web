@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import React,{act} from 'react';
 import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
+import {afterTurnMessageError} from '../src/queued-messages-policy.js';
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {QueuedMessages,SendTiming}=await vite.ssrLoadModule('/src/queued-messages.jsx');
 const {outboxMessages}=await vite.ssrLoadModule('/src/message-outbox.jsx');
@@ -14,8 +15,8 @@ globalThis.requestAnimationFrame=fn=>fn();
 test.after(()=>vite.close());
 const item=(id='one',text='**First** queued message')=>({id,text,attachments:[],canSendNow:true,configuration:{bundle:'work',selection:{instance:'account',model:'next-model'}}});
 const button=(root,label)=>root.root.findByProps({'aria-label':label});
-async function mount({items=[item()],status='ready',reason,dispatch,onEdit,disabled=false}={}){
- const calls=[],edits=[],state={client:{hostInstanceId:crypto.randomUUID()}},session={id:'chat',queuedMessages:{revision:8,status,items,...(reason!==undefined?{reason}:{})}};
+async function mount({items=[item()],status='ready',reason,dispatch,onEdit,disabled=false,external=false}={}){
+ const calls=[],edits=[],state={client:{hostInstanceId:crypto.randomUUID()}},session={id:'chat',...(external?{externalAgent:{id:'agent'}}:{}),queuedMessages:{revision:8,status,items,...(reason!==undefined?{reason}:{})}};
  let root;
  const render=()=>React.createElement(QueuedMessages,{session,state,disabled,dispatch:dispatch||(async(action,args)=>{calls.push({action,args});return {accepted:true,result:{revision:9}}}),onEdit:onEdit||(async(...args)=>{edits.push(args);return {accepted:true}}),onDraftFocus:()=>calls.push('focus')});
  await act(async()=>root=create(render()));
@@ -81,6 +82,34 @@ test('host availability controls Send now and disabled queues do not mutate',asy
   assert.equal(f.root.root.findAllByProps({'aria-label':'Send queued message now'}).length,0);
   await act(async()=>button(f.root,'Cancel queued message').props.onClick());assert.deepEqual(f.calls,[]);
  }finally{await f.close()}
+});
+test('external ACP queues hide native-only Send now but retain edit and cancel',async()=>{
+ const f=await mount({external:true});try{
+  assert.equal(f.root.root.findAllByProps({'aria-label':'Send queued message now'}).length,0);
+  assert.equal(button(f.root,'Cancel queued message').props.disabled,false);
+  assert.equal(button(f.root,'Edit queued message').props.disabled,false);
+ }finally{await f.close()}
+});
+test('after-turn follow-ups are available only for a direct existing conversation',()=>{
+ assert.equal(afterTurnMessageError('now',null,false,null),'');
+ assert.equal(afterTurnMessageError('after_turn',{id:'direct',externalAgent:{id:'soren'}},false,null),'');
+ assert.match(afterTurnMessageError('after_turn',{id:'shared',externalAgent:{participation:'shared'}},true,null),/Shared rooms cannot queue/);
+ assert.match(afterTurnMessageError('after_turn',null,false,null),/cannot queue a message/);
+ assert.match(afterTurnMessageError('after_turn',{id:'native'},false,{offerId:'one-time'}),/cannot queue a message/);
+});
+test('a busy direct external ACP chat offers an explicit queue-after-turn option',async()=>{
+ let root;const calls=[];
+ await act(async()=>root=create(React.createElement(SendTiming,{external:true,disabled:true,queueDisabled:false,onSend:(_,mode)=>calls.push(mode)}),{createNodeMock:()=>({open:true})}));
+ try{
+  assert.deepEqual(root.root.findAllByType('button').map(button=>button.children.join('')),['Send now','Queue after this turn']);
+  assert.equal(root.root.findAllByType('button')[0].props.disabled,true,'Immediate send remains disabled while the agent is busy.');
+  assert.equal(root.root.findAllByType('button')[1].props.disabled,false,'The after-turn queue remains available.');
+  assert.equal(root.root.findByType('summary').props['aria-disabled'],undefined);
+  await act(async()=>root.root.findAllByType('button')[1].props.onClick({}));
+  assert.deepEqual(calls,['after_turn']);
+  assert.equal(afterTurnMessageError('after_turn',{id:'direct',externalAgent:{id:'soren',status:'working'}},false,null),'');
+  assert.match(afterTurnMessageError('after_turn',{id:'shared',externalAgent:{participation:'shared'}},true,null),/Shared rooms cannot queue/);
+ }finally{await act(async()=>root.unmount())}
 });
 test('service acknowledgement removes duplicate outbox bubble before HTTP response',()=>{
  const entry={id:'local',commandId:'one',sessionId:'chat',scope:'scope',text:'First',status:'sending'};
