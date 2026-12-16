@@ -18,6 +18,7 @@ const neutralAppearance={
  namespace:'amplifier.appearance.v2:'+'0'.repeat(32),
  generation:'fixture-neutral-document',
  availability:'disconnected',
+ composition:{id:'reference'},
  theme:{id:'reference',name:'Reference',css:''},
  renderedPreferences:{},
 };
@@ -27,6 +28,7 @@ let state={
  settings:{workspace:'/fixture'},
  runtime:{available:true},
  view:{setupJourney:'done',navPinned:true},
+ instanceBranding:{name:'Fixture',colorMode:'appearance',revision:1},
  appearance:structuredClone(neutralAppearance),
  sessions:[
   {id:'long-a',sessionKind:'root',title:'Long chat A',workspace:'/fixture',workspaceId:'project',status:'idle',
@@ -127,14 +129,23 @@ try{
  await expect(jump).toHaveCount(1);
 
  // 2. Host restart (hostInstanceId change -> ComputersProvider remounts entire DOM subtree).
- await page.evaluate(()=>{window.__oldPane=document.querySelector('.a-messages')});
+ await page.evaluate(()=>{window.__oldPane=document.querySelector('.a-messages');window.__oldAppRoot=document.getElementById('amp-one')});
  hostInstanceId='host-instance-2';
  state={...state,revision:state.revision+1};
  await page.evaluate(s=>window.emitState(s),snapshot());
  await expect(pane).toHaveAttribute('data-host-instance-id','host-instance-2');
  await waitFrames();
- const remountedAfterHost=await page.evaluate(()=>document.querySelector('.a-messages')!==window.__oldPane);
- assert.equal(remountedAfterHost,true,'hostInstanceId change must remount .a-messages via ComputersProvider');
+ const remountedAfterHost=await page.evaluate(()=>document.querySelector('.a-messages')!==window.__oldPane&&document.getElementById('amp-one')!==window.__oldAppRoot);
+ assert.equal(remountedAfterHost,true,'hostInstanceId change must remount #amp-one and .a-messages via ComputersProvider');
+
+ // Root-bound theme hooks (useWindowChrome, useInstanceAccent) and column width must rebind on remounted nodes.
+ const chromeBlendPresent=await page.evaluate(()=>document.getElementById('amp-one')?.hasAttribute('data-window-chrome-blend')===true);
+ assert.equal(chromeBlendPresent,true,'useWindowChrome must rebind data-window-chrome-blend on remounted #amp-one');
+ await page.evaluate(()=>{document.getElementById('amp-one')?.style.setProperty('--a-accent','#e11d48')});
+ await expect.poll(()=>page.evaluate(()=>{
+  const src=document.querySelector('[data-instance-brand] img')?.getAttribute('src')||'';
+  return src.includes('accent=e11d48');
+ })).toBe(true);
 
  // Column width CSS var must be re-applied on the new .a-conversation node.
  const colWidth=await page.evaluate(()=>document.querySelector('.a-conversation')?.style.getPropertyValue('--a-chat-column-width'));

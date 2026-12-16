@@ -316,3 +316,95 @@ test('shared dialog action rows keep native coarse-pointer targets, including fe
  assert.match(coarse,/#amp-one button\s*\{\s*min-height:\s*44px;\s*\}/,'Shared native buttons include dialog actions, not just a preview overlay.');
  assert.match(coarse,/#amp-one :is\(\.a-icon, \.a-send\)\s*\{\s*min-width:\s*44px;\s*\}/);
 });
+
+test('useInstanceAccent and useWindowChrome rebind observers when rootNode is replaced across remounts',()=>{
+ const source=readFileSync(new URL('../src/theme-presentation.jsx',import.meta.url),'utf8');
+ const observers=[];
+ class MockMutationObserver{
+  constructor(cb){this.cb=cb;this.targets=[];this.disconnected=false;observers.push(this)}
+  observe(target){this.targets.push(target)}
+  disconnect(){this.disconnected=true}
+ }
+ let currentEffect=null,currentDeps=null,cleanup=null,stateValue=null,frameCb=null;
+ const mockUseState=init=>{if(stateValue===null)stateValue=typeof init==='function'?init():init;return [stateValue,next=>{stateValue=typeof next==='function'?next(stateValue):next}]};
+ const mockUseLayoutEffect=(fn,deps)=>{
+  if(!currentDeps||deps.some((d,i)=>!Object.is(d,currentDeps[i]))){
+   cleanup?.();
+   cleanup=fn()||null;
+   currentDeps=deps;
+  }
+  currentEffect=fn;
+ };
+ const makeRoot=accent=>({
+  accent,dataset:{themeScheme:'light',decorations:'on'},
+  querySelector:selector=>selector==='[data-part="header"]'?{backgroundColor:'rgb(255, 255, 255)'}:null,
+ });
+ const renderedInstanceAccent=el=>el.accent;
+ const listeners=[];
+ const mockWindow={
+  matchMedia:()=>({matches:false,addEventListener(){},removeEventListener(){}}),
+  addEventListener:(type,fn)=>listeners.push({type,fn}),
+  removeEventListener:(type,fn)=>{const idx=listeners.findIndex(r=>r.type===type&&r.fn===fn);if(idx>=0)listeners.splice(idx,1)},
+  requestAnimationFrame:cb=>{frameCb=cb;return 1},
+  cancelAnimationFrame:()=>{frameCb=null},
+ };
+ const getComputedStyle=el=>({
+  backgroundColor:el.backgroundColor||'rgb(255, 255, 255)',
+  backgroundImage:'none',
+  color:'rgb(0, 0, 0)',
+  getPropertyValue:()=>'',
+ });
+ const functions=runInNewContext(
+  source.replace(/^import .*$/gm,'').replaceAll('export function ','function ')+'\n({useInstanceAccent,useWindowChrome})',{
+   React:{},useEffect:()=>{},useLayoutEffect:mockUseLayoutEffect,useState:mockUseState,
+   renderedInstanceAccent,MutationObserver:MockMutationObserver,window:mockWindow,
+   document:{querySelector:()=>null},getComputedStyle,
+  });
+
+ // 1. useInstanceAccent: replacing rootNode disconnects old observer and observes replacement node.
+ const rootA=makeRoot('#112233'),rootB=makeRoot('#445566');
+ const ref={current:rootA};
+ const accentArgs=node=>({root:ref,rootNode:node,ready:true,namespace,confirmed:true,preview:false,css:'',scheme:'light',accent:'',compositionId:'reference'});
+ const renderAccent=node=>{functions.useInstanceAccent(accentArgs(node));return functions.useInstanceAccent(accentArgs(node))};
+ let res=renderAccent(rootA);
+ assert.equal(res.rendered,'#112233');
+ assert.equal(observers.length,1);
+ assert.equal(observers[0].targets[0],rootA);
+ assert.equal(observers[0].disconnected,false);
+
+ ref.current=rootB;
+ res=renderAccent(rootB);
+ assert.equal(observers[0].disconnected,true,'old root observer must disconnect on replacement');
+ assert.equal(observers.length,2);
+ assert.equal(observers[1].targets[0],rootB,'new observer must attach to replacement rootNode');
+ assert.equal(res.rendered,'#445566');
+ rootB.accent='#778899';
+ observers[1].cb();
+ frameCb?.();
+ res=renderAccent(rootB);
+ assert.equal(res.rendered,'#778899','mutations on replacement rootNode update rendered accent');
+ cleanup?.();
+ assert.equal(observers[1].disconnected,true);
+
+ // 2. useWindowChrome: replacing rootNode cleans up old dataset flag and binds new observer + dataset flag.
+ currentDeps=null;cleanup=null;observers.length=0;
+ const chromeA=makeRoot('#111'),chromeB=makeRoot('#222');
+ const chromeRef={current:chromeA};
+ functions.useWindowChrome({root:chromeRef,rootNode:chromeA,shell:{ready:true},mode:'light',compositionId:'reference'});
+ assert.equal(chromeA.dataset.windowChromeBlend,'false');
+ assert.equal(observers[0].targets[0],chromeA);
+ chromeRef.current=chromeB;
+ functions.useWindowChrome({root:chromeRef,rootNode:chromeB,shell:{ready:true},mode:'light',compositionId:'reference'});
+ assert.equal(observers[0].disconnected,true,'old window-chrome observer disconnects on replacement');
+ assert.equal('windowChromeBlend' in chromeA.dataset,false,'old root dataset flag is cleaned up');
+ assert.equal(observers[1].targets[0],chromeB,'new window-chrome observer binds to replacement rootNode');
+ assert.equal(chromeB.dataset.windowChromeBlend,'false','replacement root receives windowChromeBlend immediately');
+ cleanup?.();
+ assert.equal(observers[1].disconnected,true);
+
+ // 3. main.jsx passes overlayRoot as rootNode to all three theme presentation hooks.
+ const main=readFileSync(new URL('../src/main.jsx',import.meta.url),'utf8');
+ assert.match(main,/useWindowChrome\(\{root,rootNode:overlayRoot,/);
+ assert.match(main,/useAppearanceCache\(\{root,shell,namespace:appearance\.namespace,[\s\S]*?rootNode:overlayRoot\}\);/);
+ assert.match(main,/useInstanceAccent\(\{root,rootNode:overlayRoot,/);
+});
