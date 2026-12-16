@@ -52,7 +52,7 @@ test('cross-tab storage refresh is key-scoped and never writes normalized defaul
 test('actual app hooks measured panel width and independent Layout settings without profile/schema writes',async()=>{
  const main=await readFile(process.env.CHAT_LAYOUT_MAIN_SOURCE||new URL('../src/main.jsx',import.meta.url),'utf8');
  assert.match(main,/<LayoutSettings\/>/);assert.match(main,/useChatColumn\(conversationElement,layoutPreference.value/);
- assert.match(main,/ref=\{conversationElement\} data-chat-width=/);
+ assert.match(main,/ref=\{setConversationElement\} data-chat-width=/);
  assert.ok(main.indexOf('const shell=useShell(')<main.indexOf('useChatColumn(conversationElement'),'the mount gate must not read shell in its temporal dead zone');
 });
 test('actual dispatch initializes only settled creation/draft/select receipts and fences before POST',async()=>{

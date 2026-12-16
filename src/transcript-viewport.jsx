@@ -1,5 +1,6 @@
-import React from 'react';
+import React,{useLayoutEffect,useState} from 'react';
 import {ArrowDown,Ellipsis} from 'lucide-react';
+import {observeTranscriptOverflow} from './transcript-overflow.js';
 
 // A work-status change is committed and the reading position settled in one
 // synchronous step. getSnapshotBeforeUpdate is the point before that commit
@@ -18,7 +19,15 @@ export class ReadingSettleBoundary extends React.Component{
 
 // The scroll owner stays native .a-messages. The follow control floats over
 // the bottom edge of the transcript viewport so it never steals height or shifts layout.
-export function TranscriptViewport({children,navigation,away,focused,active,pendingQuestions=0,onEnd}){
+// Passive overflow affordances (edge fades + jump-to-bottom) bind directly to
+// the mounted .a-messages node here, independent of chat-scroll readiness.
+export function TranscriptViewport({children,navigation,pane,away:awayProp=false,focused,active,pendingQuestions=0,onEnd}){
+ const [measuredAway,setMeasuredAway]=useState(false);
+ useLayoutEffect(()=>{
+  if(!pane){setMeasuredAway(false);return}
+  return observeTranscriptOverflow(pane,setMeasuredAway);
+ },[pane]);
+ const away=pane?measuredAway:awayProp;
  const questionLabel=pendingQuestions===1?'1 question waiting':`${pendingQuestions} questions waiting`;
  const label=pendingQuestions?questionLabel:'End & follow';
  const description=pendingQuestions?'Go to the first question waiting for your answer.':`${active?'Agent activity. ':''}Jump to the end and keep following new messages.`;

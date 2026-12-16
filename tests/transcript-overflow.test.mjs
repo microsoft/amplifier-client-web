@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {transcriptVisible,readingResponses} from '../src/chat-reading.js';
 const {createChatScroll,scrollMetrics}=await import(process.env.AMPLIFIER_CHAT_SCROLL_MODULE||'../src/chat-scroll.js');
+import {observeTranscriptOverflow} from '../src/transcript-overflow.js';
 
 const LEFT_GUTTER='--_a-transcript-gutter-left';
 const RIGHT_GUTTER='--_a-transcript-gutter-right';
@@ -96,9 +97,11 @@ function harness(options={}){
  });
  for(const row of rows){row.pane=pane;row.children=[];append(pane,row)}
  const following=options.following||{current:true};
- const controller=createChatScroll(pane,following,value=>away.push(value),{loadAnchor:options.loadAnchor,readingReference:options.readingReference,...options.controllerOptions});
- return {pane,rows,geometry,following,controller,away,resizeObservers,mutationObservers,frames,view,document,storage,timers,effects,datasetWrites,
-  settle(){controller.settleLayout()},
+ const disposeOverflow=options.withOverflow===false?()=>{}:observeTranscriptOverflow(pane,value=>away.push(value));
+ const rawController=createChatScroll(pane,following,{loadAnchor:options.loadAnchor,readingReference:options.readingReference,...options.controllerOptions});
+ const controller={...rawController,dispose(){rawController.dispose();disposeOverflow()}};
+ return {pane,rows,geometry,following,controller,away,resizeObservers,mutationObservers,frames,view,document,storage,timers,effects,datasetWrites,disposeOverflow,
+  settle(){rawController.settleLayout()},
   flushFrames(){for(const [id,callback] of [...frames])if(frames.delete(id))callback()},
   scrollTo(value){pane.scrollTop=value;pane.dispatchEvent(new Event('scroll'))},
  };
@@ -263,21 +266,19 @@ test('reports the existing 8px, 80px and one-pixel overflow boundaries',()=>{
  h.controller.dispose();
 });
 
-test('short transcripts stay unmasked and existing updates refresh bottom overflow',()=>{
+test('short transcripts stay unmasked and passive observer refreshes bottom overflow',()=>{
  const h=harness({scrollHeight:200,clientHeight:300});
  h.controller.select('short');h.settle();
  assert.equal(h.pane.dataset.overflowAbove,'false');
  assert.equal(h.pane.dataset.overflowBelow,'false');
  h.controller.jump('not-mounted'); // explicit reading pauses the new tail-follow default
 
- h.pane.scrollHeight=302;h.controller.update();h.settle();
+ h.pane.scrollHeight=302;h.resizeObservers[0].callback();h.flushFrames();
  assert.equal(h.pane.dataset.overflowBelow,'true','2px of remaining content enables the bottom edge');
- h.pane.clientHeight=301;h.resizeObservers[0].callback();h.settle();
+ h.pane.clientHeight=301;h.resizeObservers[0].callback();h.flushFrames();
  assert.equal(h.pane.dataset.overflowBelow,'false','resize recomputes the 1px boundary');
- h.pane.scrollHeight=350;h.mutationObservers[0].callback();h.settle();
- assert.equal(h.pane.dataset.overflowBelow,'true','the existing mutation owner reports appended content');
- assert.equal(h.resizeObservers.length,1,'no additional resize observer is installed');
- assert.equal(h.mutationObservers.length,1,'no additional mutation observer is installed');
+ h.pane.scrollHeight=350;h.mutationObservers[0].callback();h.flushFrames();
+ assert.equal(h.pane.dataset.overflowBelow,'true','the passive mutation observer reports appended content');
  h.controller.dispose();
 });
 
@@ -399,12 +400,11 @@ test('scrollMetrics derives appearance-aware anchor padding and near-bottom thre
  h.view.getComputedStyle=()=>({
   borderLeftWidth:'0px',borderRightWidth:'0px',direction:'ltr',
   scrollPaddingTop:'28px',lineHeight:'24px',fontSize:'16px',
-  getPropertyValue:name=>name==='--a-scroll-near-bottom'?'':name==='--_a-transcript-fade-top'?'20px':'',
+  getPropertyValue:()=>'',
  });
  const scaled=scrollMetrics(h.pane);
  assert.equal(scaled.anchorPadding,28,'honors appearance scroll-padding-top');
  assert.equal(scaled.nearBottom,84,'scales proportionally (12% of 700px)');
- assert.equal(scaled.topFadeTrigger,8,'caps top fade trigger at 8px');
  // Appearance custom token overrides proportional calculation.
  h.view.getComputedStyle=()=>({
   borderLeftWidth:'0px',borderRightWidth:'0px',direction:'ltr',
@@ -451,21 +451,30 @@ test('keyboard and touch pause upward reading while ordinary selection has no fo
  assert.equal(h.following.current,false);assert.equal(h.pane.scrollTop,400);h.controller.dispose();
 });
 
-test('session changes, unready state and disposal clear overflow flags and restore inline styles',()=>{
+test('passive overflow stays purely geometry-driven across chat switches and unready states, and restores inline styles on disposal',()=>{
  const h=harness({inline:{[LEFT_GUTTER]:{value:'7px',priority:'important'},[RIGHT_GUTTER]:{value:'3px'}}});
  h.controller.select('alpha');h.settle();h.scrollTo(300);
  assert.equal(h.pane.dataset.overflowAbove,'true');
  assert.equal(h.pane.dataset.overflowBelow,'true');
+ assert.equal(h.away.at(-1),true);
 
+ // Unready switch never wipes overflow flags while scrollable content is still mounted.
  h.controller.select('beta',false);
- assert.equal('overflowAbove' in h.pane.dataset,false,'switch clears the prior top state immediately');
- assert.equal('overflowBelow' in h.pane.dataset,false,'switch clears the prior bottom state immediately');
- h.controller.reveal();
- assert.equal('overflowAbove' in h.pane.dataset,false,'unready reports cannot recreate the top state');
- assert.equal('overflowBelow' in h.pane.dataset,false,'unready reports cannot recreate the bottom state');
- h.controller.select('beta',true);h.settle();h.controller.select('beta',false);
- assert.equal('overflowAbove' in h.pane.dataset,false,'unready clears the same-session state');
- assert.equal('overflowBelow' in h.pane.dataset,false);
+ assert.equal(h.pane.dataset.overflowAbove,'true','switch never deletes active top overflow flag');
+ assert.equal(h.pane.dataset.overflowBelow,'true','switch never deletes active bottom overflow flag');
+ assert.equal(h.away.at(-1),true,'jump-to-bottom remains available when content still overflows');
+
+ // Short loading content naturally reports false/false/false from pure geometry without deleting attributes.
+ h.pane.scrollHeight=200;h.pane.scrollTop=0;h.mutationObservers[0].callback();h.flushFrames();
+ assert.equal(h.pane.dataset.overflowAbove,'false');
+ assert.equal(h.pane.dataset.overflowBelow,'false');
+ assert.equal(h.away.at(-1),false);
+
+ // Mounted destination chat messages immediately report overflow even before select(..., true).
+ h.pane.scrollHeight=1000;h.pane.scrollTop=300;h.mutationObservers[0].callback();h.flushFrames();
+ assert.equal(h.pane.dataset.overflowAbove,'true');
+ assert.equal(h.pane.dataset.overflowBelow,'true');
+ assert.equal(h.away.at(-1),true);
 
  h.controller.select('beta',true);h.settle();h.scrollTo(300);h.controller.dispose();
  assert.equal('overflowAbove' in h.pane.dataset,false,'dispose clears the top state');
@@ -763,54 +772,37 @@ test('focus bursts coalesce one frame, cache unchanged state and clear for compo
  h.controller.dispose();
 });
 
-test('ready selection observes current focus while switch and unready cancel stale observations immediately',()=>{
+test('iframe focus stays independent of chat-scroll readiness and tracks active embedded iframes',()=>{
  const h=harness(),iframe=append(h.pane,element('iframe'));
- h.document.activeElement=iframe;h.view.dispatchEvent(new Event('blur'));
- assert.equal(h.frames.size,0,'an unready controller does not queue observations');
- h.controller.select('alpha');h.settle();
- assert.equal('transcriptIframeFocus' in h.pane.dataset,false,'initial ready selection observes asynchronously');
- h.flushFrames();assert.equal(h.pane.dataset.transcriptIframeFocus,'true');
+ h.document.activeElement=iframe;
+ assert.equal('transcriptIframeFocus' in h.pane.dataset,false,'initial mount observes asynchronously');
+ h.flushFrames();
+ assert.equal(h.pane.dataset.transcriptIframeFocus,'true','active iframe is tracked immediately without waiting on chatScroll.select');
 
- h.document.dispatchEvent(new Event('focusout'));
- const [oldFocusFrame]=h.frames.keys();
- h.controller.select('beta');
- assert.equal('transcriptIframeFocus' in h.pane.dataset,false,'a ready chat switch clears the old flag synchronously');
- assert.equal(h.frames.has(oldFocusFrame),false,'switch cancels the prior focus callback');
- h.document.activeElement=element('button');h.settle();h.flushFrames();
- assert.equal('transcriptIframeFocus' in h.pane.dataset,false,'the new observation reads current host focus');
-
- h.document.activeElement=iframe;h.view.dispatchEvent(new Event('blur'));h.flushFrames();
- assert.equal(h.pane.dataset.transcriptIframeFocus,'true');
- h.view.dispatchEvent(new Event('focus'));
- const [pendingFocusFrame]=h.frames.keys();
+ // Switching or marking chatScroll unready does not interfere with live iframe focus tracking.
  h.controller.select('beta',false);
- assert.equal('transcriptIframeFocus' in h.pane.dataset,false,'same-session unready state clears immediately');
- assert.equal(h.frames.has(pendingFocusFrame),false,'unready cancels the pending focus callback');
- h.settle();h.flushFrames();
- h.document.dispatchEvent(new Event('focusin'));h.view.dispatchEvent(new Event('blur'));
- assert.equal(h.frames.size,0,'focus events cannot recreate unready work');
- h.controller.select('beta',true);h.settle();h.flushFrames();
- assert.equal(h.pane.dataset.transcriptIframeFocus,'true','ready selection observes native focus without a new focus event');
+ h.document.activeElement=element('button');h.document.dispatchEvent(new Event('focusin'));h.flushFrames();
+ assert.equal('transcriptIframeFocus' in h.pane.dataset,false,'focus moving out clears the flag');
+ h.document.activeElement=iframe;h.view.dispatchEvent(new Event('blur'));h.flushFrames();
+ assert.equal(h.pane.dataset.transcriptIframeFocus,'true','returning focus to iframe restores the flag even while unready');
  h.controller.dispose();
 });
 
-test('the existing mutation observer rechecks removed and replacement iframe hosts',()=>{
+test('the passive mutation observer rechecks removed and replacement iframe hosts',()=>{
  const h=harness(),wrapper=append(h.pane,element('article')),original=append(wrapper,element('iframe'));
  h.document.activeElement=original;h.controller.select('alpha');h.settle();h.flushFrames();
  assert.equal(h.pane.dataset.transcriptIframeFocus,'true');
- remove(original);h.mutationObservers[0].callback();h.settle();h.flushFrames();
+ remove(original);h.mutationObservers[0].callback();h.flushFrames();
  assert.equal('transcriptIframeFocus' in h.pane.dataset,false,'even a stale activeElement must still be contained');
  const replacement=append(wrapper,element('iframe'));
- h.mutationObservers[0].callback();h.settle();h.flushFrames();
+ h.mutationObservers[0].callback();h.flushFrames();
  assert.equal('transcriptIframeFocus' in h.pane.dataset,false,'replacement presence does not imply focus');
- h.document.activeElement=replacement;h.mutationObservers[0].callback();h.settle();h.flushFrames();
+ h.document.activeElement=replacement;h.mutationObservers[0].callback();h.flushFrames();
  assert.equal(h.pane.dataset.transcriptIframeFocus,'true','mutations also observe the actual replacement focus');
- assert.equal(h.mutationObservers.length,1,'focus reuses the existing mutation observer');
- assert.equal(h.resizeObservers.length,1,'focus adds no resize observer');
  h.controller.dispose();
 });
 
-test('disposal cancels focus work, removes all listeners and prevents flag resurrection',()=>{
+test('disposal cancels focus and overflow work, removes all listeners and prevents flag resurrection',()=>{
  const h=harness(),iframe=append(h.pane,element('iframe'));
  h.document.activeElement=iframe;h.controller.select('alpha');h.settle();h.flushFrames();
  assert.equal(h.pane.dataset.transcriptIframeFocus,'true');
@@ -821,7 +813,8 @@ test('disposal cancels focus work, removes all listeners and prevents flag resur
  assert.equal(h.frames.size,0,'both scroll and focus callbacks are canceled');
  assert.equal(h.timers.size,0);
  assert.equal(h.document.listenerCount(),0);assert.equal(h.view.listenerCount(),0);assert.equal(h.pane.listenerCount(),0);
- assert.equal(h.resizeObservers[0].disconnected,true);assert.equal(h.mutationObservers[0].disconnected,true);
+ assert.ok(h.resizeObservers.every(observer=>observer.disconnected));
+ assert.ok(h.mutationObservers.every(observer=>observer.disconnected));
  lateCallback();
  h.document.dispatchEvent(new Event('focusin'));h.document.dispatchEvent(new Event('focusout'));
  h.view.dispatchEvent(new Event('focus'));h.view.dispatchEvent(new Event('blur'));
@@ -1000,10 +993,57 @@ test('the commit boundary leaves layout compensation, anchors and follow intent 
  resume.controller.dispose();
 });
 
-test('main settles a work-status change behind the boundary that reads the same status',async()=>{
+test('main binds DOM-dependent effects directly to live node identity rather than boolean proxies',async()=>{
  const main=await readFile(new URL('../src/main.jsx',import.meta.url),'utf8');
  assert.ok(main.includes('<ReadingSettleBoundary scroll={chatScroll} sessionId={session?.id} status={session?.workProjection?.status}/>'));
- assert.ok(main.includes('useLayoutEffect(()=>{chatScroll.current?.settleLayout()},[session?.workProjection?.status,session?.id,shell.ready]);'));
+ assert.ok(main.includes('useLayoutEffect(()=>{chatScroll.current?.settleLayout()},[session?.workProjection?.status,session?.id,messagesPaneNode]);'));
+ assert.ok(main.includes('const setMessagesPane=useCallback(node=>{messagesPane.current=node;setMessagesPaneNode(current=>current===node?current:node)},[]);'));
+ assert.ok(main.includes('const setConversationElement=useCallback(node=>{conversationElement.current=node;setConversationNode(current=>current===node?current:node)},[]);'));
+ assert.ok(main.includes('useChatColumn(conversationElement,layoutPreference.value,conversationNode);'));
+ assert.ok(main.includes('useEffect(()=>overlayRoot?actionFeedback.current.attach(overlayRoot):undefined,[overlayRoot]);'));
+ assert.ok(main.includes('useLayoutEffect(()=>{chatScroll.current?.select(session?.id??null,!historyPending&&!state?.navigationPending)},[session?.id,historyPending,state?.navigationPending,messagesPaneNode]);'));
+ assert.ok(main.includes('<TranscriptViewport pane={messagesPaneNode}'));
+});
+
+test('controller scroll application reconciles overflow synchronously in the same frame even when observer rAF runs first',()=>{
+ const h=harness({scrollHeight:1000,clientHeight:300});
+ h.controller.select('stream');h.settle();
+ assert.equal(h.pane.dataset.overflowBelow,'false');
+ assert.equal(h.away.at(-1),false);
+ // Simulate rapid streaming growth where both ResizeObservers fire and observer rAF runs BEFORE chatScroll.flush.
+ h.pane.scrollHeight=1400;
+ for(const observer of h.resizeObservers)observer.callback();
+ // Flush all rAF callbacks in registration order (observer first, controller second).
+ h.flushFrames();
+ // By the end of the single frame, controller's SCROLL_APPLIED_EVENT reconciled overflow back to false!
+ assert.equal(h.pane.scrollTop,1100);
+ assert.equal(h.pane.dataset.overflowBelow,'false','bottom fade stays off at frame end during fast tail-follow growth');
+ assert.equal(h.away.at(-1),false,'jump-to-bottom stays off at frame end during fast tail-follow growth');
+ h.controller.dispose();
+});
+
+test('passive overflow updates during scroll even when chatScroll is occluded or unready, without observer getComputedStyle calls',()=>{
+ const h=harness({scrollHeight:1200,clientHeight:300,controllerOptions:{isVisible:()=>false}});
+ let styleReads=0;
+ const baseStyle=h.view.getComputedStyle;
+ h.view.getComputedStyle=node=>{styleReads++;return baseStyle(node)};
+ // Even with chatScroll unready and isVisible() === false, scrolling updates fades and jump-to-bottom.
+ h.scrollTo(400);
+ assert.equal(h.pane.dataset.overflowAbove,'true');
+ assert.equal(h.pane.dataset.overflowBelow,'true');
+ assert.equal(h.away.at(-1),true);
+ const readsAfterFirstScroll=styleReads;
+ const writesBeforeRepeat=h.datasetWrites.length;
+ const awayCallsBeforeRepeat=h.away.length;
+ h.scrollTo(420);
+ h.scrollTo(440);
+ assert.equal(styleReads,readsAfterFirstScroll,'steady-state scrolls do not call getComputedStyle');
+ assert.equal(h.datasetWrites.length,writesBeforeRepeat,'unchanged overflow flags do not rewrite DOM attributes');
+ assert.equal(h.away.length,awayCallsBeforeRepeat,'unchanged away state does not re-notify React');
+ h.scrollTo(900);
+ assert.equal(h.pane.dataset.overflowBelow,'false');
+ assert.equal(h.away.at(-1),false);
+ h.controller.dispose();
 });
 
 test('scroll-to-bottom and overflow fades still report while pinned-anchor or manual restore waits on loadAnchor',async()=>{

@@ -201,7 +201,6 @@ function App(){
  const referenceDraftLock=useRef(false),[referencingDraft,setReferencingDraft]=useState(false);
  const quoteApi=useRef(null),addingQuote=useRef(false),[quoteNotice,setQuoteNotice]=useState(null),[quoteReturn,setQuoteReturn]=useState(null);
  const workerSubmission=useRef({busy:false,revision:0}),[workerSending,setWorkerSending]=useState(false);
- const [awayFromBottom,setAwayFromBottom]=useState(false);
  const conversationElement=useRef(null),layoutPreference=useLayoutPreference();
  const layoutStarts=useRef(null),layoutChoice=useRef(layoutPreference.value);
  if(!layoutStarts.current)layoutStarts.current=createLayoutStarts({authentication:authenticationBoundary,
@@ -212,7 +211,10 @@ function App(){
  const decisionPlacements=useRef({scope:null,rows:new Map()});
  const creatingSession=useRef(null),uploadQueue=useRef(Promise.resolve()),uploadCount=useRef(0),fileInput=useRef(null),messagesPane=useRef(null),stickToBottom=useRef(true),chatScroll=useRef(null),historyScrollAnchor=useRef(null),composerRef=useRef(null),root=useRef(null),latest=useRef(null),voiceClient=useRef(null),draftTimer=useRef(),stagedDraft=useRef(null),stagedDraftPayload=useRef(null),lastNotify=useRef(new Set()),lastDraft=useRef(''),canvasVisibilityQueue=useRef(Promise.resolve()),commandQueue=useRef(Promise.resolve()),voiceControlQueue=useRef(Promise.resolve()),navigationQueue=useRef(Promise.resolve()),canvasDirtyBarrier=useRef(null),reviewQueue=useRef(Promise.resolve()),stateListeners=useRef(new Set()),seenEffects=useRef(new Set()),effectHandler=useRef(()=>{}),pendingView=useRef(createPendingView()),serverState=useRef(null),conversationNavigation=useRef(createConversationNavigation());
  const [overlayRoot,setOverlayRoot]=useState(null);
+ const [conversationNode,setConversationNode]=useState(null),[messagesPaneNode,setMessagesPaneNode]=useState(null);
  const setRoot=useCallback(node=>{root.current=node;setOverlayRoot(current=>current===node?current:node)},[]);
+ const setConversationElement=useCallback(node=>{conversationElement.current=node;setConversationNode(current=>current===node?current:node)},[]);
+ const setMessagesPane=useCallback(node=>{messagesPane.current=node;setMessagesPaneNode(current=>current===node?current:node)},[]);
  const focusInteraction=useRef({touch:false});
  const workspaceEntryFocus=useRef(null);
  const answerFocus=useRef(null),composerForm=useRef(null),[,commitAnswerFocus]=useState(0);
@@ -746,9 +748,9 @@ function App(){
  // before its queued action; refresh only after the server accepts that scope.
  const navigationPeek=useNavigationPeek(state?.view,navigationNarrow,JSON.stringify([state?.client?.historyScope,state?.client?.hostInstanceId,state?.selectedSessionId,state?.selectedWorkspaceId,state?.view?.workSurface]));
  const shell=useShell(serverState.current,dispatch,clientId,state,{onError:reportError,onRecovered:()=>setConnectionFailure(failure=>afterReconnect(failure,latest.current)),updatePresentation,navigationPeek:navigationPeek.active});
- useChatColumn(conversationElement,layoutPreference.value,!!state&&shell.ready);
+ useChatColumn(conversationElement,layoutPreference.value,conversationNode);
  useEffect(()=>{if(streamClient)layoutStarts.current.resume(serverState.current,clientResume())},[streamClient,state?.client?.historyScope,state?.client?.hostInstanceId]);
- useEffect(()=>root.current?actionFeedback.current.attach(root.current):undefined,[!!state,shell.ready]);
+ useEffect(()=>overlayRoot?actionFeedback.current.attach(overlayRoot):undefined,[overlayRoot]);
  const act=useCallback((name,args={},meta={})=>dispatch(name,args,meta).catch(e=>{if(meta.propagateError)throw e;return reportError(e)}),[dispatch,reportError]);
  const updateAction=useUpdateAction({updates:state?.updates||{},act});
  // Warm only the small catalog after attachment, without blocking chat startup
@@ -934,7 +936,7 @@ function App(){
   const title=surface==='home'?'':surface==='workspaces'?'All workspaces':surface==='chats'?'All chats':surface==='workspace'?workspace?.name||'Workspace':session?.title?.trim();
   document.title=instanceTitle(state?.instanceBranding,title);
  },[session?.id,session?.title,state?.view?.workSurface,state?.view?.workWorkspaceId,state?.workspaces,state?.instanceBranding?.name]);
- useReadCompletion(state,act,messagesPane,shell.ready);
+ useReadCompletion(state,act,messagesPane,messagesPaneNode);
  const execution=useMemo(()=>splitWork(messages,executionData(session)),[messages,session?.id,session?.execution,session?.workers,session?.workerSummary?.bounded,session?.runtimeEvents,session?.status]);
  // Draft/setup/settings surfaces own provider discovery. Reading an existing
  // conversation must not refresh a workspace's complete provider inventory.
@@ -945,7 +947,7 @@ function App(){
  const workPlacement=useMemo(()=>turnPlacements(messages,execution),[messages,execution]),newest=useMemo(()=>newestMessageIds(messages),[messages]);
  const voiceStream=useMemo(()=>voiceWorkStream(session),[session?.streaming,session?.streamingId,session?.streamingInputId]);
  const rawConversationRows=useMemo(()=>withModelChanges(withArtifactRows(voiceWorkRows(conversationWorkRows(messages,workPlacement),execution,voiceStream)),session?.execution?.turns),[messages,workPlacement,execution,voiceStream,session?.execution?.turns]);
- const interim=useInterimReplies(rawConversationRows,execution,shell.composition?.presentation?.collapseInterimReplies===true,session?.id,messagesPane,state?.view?.executionExpanded,act);
+ const interim=useInterimReplies(rawConversationRows,execution,shell.composition?.presentation?.collapseInterimReplies===true,session?.id,messagesPane,state?.view?.executionExpanded,act,messagesPaneNode);
  const artifactBoundaries=useMemo(()=>new Set([
   ...chatArtifacts(state||{}).flatMap(row=>(row.publications||[{messageId:row.messageId}]).map(link=>link.messageId)),
   ...(session?.execution?.imageGeneration||[]).map(job=>job.messageId),
@@ -992,35 +994,35 @@ function App(){
   if(!visibleMessage(messagesPane.current,messageId))await revealLoadedMessage.current(messageId);
   return true;
  };
- useLayoutEffect(()=>{if(!messagesPane.current)return;const scroll=createChatScroll(messagesPane.current,stickToBottom,setAwayFromBottom,{
+ useLayoutEffect(()=>{if(!messagesPaneNode)return;const scroll=createChatScroll(messagesPaneNode,stickToBottom,{
   loadAnchor:(...args)=>readingWindowLoader.current?.(...args),
   readingReference:(...args)=>readingReference.current?.(...args),
   sendPreference:()=>readingContext.current?.sendPreference,
   isVisible:()=>transcriptVisible(readingContext.current?.state,{
-   ...readingContext.current,canvasOverlay:messagesPane.current?.closest('.a-layout')?.dataset.canvasOverlay==='true',
+   ...readingContext.current,canvasOverlay:messagesPaneNode.closest('.a-layout')?.dataset.canvasOverlay==='true',
   }),
- });chatScroll.current=scroll;return()=>{scroll.dispose();chatScroll.current=null}},[!!state,shell.ready]);
+ });chatScroll.current=scroll;return()=>{scroll.dispose();chatScroll.current=null}},[messagesPaneNode]);
  useLayoutEffect(()=>{chatScroll.current?.update()},[session?.messages,session?.streaming,session?.streamingId,state?.view?.workSurface,state?.view?.panel,state?.view?.settingsCanvas,state?.view?.canvasFocused,state?.view?.navExpanded,state?.view?.toolbarMenuOpen,state?.canvas?.open,navigationNarrow,narrow,peerPreview.active,stepInspector.active]);
- useLayoutEffect(()=>{chatScroll.current?.select(session?.id??null,!historyPending&&!state?.navigationPending)},[session?.id,historyPending,state?.navigationPending,shell.ready]);
+ useLayoutEffect(()=>{chatScroll.current?.select(session?.id??null,!historyPending&&!state?.navigationPending)},[session?.id,historyPending,state?.navigationPending,messagesPaneNode]);
  useLayoutEffect(()=>{
   const owned=voice.status==='connected'&&state?.voice?.status==='connected'&&voice.id&&voice.id===state?.voice?.id;
   chatScroll.current?.setCall(owned?voice.id:null,owned?state.voice.sessionId:null);
- },[voice.id,voice.status,state?.voice?.id,state?.voice?.status,state?.voice?.sessionId,!!state,shell.ready]);
+ },[voice.id,voice.status,state?.voice?.id,state?.voice?.status,state?.voice?.sessionId,messagesPaneNode]);
  useEffect(()=>{
-  const pane=messagesPane.current;if(!pane||!session)return;
+  const pane=messagesPaneNode;if(!pane||!session)return;
   const earlier=followEarlierHistory(pane,()=>!detail.busy&&!session.historyLoading&&detail.hasEarlier,()=>{
    stickToBottom.current=false;
    return detail.earlier();
   });
   const later=followLaterHistory(pane,()=>!detail.busy&&!session.historyLoading&&detail.hasLater,()=>detail.later());
   return()=>{earlier();later.dispose()};
- },[session?.id,session?.messageWindow,session?.sharedHistoryOffset,session?.historyLoading,detail.busy,detail.hasEarlier,detail.hasLater,act,shell.ready]);
- useLayoutEffect(()=>{const saved=historyScrollAnchor.current;historyScrollAnchor.current=null;if(saved)chatScroll.current?.restoreLayout(saved)},[session?.id,session?.sharedHistoryOffset,session?.messageWindow,session?.executionWindow,shell.ready]);
+ },[session?.id,session?.messageWindow,session?.sharedHistoryOffset,session?.historyLoading,detail.busy,detail.hasEarlier,detail.hasLater,act,messagesPaneNode]);
+ useLayoutEffect(()=>{const saved=historyScrollAnchor.current;historyScrollAnchor.current=null;if(saved)chatScroll.current?.restoreLayout(saved)},[session?.id,session?.sharedHistoryOffset,session?.messageWindow,session?.executionWindow,messagesPaneNode]);
  // Initial Work and genuine retry notices occupy space above the transcript.
  // Preserve reading intent in the same commit when those notices change.
  // ReadingSettleBoundary first classifies a move made just before that commit.
- useLayoutEffect(()=>{chatScroll.current?.settleLayout()},[session?.workProjection?.status,session?.id,shell.ready]);
- useLayoutEffect(()=>{resizeComposer(composerRef.current);chatScroll.current?.update()},[draft,state?.selectedSessionId,shell.ready]);
+ useLayoutEffect(()=>{chatScroll.current?.settleLayout()},[session?.workProjection?.status,session?.id,messagesPaneNode]);
+ useLayoutEffect(()=>{resizeComposer(composerRef.current);chatScroll.current?.update()},[draft,state?.selectedSessionId,messagesPaneNode]);
  useEffect(()=>{const resize=()=>resizeComposer(composerRef.current);window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize)},[]);
  notifySnapshot.current=next=>{
   for(const m of takeNotifications(next,lastNotify.current,{connected,permission:window.Notification?.permission,hidden:document.hidden})){
@@ -1590,12 +1592,12 @@ function App(){
   {(authenticationRequired||error)&&<div className="a-alert" role="alert"><span>{authenticationRequired?'Sign in to reconnect to Amplifier.':error}</span>{authenticationRequired?<button type="button" onClick={signIn}>Sign in</button>:<button aria-label="Dismiss error" onClick={()=>{setError('');act('view.update',{patch:{notice:null}})}} data-action="view.update"><X/></button>}</div>}
   {!externalConversation&&!state.runtime?.available&&<div className="a-alert a-runtime"><span><strong>Connect Amplifier to get started.</strong> {state.runtime?.error||'The Amplifier runtime is not installed. Install this app with its runtime dependencies, then relaunch.'}</span><button className="a-link" onClick={()=>open('settings')} data-action="view.update">Setup details <ChevronRight/></button></div>}
   <LiveChatActivity voice={voice} callSession={state.sessions.find(row=>row.id===state.voice?.sessionId)} callActive={callActive} act={act}><SharingIndicator sessionId={session?.id} visual={computerVisual} client={computerClient} dispatch={dispatch} onError={reportError}/></LiveChatActivity>
-  <WorkspaceLayout appearanceScheme={themeScheme} appearanceCss={activeCss} state={layoutState} act={act} presentation={presentation}><WorkspaceRail footer={<AppFooter state={state} act={act} connected={connected} open={open}/>} shell={shell} state={state} session={session} act={act} selectSession={id=>act('session.select',{id})} newSession={newChat}/><section ref={conversationElement} data-chat-width={layoutPreference.value.widthMode} className={`a-conversation ${messages.length||historyDisplayPending||session?.historyError||executionUnavailable?'has-messages':'is-empty'}`} data-part="conversation" aria-label="Shared conversation" {...chatDrop.handlers}>{chatDrop.active&&<div className="a-chat-file-overlay" data-part="chat-file-drop" role="status"><div><strong>Drop to attach to {session?.title||'this draft'}</strong><p>Files join this draft. Nothing is sent.</p></div></div>}<WorkSurface shell={shell} state={state} act={act} dispatch={dispatch} navigationRef={workspaceSettingsNavigation}/>
+  <WorkspaceLayout appearanceScheme={themeScheme} appearanceCss={activeCss} state={layoutState} act={act} presentation={presentation}><WorkspaceRail footer={<AppFooter state={state} act={act} connected={connected} open={open}/>} shell={shell} state={state} session={session} act={act} selectSession={id=>act('session.select',{id})} newSession={newChat}/><section ref={setConversationElement} data-chat-width={layoutPreference.value.widthMode} className={`a-conversation ${messages.length||historyDisplayPending||session?.historyError||executionUnavailable?'has-messages':'is-empty'}`} data-part="conversation" aria-label="Shared conversation" {...chatDrop.handlers}>{chatDrop.active&&<div className="a-chat-file-overlay" data-part="chat-file-drop" role="status"><div><strong>Drop to attach to {session?.title||'this draft'}</strong><p>Files join this draft. Nothing is sent.</p></div></div>}<WorkSurface shell={shell} state={state} act={act} dispatch={dispatch} navigationRef={workspaceSettingsNavigation}/>
    <MessageFocus session={session} scope={state.client?.historyScope||state.client?.hostInstanceId} focus={state.view?.messageFocus} detail={detail} ensureVisible={ensureMessageVisible}/>
    <ReadingSettleBoundary scroll={chatScroll} sessionId={session?.id} status={session?.workProjection?.status}/>
-   <TranscriptViewport away={awayFromBottom} focused={detail.focused} pendingQuestions={session?.questions?.filter(row=>row.status==='pending').length||0} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()}
+   <TranscriptViewport pane={messagesPaneNode} focused={detail.focused} pendingQuestions={session?.questions?.filter(row=>row.status==='pending').length||0} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()}
     navigation={session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={messages} liveTail={selectedSession?.messages?.at(-1)?.id} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}>
-    <div className="a-messages" ref={messagesPane} data-part="messages" data-view-source={session?"conversation":undefined} data-session-id={session?.id??undefined} data-host-instance-id={state.client?.hostInstanceId} data-work-projection={workProjectionReceipt(session,state.client?.hostInstanceId)} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={historyDisplayPending||!!detail.busy}>
+    <div className="a-messages" ref={setMessagesPane} data-part="messages" data-view-source={session?"conversation":undefined} data-session-id={session?.id??undefined} data-host-instance-id={state.client?.hostInstanceId} data-work-projection={workProjectionReceipt(session,state.client?.hostInstanceId)} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={historyDisplayPending||!!detail.busy}>
      {historyDisplayPending?<SessionHistoryControls session={{...session,historyLoading:!session?.historyError,messages:[],sharedHistoryOffset:0,historyActivity:null}} act={act}/>:<>
       <div className="a-session-history">{detail.controls}</div>
       <WorkProjectionStatus session={session} messages={messages}/>

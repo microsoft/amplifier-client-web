@@ -3,6 +3,7 @@ import {viewStorageFor,registerViewStorageFlush} from './view-storage.js';
 const STORAGE_KEY='amplifier.chat-reading.v1';
 export const NEAR_BOTTOM=80;
 export const DEFAULT_ANCHOR_PADDING=16;
+export const SCROLL_APPLIED_EVENT='amplifier:transcript-scroll-applied';
 
 export function readingPositions(storage){
  let rows={};try{rows=JSON.parse(storage?.getItem(STORAGE_KEY)||'{}')}catch{}
@@ -26,6 +27,22 @@ export const visibleMessage=(pane,id)=>visibleRows(pane).find(node=>nodeId(node)
 
 const parsePx=value=>{const n=Number.parseFloat(value);return Number.isFinite(n)?n:NaN};
 
+// Appearance-aware near-bottom threshold derived from CSS tokens, typography
+// and viewport height — never hardcoded theme heights.
+export function nearBottomThreshold(pane,computedStyle){
+ const view=pane?.ownerDocument?.defaultView;
+ const style=computedStyle??(pane&&view?.getComputedStyle?view.getComputedStyle(pane):null);
+ const customNear=parsePx(style?.getPropertyValue?.('--a-scroll-near-bottom'));
+ if(Number.isFinite(customNear)&&customNear>=0)return customNear;
+ if(pane&&pane.clientHeight>0){
+  const line=parsePx(style?.lineHeight)||(parsePx(style?.fontSize)*1.5);
+  if(Number.isFinite(line)&&line>0){
+   return Math.max(Math.round(line*2.5),Math.min(120,Math.round(pane.clientHeight*0.12)));
+  }
+ }
+ return NEAR_BOTTOM;
+}
+
 // Appearance-aware scroll geometry derived from computed CSS tokens, typography
 // and viewport height — never hardcoded theme heights.
 export function scrollMetrics(pane){
@@ -33,68 +50,28 @@ export function scrollMetrics(pane){
  const style=pane&&view?.getComputedStyle?view.getComputedStyle(pane):null;
  const scrollPad=parsePx(style?.scrollPaddingTop);
  const anchorPadding=Number.isFinite(scrollPad)&&scrollPad>=0?scrollPad:DEFAULT_ANCHOR_PADDING;
- const customNear=parsePx(style?.getPropertyValue?.('--a-scroll-near-bottom'));
- let nearBottom=NEAR_BOTTOM;
- if(Number.isFinite(customNear)&&customNear>=0){
-  nearBottom=customNear;
- }else if(pane&&pane.clientHeight>0){
-  const line=parsePx(style?.lineHeight)||(parsePx(style?.fontSize)*1.5);
-  if(Number.isFinite(line)&&line>0){
-   nearBottom=Math.max(Math.round(line*2.5),Math.min(120,Math.round(pane.clientHeight*0.12)));
-  }
- }
- const fadeTop=parsePx(style?.getPropertyValue?.('--_a-transcript-fade-top'));
- const topFadeTrigger=Number.isFinite(fadeTop)&&fadeTop>0?Math.min(8,Math.max(1,fadeTop/2)):8;
+ const nearBottom=nearBottomThreshold(pane,style);
  const remaining=pane?Math.max(0,pane.scrollHeight-pane.clientHeight-pane.scrollTop):0;
  return {
   remaining,
   anchorPadding,
   nearBottom,
-  topFadeTrigger,
   atBottom:pane?Math.abs(pane.scrollHeight-pane.clientHeight-pane.scrollTop)<=1:true,
   nearEnd:remaining<=nearBottom,
-  overflowAbove:pane?pane.scrollTop>topFadeTrigger:false,
-  overflowBelow:remaining>1,
  };
 }
 
 export const isNearBottom=pane=>scrollMetrics(pane).nearEnd;
 
-function createGutterTracker(pane,view){
- const names=['--_a-transcript-gutter-left','--_a-transcript-gutter-right'];
- const previous=new Map(names.map(name=>[name,{value:pane.style.getPropertyValue(name),priority:pane.style.getPropertyPriority(name)}]));
- let measured=null;
- return {
-  update(){
-   const box=`${pane.offsetWidth}:${pane.clientWidth}:${pane.clientLeft}`;
-   if(box===measured)return;
-   measured=box;
-   const style=view.getComputedStyle(pane);
-   const borderLeft=parseFloat(style.borderLeftWidth)||0,borderRight=parseFloat(style.borderRightWidth)||0;
-   const left=Math.max(0,pane.clientLeft-borderLeft);
-   const right=Math.max(0,pane.offsetWidth-pane.clientLeft-pane.clientWidth-borderRight);
-   const set=(name,value)=>{const cssValue=`${Math.ceil(value*1000)/1000}px`;if(pane.style.getPropertyValue(name)!==cssValue||pane.style.getPropertyPriority(name))pane.style.setProperty(name,cssValue)};
-   set(names[0],left);set(names[1],right);
-  },
-  restore(){
-   for(const [name,{value,priority}] of previous){
-    if(value)pane.style.setProperty(name,value,priority);
-    else pane.style.removeProperty(name);
-   }
-  },
- };
-}
-
 // Explicit 3-state chat scroll controller:
 //   - follow-tail:    keeps scrolled to the end on DOM growth/resize (also used by live voice calls)
 //   - pinned-anchor:  keeps a specific message edge aligned to CSS scroll-padding-top
 //   - manual-reading: preserves the reader's topmost visible message across layout shifts
-// Passive UI affordances (jump-to-bottom button, edge fades, gutter insets) update
-// independently from pure geometry on every scroll, resize, mutation, and flush.
-export function createChatScroll(pane,following={current:true},onAway=()=>{},{loadAnchor,readingReference,sendPreference=()=>'pin',isVisible=()=>true}={}){
+// Passive UI affordances (jump-to-bottom button, edge fades, gutter insets) live
+// in observeTranscriptOverflow (src/transcript-overflow.js) and stay decoupled.
+export function createChatScroll(pane,following={current:true},{loadAnchor,readingReference,sendPreference=()=>'pin',isVisible=()=>true}={}){
  const document=pane.ownerDocument,view=document.defaultView;
  const previousOverflowAnchor=pane.style.overflowAnchor;pane.style.overflowAnchor='none';
- const gutters=createGutterTracker(pane,view);
  let storage;try{storage=viewStorageFor(view)}catch{}
  const positions=readingPositions(storage);
 
@@ -110,21 +87,8 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
  const visible=()=>ready&&!document.hidden&&pane.isConnected&&pane.clientHeight>0&&isVisible()&&!nativeModal()&&
   !pane.closest?.('[inert]')&&view.getComputedStyle(pane).visibility!=='hidden';
  const messages=()=>visibleRows(pane);
- const clearOverflow=()=>{delete pane.dataset.overflowAbove;delete pane.dataset.overflowBelow};
  const clearAnchorLoad=()=>{if(anchorLoad?.timer)view.clearTimeout(anchorLoad.timer);anchorLoad=null};
-
- let iframeFocusFrame=0,iframeFocused=false;
- const clearIframeFocus=()=>{view.cancelAnimationFrame(iframeFocusFrame);iframeFocusFrame=0;iframeFocused=false;delete pane.dataset.transcriptIframeFocus};
- const flushIframeFocus=()=>{
-  iframeFocusFrame=0;if(disposed)return;
-  const active=document.activeElement;
-  const next=!!(ready&&pane.isConnected&&active?.localName==='iframe'&&pane.contains(active));
-  if(next===iframeFocused)return;
-  iframeFocused=next;
-  if(next)pane.dataset.transcriptIframeFocus='true';else delete pane.dataset.transcriptIframeFocus;
- };
  const modalChanged=()=>{const next=nativeModal();if(next!==modalWasOpen){modalWasOpen=next;update()}};
- const queueIframeFocus=()=>{modalChanged();if(ready&&!disposed&&!iframeFocusFrame)iframeFocusFrame=view.requestAnimationFrame(flushIframeFocus)};
 
  const syncFollowing=()=>{
   following.current=state.kind==='follow-tail'||(state.kind==='pinned-anchor'&&state.edge==='bottom');
@@ -142,18 +106,6 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
    visible:!!box&&box.top<top+pane.clientHeight&&box.bottom>top,
    ...(reference?.kind==='transcript-window'&&typeof reference.restoreCursor==='string'?{reference:{kind:reference.kind,restoreCursor:reference.restoreCursor}}:{}),
   };
- };
-
- // Pure geometry reporting for UI affordances — never gated by scroll state or anchor loads.
- const reportOverflow=()=>{
-  const metrics=scrollMetrics(pane);
-  if(ready){
-   pane.dataset.overflowAbove=String(metrics.overflowAbove);
-   pane.dataset.overflowBelow=String(metrics.overflowBelow);
-   gutters.update();
-  }else clearOverflow();
-  onAway(ready&&!metrics.nearEnd);
-  return metrics;
  };
 
  const persist=()=>{
@@ -194,10 +146,10 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
   saveTimer=view.setTimeout(persist,200);
  };
 
- const report=()=>{
+ const report=(notify=true)=>{
   syncFollowing();
-  reportOverflow();
   schedulePersist();
+  if(notify)pane.dispatchEvent(new Event(SCROLL_APPLIED_EVENT));
  };
 
  const requestAnchor=(messageId,reference)=>{
@@ -301,24 +253,23 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
 
  const flush=()=>{
   frame=0;
-  if(disposed||!ready)return;
-  if(!visible()){reportOverflow();return}
+  if(disposed||!visible())return;
   resolveReturnToNewest();
   if(state.kind==='follow-tail'){
    clearAnchorLoad();
    pane.scrollTop=pane.scrollHeight;
    lastAppliedTop=pane.scrollTop;
   }else if(state.kind==='pinned-anchor'){
-   if(applyPinnedAnchor()==='waiting'){syncFollowing();reportOverflow();return}
+   if(applyPinnedAnchor()==='waiting'){syncFollowing();return}
   }else if(state.kind==='manual-reading'){
    if(state.restoring&&state.messageId){
-    if(!messages().length&&!pane.querySelector?.('[data-activity-group],[data-peer-run]')){syncFollowing();reportOverflow();return}
+    if(!messages().length&&!pane.querySelector?.('[data-activity-group],[data-peer-run]')){syncFollowing();return}
     if(!visibleMessage(pane,state.messageId)&&loadAnchor&&attemptedAnchor!==state.messageId){
      requestAnchor(state.messageId,state.reference);
-     syncFollowing();reportOverflow();return;
+     syncFollowing();return;
     }
     const anchorReady=!!visibleMessage(pane,state.messageId);
-    if(anchorLoad&&!anchorReady){syncFollowing();reportOverflow();return}
+    if(anchorLoad&&!anchorReady){syncFollowing();return}
     if(anchorReady)clearAnchorLoad();
    }
    applyManualPosition();
@@ -356,8 +307,8 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
 
  const scroll=()=>{
   if(!visible())return;
-  if(lastAppliedTop===null||(state.kind==='manual-reading'&&state.restoring)){reportOverflow();return}
-  if(pane.scrollTop===lastAppliedTop){reportOverflow();return}
+  if(lastAppliedTop===null||(state.kind==='manual-reading'&&state.restoring))return;
+  if(pane.scrollTop===lastAppliedTop)return;
   const previousTop=lastAppliedTop;
   const limit=Math.max(0,pane.scrollHeight-pane.clientHeight);
   const metrics=scrollMetrics(pane);
@@ -375,11 +326,11 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
    state={kind:'follow-tail',call:isLiveCall()};
    lastAppliedTop=pane.scrollTop;
    update();
-   report();
+   report(false);
    return;
   }
   enterManualReading();
-  report();
+  report(false);
  };
 
  const visibility=()=>{if(!visible())persist();else update()};
@@ -389,7 +340,7 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
   for(const child of observed)if(child.parentElement!==pane){resize.unobserve(child);observed.delete(child)}
   for(const child of pane.children)if(!observed.has(child)){resize.observe(child);observed.add(child)}
  };
- const mutations=new view.MutationObserver(()=>{observeChildren();update();queueIframeFocus()});
+ const mutations=new view.MutationObserver(()=>{observeChildren();modalChanged();update()});
  resize.observe(pane);observeChildren();
  mutations.observe(pane,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','data-reading-complete']});
  if(document.documentElement)mutations.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['open','inert']});
@@ -400,10 +351,6 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
  pane.addEventListener('keydown',keyDown);
  view.addEventListener('pagehide',pageHide);
  document.addEventListener('visibilitychange',visibility);
- document.addEventListener('focusin',queueIframeFocus);
- document.addEventListener('focusout',queueIframeFocus);
- view.addEventListener('blur',queueIframeFocus);
- view.addEventListener('focus',queueIframeFocus);
  document.addEventListener('toggle',modalChanged,true);
  document.addEventListener('close',modalChanged,true);
  const unregisterStorageFlush=registerViewStorageFlush(persist);
@@ -442,8 +389,9 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
    syncFollowing();update();
   },
   select(id,isReady=true){
+   if(!pane.isConnected)return;
    if(id!==sessionId){
-    clearIframeFocus();persist();clearOverflow();clearAnchorLoad();
+    persist();clearAnchorLoad();
     const sendingNewChat=sessionId===null&&state.kind==='pinned-anchor'&&state.edge==='bottom';
     const sendingPin=sendingNewChat?state:null;
     sessionId=id;layoutToken=null;lastAppliedTop=null;attemptedAnchor=null;pendingReturnTailId=null;
@@ -461,11 +409,10 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
      pendingReturnTailId=saved?.mode==='follow-tail'?saved.tailId||null:null;
      state={kind:'follow-tail',call:false};
     }
-    syncFollowing();onAway(false);
+    syncFollowing();
    }
    ready=isReady;
-   if(!ready){layoutToken=null;clearOverflow();clearIframeFocus();onAway(false)}
-   else queueIframeFocus();
+   if(!ready)layoutToken=null;
    update();
   },
   submitted(id){
@@ -498,7 +445,7 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
   },
   dispose(){
    unregisterStorageFlush();persist();disposed=true;
-   clearAnchorLoad();clearOverflow();clearIframeFocus();gutters.restore();
+   clearAnchorLoad();
    pane.style.overflowAnchor=previousOverflowAnchor;
    view.cancelAnimationFrame(frame);view.clearTimeout(saveTimer);
    resize.disconnect();mutations.disconnect();
@@ -508,10 +455,6 @@ export function createChatScroll(pane,following={current:true},onAway=()=>{},{lo
    pane.removeEventListener('keydown',keyDown);
    view.removeEventListener('pagehide',pageHide);
    document.removeEventListener('visibilitychange',visibility);
-   document.removeEventListener('focusin',queueIframeFocus);
-   document.removeEventListener('focusout',queueIframeFocus);
-   view.removeEventListener('blur',queueIframeFocus);
-   view.removeEventListener('focus',queueIframeFocus);
    document.removeEventListener('toggle',modalChanged,true);
    document.removeEventListener('close',modalChanged,true);
   },

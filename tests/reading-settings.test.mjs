@@ -74,3 +74,44 @@ test('a flat record-keyed notice retains local editor state and mount identity w
   assert.deepEqual({mounts,unmounts},{mounts:1,unmounts:0});
  }finally{await act(async()=>root?.unmount())}
 });
+test('TranscriptViewport with pane owns passive overflow state, rebinds on node replacement, and cleans up on unmount',async()=>{
+ const makePane=(initialTop=200)=>{
+  const frames=new Map();let nextFrame=0,scrollTop=initialTop;
+  const view=new EventTarget(),doc=new EventTarget();
+  Object.assign(doc,{defaultView:view,activeElement:null});
+  Object.assign(view,{
+   ResizeObserver:class{constructor(cb){this.cb=cb}observe(){}unobserve(){}disconnect(){this.disconnected=true}},
+   MutationObserver:class{constructor(cb){this.cb=cb}observe(){}disconnect(){this.disconnected=true}},
+   requestAnimationFrame(cb){const id=++nextFrame;frames.set(id,cb);return id},
+   cancelAnimationFrame(id){frames.delete(id)},
+   getComputedStyle(){return {borderLeftWidth:'0px',borderRightWidth:'0px',direction:'ltr'}},
+  });
+  const styleValues=new Map();
+  const pane=Object.assign(new EventTarget(),{
+   ownerDocument:doc,isConnected:true,scrollHeight:1000,clientHeight:300,offsetWidth:320,clientWidth:320,clientLeft:0,
+   dataset:{},children:[],contains:()=>false,
+   style:{getPropertyValue:k=>styleValues.get(k)||'',getPropertyPriority:()=>'',setProperty:(k,v)=>styleValues.set(k,v),removeProperty:k=>styleValues.delete(k)},
+  });
+  Object.defineProperty(pane,'scrollTop',{get:()=>scrollTop,set:v=>{scrollTop=v}});
+  return {pane,setScrollTop:v=>{scrollTop=v}};
+ };
+ const first=makePane(200),second=makePane(300);
+ let root;
+ try{
+  await act(async()=>{root=create(React.createElement(TranscriptViewport,{pane:first.pane,focused:false,active:false,onEnd:()=>{}}))});
+  assert.equal(first.pane.dataset.overflowAbove,'true');
+  assert.equal(first.pane.dataset.overflowBelow,'true');
+  assert.equal(root.root.findAllByType('button').length,1,'shows jump-to-bottom from live pane geometry');
+  await act(async()=>{first.setScrollTop(700);first.pane.dispatchEvent(new Event('scroll'))});
+  assert.equal(first.pane.dataset.overflowBelow,'false');
+  assert.equal(root.root.findAllByType('button').length,0,'hides jump-to-bottom at end');
+  // Replacing the DOM node (e.g., ComputersProvider or appearance remount) tears down first and binds second.
+  await act(async()=>{root.update(React.createElement(TranscriptViewport,{pane:second.pane,focused:false,active:false,onEnd:()=>{}}))});
+  assert.equal('overflowAbove' in first.pane.dataset,false,'previous node is cleaned up on replacement');
+  assert.equal(second.pane.dataset.overflowAbove,'true','replacement node immediately reports overflow');
+  assert.equal(second.pane.dataset.overflowBelow,'true');
+  assert.equal(root.root.findAllByType('button').length,1,'jump-to-bottom immediately reflects replacement node');
+ }finally{await act(async()=>root?.unmount())}
+ assert.equal('overflowAbove' in second.pane.dataset,false,'unmount cleans up dataset flags');
+ assert.equal('overflowBelow' in second.pane.dataset,false);
+});
