@@ -33,6 +33,8 @@ export function suggestionScope(state){
 }
 
 export const plainSuggestionTab=event=>event.key==='Tab'&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229;
+export const plainSuggestionSpace=event=>event.key===' '&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229;
+export const plainSuggestionSpaceInput=event=>event.inputType==='insertText'&&event.data===' '&&!!event.cancelable&&!event.isComposing;
 
 export const suggestionOutboxPending=(entries,scope,sessionId)=>entries.some(row=>!row.closed&&row.scope===scope&&row.sessionId===(sessionId??null));
 

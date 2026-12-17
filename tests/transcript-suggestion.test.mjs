@@ -13,6 +13,8 @@ import {
  lastAssistantMessageId,
  suggestionDraftEmpty,
  plainSuggestionTab,
+ plainSuggestionSpace,
+ plainSuggestionSpaceInput,
  suggestionOutboxPending,
  suggestionSettingsState,
 } from '../src/transcript-suggestion.js';
@@ -97,10 +99,24 @@ test('suggestionEligible and lastAssistantMessageId gate on idle top-level chats
  assert.equal(lastAssistantMessageId(streaming),null);
 });
 
-test('plainSuggestionTab and suggestionOutboxPending keep exact boundaries',()=>{
+test('plainSuggestionTab, plainSuggestionSpace, plainSuggestionSpaceInput and suggestionOutboxPending keep exact boundaries',()=>{
  assert.equal(plainSuggestionTab({key:'Tab',shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:9}),true);
  assert.equal(plainSuggestionTab({key:'Tab',shiftKey:true}),false);
  assert.equal(plainSuggestionTab({key:'Tab',isComposing:true}),false);
+ assert.equal(plainSuggestionSpace({key:' ',shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:32}),true);
+ assert.equal(plainSuggestionSpace({key:' ',shiftKey:true}),false);
+ assert.equal(plainSuggestionSpace({key:' ',ctrlKey:true}),false);
+ assert.equal(plainSuggestionSpace({key:' ',metaKey:true}),false);
+ assert.equal(plainSuggestionSpace({key:' ',altKey:true}),false);
+ assert.equal(plainSuggestionSpace({key:' ',isComposing:true}),false);
+ assert.equal(plainSuggestionSpace({key:' ',keyCode:229}),false);
+ assert.equal(plainSuggestionSpace({key:'a'}),false);
+ assert.equal(plainSuggestionSpaceInput({inputType:'insertText',data:' ',cancelable:true,isComposing:false}),true);
+ assert.equal(plainSuggestionSpaceInput({inputType:'insertText',data:' ',cancelable:false,isComposing:false}),false);
+ assert.equal(plainSuggestionSpaceInput({inputType:'insertText',data:' ',cancelable:true,isComposing:true}),false);
+ assert.equal(plainSuggestionSpaceInput({inputType:'insertText',data:'hello ',cancelable:true,isComposing:false}),false);
+ assert.equal(plainSuggestionSpaceInput({inputType:'insertCompositionText',data:' ',cancelable:true,isComposing:false}),false);
+ assert.equal(plainSuggestionSpaceInput({inputType:'insertFromPaste',data:' ',cancelable:true,isComposing:false}),false);
  assert.equal(suggestionScope({client:{hostInstanceId:'h',historyScope:'s'}}),JSON.stringify(['h','s']));
  assert.equal(suggestionOutboxPending([{closed:false,scope:'sc',sessionId:'s1'}],'sc','s1'),true);
  assert.equal(suggestionOutboxPending([{closed:true,scope:'sc',sessionId:'s1'}],'sc','s1'),false);
@@ -145,8 +161,8 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.doesNotMatch(htmlWithGhost,/Suggested message · not sent/,'Banner label is removed');
  assert.match(htmlWithGhost,/class="a-composer-suggestion-accept"[^>]*aria-label="Use suggested message"/);
  assert.match(htmlWithGhost,/<kbd>Tab<\/kbd>/);
- assert.match(htmlWithGhost,/class="a-composer-suggestion-touch-label"[^>]*>Use<\/span>/);
- assert.match(htmlWithGhost,/class="a-composer-suggestion-dismiss"[^>]*aria-label="Dismiss suggested message"/);
+ assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-touch-label/);
+ assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-dismiss/);
 
  // Non-empty draft hides the ghost placeholder immediately.
  const htmlWithDraft=renderToStaticMarkup(React.createElement(MarkdownComposer,{
@@ -159,14 +175,13 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.match(htmlWithDraft,/data-suggestion-visible="false"/);
  assert.doesNotMatch(htmlWithDraft,/class="a-composer-suggestion"/);
 
- // CSS hides Ask Amplifier... when suggestion is visible and matches placeholder padding/typography.
+ // CSS hides Ask Amplifier... when suggestion is visible and keeps the same inline capsule on desktop and mobile.
  const css=readFileSync(new URL('../src/transcript-suggestion.css',import.meta.url),'utf8');
  assert.match(css,/\[data-suggestion-visible=true\] \.a-markdown-composer\[data-empty=true\]::before\{content:none\}/);
  assert.match(css,/\.a-composer-suggestion\{[^}]*pointer-events:none/);
  assert.match(css,/\.a-compact-composer \.a-composer-suggestion\{padding:5px 7px\}/);
- assert.match(css,/\.a-composer-suggestion-accept\{[^}]*pointer-events:auto/);
- assert.match(css,/@media\(pointer:coarse\)\{[\s\S]*\.a-composer-suggestion-accept kbd\{display:none\}/);
- assert.match(css,/@media\(pointer:coarse\)\{[\s\S]*\.a-composer-suggestion-dismiss\{[^}]*min-width:44px;min-height:44px/);
+ assert.match(css,/\.a-composer-suggestion-accept\{[^}]*pointer-events:auto[^}]*min-height:0/);
+ assert.doesNotMatch(css,/a-composer-suggestion-touch-label|a-composer-suggestion-dismiss/);
 });
 
 test('focusComposerFromSurface focuses editor on clicks in empty composer space but ignores buttons, attachments and editor',()=>{
