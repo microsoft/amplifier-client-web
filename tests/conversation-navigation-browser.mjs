@@ -156,8 +156,8 @@ try{
  await expect(rail).toBeHidden();await expect(preview).toBeHidden();
  await conversation.evaluate(el=>el.style.removeProperty('max-width'));
  await expect(rail).toBeVisible();
- await page.setViewportSize({width:1100,height:900});
- await expect.poll(()=>conversation.evaluate(el=>el.clientWidth)).toBeLessThan(961);
+ await page.setViewportSize({width:1210,height:900});
+ await expect.poll(()=>conversation.evaluate(el=>el.clientWidth)).toBeLessThan(1101);
  await expect(rail).toBeHidden();
  await pane.evaluate(el=>{el.scrollTop=(el.scrollHeight-el.clientHeight)/2;el.dispatchEvent(new Event('scroll'))});
  const latest=page.getByRole('button',{name:'End & follow',exact:true});await expect(latest).toBeVisible();

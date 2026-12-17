@@ -5,7 +5,7 @@ export const validLayoutNumber=(value,min,max)=>typeof value==='number'&&Number.
 export function layoutPreferences(value={}){
  return {
   widthMode:modes.includes(value?.widthMode)?value.widthMode:'fixed',
-  width:validLayoutNumber(value?.width,480,2400)?value.width:960,
+  width:validLayoutNumber(value?.width,480,2400)?value.width:DEFAULT_CHAT_LAYOUT.width,
   percentage:validLayoutNumber(value?.percentage,50,100)?value.percentage:100,
   navigation:starts.includes(value?.navigation)?value.navigation:'layout',
   canvas:starts.includes(value?.canvas)?value.canvas:'layout',
