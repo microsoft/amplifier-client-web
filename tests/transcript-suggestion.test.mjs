@@ -164,7 +164,7 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.match(htmlWithGhost,/class="a-composer-suggestion-accept"[^>]*aria-label="Use suggested message"/);
  assert.match(htmlWithGhost,/aria-keyshortcuts="Tab"/);
  assert.match(htmlWithGhost,/<kbd>Tab<\/kbd>/);
- assert.match(htmlWithGhost,/class="a-sr-only"[^>]*>Suggested message: Check the test results\. Press Tab to use\.<\/span>/);
+ assert.match(htmlWithGhost,/class="a-sr-only"[^>]*data-private="true"[^>]*>Suggested message: Check the test results\. Press Tab to use\.<\/span>/);
  assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-touch-label/);
  assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-dismiss/);
 

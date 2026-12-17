@@ -52,6 +52,13 @@ if(process.argv.includes('--preflight')){
   await expect(page.locator('.a-composer-suggestion-touch-label')).toHaveCount(0);
   await expect(page.locator('.a-composer-suggestion-dismiss')).toHaveCount(0);
   await expect(editor).toHaveAccessibleDescription(/Enter to send.*Suggested message: \*\*literal\*\* follow-up\. Press Tab to use\.|Return adds a new line.*Suggested message: \*\*literal\*\* follow-up\. Press Tab to use\./);
+  // Private suggestion text (including its screen-reader description) must stay out of visibleView().
+  const desktopViews=await page.evaluate(()=>({
+   ordinary:window.suggestionFixture.visibleView().visibleText,
+   interfaceOnly:window.suggestionFixture.visibleView({interfaceOnly:true}).visibleText,
+  }));
+  assert.doesNotMatch(desktopViews.ordinary,/literal/);
+  assert.doesNotMatch(desktopViews.interfaceOnly,/literal/);
 
   // Clicking empty space inside the composer surface borders focuses the editor.
   await page.evaluate(()=>document.activeElement?.blur?.());
@@ -114,15 +121,24 @@ if(process.argv.includes('--preflight')){
    await expect(touchPage.locator('.a-composer-suggestion-touch-label')).toHaveCount(0);
    await expect(touchPage.locator('.a-composer-suggestion-dismiss')).toHaveCount(0);
    await expect(touchEditor).toHaveAccessibleDescription(/Return adds a new line\. Use Send to send\. Suggested message: \*\*literal\*\* follow-up\. Press Space to use\./);
+   const touchViews=await touchPage.evaluate(()=>({
+    ordinary:window.suggestionFixture.visibleView().visibleText,
+    interfaceOnly:window.suggestionFixture.visibleView({interfaceOnly:true}).visibleText,
+   }));
+   assert.doesNotMatch(touchViews.ordinary,/literal/);
+   assert.doesNotMatch(touchViews.interfaceOnly,/literal/);
    const acceptMetrics=await touchAccept.evaluate(node=>{
     const cs=getComputedStyle(node),after=getComputedStyle(node,'::after'),rect=node.getBoundingClientRect();
+    const suggestionBox=node.closest('.a-composer-suggestion').getBoundingClientRect();
     const afterWidth=parseFloat(after.width)||0,afterHeight=parseFloat(after.height)||0;
-    return {display:cs.display,minHeight:cs.minHeight,rectHeight:rect.height,afterWidth,afterHeight};
+    const afterBottom=rect.bottom-(parseFloat(after.bottom)||0);
+    return {display:cs.display,minHeight:cs.minHeight,rectHeight:rect.height,afterWidth,afterHeight,afterBottom,suggestionBottom:suggestionBox.bottom};
    });
    assert.equal(acceptMetrics.display,'inline-flex');
    assert.equal(acceptMetrics.minHeight,'0px');
    assert.ok(acceptMetrics.rectHeight<30,`Expected compact inline capsule height, got ${acceptMetrics.rectHeight}`);
-   assert.ok(acceptMetrics.afterWidth>=44&&acceptMetrics.afterHeight>=44,`Expected >=44x44 touch hit area via ::after, got ${JSON.stringify(acceptMetrics)}`);
+   assert.ok(acceptMetrics.afterWidth>=44&&acceptMetrics.afterHeight>=30,`Expected expanded touch hit area via ::after, got ${JSON.stringify(acceptMetrics)}`);
+   assert.ok(acceptMetrics.afterBottom<=acceptMetrics.suggestionBottom+0.5,`Expanded touch hit area must not extend below the writing row into controls beneath: ${JSON.stringify(acceptMetrics)}`);
 
    // Tapping the ghost text focuses the empty editor without accepting the suggestion.
    const ghostTextBox=await touchPage.locator('.a-composer-suggestion-text').boundingBox();
@@ -130,13 +146,14 @@ if(process.argv.includes('--preflight')){
    await expect(touchEditor).toBeFocused();
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
 
-   // Pressing Space on mobile accepts the suggestion literally; typing Space afterwards types a space; Undo reverses insertion.
+   // Pressing Space on mobile accepts the suggestion literally; typing Space afterwards types a space; Undo reverses each step separately.
    await touchEditor.press('Space');
    await expect(touchAccept).toHaveCount(0);
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'\\*\\*literal\\*\\* follow-up');
    await touchEditor.press('Space');
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'\\*\\*literal\\*\\* follow-up ');
    await touchEditor.press('ControlOrMeta+z');
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'\\*\\*literal\\*\\* follow-up');
    await touchEditor.press('ControlOrMeta+z');
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
 
@@ -161,7 +178,7 @@ if(process.argv.includes('--preflight')){
    await expect(touchKbd).toHaveText('Space');
    await touchPage.screenshot({path:output+'/touch-suggestion-390.png'});
    const capsuleBox=await touchAccept.boundingBox();
-   await touchPage.touchscreen.tap(capsuleBox.x+capsuleBox.width/2,capsuleBox.y+capsuleBox.height+10);
+   await touchPage.touchscreen.tap(capsuleBox.x+capsuleBox.width/2,capsuleBox.y+capsuleBox.height+3);
    await expect(touchAccept).toHaveCount(0);
    await expect(touchEditor).toBeFocused();
    const snapAfterTouch=await touchPage.evaluate(()=>window.suggestionFixture.snapshot());

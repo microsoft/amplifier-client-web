@@ -5,6 +5,7 @@ import {MarkdownComposer} from '../../src/markdown-composer.jsx';
 import {useTranscriptSuggestion} from '../../src/use-transcript-suggestion.jsx';
 import {ChatHelpersSettings} from '../../src/chat-helpers-settings.jsx';
 import {focusComposerFromSurface} from '../../src/composer.js';
+import {visibleView} from '../../src/api.js';
 import '../../src/reference.css';
 import '../../src/compact-composer.css';
 import '../../src/settings-everyday.css';
@@ -88,6 +89,7 @@ function App(){
  window.suggestionFixture={
   snapshot:()=>({draft,calls:calls.current,selectedSessionId:live.current.selectedSessionId,chatHelpers:live.current.settings.chatHelpers}),
   select:id=>{setDraft('');setState(current=>({...current,selectedSessionId:id}));},
+  visibleView:(options={})=>visibleView(document.getElementById('amp-one'),'fixture',options),
  };
 
  return <div className="a-compact-composer" style={{padding:24}}>
