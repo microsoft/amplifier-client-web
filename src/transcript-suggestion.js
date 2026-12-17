@@ -32,7 +32,10 @@ export function suggestionScope(state){
  return typeof hostInstanceId==='string'&&hostInstanceId&&typeof historyScope==='string'&&historyScope?JSON.stringify([hostInstanceId,historyScope]):null;
 }
 
-export const plainSuggestionTab=event=>event.key==='Tab'&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229;
+const plainSuggestionKey=(event,key,allowShift=false)=>event.key===key&&(allowShift||!event.shiftKey)&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229&&event.cancelable!==false;
+export const plainSuggestionTab=event=>plainSuggestionKey(event,'Tab');
+export const plainSuggestionSpace=event=>plainSuggestionKey(event,' ',true);
+export const plainSuggestionSpaceInput=event=>event.inputType==='insertText'&&event.data===' '&&!!event.cancelable&&!event.isComposing;
 
 export const suggestionOutboxPending=(entries,scope,sessionId)=>entries.some(row=>!row.closed&&row.scope===scope&&row.sessionId===(sessionId??null));
 
