@@ -11,10 +11,10 @@ import {LandingCollection} from './work-landing';
 
 export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compact=false,pinnedShortcut=false,pinnedInList=false,handle,floating=false,landing=false}){
  const workspace=!!row.workspaceId;
- const countsPending=false;
- const count=workspace?row.chatCount:row.descendantWorkspaceCount,knownCount=Number.isSafeInteger(count)&&count>=0;
+ const countsPending=row.navigationCountsRetained===true;
+ const count=workspace?row.chatCount:row.descendantWorkspaceCount,knownCount=!countsPending&&Number.isSafeInteger(count)&&count>=0;
  const noun=workspace?(count===1?'chat':'chats'):(count===1?'workspace':'workspaces');
- const countLabel=knownCount?`${count} ${noun}`:workspace?'Chat count unavailable':'Workspace count unavailable';
+ const countLabel=countsPending?'Updating workspace activity':knownCount?`${count} ${noun}`:workspace?'Chat count unavailable':'Workspace count unavailable';
  const selectedWorkspace=state.view?.workSurface==='workspace'?state.view.workWorkspaceId||state.selectedWorkspaceId:null;
  const selected=workspace&&row.workspaceId===selectedWorkspace;
  const canDraft=workspace&&row.available!==false&&typeof row.path==='string'&&row.path.length>0&&row.path.length<=4000&&!row.path.includes('\0')&&(/^(\/|[a-zA-Z]:[\\/]|\\\\)/.test(row.path))&&!row.path.split(/[\\/]/).includes('..');
@@ -66,9 +66,11 @@ export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compa
 
 // The server supplies the same bounded folder projection to users and agents.
 // Browsing changes only the view; workspace.select changes the active project.
-export function WorkspaceExplorer({state,act,filterAct=null,globalView=null,ready=true,onOpen,onEdit,heading=true,previewLimit=Infinity,compact=false,onSelect,layout,identity='workspaces',promotedWorkspaceIds=[]}){
+export function WorkspaceExplorer({state,act,filterAct=null,globalView=null,ready=true,status=null,onOpen,onEdit,heading=true,previewLimit=Infinity,compact=false,onSelect,layout,identity='workspaces',promotedWorkspaceIds=[]}){
  const now=useActivityClock();
  const explorer=state.workspaceExplorer||{},rows=ready?(compact?(state.workspaceShortcuts||[]):explorer.rows||[]):[],crumbs=explorer.breadcrumbs||[];
+ const mode=ready?explorer.mode:(state.view?.navWorkspaceMode??explorer.mode??'recent');
+ const archive=ready?(explorer.archive||'active'):(state.view?.navWorkspaceArchive||explorer.archive||'active');
  const promoted=new Set(promotedWorkspaceIds);
  const [showAll,setShowAll]=useState(false);
  const [filtersOpen,setFiltersOpen]=useState(false),filterTrayId=useId(),filterToggleRef=useRef(null);
@@ -89,11 +91,11 @@ export function WorkspaceExplorer({state,act,filterAct=null,globalView=null,read
   onToggle:next=>setLocalFilters(next?{navAge:chatAge(effectiveFilters),navShowAgentCreated:effectiveFilters.navShowAgentCreated===true}:null),
   onUseGlobal:()=>setLocalFilters(null),
  };
- const preview=!showAll&&!explorer.filter&&explorer.mode==='recent'&&(explorer.page||1)===1;
+ const preview=!showAll&&!explorer.filter&&mode==='recent'&&(explorer.page||1)===1;
  const shownRows=preview?rows.slice(0,previewLimit):rows;
- const [query,setQuery]=useState(explorer.filter||''),pendingQuery=useRef(null);
- useEffect(()=>{pendingQuery.current=null;setQuery(explorer.filter||'')},[state.selectedWorkspaceId]);
- useEffect(()=>{if(pendingQuery.current===null||pendingQuery.current.value===explorer.filter){pendingQuery.current=null;setQuery(explorer.filter||'')}},[explorer.filter]);
+ const [query,setQuery]=useState(()=>explorer.filter||state.view?.navWorkspaceFilter||''),pendingQuery=useRef(null);
+ useEffect(()=>{pendingQuery.current=null;if(ready)setQuery(explorer.filter||'')},[state.selectedWorkspaceId]);
+ useEffect(()=>{if(!ready)return;if(pendingQuery.current===null||pendingQuery.current.value===explorer.filter){pendingQuery.current=null;setQuery(explorer.filter||'')}},[explorer.filter,ready]);
  const pending=!!state.navigationResourcePending?.[compact?'workspaceShortcuts':'workspaceExplorer'];
  const [requests,setRequests]=useState(0),region=useRef(null);useRegionActivity(region,requests>0||pending||!!state.sharedHistory?.loading);
  const patch=async value=>{setRequests(count=>count+1);try{return await act('view.update',{patch:value})}finally{setRequests(count=>count-1)}};
@@ -112,11 +114,12 @@ export function WorkspaceExplorer({state,act,filterAct=null,globalView=null,read
  const page=explorer.page||1,pages=explorer.pages||1;
  const crumbLabel=crumb=>crumb.name===crumb.path?(crumb.path.replace(/[\\/]+$/,'').split(/[\\/]/).at(-1)||crumb.name):crumb.name;
  return <section ref={region} data-activity-region="workspace-folders" className="a-workspace-explorer" data-part="workspace-explorer" data-compact={compact} data-show-paths={!!state.settings?.workspaces?.showPaths} aria-label="Workspace folders">
-  {!compact&&<div className="a-workspace-modes" role="group" aria-label="Workspace list"><button type="button" aria-pressed={explorer.mode==='recent'} data-action="view.update" onClick={()=>patch({navWorkspaceMode:'recent',navWorkspacePage:1})}>Recent</button><button type="button" aria-pressed={!compact&&explorer.mode!=='recent'} data-action="view.update" onClick={()=>patch({navWorkspaceMode:'folders',navWorkspacePage:1})}>Browse folders</button></div>}
-  {!compact&&<label className="a-field">Workspaces<select aria-label="Workspace archive filter" value={explorer.archive||'active'} onChange={e=>patch({navWorkspaceArchive:e.target.value,navWorkspaceMode:'recent',navWorkspacePage:1})}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All workspaces</option></select></label>}
+  {!compact&&<div className="a-workspace-modes" role="group" aria-label="Workspace list"><button type="button" aria-pressed={mode==='recent'} data-action="view.update" onClick={()=>patch({navWorkspaceMode:'recent',navWorkspacePage:1})}>Recent</button><button type="button" aria-pressed={!compact&&mode!=='recent'} data-action="view.update" onClick={()=>patch({navWorkspaceMode:'folders',navWorkspacePage:1})}>Browse folders</button></div>}
+  {!compact&&<label className="a-field">Workspaces<select aria-label="Workspace archive filter" value={archive} onChange={e=>patch({navWorkspaceArchive:e.target.value,navWorkspaceMode:'recent',navWorkspacePage:1})}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All workspaces</option></select></label>}
   {heading&&!compact&&<div className="a-workspace-explorer-heading"><strong>Workspaces</strong><span>{explorer.totalWorkspaces||0}</span></div>}
   {!compact&&(showFilters?<div className="a-workspace-query"><div className="a-nav-search a-workspace-search"><Search/><input type="search" aria-label="Filter workspaces" placeholder="Find workspace · * ? patterns" value={query} data-action="view.update" onChange={e=>search(e.target.value)}/></div><ChatFilterToggle buttonRef={filterToggleRef} open={filtersOpen} controlsId={filterTrayId} view={effectiveFilters} onToggle={()=>setFiltersOpen(open=>!open)} label="Workspace filters" title="Workspace filters" className="a-soft a-home-filter-toggle" showLabel showHidePinned={false} isLocal={!!localOverride}/></div>:<div className="a-nav-search a-workspace-search"><Search/><input type="search" aria-label="Filter workspaces" placeholder="Find workspace · * ? patterns" value={query} data-action="view.update" onChange={e=>search(e.target.value)}/></div>)}
   {showFilters&&<ChatFilterTray id={filterTrayId} open={filtersOpen} view={effectiveFilters} act={workspaceFilterAct} className="a-recent-filter-tray a-home-filter-tray" showHidePinned={false} localScope={localScope}/>}
+  {status}
   {ready&&!compact&&explorer.mode!=='recent'&&!explorer.filter&&<div className="a-workspace-location">
    <button type="button" className="a-icon" aria-label="Go to parent workspace folder" disabled={explorer.parentPath==null} data-action="view.update" onClick={()=>browse(explorer.parentPath)}><ArrowLeft/></button>
    <nav className="a-workspace-breadcrumbs" aria-label="Workspace folder path">
