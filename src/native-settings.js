@@ -10,7 +10,7 @@ export function nativeSettingsAdapter(win){
  try{return win?.top===win&&win.amplifierSettings?.version===1&&typeof win.amplifierSettings.read==='function'&&typeof win.amplifierSettings.perform==='function'?win.amplifierSettings:null}catch{return null}
 }
 export function nativeSettingsSnapshot(value){
- if(value?.version!==1||!Number.isSafeInteger(value.revision)||value.revision<0||!label(value.deviceName)||!value.deviceName||!label(value.appVersion)||!['macos','windows','linux'].includes(value.platform)||!value.preferences||typeof value.preferences!=='object'||!Array.isArray(value.connections)||value.connections.length>100)return null;
+ if(value?.version!==1||!Number.isSafeInteger(value.revision)||value.revision<0||!label(value.deviceName)||!value.deviceName||!label(value.appVersion)||!['macos','windows','linux'].includes(value.platform)||!value.preferences||typeof value.preferences!=='object'||!Array.isArray(value.connections))return null;
  if(value.connections.some(row=>!label(row.id)||!row.id||!label(row.name)||typeof row.isDefault!=='boolean'||!['ready','saved','disconnected','connecting'].includes(row.status)))return null;
  if(value.connectedHost!==null&&value.connectedHost!==undefined&&(!label(value.connectedHost.id)||!label(value.connectedHost.name)||typeof value.connectedHost.isLocal!=='boolean'||typeof value.connectedHost.available!=='boolean'))return null;
  if(!value.localService||!['running','stopped','unknown','busy'].includes(value.localService.state)||!label(value.localService.summary)||!value.updates||!label(value.updates.summary))return null;
