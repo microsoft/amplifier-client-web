@@ -238,6 +238,24 @@ function fenceTransaction(state,params){
  }
  return tr.setSelection(TextSelection.create(tr.doc,pos+(firstListParagraph?3:1)));
 }
+function listInputRule(regexp,nodeType,getAttrs,joinPredicate,redundant){
+ const wrap=wrappingInputRule(regexp,nodeType,getAttrs,joinPredicate);
+ return new InputRule(regexp,(state,match,start,end)=>{
+  const $start=state.doc.resolve(start);
+  // prosemirror-markdown's list_item allows block+, so wrapping the first block
+  // of a list item would nest a second list directly inside it (rendering e.g.
+  // "2. 2. "). Absorb a redundant marker matching the current list item instead,
+  // and leave non-matching prefixes literal.
+  if($start.depth>=2&&$start.node(-1).type===composerSchema.nodes.list_item&&$start.index(-1)===0){
+   const list=$start.node(-2);
+   if($start.parent.type===composerSchema.nodes.paragraph&&list.type===nodeType&&redundant(match,list,$start.index(-2))){
+    return state.tr.delete(start,end);
+   }
+   return null;
+  }
+  return wrap.handler(state,match,start,end);
+ });
+}
 export function composerRules(){
  const {nodes,marks}=composerSchema;
  return inputRules({rules:[
@@ -261,8 +279,8 @@ export function composerRules(){
    return state.tr.replaceWith(from,end,parsed.content).insertText(' ',from+parsed.content.size).removeStoredMark(marks.link);
   },{inCodeMark:false}),
   textblockTypeInputRule(/^(#{1,6})\s$/,nodes.heading,match=>({level:match[1].length})),
-  wrappingInputRule(/^\s*([-+*])\s$/,nodes.bullet_list,{tight:true}),
-  wrappingInputRule(/^(\d+)\.\s$/,nodes.ordered_list,match=>({order:+match[1],tight:true}),(match,node)=>node.childCount+node.attrs.order===+match[1]),
+  listInputRule(/^\s*([-+*])\s$/,nodes.bullet_list,{tight:true},null,match=>!/^\s/.test(match[0])),
+  listInputRule(/^(\d+)\.\s$/,nodes.ordered_list,match=>({order:+match[1],tight:true}),(match,node)=>node.childCount+node.attrs.order===+match[1],(match,list,index)=>match[1]===String((list.attrs.order??1)+index)),
   wrappingInputRule(/^>\s$/,nodes.blockquote),
   new InputRule(/^ {0,3}(?:`{3,}|~{3,})([\w+-]*)[ \t]$/,(state,match)=>state.selection.$from.parent.type===nodes.paragraph?fenceTransaction(state,match[1]):null),
   new InputRule(/^\[([ xX])\] $/,(state,match,start,end)=>{
