@@ -229,7 +229,7 @@ test('retained sidebar workspace rows suppress stale attention badges and counts
  const demand={id:1,scope:['chat','workspace','chat',null,null],resources:['workspaceShortcuts','pinnedNavigation']};
  const wsRow={
   workspaceId:'ws-1',name:'Amplifier',path:'/work/amp',chatCount:42,unread:true,
-  activityCounts:{needsAttention:3,working:1},
+  activityCounts:{attention:3,error:3,working:1},
  };
  const recentScope={mode:'all',workspaceId:null,filter:'',clientId:'client-1',instanceId:'nav-1',generation:1};
  const makeEnvelope=(view,resources,pending={})=>({
@@ -254,12 +254,24 @@ test('retained sidebar workspace rows suppress stale attention badges and counts
  assert.equal(retained.workspaceShortcuts[0].navigationCountsRetained,true);
  assert.equal(retained.pinnedNavigation.items[0].row.navigationCountsRetained,true);
 
- // Render WorkspaceRow for the retained row: link works, stale attention badge & count are suppressed.
+ // Render WorkspaceRow before filter change (attention badge + count visible), then during pending (suppressed).
  const nav={browse:()=>{},current:null};
  let opened=null;
  let root;
  await act(async()=>{
   root=create(React.createElement(WorkNavigationContext.Provider,{value:nav},
+   React.createElement(WorkspaceRow,{
+    row:initial['nav-1'].workspaceShortcuts[0],
+    state:{view:{navAge:'all'},settings:{workspaces:{showPaths:false}}},
+    act:async()=>({accepted:true}),
+    now:Date.now(),
+    open:r=>{opened=r.workspaceId},
+    compact:true,
+   })));
+ });
+ assert.ok(root.root.findAllByProps({'data-kind':'attention'}).length>0,'Attention badge renders before filter change');
+ await act(async()=>{
+  root.update(React.createElement(WorkNavigationContext.Provider,{value:nav},
    React.createElement(WorkspaceRow,{
     row:retained.workspaceShortcuts[0],
     state:{view:{navAge:'7d'},settings:{workspaces:{showPaths:false}}},
@@ -269,7 +281,7 @@ test('retained sidebar workspace rows suppress stale attention badges and counts
     compact:true,
    })));
  });
- assert.equal(root.root.findAllByProps({className:'a-workspace-badge a-attention'}).length,0,'Stale attention badge must be suppressed while counts are pending');
+ assert.equal(root.root.findAllByProps({'data-kind':'attention'}).length,0,'Stale attention badge must be suppressed while counts are pending');
  assert.equal(root.root.findAllByProps({'aria-label':'42 chats'}).length,0,'Stale chat count must not be presented as current');
  const openBtn=root.root.findAllByType('button').find(b=>textOf(b).includes('Amplifier'));
  await act(async()=>{openBtn.props.onClick()});
