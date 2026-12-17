@@ -3,7 +3,7 @@ export class CallAudioSession {
   constructor({navigator=globalThis.navigator, document=globalThis.document,
     Metadata=globalThis.MediaMetadata, getAudio=()=>null, onState=()=>{}, onAction=()=>{}, onError=()=>{}}={}) {
     Object.assign(this,{navigator,document,Metadata,getAudio,onState,onAction,onError});
-    this.active=false;this.epoch=0;this.handlers=[];this.trackListeners=[];this.tracks=[];
+    this.active=false;this.epoch=0;this.outputSilent=false;this.handlers=[];this.trackListeners=[];this.tracks=[];
     this.onVisibility=()=>{if(this.active&&document?.visibilityState==='visible')this.resumePlayback();};
     document?.addEventListener('visibilitychange',this.onVisibility);
   }
@@ -59,6 +59,11 @@ export class CallAudioSession {
 
   setMuted(muted) {this.muted=muted;this.syncMicrophone();}
 
+  setOutputSilent(silent) {
+    this.outputSilent=Boolean(silent);
+    if(this.outputSilent&&this.active)this.onState({playbackBlocked:false});
+  }
+
   syncMicrophone() {
     if(!this.active)return;
     const live=this.tracks.filter(track=>track.readyState!=='ended');
@@ -68,6 +73,10 @@ export class CallAudioSession {
   }
 
   async resumePlayback() {
+    if(this.outputSilent) {
+      if(this.active)this.onState({playbackBlocked:false});
+      return;
+    }
     const audio=this.getAudio();
     if(!this.active||!audio?.srcObject||this.audioSession?.state==='interrupted'||this.playPending)return;
     const epoch=this.epoch;
@@ -76,7 +85,7 @@ export class CallAudioSession {
     try {pending=Promise.resolve(audio.play());} catch(error){pending=Promise.reject(error);}
     this.playPending=pending;
     try {await pending;if(this.active&&epoch===this.epoch)this.onState({playbackBlocked:false});}
-    catch {if(this.active&&epoch===this.epoch)this.onState({playbackBlocked:true});}
+    catch {if(this.active&&epoch===this.epoch&&!this.outputSilent)this.onState({playbackBlocked:true});}
     finally {if(this.playPending===pending)this.playPending=null;}
   }
 
@@ -87,7 +96,7 @@ export class CallAudioSession {
 
   stop() {
     if(!this.active)return;
-    this.active=false;++this.epoch;this.playPending=null;
+    this.active=false;++this.epoch;this.playPending=null;this.outputSilent=false;
     this.removeTrackListeners();
     this.audioSession?.removeEventListener?.('statechange',this.audioChanged);
     try {if(this.previousType!==undefined&&this.audioSession.type==='play-and-record')this.audioSession.type=this.previousType;} catch {}

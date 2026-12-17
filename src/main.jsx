@@ -193,7 +193,7 @@ function App(){
  const appearancePreviewOwner=useRef({});
  const appearanceEditor=useAppearanceEditor(state?.appearance?.theme,'',{namespace:state?.appearance?.namespace});
  const visualClient=useRef(null),computerClient=useRef(null);const [visual,setVisual]=useState({status:'idle'}),[computerVisual,setComputerVisual]=useState({status:'idle'});
- const startingCall=useRef(false),[voiceStarting,setVoiceStarting]=useState(false);
+ const startingCall=useRef(false),[voiceStarting,setVoiceStarting]=useState(false),pttStartRef=useRef(()=>'busy'),startGenRef=useRef(0);
  const outbox=useMessageOutbox(),deliveries=useRef(new Set()),sendQueue=useRef(Promise.resolve()),draftSaves=useRef(new WeakMap());
  const [recipientChoices,setRecipientChoices]=useState({});
  const draftJournalEntries=useRef(new WeakMap()),[draftStorageError,setDraftStorageError]=useState(false);
@@ -266,6 +266,7 @@ function App(){
     if(effect.type==='call.resumeAudio')voiceClient.current.callAudio.resumePlayback();
     if(effect.type==='call.keepAwake')voiceClient.current.setKeepAwake(effect.enabled??effect.args?.enabled??true);
     if(effect.type==='call.mute')await voiceClient.current.control('call.mute',effect.args||{});
+    if(effect.type==='call.replyMode')await voiceClient.current.control('call.replyMode',effect.args||{});
     if(['notification.request','notification-permission'].includes(effect.type)&&'Notification'in window){const permission=await Notification.requestPermission();window.dispatchEvent(new Event('amplifier:notification-permission'));await request('/api/view',{method:'POST',body:{clientId,notificationPermission:permission}})}
    }).catch(e=>reportError(e));
   }
@@ -385,6 +386,7 @@ function App(){
    if(args.action==='cancel')return voiceClient.current?.cancelPushToTalk()||Promise.resolve();
    return Promise.resolve();
   }
+  if(action==='call.replyMode')return voiceClient.current?.setReplyMode(args.replyMode)||Promise.resolve();
   if(action==='call.start')args={attemptId:crypto.randomUUID(),...args};
   const localVoiceControl=action==='call.mute'||action==='call.end';
   if(localVoiceControl){
@@ -1038,7 +1040,28 @@ function App(){
    begin:()=>{void voiceClient.current?.beginPushToTalk()},
    commit:()=>{void voiceClient.current?.commitPushToTalk()},
    cancel:()=>{void voiceClient.current?.cancelPushToTalk()},
-   state:()=>({status:voiceClient.current?.state?.status||'idle',micMode:voiceClient.current?.state?.micMode||'open_mic',pttTalking:Boolean(voiceClient.current?.state?.pttTalking)}),
+   setReplyMode:mode=>{
+    if(mode!=='silent'&&mode!=='spoken')return false;
+    const client=voiceClient.current;
+    if(!client?.call||client.call.closing||client.call.closed)return false;
+    void client.setReplyMode(mode);
+    return true;
+   },
+   toggleMute:()=>{
+    const client=voiceClient.current;
+    if(!client?.call||client.call.closing||client.call.closed)return false;
+    if((client.call.micMode||client.state?.micMode||'open_mic')!=='open_mic')return false;
+    client.setMuted(!client.state?.muted);
+    return true;
+   },
+   end:()=>{
+    startGenRef.current++;
+    if(startingCall.current){startingCall.current=false;setVoiceStarting(false);}
+    if(voiceClient.current?.call)void voiceClient.current.end();
+    return true;
+   },
+   start:(opts={})=>pttStartRef.current(opts),
+   state:()=>({status:voiceClient.current?.state?.status||'idle',starting:Boolean(startingCall.current),micMode:voiceClient.current?.state?.micMode||'open_mic',replyMode:voiceClient.current?.state?.replyMode||'spoken',muted:Boolean(voiceClient.current?.state?.muted),pttTalking:Boolean(voiceClient.current?.state?.pttTalking)}),
   };
   visualClient.current=new VoiceVisualClient({request,onState:setVisual,getVoice:()=>({...voiceClient.current?.state,sessionId:latest.current?.voice?.sessionId})});
   computerClient.current=new ComputerVisualClient({request,onState:setComputerVisual,getSession:()=>latest.current?.selectedSessionId});
@@ -1329,7 +1352,7 @@ function App(){
   }catch(error){reportError(error)}
   finally{workerSubmission.current.busy=false;setWorkerSending(false)}
  }
- async function startCall(){dictationControl.current?.cancel();if(state.voiceConfiguration?.available===false){await dispatch('view.update',{patch:{panel:'settings',settingsSection:'setup',settingsExpanded:['voice']}});return}if(startingCall.current)return;startingCall.current=true;setVoiceStarting(true);setError('');try{await ensureSession();await dispatch('view.update',{patch:{mode:'call'}});await dispatch('call.start',{})}catch(e){reportError(e)}finally{startingCall.current=false;setVoiceStarting(false)}}
+ async function startCall(options={}){dictationControl.current?.cancel();if((latest.current||state)?.voiceConfiguration?.available===false){await dispatch('view.update',{patch:{panel:'settings',settingsSection:'setup',settingsExpanded:['voice']}});return}if(startingCall.current)return;const gen=++startGenRef.current;startingCall.current=true;setVoiceStarting(true);setError('');try{await ensureSession();if(startGenRef.current!==gen)return;await dispatch('view.update',{patch:{mode:'call'}});if(startGenRef.current!==gen)return;const replyMode=options?.replyMode==='silent'||options?.replyMode==='spoken'?options.replyMode:undefined;if(startGenRef.current!==gen)return;await dispatch('call.start',replyMode?{replyMode}:{});if(startGenRef.current!==gen&&voiceClient.current?.call)void voiceClient.current.end()}catch(e){if(startGenRef.current===gen)reportError(e)}finally{if(startGenRef.current===gen){startingCall.current=false;setVoiceStarting(false)}}}
  const callActive=!['idle','ended','error'].includes(voice.status||'idle');
  const appearance=hasAppearanceIdentity(state?.appearance)&&state.appearance.availability!=='failed'?state.appearance:{};
  const composedAppearance=appearanceComposition(appearance);
@@ -1356,6 +1379,16 @@ function App(){
  const responseActive=working||retainedExecution(session)||(session?.workers||[]).some(worker=>['queued','starting','working','running','stopping'].includes(worker.status));
  const sendingHere=outbox.entries.some(row=>outboxMatches(row,outboxSource)&&row.sessionId===(session?.id??null)&&row.status==='sending');
  const primaryAction=composerPrimaryAction({draft,attachments:availableAttachments,uploading,working,responseActive,stopping:session?.status==='stopping',voiceStatus:voice.status,voiceStarting,voiceAvailable:!externalConversation,busy,newChatPending,sending:sendingHere,historyPending,executionUnavailable});
+ pttStartRef.current=(opts={})=>{
+  const current=latest.current||state;
+  if(!current)return 'busy';
+  if(current.voiceConfiguration?.available===false)return 'not_configured';
+  if(draft.trim()||availableAttachments.length>0||uploading)return 'draft_present';
+  const voiceStatus=voiceClient.current?.state?.status||voice.status||'idle';
+  if(startingCall.current||voiceStarting||!['idle','ended','error'].includes(voiceStatus)||busy||responseActive||newChatPending||sendingHere||historyPending||executionUnavailable||externalConversation)return 'busy';
+  void startCall(opts&&typeof opts==='object'?{replyMode:opts.replyMode}:{});
+  return 'started';
+ };
  const queueTimingDisabled=externalConversation
   ?busy||uploading||newChatPending||historyPending||executionUnavailable||referencingDraft||session?.status==='stopping'
   :primaryAction.disabled||referencingDraft;
@@ -1669,7 +1702,7 @@ function App(){
      {session&&responseActive&&!callActive&&primaryAction.action!=='conversation.stop'&&<button type="button" className="a-compose-stop" aria-label={session.status==='stopping'?'Cancelling response…':'Cancel response'} data-action="conversation.stop" disabled={session.status==='stopping'||executionUnavailable} onClick={()=>act('conversation.stop',{sessionId:session.id})}>{session.status==='stopping'?'Cancelling…':'Cancel'}</button>}
      <ShellSlot name="composer.actions">{!(panel==='chat-models'&&session?.failure?.code==='transition_intent_required')&&<ComposerOptions state={state} session={session} act={act} working={working} detail={presentation.interfaceDetail||presentation.executionDetail} recipientAgentId={recipientAgentId} onRecipientChange={id=>setRecipientChoices(current=>({...current,[recipientKey]:id}))} attachmentSupport={attachmentSupport}/>}</ShellSlot>
     </div>
-    <div className="a-compose-end"><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.invalidate();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onClick={primaryAction.action==='call.start'?startCall:primaryAction.action==='call.end'?()=>act('call.end'):primaryAction.action==='conversation.stop'?()=>act('conversation.stop',{sessionId:session.id}):undefined}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send}/>}</div>
+    <div className="a-compose-end"><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.invalidate();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onClick={primaryAction.action==='call.start'?()=>startCall():primaryAction.action==='call.end'?()=>act('call.end'):primaryAction.action==='conversation.stop'?()=>act('conversation.stop',{sessionId:session.id}):undefined}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send}/>}</div>
     </div>
     <ComposerReturnHelp id={composerReturnHelpId}/>
     </ComposerOwnership>

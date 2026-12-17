@@ -6,7 +6,7 @@ import {WorkspaceConfiguration,WorkspaceSettingsBoundary} from './workspace-conf
 import {useChatTitle} from './use-chat-title';
 import React,{useContext,useEffect,useLayoutEffect,useRef,useState,useId} from 'react';
 import {createPortal} from 'react-dom';
-import {Home as HomeIcon,Folder,Plus,Search,ChevronRight,ArrowLeft,Settings,Info,MoreHorizontal,MessageCircle,Pin,Archive,Bug,Pencil,Share2,ChevronDown,Trash2,ScanEye,PanelLeft,FileText,Copy,X,AudioLines,Mic,MicOff,Bell,SlidersHorizontal,CalendarClock} from 'lucide-react';
+import {Home as HomeIcon,Folder,Plus,Search,ChevronRight,ArrowLeft,Settings,Info,MoreHorizontal,MessageCircle,Pin,Archive,Bug,Pencil,Share2,ChevronDown,Trash2,ScanEye,PanelLeft,FileText,Copy,X,AudioLines,Mic,MicOff,Volume2,VolumeX,Bell,SlidersHorizontal,CalendarClock} from 'lucide-react';
 import {WorkNavigationContext,workSurface} from './work-navigation';
 import {AdaptiveWorkHome,AdaptiveWorkChats} from './adaptive-work.jsx';
 import {WorkLandingFrame,LandingToolbar,useLandingLayout,useWorkspaceChatView} from './work-landing';
@@ -356,14 +356,17 @@ function PushToTalkButton({voice,act}){
 export function LiveChatActivity({voice={},callSession,callActive,act,children}){
  const callWorking=sessionStatus(callSession).busy||(callSession?.workers||[]).some(worker=>['queued','starting','working','running','stopping'].includes(worker.status));
  const callUnavailable=callSession?.workspaceAvailable===false||!!callSession?.historyReadOnlyReason||ownershipState(callSession).blocked;
+ const silentReplies=voice.replyMode==='silent';
  return <div className="a-work-live-controls">
   {callActive&&<div className="a-call-strip" data-part="voice"><AudioLines/><span>{voice.model||'Voice'}{voice.voice?' · '+voice.voice:''} · {voice.status}</span>
    {voice.micMode==='push_to_talk'?<PushToTalkButton voice={voice} act={act}/>:<button className="a-icon" aria-label={voice.muted?'Unmute microphone':'Mute microphone'} title={voice.muted?'Unmute microphone':'Mute microphone; replies and work continue'} data-action="call.mute" disabled={voice.status==='ending'} onClick={()=>act('call.mute',{muted:!voice.muted})}>{voice.muted?<MicOff/>:<Mic/>}</button>}
+   <button type="button" className="a-icon" aria-label={silentReplies?'Turn on spoken replies':'Switch to silent replies'} title={silentReplies?'Silent replies on · click to hear spoken replies':'Spoken replies on · click to silence audio replies'} aria-pressed={silentReplies} data-action="call.replyMode" disabled={voice.status==='ending'} onClick={()=>act('call.replyMode',{replyMode:silentReplies?'spoken':'silent'})}>{silentReplies?<VolumeX/>:<Volume2/>}</button>
    <button className="a-soft" title="End audio; work continues" data-action="call.end" disabled={voice.status==='ending'} onClick={()=>act('call.end')}>End call</button>
    {callWorking&&callSession&&<button type="button" className="a-soft" data-action="conversation.stop" title={'Stop work in '+(callSession.title||'this call’s conversation')+'; keep the call connected'} disabled={callSession.status==='stopping'||callUnavailable} onClick={()=>act('conversation.stop',{sessionId:callSession.id})}>{callSession.status==='stopping'?'Stopping work…':'Stop work'}</button>}
    {voice.controlStatus==='reconnecting'&&<small role="status">Reconnecting to Amplifier. {voice.micMode==='push_to_talk'?'End call remains available.':'Mute and End call remain available.'}</small>}
    {voice.mediaStatus==='reconnecting'&&<small role="status">Voice audio is reconnecting.</small>}
    {voice.muted&&voice.micMode!=='push_to_talk'&&<small role="status">Microphone muted. Replies and work continue.</small>}
+   {silentReplies&&<small role="status">Silent replies. Audio is muted; replies appear on screen.</small>}
    {voice.pttNotice&&<small role="status">{voice.pttNotice}</small>}
    <button className="a-link" data-action="call.keepAwake" aria-pressed={voice.keepAwake!==false} onClick={()=>act('call.keepAwake',{enabled:voice.keepAwake===false})}>{voice.wakeLock==='active'?'Screen staying awake':'Keep screen awake'}</button>
    {voice.keepAwake!==false&&['unsupported','unavailable','released'].includes(voice.wakeLock)&&<small role="status">Screen may lock. Keep this page visible; battery-saving settings can prevent staying awake.</small>}
