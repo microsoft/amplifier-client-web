@@ -9,7 +9,7 @@ export class VoiceClient {
   constructor({request, onState = () => {}, onError = () => {}, onAction, timeouts = {}}) {
     Object.assign(this, {request, onState, onError});
     this.timeouts = {...defaults, ...timeouts};
-    this.state = {status: 'idle', muted: false, micMode: 'open_mic', pttTalking: false, pttNotice: null, keepAwake: true, wakeLock: 'off'};
+    this.state = {status: 'idle', muted: false, micMode: 'open_mic', replyMode: 'spoken', pttTalking: false, pttNotice: null, keepAwake: true, wakeLock: 'off'};
     this.wakeLock = new CallWakeLock({onState: wakeLock => this.update({wakeLock})});
     this.generation = 0;
     this.call = null;
@@ -68,21 +68,45 @@ export class VoiceClient {
     });
   }
 
-  async start({provider = 'auto', sessionId = null, attemptId = crypto.randomUUID(), micMode} = {}) {
+  applyOutputReplyMode(call) {
+    if (!this.current(call) || call.closing) return;
+    const silent = call.replyMode === 'silent';
+    this.callAudio.setOutputSilent(silent);
+    if (!call.audio) return;
+    if (silent) {
+      call.audio.muted = true;
+      call.audio.pause();
+      call.audio.srcObject = null;
+    } else {
+      call.audio.muted = false;
+      if (call.remoteStream) {
+        if (call.audio.srcObject !== call.remoteStream) call.audio.srcObject = call.remoteStream;
+        this.callAudio.resumePlayback();
+      }
+    }
+  }
+
+  async start({provider = 'auto', sessionId = null, attemptId = crypto.randomUUID(), micMode, replyMode} = {}) {
     if (this.call || this.retiredAttempts.has(attemptId)) return this.state;
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
       throw new Error('Voice needs a browser with microphone and WebRTC support, on localhost or HTTPS.');
     }
+    const explicitReplyMode = replyMode === 'silent' || replyMode === 'spoken' ? replyMode : null;
     const call = this.call = {generation:++this.generation,attemptId,sessionId,controls:new Set(),final:deferred(),
-      pttPending:false,pttTalking:false,pttHoldSeq:0,pttStartedAt:null,pttTailTimer:null,pttWatchdogTimer:null};
-    this.update({status:'connecting',id:null,attemptId,sessionId,error:null,muted:false,micMode:'open_mic',pttTalking:false,pttNotice:null,finalized:false,controlStatus:'connecting',provider:null,model:null,fallbackReason:null});
+      pttPending:false,pttTalking:false,pttHoldSeq:0,pttStartedAt:null,pttTailTimer:null,pttWatchdogTimer:null,
+      replyMode:explicitReplyMode||'spoken',desiredReplyMode:explicitReplyMode,remoteStream:null,replyModeSeq:0,replyModeInFlight:0,replyModeQueue:null};
+    this.update({status:'connecting',id:null,attemptId,sessionId,error:null,muted:false,micMode:'open_mic',replyMode:call.replyMode,pttTalking:false,pttNotice:null,finalized:false,controlStatus:'connecting',provider:null,model:null,fallbackReason:null});
     try {
       const config = await this.requestWithin('/api/voice/config');
       if (!this.current(call)) return this.state;
       if (!config.available) throw new Error(config.reason || 'Voice is not configured on the host.');
       const effectiveMicMode = micMode === 'push_to_talk' || micMode === 'open_mic' ? micMode : (config.micMode === 'push_to_talk' ? 'push_to_talk' : 'open_mic');
+      const configReplyMode = config.replyMode === 'silent' ? 'silent' : 'spoken';
+      const initialReplyMode = call.desiredReplyMode || configReplyMode;
       call.micMode = effectiveMicMode;
-      this.update({muted:effectiveMicMode==='push_to_talk'||this.state.muted,micMode:effectiveMicMode,pttTalking:false});
+      if (call.replyMode !== 'silent') call.replyMode = initialReplyMode;
+      this.update({muted:effectiveMicMode==='push_to_talk'||this.state.muted,micMode:effectiveMicMode,replyMode:call.replyMode,pttTalking:false});
+      this.callAudio.setOutputSilent(call.replyMode === 'silent');
       this.callAudio.start();
       this.callAudio.setMuted(this.state.muted);
       const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
@@ -97,9 +121,23 @@ export class VoiceClient {
       call.audio = new Audio();
       call.audio.autoplay = true;
       call.audio.setAttribute('playsinline','');
+      if (call.replyMode === 'silent') {
+        call.audio.muted = true;
+        call.audio.srcObject = null;
+        call.audio.pause();
+      }
       peer.addEventListener('track',event=>{
         if (!this.current(call) || call.closing) return;
-        call.audio.srcObject = event.streams[0] || new MediaStream([event.track]);
+        call.remoteStream = event.streams[0] || new MediaStream([event.track]);
+        if (call.replyMode === 'silent') {
+          call.audio.muted = true;
+          call.audio.srcObject = null;
+          call.audio.pause();
+          this.callAudio.setOutputSilent(true);
+          return;
+        }
+        call.audio.muted = false;
+        call.audio.srcObject = call.remoteStream;
         this.callAudio.resumePlayback();
       });
       stream.getTracks().forEach(track=>peer.addTrack(track,stream));
@@ -145,7 +183,8 @@ export class VoiceClient {
       // Keep receiving a late creation response so cancellation can clean up
       // precisely the session it created, without touching a replacement call.
       call.connecting = true;
-      const answer = await this.request('/api/voice/connect',{method:'POST',body:{sdp:peer.localDescription.sdp,provider,sessionId,attemptId,...(effectiveMicMode==='push_to_talk'?{micMode:'push_to_talk'}:{})}});
+      const sentReplyMode = call.desiredReplyMode || configReplyMode;
+      const answer = await this.request('/api/voice/connect',{method:'POST',body:{sdp:peer.localDescription.sdp,provider,sessionId,attemptId,...(effectiveMicMode==='push_to_talk'?{micMode:'push_to_talk'}:{}),...(sentReplyMode==='silent'?{replyMode:'silent'}:call.desiredReplyMode==='spoken'?{replyMode:'spoken'}:{})}});
       call.id = answer.id;
       if (!this.current(call) || call.closing) {
         this.requestWithin('/api/voice/end',{method:'POST',body:this.identity(call)}).catch(()=>{});
@@ -153,12 +192,19 @@ export class VoiceClient {
       }
       call.provider = answer.provider;
       call.micMode = answer.micMode || effectiveMicMode;
+      const negotiatedReplyMode = answer.replyMode === 'silent' || answer.replyMode === 'spoken' ? answer.replyMode : sentReplyMode;
+      const pendingDesired = call.desiredReplyMode;
+      const wantedReplyMode = pendingDesired || (call.replyMode === 'silent' ? 'silent' : null);
+      const needsReplyModeReconcile = Boolean(wantedReplyMode && wantedReplyMode !== negotiatedReplyMode);
+      call.replyMode = wantedReplyMode === 'silent' ? 'silent' : negotiatedReplyMode;
       // A host may negotiate PTT even when this caller did not request it.
       if(call.micMode==='push_to_talk') {
         call.stream.getAudioTracks().forEach(track=>{track.enabled=false;});
         this.callAudio.setMuted(true);
       }
-      this.update({id:answer.id,provider:answer.provider,model:answer.model,voice:answer.voice,preferredModel:answer.preferredModel,fallbackReason:answer.fallbackReason||null,micMode:call.micMode,pttTalking:false,...(call.micMode==='push_to_talk'?{muted:true}:{})});
+      this.applyOutputReplyMode(call);
+      this.update({id:answer.id,provider:answer.provider,model:answer.model,voice:answer.voice,preferredModel:answer.preferredModel,fallbackReason:answer.fallbackReason||null,micMode:call.micMode,replyMode:call.replyMode,pttTalking:false,...(call.micMode==='push_to_talk'?{muted:true}:{})});
+      if (needsReplyModeReconcile) void this.setReplyMode(wantedReplyMode);
       await peer.setRemoteDescription({type:'answer',sdp:answer.sdp});
       this.ready(call);
       return this.state;
@@ -198,6 +244,13 @@ export class VoiceClient {
         this.fail(call,voice.error||'Voice control disconnected. Your background work continues.');
         return;
       }
+      // Unversioned host snapshots may silence output safely, but never re-enable spoken audio from silent.
+      if (voice.replyMode === 'silent' && !call.replyModeInFlight && call.replyMode !== 'silent') {
+        call.replyMode = 'silent';
+        call.desiredReplyMode = 'silent';
+        this.applyOutputReplyMode(call);
+        this.update({replyMode: 'silent'});
+      }
       if(voice.error)this.report(call,voice.error);
     }
     if (!hostConnected) {
@@ -216,8 +269,63 @@ export class VoiceClient {
     if (args.controlId && call.controls.has(args.controlId)) return call.ending || Promise.resolve();
     if (args.controlId) call.controls.add(args.controlId);
     if (action === 'call.mute') this.setMuted(args.muted);
+    if (action === 'call.replyMode') return this.setReplyMode(args.replyMode);
     if (action === 'call.end') return this.end(args);
     return Promise.resolve();
+  }
+
+  /** Reply-mode requests stay FIFO-ordered after failure; callers still observe their own result. */
+  enqueueReplyMode(call, mode) {
+    const send = () => {
+      if (!this.current(call) || call.closing || !call.id) return Promise.resolve();
+      return this.requestWithin('/api/voice/reply-mode', {
+        method: 'POST',
+        body: {id: call.id, replyMode: mode},
+      });
+    };
+    const start = () => {
+      try { return Promise.resolve(send()); } catch (error) { return Promise.reject(error); }
+    };
+    const result = call.replyModeQueue ? call.replyModeQueue.then(start) : start();
+    const clear = () => { if (call.replyModeQueue === settled) call.replyModeQueue = null; };
+    const settled = result.then(clear, clear);
+    call.replyModeQueue = settled;
+    return result;
+  }
+
+  async setReplyMode(mode) {
+    if (mode !== 'silent' && mode !== 'spoken') return this.state;
+    const call = this.call;
+    if (!this.current(call) || call.closing) return this.state;
+    const seq = ++call.replyModeSeq;
+    call.desiredReplyMode = mode;
+    if (mode === 'silent') {
+      call.replyMode = 'silent';
+      this.applyOutputReplyMode(call);
+      this.update({replyMode: 'silent'});
+    }
+    if (!call.id) return this.state;
+    call.replyModeInFlight += 1;
+    try {
+      const response = await this.enqueueReplyMode(call, mode);
+      if (!this.current(call) || call.closing || call.replyModeSeq !== seq) return this.state;
+      if (response?.accepted === false) {
+        throw new Error(response?.error || 'Could not change voice reply mode.');
+      }
+      const confirmed = mode === 'silent' ? 'silent' : (response?.replyMode === 'silent' || response?.replyMode === 'spoken' ? response.replyMode : mode);
+      call.replyMode = confirmed;
+      this.applyOutputReplyMode(call);
+      this.update({replyMode: confirmed});
+      return this.state;
+    } catch (error) {
+      if (this.current(call) && !call.closing && call.replyModeSeq === seq) {
+        this.applyOutputReplyMode(call);
+        this.report(call, error?.message || 'Could not change voice reply mode.');
+      }
+      return this.state;
+    } finally {
+      call.replyModeInFlight = Math.max(0, call.replyModeInFlight - 1);
+    }
   }
 
   setKeepAwake(enabled) {this.update({keepAwake:Boolean(enabled)});this.wakeLock.setEnabled(Boolean(enabled));}
@@ -397,6 +505,7 @@ export class VoiceClient {
     call.stream?.getTracks().forEach(track=>track.stop());
     call.events?.close();call.peer?.close();
     if(call.audio){call.audio.pause();call.audio.srcObject=null;}
+    call.remoteStream = null;
   }
 
   dispose() {

@@ -85,7 +85,7 @@ export const settingsCatalog={
    page('voice','Voice','Voice settings and future voice calls on this Amplifier',{
     readActions:['voice.configuration'],
     writeActions:['settings.update','voice.configure'],
-    keywords:['dictation','microphone','speech','voice model'],
+    keywords:['dictation','microphone','speech','voice model','voice replies','silent','spoken'],
     sections:[
      section('Dictation',[
       control('Dictation',['microphone in the message box','speech to text'],[],[],'This browser'),
@@ -94,6 +94,7 @@ export const settingsCatalog={
      section('Voice calls',[
       control('Voice model',['speaking voice','voice preview'],['voice.configuration'],['voice.configure']),
       control('Microphone mode',['Open mic','Push-to-talk','hold to talk'],['voice.configuration'],['voice.configure']),
+      control('Voice replies',['Spoken','Silent','talk back','mute speaker','on-screen text'],['voice.configuration'],['voice.configure']),
      ]),
     ],
    }),

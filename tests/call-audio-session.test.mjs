@@ -66,3 +66,35 @@ test('late playback rejection cannot overwrite the state of a later call',async(
   f.value.start();f.value.stop();f.audio.play=()=>Promise.resolve();f.value.start();await flush();
   reject(Error('Old call'));await flush();assert.equal(f.states.at(-1).playbackBlocked,false);f.value.dispose();
 });
+
+test('output silent blocks resumePlayback across OS/visibility callbacks without affecting microphone mute',async()=>{
+  const f=fixture({rejectPlayback:true});
+  const latestPlaybackBlocked=()=>f.states.filter(state=>'playbackBlocked'in state).at(-1)?.playbackBlocked;
+  f.value.setOutputSilent(true);
+  f.value.start();
+  f.value.attachStream({getAudioTracks:()=>[f.track]});
+  await flush();
+  assert.equal(f.audio.plays,0);
+  assert.equal(latestPlaybackBlocked(),false);
+  assert.equal(f.microphones.at(-1),true);
+  f.document.visibilityState='hidden';f.document.dispatchEvent(new Event('visibilitychange'));
+  f.document.visibilityState='visible';f.document.dispatchEvent(new Event('visibilitychange'));
+  f.audioSession.state='interrupted';f.audioSession.dispatchEvent(new Event('statechange'));
+  f.audioSession.state='active';f.audioSession.dispatchEvent(new Event('statechange'));
+  f.track.muted=true;f.track.dispatchEvent(new Event('mute'));
+  f.track.muted=false;f.track.dispatchEvent(new Event('unmute'));
+  await f.value.resumePlayback();
+  await flush();
+  assert.equal(f.audio.plays,0);
+  assert.equal(f.states.some(state=>state.playbackBlocked),false);
+  assert.equal(latestPlaybackBlocked(),false);
+  assert.equal(f.microphones.at(-1),true);
+  f.value.setOutputSilent(false);
+  await f.value.resumePlayback();
+  await flush();
+  assert.equal(f.audio.plays,1);
+  assert.equal(latestPlaybackBlocked(),true);
+  f.value.setOutputSilent(true);
+  assert.equal(latestPlaybackBlocked(),false);
+  f.value.dispose();
+});

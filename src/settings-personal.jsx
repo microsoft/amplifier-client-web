@@ -18,6 +18,8 @@ export function VoiceSettings({state,act}){
  const [selecting,setSelecting]=React.useState(false);
  const [savingMicMode,setSavingMicMode]=React.useState(false),[micModeStatus,setMicModeStatus]=React.useState('');
  const micModePending=React.useRef(false);
+ const [savingReplyMode,setSavingReplyMode]=React.useState(false),[replyModeStatus,setReplyModeStatus]=React.useState('');
+ const replyModePending=React.useRef(false);
  React.useLayoutEffect(()=>{if(choosing){chooser.current?.focus();chooser.current?.scrollIntoView({block:'start'})}},[choosing]);
  React.useLayoutEffect(()=>{if(!choosing&&!selecting&&returnChoiceFocus.current){returnChoiceFocus.current=false;choiceTrigger.current?.focus()}},[choosing,selecting]);
  const sampleUrl=React.useRef(null);
@@ -39,6 +41,17 @@ export function VoiceSettings({state,act}){
   }catch(error){if(alive.current){setMicModeStatus('');setError(error.message)}}
   finally{micModePending.current=false;if(alive.current)setSavingMicMode(false)}
  }
+ async function changeReplyMode(replyMode){
+  if(replyModePending.current)return;
+  replyModePending.current=true;setSavingReplyMode(true);setReplyModeStatus('Saving voice replies…');setError('');
+  try{
+   const result=await act('voice.configure',{replyMode});
+   if(!alive.current)return;
+   if(result?.accepted!==true)throw Error(result?.error||'Could not save voice replies. Try again.');
+   setReplyModeStatus('Voice replies saved. Applies to your next call.');
+  }catch(error){if(alive.current){setReplyModeStatus('');setError(error.message)}}
+  finally{replyModePending.current=false;if(alive.current)setSavingReplyMode(false)}
+ }
  async function preview(row,previewModel=model){if(loading||savingChoice.current)return;const version=++generation.current;setLoading(row.id);setError('');clearSample();try{const result=await act('voice.preview',{model:previewModel.id,voice:row.id});if(result?.accepted===false||!result?.result?.audio)throw Error(result?.error||'The sample was unavailable. Try again.');if(alive.current&&version===generation.current){const bytes=Uint8Array.from(atob(result.result.audio),c=>c.charCodeAt(0));sampleUrl.current=URL.createObjectURL(new Blob([bytes],{type:result.result.mimeType}));setSample({...result.result,audio:undefined,url:sampleUrl.current,name:row.name,modelName:previewModel.name})}}catch(e){if(alive.current&&version===generation.current)setError(e.message)}finally{if(alive.current&&version===generation.current)setLoading('')}}
  const select=async row=>{if(savingChoice.current||loading)return;savingChoice.current=true;setSelecting(true);clearSample();try{if(await change({voiceName:row.id})){if(!alive.current)return;returnChoiceFocus.current=typeof document==='undefined'||!!document.activeElement?.closest?.('.a-voice-picker');setChoosing(false)}}finally{savingChoice.current=false;if(alive.current)setSelecting(false)}};
  const shown=model.voices.filter(row=>(row.name+' '+row.description).toLowerCase().includes(search.toLowerCase()));
@@ -55,6 +68,7 @@ export function VoiceSettings({state,act}){
  <DictationSettings/><h3>Voice calls</h3>
  <section className="a-voice-connection" aria-label="Voice connection"><strong>{config?.available?'Voice key configured':config?'Connect voice':'Checking voice connection…'}</strong>{config?.available?<><p className="a-caption">{config.source==='private'?'Using your separate voice API key.':'Using the OpenAI API key on this host.'}</p><details className="a-everyday-disclosure"><summary>Change voice connection</summary>{credentialForm}</details></>:credentialForm}</section>
  <div className="a-voice-field"><label htmlFor="voice-microphone-mode">Microphone mode</label><select id="voice-microphone-mode" aria-describedby="voice-microphone-mode-help" aria-busy={savingMicMode||undefined} disabled={!config||savingMicMode} value={config?.micMode||'open_mic'} onChange={event=>changeMicMode(event.target.value)}><option value="open_mic">Open mic</option><option value="push_to_talk">Push-to-talk</option></select><p id="voice-microphone-mode-help" className="a-caption">Open mic listens throughout the call and works with click-only assistive technology. Push-to-talk uses Realtime and sends audio while you hold the talk control, with a brief tail after release.</p><span role="status">{micModeStatus}</span></div>
+ <div className="a-voice-field"><label htmlFor="voice-reply-mode">Voice replies</label><select id="voice-reply-mode" aria-describedby="voice-reply-mode-help" aria-busy={savingReplyMode||undefined} disabled={!config||savingReplyMode} value={config?.replyMode==='silent'?'silent':'spoken'} onChange={event=>changeReplyMode(event.target.value)}><option value="spoken">Spoken (talk back)</option><option value="silent">Silent (actions & on-screen text)</option></select><p id="voice-reply-mode-help" className="a-caption">Spoken replies play audio aloud during calls. Silent replies keep audio muted and respond with actions and on-screen text; you can switch during a call.</p><span role="status">{replyModeStatus}</span></div>
  <div className="a-voice-field"><label htmlFor="preferred-voice">Voice model</label><select id="preferred-voice" aria-describedby="preferred-voice-help" data-action="settings.update" disabled={!!loading||selecting} value={settings.preferredVoice||model.id} onChange={e=>{const next=voiceCatalog.models.find(row=>row.id===e.target.value);clearSample();setSearch('');change({preferredVoice:next.id,voiceName:next.voices.some(row=>row.id===voice.id)?voice.id:'marin'})}}>{unknownModel&&<option value={settings.preferredVoice}>{settings.preferredVoice} · saved, unavailable</option>}{voiceCatalog.models.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select><p id="preferred-voice-help" className="a-caption">{unknownModel?'This saved model is unavailable. Choose a supported model before your next call.':model.description}</p></div>
  <h4 className="a-voice-label">Speaking voice</h4>
  <div className="a-voice-current"><div><strong>{unknownModel||unknownVoice?settings.voiceName||'Saved voice':voice.name}</strong><p>{unknownModel?'Choose a supported model to view its voices.':unknownVoice?'This saved voice is unavailable. Choose a supported voice before your next call.':voice.description}</p></div><button ref={choiceTrigger} className="a-soft" disabled={unknownModel||!!loading||selecting} aria-expanded={choosing} aria-controls={choosing?'speaking-voice-picker':undefined} onClick={()=>{returnChoiceFocus.current=choosing;setChoosing(!choosing)}}>{choosing?'Close voice list':'Choose a voice'}</button><button className="a-soft" data-action="voice.preview" disabled={unknownModel||unknownVoice||!config?.available||!!loading||selecting||state.voicePreviewBusy} onClick={()=>preview(voice)}>{loading===voice.id?'Preparing sample…':'Preview voice'}</button></div>
