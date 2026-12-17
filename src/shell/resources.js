@@ -58,9 +58,23 @@ function readingResources(bootstrap,instance,prior,snapshot,wanted){
   if(Array.isArray(rows)&&rows.length>1000)continue;
   const bytes=new TextEncoder().encode(JSON.stringify(value)).length;
   if(bytes>remainingBytes)continue;remainingBytes-=bytes;
-  if(Object.keys(value).length)retained[name]=value;
+  if(Object.keys(value).length){
+   const countsStale=(name==='workspaceShortcuts'||name==='pinnedNavigation')
+    &&((prior.view?.navAge||DEFAULT_CHAT_AGE)!==(snapshot.view?.navAge||DEFAULT_CHAT_AGE)
+     ||!!prior.view?.navShowAgentCreated!==!!snapshot.view?.navShowAgentCreated);
+   retained[name]=countsStale?markWorkspaceCountsPending(value):value;
+  }
  }
  return retained;
+}
+
+function markWorkspaceCountsPending(fields){
+ const marked={...fields};
+ const markWorkspace=row=>row&&typeof row==='object'?{...row,navigationCountsRetained:true}:row;
+ if(Array.isArray(marked.workspaceShortcuts))marked.workspaceShortcuts=marked.workspaceShortcuts.map(markWorkspace);
+ if(marked.pinnedNavigation&&Array.isArray(marked.pinnedNavigation.items))marked.pinnedNavigation={...marked.pinnedNavigation,
+  items:marked.pinnedNavigation.items.map(item=>item?.kind==='workspace'?{...item,row:markWorkspace(item.row)}:item)};
+ return marked;
 }
 
 function readingActivity(fields){
@@ -114,7 +128,14 @@ export function resourceSnapshots(bootstrap,envelope,demand,previous={}){
     if(navigationAge!==undefined)snapshot.navigationResourceAges[name]=navigationAge;
     // A present page can also be the server's retained reading copy while its
     // query is pending/retrying. Membership coverage is not activity freshness.
-    Object.assign(snapshot,pending[name]&&sidebarFields[name]?readingActivity(fields):fields);
+    const filterChanged=!!prior&&((prior.view?.navAge||DEFAULT_CHAT_AGE)!==(snapshot.view?.navAge||DEFAULT_CHAT_AGE)
+     ||!!prior.view?.navShowAgentCreated!==!!snapshot.view?.navShowAgentCreated);
+    const priorCountsStale=(name==='workspaceShortcuts'&&Array.isArray(prior?.workspaceShortcuts)&&prior.workspaceShortcuts.some(row=>row?.navigationCountsRetained))
+     ||(name==='pinnedNavigation'&&Array.isArray(prior?.pinnedNavigation?.items)&&prior.pinnedNavigation.items.some(item=>item?.kind==='workspace'&&item.row?.navigationCountsRetained));
+    const applied=pending[name]&&sidebarFields[name]
+     ?(readingActivity((name==='workspaceShortcuts'||name==='pinnedNavigation')&&(filterChanged||priorCountsStale)?markWorkspaceCountsPending(fields):fields))
+     :fields;
+    Object.assign(snapshot,applied);
     if(sidebarNavigation)snapshot.sidebarNavigation={...snapshot.sidebarNavigation,...sidebarNavigation};
     snapshot.navigationResources.push(name);
    }

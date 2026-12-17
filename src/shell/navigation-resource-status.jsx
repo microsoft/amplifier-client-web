@@ -10,7 +10,7 @@ export function NavigationResourceStatus({state,resource,label,refresh}){
  // Home query/page changes keep the same shell demand. They still start a new
  // visible read owner: a late retry must not attach its error to newer work.
  const homeQuery=resource==='workHome'?[state.view?.workHomeScope,state.workHomePinnedScope,
-  state.view?.workHomeQuery,state.view?.workHomePages,state.view?.workWorkspaceChats]:null;
+  state.view?.workHomeQuery,state.view?.workHomePages,state.view?.workHomeFilters,state.view?.workWorkspaceChats]:null;
  const key=JSON.stringify([state.navigationResourceScope,resource,state.selectedSessionId,state.selectedWorkspaceId,query,homeQuery,pending?.status]);
  const current=useRef(null),mounted=useRef(true),flight=useRef(null);
  current.current=key;

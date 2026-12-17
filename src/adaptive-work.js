@@ -1,8 +1,16 @@
 import {viewStorageFor,registerViewStorageFlush} from './view-storage.js';
 import {workGroups} from './work-status.js';
-import {chatAge} from './chat-navigation.js';
+import {CHAT_AGES,chatAge} from './chat-navigation.js';
 const workKinds=Object.keys(workGroups);
 export const workViews=['brief','focus'];
+export function normalizeFilterOverride(value,{includeHidePinned=true}={}){
+ if(!value||typeof value!=='object'||Array.isArray(value))return null;
+ const next={};
+ if(CHAT_AGES.includes(value.navAge)||value.navAge==='1y')next.navAge=value.navAge;
+ if(typeof value.navShowAgentCreated==='boolean')next.navShowAgentCreated=value.navShowAgentCreated;
+ if(includeHidePinned&&typeof value.navHidePinned==='boolean')next.navHidePinned=value.navHidePinned;
+ return Object.keys(next).length?next:null;
+}
 export function normalizeWorkView(value){
  return value==='focus'?'focus':'brief';
 }
@@ -19,10 +27,12 @@ export function homePatch(presentation={},extra={},view={}){
 // Each workspace keeps one bounded set of tab-local choices. Only the active
 // query/page request goes to the producer; the browser's saved map never does.
 function workspaceChatChoices(value={}){
+ const filters=normalizeFilterOverride(value?.workHomeFilters);
  return {workHomeFilter:workKinds.includes(value?.workHomeFilter)?value.workHomeFilter:'all',
   workHomeQuery:typeof value?.workHomeQuery==='string'?value.workHomeQuery.slice(0,500):'',
   workHomePages:Object.fromEntries(workKinds.filter(kind=>Number.isSafeInteger(value?.workHomePages?.[kind])
-   &&value.workHomePages[kind]>=0&&value.workHomePages[kind]<=1_000_000).map(kind=>[kind,value.workHomePages[kind]]))};
+   &&value.workHomePages[kind]>=0&&value.workHomePages[kind]<=1_000_000).map(kind=>[kind,value.workHomePages[kind]])),
+  ...(filters?{workHomeFilters:filters}:{})};
 }
 export function readWorkspaceChatChoices(browser,workspaceId){
  try{return workspaceChatChoices(JSON.parse(viewStorageFor(browser).getItem('amplifier.workspace-chats.v1:'+workspaceId)))}catch{return workspaceChatChoices()}
@@ -34,11 +44,21 @@ export function saveWorkspaceChatChoices(browser,workspaceId,values){
 }
 export function workspaceChatQuery(view,workspaceId){
  const choices=workspaceChatChoices(view);
- return {workspaceId,query:choices.workHomeQuery,pages:choices.workHomePages};
+ return choices.workHomeFilters
+  ?{workspaceId,query:choices.workHomeQuery,pages:choices.workHomePages,filters:choices.workHomeFilters}
+  :{workspaceId,query:choices.workHomeQuery,pages:choices.workHomePages};
+}
+export function sameFilterOverride(left,right,{includeHidePinned=true}={}){
+ const a=normalizeFilterOverride(left,{includeHidePinned}),b=normalizeFilterOverride(right,{includeHidePinned});
+ if(a===b)return true;
+ if(!a||!b)return false;
+ return a.navAge===b.navAge&&a.navShowAgentCreated===b.navShowAgentCreated
+  &&(!includeHidePinned||a.navHidePinned===b.navHidePinned);
 }
 export function currentWorkspaceChatQuery(value,view,workspaceId){
  const query=workspaceChatQuery(view,workspaceId);
  return value?.workspaceId===workspaceId&&value?.query===query.query
+  &&sameFilterOverride(value?.filters,query.filters)
   &&workKinds.every(kind=>(value?.pages?.[kind]||0)===(query.pages[kind]||0));
 }
 
@@ -61,11 +81,14 @@ export function rememberHomeScroll(pane,key,storageKey='amplifier.work-home-read
  return ()=>{unregister();persist();pane.removeEventListener('scroll',scroll);browser.removeEventListener('pagehide',persist)};
 }
 export function currentWorkPage(value,view={},pinnedScope=null){
+ const local=normalizeFilterOverride(view.workHomeFilters);
+ const effective=local?{...view,...local}:view;
  return value?.scope===(pinnedScope||view.workHomeScope||'all')
   &&value?.requestedScope===(view.workHomeScope||'all')&&value?.query===(view.workHomeQuery||'')
-  &&(value.age===undefined||value.age===chatAge(view))
-  &&(value.showAgentCreated===undefined||value.showAgentCreated===(view.navShowAgentCreated===true))
-  &&(value.hidePinned===undefined||value.hidePinned===(view.navHidePinned===true))
+  &&(value.age===undefined||value.age===chatAge(effective))
+  &&(value.showAgentCreated===undefined||value.showAgentCreated===(effective.navShowAgentCreated===true))
+  &&(value.hidePinned===undefined||value.hidePinned===(effective.navHidePinned===true))
+  &&(value.localFilters===undefined||value.localFilters===!!local)
   &&workKinds.every(key=>(value.requestedPages?.[key]||0)===(view.workHomePages?.[key]||0));
 }
 export function currentWorkContext(value,view={},pinnedScope=null){
