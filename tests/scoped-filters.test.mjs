@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React,{act} from 'react';
+import {create} from 'react-test-renderer';
+import {createServer} from 'vite';
+
+const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
+const {WorkspaceExplorer}=await vite.ssrLoadModule('/src/workspace-explorer.jsx');
+const {AdaptiveWorkChats}=await vite.ssrLoadModule('/src/adaptive-work.jsx');
+const {WorkNavigationContext}=await vite.ssrLoadModule('/src/work-navigation.js');
+const {workspaceChatQuery,currentWorkspaceChatQuery,currentWorkPage,saveWorkspaceChatChoices,readWorkspaceChatChoices}=await vite.ssrLoadModule('/src/adaptive-work.js');
+globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+test.after(()=>vite.close());
+
+function textOf(node){
+ if(node==null||typeof node==='boolean')return '';
+ if(typeof node==='string'||typeof node==='number')return String(node);
+ if(Array.isArray(node))return node.map(textOf).join('');
+ return (node.children||[]).map(textOf).join('');
+}
+
+const nav={browse(){},create(){},newChat(){},sidebarView:{},updateSidebar(){}};
+
+test('All workspaces filters default to global settings and support local-only overrides without Hide pinned',async()=>{
+ const workspaceCalls=[],filterCalls=[];
+ const baseState={
+  view:{navAge:'7d',navShowAgentCreated:false},
+  selectedWorkspaceId:'ws-1',
+  workspaces:[{id:'ws-1',path:'/work/amp',name:'Amplifier',available:true}],
+  workspaceExplorer:{
+   mode:'recent',archive:'active',filter:'',page:1,pages:1,totalRows:1,totalWorkspaces:1,
+   filters:{age:'7d',showAgentCreated:false,local:false},
+   rows:[{workspaceId:'ws-1',path:'/work/amp',name:'Amplifier',chatCount:2,activityCounts:{attention:0,working:0,unread:1,idle:1}}],
+  },
+  sharedHistory:{},
+ };
+ const element=state=>React.createElement(WorkNavigationContext.Provider,{value:nav},
+  React.createElement(WorkspaceExplorer,{
+   state,
+   act:async(a,args)=>{workspaceCalls.push([a,args]);return {accepted:true}},
+   filterAct:async(a,args)=>{filterCalls.push([a,args]);return {accepted:true}},
+   globalView:state.view,
+   heading:false,
+   layout:'brief',
+  }));
+ let root;
+ await act(async()=>{root=create(element(baseState))});
+ const toggle=root.root.find(n=>n.type==='button'&&n.props['aria-label']==='Workspace filters (active)');
+ assert.equal(toggle.props['data-active'],'true');
+ assert.equal(toggle.props['data-local'],'false');
+ await act(async()=>{toggle.props.onClick()});
+ const labels=root.root.findAllByType('label').map(textOf);
+ assert.ok(labels.some(t=>t.includes('Hide agent-created chats')));
+ assert.ok(!labels.some(t=>t.includes('Hide pinned chats')),'Workspace filters never hide pinned chats');
+ assert.ok(labels.some(t=>t.includes('Only All workspaces')));
+
+ // Default (global mode): changing Hide agent-created updates global view via filterAct, not workspaceAct.
+ const agentBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Hide agent-created chats')).findByType('input');
+ await act(async()=>{agentBox.props.onChange({target:{checked:false}})});
+ assert.deepEqual(filterCalls,[['view.update',{patch:{navShowAgentCreated:true}}]]);
+ assert.deepEqual(workspaceCalls,[]);
+
+ // Opt into local override: seeds navWorkspaceFilters from current effective values.
+ filterCalls.length=0;
+ const scopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only All workspaces')).findByType('input');
+ await act(async()=>{scopeBox.props.onChange({target:{checked:true}})});
+ assert.deepEqual(filterCalls,[['view.update',{patch:{navWorkspaceFilters:{navAge:'7d',navShowAgentCreated:false}}}]]);
+
+ // Re-render with local override active: edits write only to navWorkspaceFilters, and Use global clears it.
+ filterCalls.length=0;
+ const localState={...baseState,view:{...baseState.view,navWorkspaceFilters:{navAge:'7d',navShowAgentCreated:false}}};
+ await act(async()=>{root.update(element(localState))});
+ const localToggle=root.root.find(n=>n.type==='button'&&n.props['aria-label']==='Workspace filters (this view only)');
+ assert.equal(localToggle.props['data-local'],'true');
+ assert.ok(textOf(localToggle).includes('Local'));
+ const localAgentBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Hide agent-created chats')).findByType('input');
+ await act(async()=>{localAgentBox.props.onChange({target:{checked:false}})});
+ assert.deepEqual(filterCalls,[['view.update',{patch:{navWorkspaceFilters:{navAge:'7d',navShowAgentCreated:true}}}]]);
+
+ filterCalls.length=0;
+ const useGlobal=root.root.findAllByType('button').find(b=>textOf(b)==='Use global');
+ await act(async()=>{useGlobal.props.onClick()});
+ assert.deepEqual(filterCalls,[['view.update',{patch:{navWorkspaceFilters:null}}]]);
+ await act(async()=>root.unmount());
+});
+
+test('Home and individual Workspace views default to global filters and support independent local overrides',async()=>{
+ const emptyGroups=Object.fromEntries(['attention','unread','working','waiting','paused','idle'].map(k=>[k,{items:[],total:0,pages:1,index:0,start:0,end:0}]));
+ const makeModel=(workHome,view)=>({
+  state:{
+   navigationResources:['workHome'],
+   view,
+   workHomeContext:{scope:workHome.scope,requestedScope:workHome.requestedScope,workspace:{id:'ws-1',name:'Amplifier',path:'/work/amp'},unavailable:false},
+   workHome,
+   workspaceShortcuts:[],
+  },
+  refreshResources(){},
+ });
+
+ // 1. Home view: defaults global, supports Only Home local override.
+ const homeCalls=[];
+ const homeView={navAge:'7d',navShowAgentCreated:false,navHidePinned:false,workHomeScope:'all',workHomeQuery:'',workHomePages:{}};
+ const homePage={scope:'all',requestedScope:'all',query:'',age:'7d',showAgentCreated:false,hidePinned:false,localFilters:false,unfilteredTotal:5,requestedPages:{},groups:emptyGroups,items:[]};
+ let root;
+ await act(async()=>{
+  root=create(React.createElement(WorkNavigationContext.Provider,{value:nav},
+   React.createElement(AdaptiveWorkChats,{
+    model:makeModel(homePage,homeView),
+    state:{view:homeView},
+    act:async(a,args)=>{homeCalls.push([a,args]);return {accepted:true}},
+    presentation:{},
+   })));
+ });
+ const homeScopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only Home')).findByType('input');
+ await act(async()=>{homeScopeBox.props.onChange({target:{checked:true}})});
+ assert.deepEqual(homeCalls,[['view.update',{patch:{workHomeFilters:{navAge:'7d',navShowAgentCreated:false,navHidePinned:false},workHomePages:{}}}]]);
+ await act(async()=>root.unmount());
+
+ // 2. Individual workspace view: stores per-workspace filters locally via onWorkspaceView without touching global.
+ const wsRootCalls=[],wsLocalUpdates=[];
+ const globalView={navAge:'7d',navShowAgentCreated:false,navHidePinned:false,workWorkspaceChats:{workspaceId:'ws-1',query:'',pages:{}}};
+ const wsView={workHomeScope:'ws-1',workHomeQuery:'',workHomeFilter:'all',workHomePages:{}};
+ const wsPage={scope:'ws-1',requestedScope:'ws-1',query:'',age:'7d',showAgentCreated:false,hidePinned:false,localFilters:false,unfilteredTotal:5,requestedPages:{},groups:emptyGroups,items:[]};
+ await act(async()=>{
+  root=create(React.createElement(WorkNavigationContext.Provider,{value:nav},
+   React.createElement(AdaptiveWorkChats,{
+    model:makeModel(wsPage,globalView),
+    state:{view:globalView},
+    act:async(a,args)=>{wsRootCalls.push([a,args]);return {accepted:true}},
+    presentation:{},
+    workspaceId:'ws-1',
+    workspaceView:wsView,
+    onWorkspaceView:values=>wsLocalUpdates.push(values),
+   })));
+ });
+ // Default (global): toggling Hide agent-created writes global navShowAgentCreated via root act.
+ const wsAgentBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Hide agent-created chats')).findByType('input');
+ await act(async()=>{wsAgentBox.props.onChange({target:{checked:false}})});
+ assert.deepEqual(wsRootCalls,[['view.update',{patch:{navShowAgentCreated:true}}]]);
+
+ // Opt into Only this workspace: writes to onWorkspaceView (never global!).
+ wsRootCalls.length=0;wsLocalUpdates.length=0;
+ const wsScopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only this workspace')).findByType('input');
+ await act(async()=>{wsScopeBox.props.onChange({target:{checked:true}})});
+ assert.deepEqual(wsRootCalls,[]);
+ assert.deepEqual(wsLocalUpdates,[{workHomeFilters:{navAge:'7d',navShowAgentCreated:false,navHidePinned:false},workHomePages:{}}]);
+ await act(async()=>root.unmount());
+
+ // 3. Per-workspace persistence & query fencing in adaptive-work.js.
+ const store=new Map(),browser={sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}};
+ const saved=saveWorkspaceChatChoices(browser,'ws-1',{workHomeFilter:'all',workHomeQuery:'',workHomePages:{},workHomeFilters:{navAge:'all',navShowAgentCreated:true,navHidePinned:false}});
+ assert.deepEqual(readWorkspaceChatChoices(browser,'ws-1'),saved);
+ const q=workspaceChatQuery(saved,'ws-1');
+ assert.deepEqual(q,{workspaceId:'ws-1',query:'',pages:{},filters:{navAge:'all',navShowAgentCreated:true,navHidePinned:false}});
+ assert.equal(currentWorkspaceChatQuery(q,saved,'ws-1'),true);
+ assert.equal(currentWorkspaceChatQuery({workspaceId:'ws-1',query:'',pages:{}},saved,'ws-1'),false);
+ assert.equal(currentWorkPage({...wsPage,age:'all',showAgentCreated:true,localFilters:true},{...wsView,...saved,navAge:'7d',navShowAgentCreated:false},'ws-1'),true);
+ assert.equal(currentWorkPage({...wsPage,age:'7d',showAgentCreated:false,localFilters:false},{...wsView,...saved,navAge:'7d',navShowAgentCreated:false},'ws-1'),false);
+});

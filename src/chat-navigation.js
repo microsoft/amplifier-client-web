@@ -10,6 +10,9 @@ export function chatAge(view){
 export function chatFiltersActive(view){
  return chatAge(view)!=='all'||view?.navShowAgentCreated!==true||view?.navHidePinned===true;
 }
+export function workspaceFiltersActive(view){
+ return chatAge(view)!=='all'||view?.navShowAgentCreated!==true;
+}
 const ageLimits={'24h':86400,'7d':7*86400,'14d':14*86400,'30d':30*86400,'90d':90*86400,'1y':365*86400};
 // Date groups retain their established boundaries independently of slider stops.
 const dateSeconds=[86400,7*86400,30*86400,90*86400,365*86400];

@@ -1,10 +1,12 @@
 import {revealNavigationTitles} from './navigation-title';
 import {useRegionActivity} from './activity-region';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
 import {ArrowLeft,ChevronRight,Folder,FolderDot,MoreHorizontal,Search,FolderPlus,Pencil,Trash2,MessageCircle,MessageSquarePlus,Pin,PinOff,ArrowUp,ArrowDown} from 'lucide-react';
 import {NavigationRow,NavigationStatus,WorkspaceDetails,useActivityClock,navigationDetailsContext} from './navigation-details';
 import {workspaceContext,parentPath,pinnedWorkspaceSubtitle} from './navigation-presentation';
-import {movePin} from './chat-navigation';
+import {chatAge,movePin} from './chat-navigation';
+import {ChatFilterToggle,ChatFilterTray} from './chat-filters';
+import {normalizeFilterOverride} from './adaptive-work.js';
 import {LandingCollection} from './work-landing';
 
 export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compact=false,pinnedShortcut=false,pinnedInList=false,handle,floating=false,landing=false}){
@@ -64,11 +66,28 @@ export function WorkspaceRow({row,state,act,now,open,newChat,browse,onEdit,compa
 
 // The server supplies the same bounded folder projection to users and agents.
 // Browsing changes only the view; workspace.select changes the active project.
-export function WorkspaceExplorer({state,act,onOpen,onEdit,heading=true,previewLimit=Infinity,compact=false,onSelect,layout,identity='workspaces',promotedWorkspaceIds=[]}){
+export function WorkspaceExplorer({state,act,filterAct=act,globalView,onOpen,onEdit,heading=true,previewLimit=Infinity,compact=false,onSelect,layout,identity='workspaces',promotedWorkspaceIds=[]}){
  const now=useActivityClock();
  const explorer=state.workspaceExplorer||{},rows=compact?(state.workspaceShortcuts||[]):explorer.rows||[],crumbs=explorer.breadcrumbs||[];
  const promoted=new Set(promotedWorkspaceIds);
  const [showAll,setShowAll]=useState(false);
+ const [filtersOpen,setFiltersOpen]=useState(false),filterTrayId=useId(),filterToggleRef=useRef(null);
+ const filterSource=globalView??state.view??{};
+ const globalFilters={navAge:filterSource.navAge??state.view?.navAge,navShowAgentCreated:filterSource.navShowAgentCreated??state.view?.navShowAgentCreated};
+ const localOverride=normalizeFilterOverride(filterSource.navWorkspaceFilters??state.view?.navWorkspaceFilters,{includeHidePinned:false});
+ const effectiveFilters=localOverride?{...globalFilters,...localOverride}:globalFilters;
+ const setLocalFilters=next=>filterAct('view.update',{patch:{navWorkspaceFilters:next}});
+ const workspaceFilterAct=(name,args)=>{
+  if(name!=='view.update')return filterAct(name,args);
+  if(localOverride)return setLocalFilters({...localOverride,...args.patch});
+  return filterAct('view.update',{patch:args.patch});
+ };
+ const localScope={
+  label:'Only All workspaces',
+  active:!!localOverride,
+  onToggle:next=>setLocalFilters(next?{navAge:chatAge(effectiveFilters),navShowAgentCreated:effectiveFilters.navShowAgentCreated===true}:null),
+  onUseGlobal:()=>setLocalFilters(null),
+ };
  const preview=!showAll&&!explorer.filter&&explorer.mode==='recent'&&(explorer.page||1)===1;
  const shownRows=preview?rows.slice(0,previewLimit):rows;
  const [query,setQuery]=useState(explorer.filter||''),pendingQuery=useRef(null);
@@ -95,7 +114,8 @@ export function WorkspaceExplorer({state,act,onOpen,onEdit,heading=true,previewL
   {!compact&&<div className="a-workspace-modes" role="group" aria-label="Workspace list"><button type="button" aria-pressed={explorer.mode==='recent'} data-action="view.update" onClick={()=>patch({navWorkspaceMode:'recent',navWorkspacePage:1})}>Recent</button><button type="button" aria-pressed={!compact&&explorer.mode!=='recent'} data-action="view.update" onClick={()=>patch({navWorkspaceMode:'folders',navWorkspacePage:1})}>Browse folders</button></div>}
   {!compact&&<label className="a-field">Workspaces<select aria-label="Workspace archive filter" value={explorer.archive||'active'} onChange={e=>patch({navWorkspaceArchive:e.target.value,navWorkspaceMode:'recent',navWorkspacePage:1})}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All workspaces</option></select></label>}
   {heading&&!compact&&<div className="a-workspace-explorer-heading"><strong>Workspaces</strong><span>{explorer.totalWorkspaces||0}</span></div>}
-  {!compact&&<div className="a-nav-search a-workspace-search"><Search/><input type="search" aria-label="Filter workspaces" placeholder="Find workspace · * ? patterns" value={query} data-action="view.update" onChange={e=>search(e.target.value)}/></div>}
+  {!compact&&<div className="a-workspace-query"><div className="a-nav-search a-workspace-search"><Search/><input type="search" aria-label="Filter workspaces" placeholder="Find workspace · * ? patterns" value={query} data-action="view.update" onChange={e=>search(e.target.value)}/></div><ChatFilterToggle buttonRef={filterToggleRef} open={filtersOpen} controlsId={filterTrayId} view={effectiveFilters} onToggle={()=>setFiltersOpen(open=>!open)} label="Workspace filters" title="Workspace filters" className="a-soft a-home-filter-toggle" showLabel showHidePinned={false} isLocal={!!localOverride}/></div>}
+  {!compact&&<ChatFilterTray id={filterTrayId} open={filtersOpen} view={effectiveFilters} act={workspaceFilterAct} className="a-recent-filter-tray a-home-filter-tray" showHidePinned={false} localScope={localScope}/>}
   {!compact&&explorer.mode!=='recent'&&!explorer.filter&&<div className="a-workspace-location">
    <button type="button" className="a-icon" aria-label="Go to parent workspace folder" disabled={explorer.parentPath==null} data-action="view.update" onClick={()=>browse(explorer.parentPath)}><ArrowLeft/></button>
    <nav className="a-workspace-breadcrumbs" aria-label="Workspace folder path">
@@ -103,7 +123,7 @@ export function WorkspaceExplorer({state,act,onOpen,onEdit,heading=true,previewL
     {visible.map((crumb,index)=><React.Fragment key={crumb.path}>{(index>0||previous.length>0)&&<ChevronRight aria-hidden="true"/>}<button type="button" data-action="view.update" aria-current={index===visible.length-1?'location':undefined} title={crumb.path||'All workspace folders'} aria-label={'Browse '+(crumb.path||'all workspace folders')} onClick={()=>browse(crumb.path)}>{crumbLabel(crumb)}</button></React.Fragment>)}
    </nav>
   </div>}
-  {layout&&!compact?<LandingCollection className="a-workspace-folders" layout={layout} identity={identity} queryKey={[explorer.filter,explorer.mode,explorer.archive,explorer.path]} page={{items:shownRows,total:explorer.totalRows||0,index:page-1,pages,start:explorer.start||0,end:explorer.end||shownRows.length}} onPage={index=>patch({navWorkspacePage:index+1})}>{row=><WorkspaceRow {...{row,state,act,now,open,newChat,browse,onEdit}} landing/>}</LandingCollection>:<div className="a-workspace-folders">{shownRows.map(row=><WorkspaceRow key={row.path} {...{row,state,act,now,open,newChat,browse,onEdit,compact}} pinnedInList={promoted.has(row.workspaceId)}/>)}</div>}
+  {layout&&!compact?<LandingCollection className="a-workspace-folders" layout={layout} identity={identity} queryKey={[explorer.filter,explorer.mode,explorer.archive,explorer.path,explorer.filters?.age,explorer.filters?.showAgentCreated,explorer.filters?.local]} page={{items:shownRows,total:explorer.totalRows||0,index:page-1,pages,start:explorer.start||0,end:explorer.end||shownRows.length}} onPage={index=>patch({navWorkspacePage:index+1})}>{row=><WorkspaceRow {...{row,state,act,now,open,newChat,browse,onEdit}} landing/>}</LandingCollection>:<div className="a-workspace-folders">{shownRows.map(row=><WorkspaceRow key={row.path} {...{row,state,act,now,open,newChat,browse,onEdit,compact}} pinnedInList={promoted.has(row.workspaceId)}/>)}</div>}
   {shownRows.length<rows.length&&<button type="button" className="a-link" onClick={()=>setShowAll(true)}>More workspaces<ChevronRight/></button>}
   {!rows.length&&pending?<p role="status">Loading workspaces…</p>:!rows.length&&!state.sharedHistory?.loading&&<p className="a-nav-empty">{explorer.filter?'No matching workspaces.':explorer.archive==='archived'?'No archived workspaces.':explorer.totalWorkspaces&&explorer.mode==='folders'?'No workspaces in this folder.':'No workspaces yet. You can still start a chat.'}</p>}
   {!compact&&layout!=='focus'&&pages>1&&shownRows.length===rows.length&&<div className="a-nav-pagination a-workspace-pagination"><span>Page {page} of {pages}</span><div><button type="button" className="a-link" aria-label="Show previous workspace folders" data-action="view.update" disabled={page<=1} onClick={()=>patch({navWorkspacePage:page-1})}>Previous</button><button type="button" className="a-link" aria-label="Show more workspace folders" data-action="view.update" disabled={page>=pages} onClick={()=>patch({navWorkspacePage:page+1})}>More<ChevronRight/></button></div></div>}

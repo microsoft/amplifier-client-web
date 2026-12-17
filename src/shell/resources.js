@@ -37,14 +37,15 @@ function readingResources(bootstrap,instance,prior,snapshot,wanted){
  // state. A pinned instance changing its effective workspace is a new query.
  for(const name of wanted){
   if(!sidebarFields[name])continue;
-  if(name==='recentNavigation'&&(prior.view?.navAge||DEFAULT_CHAT_AGE)!==(snapshot.view?.navAge||DEFAULT_CHAT_AGE))continue;
+  if(['recentNavigation','workspaceShortcuts','pinnedNavigation'].includes(name)&&(prior.view?.navAge||DEFAULT_CHAT_AGE)!==(snapshot.view?.navAge||DEFAULT_CHAT_AGE))continue;
   const kind=statusKinds[name];
   if(kind){
    if((prior.workHomePinnedScope||'all')!==(snapshot.workHomePinnedScope||'all')
     ||(prior.view?.navStatusPages?.[kind]||0)!==(snapshot.view?.navStatusPages?.[kind]||0))continue;
   }else if(!prior.recentScope||!snapshot.recentScope
    ||(name==='recentNavigation'?recentQueryScope:queryScope).some(key=>prior.recentScope[key]!==snapshot.recentScope[key]))continue;
-  if(name==='recentNavigation'&&(!!prior.view?.navShowAgentCreated!==!!snapshot.view?.navShowAgentCreated||!!prior.view?.navHidePinned!==!!snapshot.view?.navHidePinned))continue;
+  if(['recentNavigation','workspaceShortcuts','pinnedNavigation'].includes(name)&&!!prior.view?.navShowAgentCreated!==!!snapshot.view?.navShowAgentCreated)continue;
+  if(name==='recentNavigation'&&!!prior.view?.navHidePinned!==!!snapshot.view?.navHidePinned)continue;
   if(name==='pinnedNavigation'&&(prior.view?.navPinnedPage||0)!==(snapshot.view?.navPinnedPage||0))continue;
   const old=prior.navigationResourceRetained?.[name];
   if(!prior.navigationResources?.includes(name)&&!old)continue;

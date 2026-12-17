@@ -8,9 +8,9 @@ import {useChatTitle} from './use-chat-title';
 import {useActivityClock} from './navigation-details';
 import {readItems,unreadChatItems} from './attention';
 import {relativeActivity,activityFor} from './navigation-presentation';
-import {chatFiltersActive} from './chat-navigation';
+import {chatAge,chatFiltersActive} from './chat-navigation';
 import {ChatFilterToggle,ChatFilterTray,CLEAR_CHAT_FILTERS} from './chat-filters';
-import {startingWorkView,normalizeWorkView,workspaceChatQuery,currentWorkspaceChatQuery,currentWorkPage,currentWorkContext,workReadingKey,rememberHomeScroll,readFocusCursor,saveFocusCursor,focusPosition,stepFocus} from './adaptive-work.js';
+import {startingWorkView,normalizeWorkView,normalizeFilterOverride,workspaceChatQuery,currentWorkspaceChatQuery,currentWorkPage,currentWorkContext,workReadingKey,rememberHomeScroll,readFocusCursor,saveFocusCursor,focusPosition,stepFocus} from './adaptive-work.js';
 import {LandingToolbar,WorkLandingFrame,WorkStatusFilters,FocusNavigation} from './work-landing';
 export {WorkViewSwitcher} from './work-landing';
 import {workGroups as groups,workAction} from './work-status';
@@ -51,8 +51,10 @@ export function AdaptiveWorkHome({host,state,act,presentation}){
 export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=null,workspaceView,onWorkspaceView}){
  const nav=useContext(WorkNavigationContext),localView=workspaceId?workspaceView:state.view||{};
  const shellView=model.state?.view||{};
- const sharedFilters={navAge:state.view?.navAge??shellView.navAge,navShowAgentCreated:state.view?.navShowAgentCreated??shellView.navShowAgentCreated,navHidePinned:state.view?.navHidePinned??shellView.navHidePinned};
- const view={...localView,...sharedFilters};
+ const globalFilters={navAge:state.view?.navAge??shellView.navAge,navShowAgentCreated:state.view?.navShowAgentCreated??shellView.navShowAgentCreated,navHidePinned:state.view?.navHidePinned??shellView.navHidePinned};
+ const localOverride=normalizeFilterOverride(workspaceId?workspaceView?.workHomeFilters:state.view?.workHomeFilters);
+ const effectiveFilters=localOverride?{...globalFilters,...localOverride}:globalFilters;
+ const view={...localView,...effectiveFilters,workHomeFilters:localOverride};
  const pinnedScope=workspaceId||model.state.workHomePinnedScope,value=model.state.workHome,ready=(!workspaceId||currentWorkspaceChatQuery(state.view?.workWorkspaceChats,view,workspaceId))&&hasNavigationResource(model.state,'workHome')&&currentWorkPage(value,view,pinnedScope);
  const mode=view.workHomeView?normalizeWorkView(view.workHomeView):startingWorkView(presentation);
  const scope=pinnedScope||view.workHomeScope||'all',filter=view.workHomeFilter||'all',query=view.workHomeQuery||'';
@@ -73,10 +75,21 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
  },[]);
  useEffect(()=>{setSearch(query)},[query]);useEffect(()=>()=>flush.current?.(),[]);
  const patch=values=>workspaceId?onWorkspaceView(values):act('view.update',{patch:values});
+ const setLocalFilters=next=>{
+  if(workspaceId)return onWorkspaceView({workHomeFilters:next,workHomePages:{}});
+  return act('view.update',{patch:{workHomeFilters:next,workHomePages:{}}});
+ };
  const filterAct=(name,args)=>{
   if(name!=='view.update')return act(name,args);
+  if(localOverride)return setLocalFilters({...localOverride,...args.patch});
   if(workspaceId)onWorkspaceView({workHomePages:{}});
   return act('view.update',{patch:workspaceId?args.patch:{...args.patch,workHomePages:{}}});
+ };
+ const localScope={
+  label:workspaceId?'Only this workspace':'Only Home',
+  active:!!localOverride,
+  onToggle:next=>setLocalFilters(next?{navAge:chatAge(effectiveFilters),navShowAgentCreated:effectiveFilters.navShowAgentCreated===true,navHidePinned:effectiveFilters.navHidePinned===true}:null),
+  onUseGlobal:()=>setLocalFilters(null),
  };
  const requestedQuery=workspaceId?JSON.stringify(workspaceChatQuery(view,workspaceId)):null;
  useEffect(()=>{
@@ -115,7 +128,7 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
    {!limit&&page.pages>1&&<div className="a-work-pagination"><button type="button" aria-disabled={!page.index||undefined} onClick={()=>{if(page.index)patch({workHomePages:{...view.workHomePages,[kind]:page.index-1}})}}>Previous</button><span>{page.start+1}–{page.end} of {page.total}</span><button type="button" aria-disabled={page.index+1>=page.pages||undefined} onClick={()=>{if(page.index+1<page.pages)patch({workHomePages:{...view.workHomePages,[kind]:page.index+1}})}}>Next</button></div>}
   </section>;
  }
- const focusKey=JSON.stringify([scope,view.workHomeScope||'all',query,view.navAge,view.navShowAgentCreated,view.navHidePinned]);
+ const focusKey=JSON.stringify([scope,view.workHomeScope||'all',query,view.navAge,view.navShowAgentCreated,view.navHidePinned,!!localOverride]);
  const savedFocus=focusCursor?.key===focusKey?focusCursor:null;
  const focusKind=filter!=='all'?filter:pages[savedFocus?.kind]?.items.length?savedFocus.kind:Object.keys(groups).find(key=>pages[key]?.items.length);
  const focusPage=pages[focusKind],focus=focusPosition(focusPage,savedFocus?.kind===focusKind?savedFocus:null),focusChat=focus&&focusPage.items[focus.index];
@@ -162,9 +175,9 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
     <label className="a-home-search"><Search size={18}/><input ref={searchInput} type="search" aria-label="Search your work" placeholder={workspaceId?'Find chats in this workspace…':'Find your work…'} maxLength={500} value={search} onChange={event=>changeSearch(event.target.value)} onBlur={flushSearch}/>{search&&<button type="button" className="a-icon" aria-label="Clear work search" onClick={()=>{changeSearch('');searchInput.current?.focus()}}><X size={16}/></button>}</label>
     {!workspaceId&&<select aria-label="Work scope" value={scope} disabled={!!pinnedScope} onChange={event=>chooseScope(event.target.value)}>{pinnedScope?<option value={scope}>{projects.find(row=>row.id===scope)?.name||'Unavailable workspace'}</option>:<><option value="all">All workspaces</option><option value="managed">No workspace</option>{projects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</>}</select>}
     {workspaceId&&<button type="button" className="a-home-create a-soft" aria-label="New chat" disabled={!canStart} onClick={newChat}><Plus/><span>New chat</span></button>}
-    <ChatFilterToggle buttonRef={filterToggleRef} open={filtersOpen} controlsId={filterTrayId} view={view} onToggle={()=>setFiltersOpen(open=>!open)} label="Chat filters" title="Chat filters" className="a-soft a-home-filter-toggle" showLabel/>
+    <ChatFilterToggle buttonRef={filterToggleRef} open={filtersOpen} controlsId={filterTrayId} view={view} onToggle={()=>setFiltersOpen(open=>!open)} label="Chat filters" title="Chat filters" className="a-soft a-home-filter-toggle" showLabel isLocal={!!localOverride}/>
    </div>
-   <ChatFilterTray id={filterTrayId} open={filtersOpen} view={view} act={filterAct} className="a-recent-filter-tray a-home-filter-tray"/>
+   <ChatFilterTray id={filterTrayId} open={filtersOpen} view={view} act={filterAct} className="a-recent-filter-tray a-home-filter-tray" localScope={localScope}/>
    {!workspaceId&&workspace&&!context.unavailable&&<div className="a-home-project"><Folder/><strong>{workspace.name}</strong><button type="button" onClick={()=>nav.browse('workspace',workspace.id)}>Open workspace<ArrowRight/></button></div>}
    <NavigationResourceStatus state={model.state} resource="workHome" label="your work" refresh={model.refreshResources}/>
    {!ready&&!model.state.navigationResourcePending?.workHome&&<p role="status">Loading your work…</p>}

@@ -25,7 +25,8 @@
 #amp-one .a-recent-agent-filter{display:flex;align-items:center;gap:8px;min-height:36px;margin:0 8px;padding:4px 2px;color:var(--a-muted);font-size:var(--a-text-sm,13px);cursor:pointer}
 #amp-one .a-recent-agent-filter input{flex:none}
 #amp-one .a-recent-agent-filter:focus-within{outline:2px solid var(--a-accent);outline-offset:1px;border-radius:5px}
-#amp-one .a-recent-filter-footer{display:flex;justify-content:flex-end;margin:2px 8px 0;padding-top:4px;border-top:1px solid var(--a-line)}
+#amp-one .a-filter-scope-toggle{margin-top:4px;padding-top:6px;border-top:1px solid var(--a-line);font-size:var(--a-text-xs,12px)}
+#amp-one .a-recent-filter-footer{display:flex;justify-content:flex-end;gap:12px;margin:2px 8px 0;padding-top:4px;border-top:1px solid var(--a-line)}
 #amp-one .a-recent-filter-reset{font-size:var(--a-text-xs,12px);padding:4px 2px;min-height:28px}
 #amp-one .a-sidebar-workspace-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 6px 12px;color:var(--a-muted);font-size:var(--a-text-sm,13px)}
 #amp-one .a-pinned-chats .a-reorder-grip,#amp-one .a-pinned-drag .a-reorder-grip{width:20px;height:32px;flex:0 0 20px;padding:2px;opacity:.55;margin-right:2px}

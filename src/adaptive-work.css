@@ -31,8 +31,11 @@
 #amp-one .a-home-query>select{width:auto;max-width:42%;min-width:120px;font-size:var(--a-text-sm,13px);border-radius:var(--a-radius,8px)}
 #amp-one .a-home-filter-toggle{position:relative;display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:7px 12px;border:1px solid var(--a-line);border-radius:var(--a-radius,8px);background:var(--a-surface);color:var(--a-muted);font-size:var(--a-text-sm,13px)}
 #amp-one .a-home-filter-toggle svg{width:15px;height:15px;flex:none}
-#amp-one .a-home-filter-toggle[data-active=true]{color:var(--a-accent);border-color:color-mix(in srgb,var(--a-accent) 45%,var(--a-line));background:var(--a-tint,var(--a-soft))}
+#amp-one .a-home-filter-toggle[data-active=true],#amp-one .a-home-filter-toggle[data-local=true]{color:var(--a-accent);border-color:color-mix(in srgb,var(--a-accent) 45%,var(--a-line));background:var(--a-tint,var(--a-soft))}
 #amp-one .a-home-filter-toggle[data-active=true]::after{content:"";position:absolute;right:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--a-accent)}
+#amp-one .a-filter-scope-pill{font-size:var(--a-text-xs,12px);padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--a-accent) 14%,transparent);color:var(--a-accent)}
+#amp-one .a-workspace-query{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0 12px}
+#amp-one .a-workspace-query>.a-workspace-search{flex:1 1 220px;min-width:0;margin:0}
 #amp-one .a-home-filter-tray{margin:0 0 20px;padding:10px 14px;max-width:420px}
 #amp-one .a-home-filter-tray[hidden]{display:none!important}
 #amp-one .a-home-welcome-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
