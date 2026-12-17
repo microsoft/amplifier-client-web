@@ -16,7 +16,7 @@ let browser,vite;
 try{
  vite=await createServer({configFile:false,cacheDir:fileURLToPath(new URL('../.vite-chat-layout',import.meta.url)),root:fileURLToPath(new URL('../',import.meta.url)),server:{host:'127.0.0.1',port:0,hmr:false}});await vite.listen();
  browser=await chromium.launch({headless:true});
- for(const setting of [{widthMode:'fixed',width:820},{widthMode:'fixed',width:1200},{widthMode:'percentage',percentage:50},{widthMode:'percentage',percentage:100},{widthMode:'full'}]){
+ for(const setting of [{widthMode:'fixed',width:960},{widthMode:'fixed',width:1200},{widthMode:'percentage',percentage:50},{widthMode:'percentage',percentage:100},{widthMode:'full'}]){
   state=structuredClone(initial);const page=await browser.newPage({viewport:{width:3840,height:1200}});
   await page.addInitScript(installFixtureEvents);
   await page.addInitScript(({key,value})=>localStorage.setItem(key,JSON.stringify(value)),{key:CHAT_LAYOUT_STORAGE,value:{...DEFAULT_CHAT_LAYOUT,...setting,navigation:'open',canvas:'open'}});
@@ -93,5 +93,5 @@ try{
   }
   await page.close();
  }
- console.log('PASS synthetic chat width: fixed820/1200,50/100percent/full at3840/1280/900/390/320; composer alignment and no existing-chat default reopen. Not native host/AT acceptance.');
+ console.log('PASS synthetic chat width: fixed960/1200,50/100percent/full at3840/1280/900/390/320; composer alignment and no existing-chat default reopen. Not native host/AT acceptance.');
 }finally{await browser?.close();await vite?.close()}

@@ -1,11 +1,11 @@
 export const CHAT_LAYOUT_STORAGE='amplifier.chat.layout.v1';
-export const DEFAULT_CHAT_LAYOUT=Object.freeze({widthMode:'fixed',width:820,percentage:100,navigation:'layout',canvas:'layout'});
+export const DEFAULT_CHAT_LAYOUT=Object.freeze({widthMode:'fixed',width:960,percentage:100,navigation:'layout',canvas:'layout'});
 const modes=['fixed','percentage','full'],starts=['layout','open','closed'];
 export const validLayoutNumber=(value,min,max)=>typeof value==='number'&&Number.isInteger(value)&&value>=min&&value<=max;
 export function layoutPreferences(value={}){
  return {
   widthMode:modes.includes(value?.widthMode)?value.widthMode:'fixed',
-  width:validLayoutNumber(value?.width,480,2400)?value.width:820,
+  width:validLayoutNumber(value?.width,480,2400)?value.width:DEFAULT_CHAT_LAYOUT.width,
   percentage:validLayoutNumber(value?.percentage,50,100)?value.percentage:100,
   navigation:starts.includes(value?.navigation)?value.navigation:'layout',
   canvas:starts.includes(value?.canvas)?value.canvas:'layout',
