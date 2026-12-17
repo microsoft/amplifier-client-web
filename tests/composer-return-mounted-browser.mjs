@@ -254,6 +254,43 @@ async function richReturn(platform,kind){
  }finally{await context.close();}
 }
 
+async function desktopOrderedListContinuation(){
+ const {context,page}=await newMount({platform:'desktop',text:''});
+ try{
+  const editor=composer(page);
+  await editor.click();
+  await page.keyboard.type('1. Live');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('2. Contextual');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('3. Third');
+  await pollSnapshot(page,row=>row.draft).toBe('1. Live\n2. Contextual\n3. Third');
+  const dom=await editor.evaluate(node=>({
+   orderedLists:node.querySelectorAll('ol').length,
+   nestedLists:node.querySelectorAll('li ol, li ul').length,
+   items:[...node.querySelectorAll(':scope > ol > li')].map(item=>item.textContent),
+  }));
+  assert.deepEqual(dom,{orderedLists:1,nestedLists:0,items:['Live','Contextual','Third']});
+  const afterTyped=await snapshot(page);
+  assert.deepEqual(afterTyped.sends,[],'Shift+Enter continues ordered list without sending');
+  // Backspace right after an absorbed marker restores literal "4. " without nesting.
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('4.');
+  await pollSnapshot(page,row=>textContent(row.document.content[0].content[3])).toBe('4.');
+  await page.keyboard.type(' ');
+  await pollSnapshot(page,row=>({
+   text:textContent(row.document.content[0].content[3]),
+   firstChild:row.document.content[0].content[3].content[0].type,
+  })).toEqual({text:'',firstChild:'paragraph'});
+  assert.equal(await editor.evaluate(node=>node.querySelectorAll('li ol, li ul').length),0,'Absorbed marker stays flat before undo');
+  await page.keyboard.press('Backspace');
+  await pollSnapshot(page,row=>textContent(row.document.content[0].content[3])).toBe('4. ');
+  const afterUndo=await editor.evaluate(node=>node.querySelectorAll('li ol, li ul').length);
+  assert.equal(afterUndo,0,'Undo of absorbed list marker stays flat');
+  report.checks.push({case:'desktop-ordered-list-shift-enter',passed:true,dom});
+ }finally{await context.close();}
+}
+
 // Cheap authoring check for the sole runtime owner; never starts Vite/browser.
 if(process.argv.includes('--preflight')){
  await transformWithEsbuild(await readFile(root+fixturePath,'utf8'),fixturePath,{loader:'jsx',jsx:'automatic'});
@@ -281,6 +318,7 @@ if(process.argv.includes('--preflight')){
   });
   for(const storage of ['write-fails','read-fails','unconfirmed'])await failedPreference(storage);
   await guardedProps();
+  await desktopOrderedListContinuation();
   for(const platform of ['touch','ios','android'])for(const kind of ['list','code','table'])await richReturn(platform,kind);
   assert.deepEqual(report.errors,[]);
   assert.deepEqual(report.blockedRequests,[],'No host preference or other API request is made');

@@ -1,7 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {composerState,composerMarkdown,parseComposer,composerNewline,composerClipboard,composerEnter,composerDocument,composerSendDocument,insertQuote,changeQuote,toggleComposerMark,emptyComposerCode} from '../src/markdown-composer.js';
-import {undo,redo} from 'prosemirror-history';
+import {composerSchema,composerState,composerMarkdown,parseComposer,composerNewline,composerClipboard,composerEnter,composerDocument,composerSendDocument,insertQuote,changeQuote,toggleComposerMark,emptyComposerCode} from '../src/markdown-composer.js';
+import {undo,redo,closeHistory} from 'prosemirror-history';
+import {undoInputRule} from 'prosemirror-inputrules';
+import {sinkListItem} from 'prosemirror-schema-list';
 import {Node} from 'prosemirror-model';
 import {MarkdownSerializer} from 'prosemirror-markdown';
 test('ordinary drafts do not serialize discarded structured checkpoints',t=>{
@@ -35,6 +37,137 @@ test('headings and ordered/unordered lists use Markdown and continue through new
   if(node.endsWith('list'))assert.equal(view.state.doc.firstChild.childCount,2);
   assert.match(composerMarkdown(view.state.doc),/Second/);
  }
+});
+test('typing sequential ordered/bullet/task markers after list newline stays flat without doubling or nesting',()=>{
+ // Exact reported sequence: "1. Live" -> Shift-Enter -> "2. Contextual" -> Shift-Enter -> "3. Third"
+ const ordered=editor();
+ type(ordered,'1. Live');
+ composerEnter(ordered,{continueWriting:true});
+ type(ordered,'2. Contextual');
+ composerEnter(ordered,{continueWriting:true});
+ type(ordered,'3. Third');
+ assert.equal(composerMarkdown(ordered.state.doc),'1. Live\n2. Contextual\n3. Third');
+ assert.equal(ordered.state.doc.firstChild.type.name,'ordered_list');
+ assert.equal(ordered.state.doc.firstChild.childCount,3);
+ for(let i=0;i<3;i++){
+  const item=ordered.state.doc.firstChild.child(i);
+  assert.equal(item.childCount,1);
+  assert.equal(item.firstChild.type.name,'paragraph');
+ }
+ // Custom start order follows order + index.
+ const custom=editor();
+ type(custom,'5. Alpha');
+ composerEnter(custom,{continueWriting:true});
+ type(custom,'6. Beta');
+ composerEnter(custom,{continueWriting:true});
+ type(custom,'7. Gamma');
+ assert.equal(composerMarkdown(custom.state.doc),'5. Alpha\n6. Beta\n7. Gamma');
+ assert.equal(custom.state.doc.firstChild.attrs.order,5);
+ assert.equal(custom.state.doc.firstChild.childCount,3);
+ // Bullet lists and task lists also stay flat when retyping their markers.
+ const bullet=editor();
+ type(bullet,'- One');
+ composerEnter(bullet,{continueWriting:true});
+ type(bullet,'- Two');
+ composerEnter(bullet,{continueWriting:true});
+ type(bullet,'* Three');
+ assert.equal(composerMarkdown(bullet.state.doc),'* One\n* Two\n* Three');
+ assert.equal(bullet.state.doc.firstChild.childCount,3);
+ const tasks=editor();
+ type(tasks,'- [ ] One');
+ composerEnter(tasks,{continueWriting:true});
+ type(tasks,'- [ ] Two');
+ composerEnter(tasks,{continueWriting:true});
+ type(tasks,'- [x] Three');
+ assert.equal(composerMarkdown(tasks.state.doc),'* [ ] One\n* [ ] Two\n* [x] Three');
+ assert.equal(tasks.state.doc.firstChild.childCount,3);
+});
+test('non-matching list prefixes at item start remain literal, absorbed markers are undoable, and intentional nesting still works',()=>{
+ // Non-matching numbers (including lazy "1. " and leading-zero "02. ") and cross-list prefixes never wrap into a nested first-child list.
+ const nonMatching=editor();
+ type(nonMatching,'1. Live');
+ composerEnter(nonMatching,{continueWriting:true});
+ type(nonMatching,'2026. Year');
+ composerEnter(nonMatching,{continueWriting:true});
+ type(nonMatching,'1. Lazy');
+ composerEnter(nonMatching,{continueWriting:true});
+ type(nonMatching,'04. Zero');
+ composerEnter(nonMatching,{continueWriting:true});
+ type(nonMatching,'- Literal dash');
+ assert.equal(nonMatching.state.doc.firstChild.childCount,5);
+ for(const [idx,expected] of [[1,'2026. Year'],[2,'1. Lazy'],[3,'04. Zero'],[4,'- Literal dash']]){
+  assert.equal(nonMatching.state.doc.firstChild.child(idx).firstChild.type.name,'paragraph');
+  assert.equal(nonMatching.state.doc.firstChild.child(idx).textContent,expected);
+ }
+ // Inserting a matching marker at the start of an item with existing text absorbs it without nesting.
+ const beforeText=editor();
+ type(beforeText,'1. LiveContextual');
+ beforeText.dispatch(beforeText.state.tr.setSelection(TextSelection.create(beforeText.state.doc,7)));
+ composerEnter(beforeText,{continueWriting:true});
+ type(beforeText,'2. ');
+ assert.equal(composerMarkdown(beforeText.state.doc),'1. Live\n2. Contextual');
+ assert.equal(beforeText.state.doc.firstChild.child(1).firstChild.type.name,'paragraph');
+ // Leading-space bullet prefix inside an item does not double-nest either.
+ const spaced=editor();
+ type(spaced,'- One');
+ composerEnter(spaced,{continueWriting:true});
+ type(spaced,'  - Indented');
+ assert.equal(spaced.state.doc.firstChild.childCount,2);
+ assert.equal(spaced.state.doc.firstChild.child(1).firstChild.type.name,'paragraph');
+ assert.equal(spaced.state.doc.firstChild.child(1).textContent,'  - Indented');
+ // Backspace (undoInputRule) immediately after an absorbed marker restores it literally,
+ // and history undo/redo cleanly round-trips the absorbed marker.
+ const undoable=editor();
+ type(undoable,'1. Live');
+ composerEnter(undoable,{continueWriting:true});
+ type(undoable,'2. ');
+ assert.equal(undoable.state.doc.firstChild.child(1).firstChild.type.name,'paragraph');
+ assert.equal(undoable.state.doc.firstChild.child(1).textContent,'');
+ assert.equal(undoInputRule(undoable.state,undoable.dispatch),true);
+ assert.equal(undoable.state.doc.firstChild.child(1).textContent,'2. ');
+ assert.equal(undoable.state.doc.firstChild.child(1).firstChild.type.name,'paragraph');
+ // Composition-committed marker (already in text, empty handleTextInput suffix) also absorbs flat.
+ const composed=editor();
+ type(composed,'1. Live');
+ composerEnter(composed,{continueWriting:true});
+ composed.dispatch(closeHistory(composed.state.tr));
+ composed.dispatch(composed.state.tr.insertText('2. '));
+ composed.dispatch(closeHistory(composed.state.tr));
+ const {from:compPos}=composed.state.selection;
+ assert.equal(composed.state.plugins.some(plugin=>plugin.props.handleTextInput?.(composed,compPos,compPos,'')),true);
+ assert.equal(composed.state.doc.firstChild.child(1).firstChild.type.name,'paragraph');
+ assert.equal(composed.state.doc.firstChild.child(1).textContent,'');
+ assert.equal(undo(composed.state,composed.dispatch),true);
+ assert.equal(composed.state.doc.firstChild.child(1).textContent,'2. ');
+ assert.equal(redo(composed.state,composed.dispatch),true);
+ assert.equal(composed.state.doc.firstChild.child(1).textContent,'');
+ // Tab-sunk nested list still works and absorbs a redundant nested marker ("1. ").
+ const nested=editor();
+ type(nested,'1. Outer');
+ composerEnter(nested,{continueWriting:true});
+ assert.equal(sinkListItem(composerSchema.nodes.list_item)(nested.state,nested.dispatch),true);
+ type(nested,'1. Inner');
+ composerEnter(nested,{continueWriting:true});
+ type(nested,'2. Inner two');
+ const outer=nested.state.doc.firstChild.firstChild;
+ assert.equal(outer.childCount,2);
+ assert.equal(outer.child(0).textContent,'Outer');
+ assert.equal(outer.child(1).type.name,'ordered_list');
+ assert.equal(outer.child(1).childCount,2);
+ assert.equal(outer.child(1).child(0).textContent,'Inner');
+ assert.equal(outer.child(1).child(1).textContent,'Inner two');
+ assert.equal(composerMarkdown(nested.state.doc),'1. Outer\n   1. Inner\n\n   2. Inner two');
+ // A second paragraph inside a list item can still wrap into a nested list.
+ const secondPara={state:composerState('1. Outer\n\n   Second'),composing:false};
+ secondPara.dispatch=tr=>{secondPara.state=secondPara.state.apply(tr);};
+ const secondStart=secondPara.state.doc.firstChild.firstChild.firstChild.nodeSize+3;
+ secondPara.dispatch(secondPara.state.tr.setSelection(TextSelection.create(secondPara.state.doc,secondStart)));
+ type(secondPara,'- ');
+ const outerItem=secondPara.state.doc.firstChild.firstChild;
+ assert.equal(outerItem.childCount,2);
+ assert.equal(outerItem.child(0).type.name,'paragraph');
+ assert.equal(outerItem.child(1).type.name,'bullet_list');
+ assert.equal(outerItem.child(1).textContent,'Second');
 });
 test('code remains literal and saved Markdown parses back to equivalent content',()=>{
  const value='## Header\n\n* One\n* Two\n\n```js\nconst raw = "**not bold**";\n```';
