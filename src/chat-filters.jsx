@@ -17,7 +17,8 @@ export function ChatAgeFilter({view,act,inputRef}){
 
 export function ChatFilterToggle({open,controlsId,view,onToggle,label='Recent chat filters',title=label,className='a-icon a-recent-filter-toggle',showLabel=false,showHidePinned=true,isLocal=false,buttonRef}){
  const active=showHidePinned?chatFiltersActive(view):workspaceFiltersActive(view);
- const ariaLabel=isLocal?`${label} (this view only)`:active?`${label} (active)`:label;
+ const tags=[...(isLocal?['this view only']:[]),...(active?['active']:[])];
+ const ariaLabel=tags.length?`${label} (${tags.join(', ')})`:label;
  return <button ref={buttonRef} type="button" className={className} aria-label={ariaLabel} title={title} aria-expanded={open} aria-controls={controlsId} data-active={active?'true':'false'} data-local={isLocal?'true':'false'} onClick={onToggle}><Filter aria-hidden="true"/>{showLabel&&<span>Filters</span>}{showLabel&&isLocal&&<span className="a-filter-scope-pill">Local</span>}</button>;
 }
 

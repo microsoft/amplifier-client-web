@@ -21,7 +21,7 @@ function textOf(node){
 
 const nav={browse(){},create(){},newChat(){},sidebarView:{},updateSidebar(){}};
 
-test('All workspaces filters default to global settings and support local-only overrides without Hide pinned',async()=>{
+test('All workspaces filters default to global settings, stay mounted while pending, and support local-only overrides without Hide pinned',async()=>{
  const workspaceCalls=[],filterCalls=[];
  const baseState={
   view:{navAge:'7d',navShowAgentCreated:false},
@@ -34,17 +34,18 @@ test('All workspaces filters default to global settings and support local-only o
   },
   sharedHistory:{},
  };
- const element=state=>React.createElement(WorkNavigationContext.Provider,{value:nav},
+ const element=(state,ready=true)=>React.createElement(WorkNavigationContext.Provider,{value:nav},
   React.createElement(WorkspaceExplorer,{
    state,
    act:async(a,args)=>{workspaceCalls.push([a,args]);return {accepted:true}},
    filterAct:async(a,args)=>{filterCalls.push([a,args]);return {accepted:true}},
    globalView:state.view,
+   ready,
    heading:false,
    layout:'brief',
   }));
  let root;
- await act(async()=>{root=create(element(baseState))});
+ await act(async()=>{root=create(element(baseState,true))});
  const toggle=root.root.find(n=>n.type==='button'&&n.props['aria-label']==='Workspace filters (active)');
  assert.equal(toggle.props['data-active'],'true');
  assert.equal(toggle.props['data-local'],'false');
@@ -52,7 +53,7 @@ test('All workspaces filters default to global settings and support local-only o
  const labels=root.root.findAllByType('label').map(textOf);
  assert.ok(labels.some(t=>t.includes('Hide agent-created chats')));
  assert.ok(!labels.some(t=>t.includes('Hide pinned chats')),'Workspace filters never hide pinned chats');
- assert.ok(labels.some(t=>t.includes('Only All workspaces')));
+ assert.ok(labels.some(t=>t.includes('Only this view')));
 
  // Default (global mode): changing Hide agent-created updates global view via filterAct, not workspaceAct.
  const agentBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Hide agent-created chats')).findByType('input');
@@ -60,27 +61,51 @@ test('All workspaces filters default to global settings and support local-only o
  assert.deepEqual(filterCalls,[['view.update',{patch:{navShowAgentCreated:true}}]]);
  assert.deepEqual(workspaceCalls,[]);
 
+ // Transitioning to pending (!ready) keeps the filter tray open & mounted while hiding stale rows.
+ const pendingState={...baseState,workspaceExplorer:undefined,navigationResourcePending:{workspaceExplorer:{status:'pending'}}};
+ await act(async()=>{root.update(element(pendingState,false))});
+ const trayDuringPending=root.root.find(n=>n.type==='div'&&typeof n.props.className==='string'&&n.props.className.includes('a-home-filter-tray'));
+ assert.equal(trayDuringPending.props.hidden,false,'Filter tray must stay open while workspaceExplorer is pending');
+ assert.equal(root.root.findAllByProps({'data-workspace-id':'ws-1'}).length,0,'Stale workspace rows are hidden while pending');
+
  // Opt into local override: seeds navWorkspaceFilters from current effective values.
  filterCalls.length=0;
- const scopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only All workspaces')).findByType('input');
+ await act(async()=>{root.update(element(baseState,true))});
+ const scopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only this view')).findByType('input');
  await act(async()=>{scopeBox.props.onChange({target:{checked:true}})});
  assert.deepEqual(filterCalls,[['view.update',{patch:{navWorkspaceFilters:{navAge:'7d',navShowAgentCreated:false}}}]]);
 
- // Re-render with local override active: edits write only to navWorkspaceFilters, and Use global clears it.
+ // Re-render with local override active: aria-label composes both local & active, edits write only to navWorkspaceFilters.
  filterCalls.length=0;
  const localState={...baseState,view:{...baseState.view,navWorkspaceFilters:{navAge:'7d',navShowAgentCreated:false}}};
- await act(async()=>{root.update(element(localState))});
- const localToggle=root.root.find(n=>n.type==='button'&&n.props['aria-label']==='Workspace filters (this view only)');
+ await act(async()=>{root.update(element(localState,true))});
+ const localToggle=root.root.find(n=>n.type==='button'&&n.props['aria-label']==='Workspace filters (this view only, active)');
  assert.equal(localToggle.props['data-local'],'true');
+ assert.equal(localToggle.props['data-active'],'true');
  assert.ok(textOf(localToggle).includes('Local'));
  const localAgentBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Hide agent-created chats')).findByType('input');
  await act(async()=>{localAgentBox.props.onChange({target:{checked:false}})});
  assert.deepEqual(filterCalls,[['view.update',{patch:{navWorkspaceFilters:{navAge:'7d',navShowAgentCreated:true}}}]]);
 
+ // Local Show all clears active while keeping local indicator in aria-label.
+ const localClearState={...baseState,view:{...baseState.view,navWorkspaceFilters:{navAge:'all',navShowAgentCreated:true}}};
+ await act(async()=>{root.update(element(localClearState,true))});
+ const localClearToggle=root.root.find(n=>n.type==='button'&&n.props['aria-label']==='Workspace filters (this view only)');
+ assert.equal(localClearToggle.props['data-local'],'true');
+ assert.equal(localClearToggle.props['data-active'],'false');
+
  filterCalls.length=0;
  const useGlobal=root.root.findAllByType('button').find(b=>textOf(b)==='Use global');
  await act(async()=>{useGlobal.props.onClick()});
  assert.deepEqual(filterCalls,[['view.update',{patch:{navWorkspaceFilters:null}}]]);
+ await act(async()=>root.unmount());
+
+ // Non-compact sidebar explorer without root filterAct/globalView does NOT render filter controls.
+ await act(async()=>{
+  root=create(React.createElement(WorkNavigationContext.Provider,{value:nav},
+   React.createElement(WorkspaceExplorer,{state:baseState,act:async()=>({accepted:true}),heading:false})));
+ });
+ assert.equal(root.root.findAll(n=>n.type==='button'&&String(n.props['aria-label']||'').startsWith('Workspace filters')).length,0);
  await act(async()=>root.unmount());
 });
 
@@ -97,7 +122,7 @@ test('Home and individual Workspace views default to global filters and support 
   refreshResources(){},
  });
 
- // 1. Home view: defaults global, supports Only Home local override.
+ // 1. Home view: defaults global, supports Only this view local override.
  const homeCalls=[];
  const homeView={navAge:'7d',navShowAgentCreated:false,navHidePinned:false,workHomeScope:'all',workHomeQuery:'',workHomePages:{}};
  const homePage={scope:'all',requestedScope:'all',query:'',age:'7d',showAgentCreated:false,hidePinned:false,localFilters:false,unfilteredTotal:5,requestedPages:{},groups:emptyGroups,items:[]};
@@ -111,7 +136,7 @@ test('Home and individual Workspace views default to global filters and support 
     presentation:{},
    })));
  });
- const homeScopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only Home')).findByType('input');
+ const homeScopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only this view')).findByType('input');
  await act(async()=>{homeScopeBox.props.onChange({target:{checked:true}})});
  assert.deepEqual(homeCalls,[['view.update',{patch:{workHomeFilters:{navAge:'7d',navShowAgentCreated:false,navHidePinned:false},workHomePages:{}}}]]);
  await act(async()=>root.unmount());
@@ -133,26 +158,25 @@ test('Home and individual Workspace views default to global filters and support 
     onWorkspaceView:values=>wsLocalUpdates.push(values),
    })));
  });
- // Default (global): toggling Hide agent-created writes global navShowAgentCreated via root act.
  const wsAgentBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Hide agent-created chats')).findByType('input');
  await act(async()=>{wsAgentBox.props.onChange({target:{checked:false}})});
  assert.deepEqual(wsRootCalls,[['view.update',{patch:{navShowAgentCreated:true}}]]);
 
- // Opt into Only this workspace: writes to onWorkspaceView (never global!).
  wsRootCalls.length=0;wsLocalUpdates.length=0;
- const wsScopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only this workspace')).findByType('input');
+ const wsScopeBox=root.root.findAllByType('label').find(l=>textOf(l).includes('Only this view')).findByType('input');
  await act(async()=>{wsScopeBox.props.onChange({target:{checked:true}})});
  assert.deepEqual(wsRootCalls,[]);
  assert.deepEqual(wsLocalUpdates,[{workHomeFilters:{navAge:'7d',navShowAgentCreated:false,navHidePinned:false},workHomePages:{}}]);
  await act(async()=>root.unmount());
 
- // 3. Per-workspace persistence & query fencing in adaptive-work.js.
+ // 3. Per-workspace persistence & order-independent query fencing in adaptive-work.js.
  const store=new Map(),browser={sessionStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)}};
  const saved=saveWorkspaceChatChoices(browser,'ws-1',{workHomeFilter:'all',workHomeQuery:'',workHomePages:{},workHomeFilters:{navAge:'all',navShowAgentCreated:true,navHidePinned:false}});
  assert.deepEqual(readWorkspaceChatChoices(browser,'ws-1'),saved);
  const q=workspaceChatQuery(saved,'ws-1');
  assert.deepEqual(q,{workspaceId:'ws-1',query:'',pages:{},filters:{navAge:'all',navShowAgentCreated:true,navHidePinned:false}});
  assert.equal(currentWorkspaceChatQuery(q,saved,'ws-1'),true);
+ assert.equal(currentWorkspaceChatQuery({workspaceId:'ws-1',query:'',pages:{},filters:{navHidePinned:false,navShowAgentCreated:true,navAge:'all'}},saved,'ws-1'),true,'Property order must not reject an equivalent filter override');
  assert.equal(currentWorkspaceChatQuery({workspaceId:'ws-1',query:'',pages:{}},saved,'ws-1'),false);
  assert.equal(currentWorkPage({...wsPage,age:'all',showAgentCreated:true,localFilters:true},{...wsView,...saved,navAge:'7d',navShowAgentCreated:false},'ws-1'),true);
  assert.equal(currentWorkPage({...wsPage,age:'7d',showAgentCreated:false,localFilters:false},{...wsView,...saved,navAge:'7d',navShowAgentCreated:false},'ws-1'),false);

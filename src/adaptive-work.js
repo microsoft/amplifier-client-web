@@ -48,10 +48,17 @@ export function workspaceChatQuery(view,workspaceId){
   ?{workspaceId,query:choices.workHomeQuery,pages:choices.workHomePages,filters:choices.workHomeFilters}
   :{workspaceId,query:choices.workHomeQuery,pages:choices.workHomePages};
 }
+export function sameFilterOverride(left,right,{includeHidePinned=true}={}){
+ const a=normalizeFilterOverride(left,{includeHidePinned}),b=normalizeFilterOverride(right,{includeHidePinned});
+ if(a===b)return true;
+ if(!a||!b)return false;
+ return a.navAge===b.navAge&&a.navShowAgentCreated===b.navShowAgentCreated
+  &&(!includeHidePinned||a.navHidePinned===b.navHidePinned);
+}
 export function currentWorkspaceChatQuery(value,view,workspaceId){
  const query=workspaceChatQuery(view,workspaceId);
  return value?.workspaceId===workspaceId&&value?.query===query.query
-  &&JSON.stringify(value?.filters??null)===JSON.stringify(query.filters??null)
+  &&sameFilterOverride(value?.filters,query.filters)
   &&workKinds.every(kind=>(value?.pages?.[kind]||0)===(query.pages[kind]||0));
 }
 

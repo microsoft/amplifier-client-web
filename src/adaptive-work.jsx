@@ -86,7 +86,7 @@ export function AdaptiveWorkChats({model,state,act,presentation={},workspaceId=n
   return act('view.update',{patch:workspaceId?args.patch:{...args.patch,workHomePages:{}}});
  };
  const localScope={
-  label:workspaceId?'Only this workspace':'Only Home',
+  label:'Only this view',
   active:!!localOverride,
   onToggle:next=>setLocalFilters(next?{navAge:chatAge(effectiveFilters),navShowAgentCreated:effectiveFilters.navShowAgentCreated===true,navHidePinned:effectiveFilters.navHidePinned===true}:null),
   onUseGlobal:()=>setLocalFilters(null),
