@@ -48,9 +48,10 @@ if(process.argv.includes('--preflight')){
   await expect(page.locator('.a-composer-suggestion-label')).toHaveCount(0);
   await expect(page.locator('.a-composer-suggestion-accept kbd')).toBeVisible();
   await expect(page.locator('.a-composer-suggestion-accept kbd')).toHaveText('Tab');
+  await expect(acceptBtn).toHaveAttribute('aria-keyshortcuts','Tab');
   await expect(page.locator('.a-composer-suggestion-touch-label')).toHaveCount(0);
   await expect(page.locator('.a-composer-suggestion-dismiss')).toHaveCount(0);
-  assert.match(await editor.getAttribute('aria-description')||'',/Press Tab to use\./);
+  await expect(editor).toHaveAccessibleDescription(/Enter to send.*Suggested message: \*\*literal\*\* follow-up\. Press Tab to use\.|Return adds a new line.*Suggested message: \*\*literal\*\* follow-up\. Press Tab to use\./);
 
   // Clicking empty space inside the composer surface borders focuses the editor.
   await page.evaluate(()=>document.activeElement?.blur?.());
@@ -69,11 +70,11 @@ if(process.argv.includes('--preflight')){
   await page.evaluate(()=>window.suggestionFixture.select('two'));
   await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Second chat follow-up');
 
-  // On desktop (fine pointer), pressing Space does not accept the suggestion.
+  // On desktop (fine pointer), pressing Space types a literal space and does not accept the suggestion.
   await editor.click();
   await editor.press('Space');
   await expect(acceptBtn).toHaveCount(0);
-  assert.notEqual((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'Second chat follow-up');
+  assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,' ');
 
   // Switching to chat three and typing immediately replaces/clears the suggestion.
   await page.evaluate(()=>window.suggestionFixture.select('three'));
@@ -100,6 +101,8 @@ if(process.argv.includes('--preflight')){
   touchPage.on('pageerror',error=>errors.push(error.message));
   try{
    await touchPage.goto(vite.resolvedUrls.local[0]+'suggestion-mounted');
+   // Inject the global unified.css coarse-pointer button rule to prove min-height:0 overrides it.
+   await touchPage.addStyleTag({content:'@media(pointer:coarse){#amp-one button{min-height:44px}}'});
    assert.equal(await touchPage.evaluate(()=>matchMedia('(pointer: coarse)').matches),true);
    const touchEditor=touchPage.getByRole('textbox',{name:'Message Amplifier',exact:true});
    const touchAccept=touchPage.getByRole('button',{name:'Use suggested message'});
@@ -107,12 +110,19 @@ if(process.argv.includes('--preflight')){
    await expect(touchAccept).toBeVisible();
    await expect(touchKbd).toBeVisible();
    await expect(touchKbd).toHaveText('Space');
+   await expect(touchAccept).toHaveAttribute('aria-keyshortcuts','Space');
    await expect(touchPage.locator('.a-composer-suggestion-touch-label')).toHaveCount(0);
    await expect(touchPage.locator('.a-composer-suggestion-dismiss')).toHaveCount(0);
-   assert.match(await touchEditor.getAttribute('aria-description')||'',/Press Space to use\./);
-   const style=await touchAccept.evaluate(node=>{const cs=getComputedStyle(node);return {display:cs.display,minHeight:cs.minHeight};});
-   assert.equal(style.display,'inline-flex');
-   assert.equal(style.minHeight,'0px');
+   await expect(touchEditor).toHaveAccessibleDescription(/Return adds a new line\. Use Send to send\. Suggested message: \*\*literal\*\* follow-up\. Press Space to use\./);
+   const acceptMetrics=await touchAccept.evaluate(node=>{
+    const cs=getComputedStyle(node),after=getComputedStyle(node,'::after'),rect=node.getBoundingClientRect();
+    const afterWidth=parseFloat(after.width)||0,afterHeight=parseFloat(after.height)||0;
+    return {display:cs.display,minHeight:cs.minHeight,rectHeight:rect.height,afterWidth,afterHeight};
+   });
+   assert.equal(acceptMetrics.display,'inline-flex');
+   assert.equal(acceptMetrics.minHeight,'0px');
+   assert.ok(acceptMetrics.rectHeight<30,`Expected compact inline capsule height, got ${acceptMetrics.rectHeight}`);
+   assert.ok(acceptMetrics.afterWidth>=44&&acceptMetrics.afterHeight>=44,`Expected >=44x44 touch hit area via ::after, got ${JSON.stringify(acceptMetrics)}`);
 
    // Tapping the ghost text focuses the empty editor without accepting the suggestion.
    const ghostTextBox=await touchPage.locator('.a-composer-suggestion-text').boundingBox();
@@ -120,13 +130,17 @@ if(process.argv.includes('--preflight')){
    await expect(touchEditor).toBeFocused();
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
 
-   // Pressing Space on mobile accepts the suggestion literally without inserting a space.
+   // Pressing Space on mobile accepts the suggestion literally; typing Space afterwards types a space; Undo reverses insertion.
    await touchEditor.press('Space');
    await expect(touchAccept).toHaveCount(0);
-   const snapAfterSpace=await touchPage.evaluate(()=>window.suggestionFixture.snapshot());
-   assert.equal(snapAfterSpace.draft,'\\*\\*literal\\*\\* follow-up');
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'\\*\\*literal\\*\\* follow-up');
+   await touchEditor.press('Space');
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'\\*\\*literal\\*\\* follow-up ');
+   await touchEditor.press('ControlOrMeta+z');
+   await touchEditor.press('ControlOrMeta+z');
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
 
-   // Android soft keyboard Space (keydown 229 + cancelable beforeinput insertText ' ') also accepts.
+   // Android soft keyboard Space (keydown 229 + cancelable beforeinput insertText ' ') accepts.
    await touchPage.evaluate(()=>window.suggestionFixture.select('two'));
    await expect(touchPage.locator('.a-composer-suggestion-text')).toHaveText('Second chat follow-up');
    await touchEditor.focus();
@@ -141,32 +155,77 @@ if(process.argv.includes('--preflight')){
    await expect(touchAccept).toHaveCount(0);
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'Second chat follow-up');
 
-   // Switch to a >240-char suggestion on touch, capture visual check, then tap the Space capsule to accept in full.
+   // Switch to a >240-char suggestion on touch, capture visual check, then tap inside the expanded ::after hit area below the visual capsule.
    await touchPage.evaluate(()=>window.suggestionFixture.select('three'));
    await expect(touchAccept).toBeVisible();
    await expect(touchKbd).toHaveText('Space');
    await touchPage.screenshot({path:output+'/touch-suggestion-390.png'});
-   await touchAccept.tap();
+   const capsuleBox=await touchAccept.boundingBox();
+   await touchPage.touchscreen.tap(capsuleBox.x+capsuleBox.width/2,capsuleBox.y+capsuleBox.height+10);
    await expect(touchAccept).toHaveCount(0);
    await expect(touchEditor).toBeFocused();
    const snapAfterTouch=await touchPage.evaluate(()=>window.suggestionFixture.snapshot());
    assert.ok(snapAfterTouch.draft.length>240,`Expected >240 char draft, got ${snapAfterTouch.draft.length}`);
    assert.match(snapAfterTouch.draft,/every automated test suite passes cleanly\.$/);
 
-   // Reload touch page: modified Space (e.g. Shift+Space on a hardware keyboard) does not accept the suggestion.
+   // Reload touch page: iOS auto-capitalization (Shift+Space) still accepts the suggestion.
    await touchPage.reload();
    await expect(touchAccept).toBeVisible();
    await touchEditor.focus();
-   const shiftSpacePrevented=await touchEditor.evaluate(node=>{
-    const down=new KeyboardEvent('keydown',{key:' ',shiftKey:true,bubbles:true,cancelable:true});
+   await touchEditor.press('Shift+Space');
+   await expect(touchAccept).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'\\*\\*literal\\*\\* follow-up');
+
+   // Hardware keyboard Tab on coarse pointer still accepts.
+   await touchPage.evaluate(()=>window.suggestionFixture.select('two'));
+   await expect(touchAccept).toBeVisible();
+   await touchEditor.focus();
+   await touchEditor.press('Tab');
+   await expect(touchAccept).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'Second chat follow-up');
+
+   // Trusted IME-style bare insertText(' ') without keydown accepts on coarse pointer.
+   await touchPage.evaluate(()=>window.suggestionFixture.select('three'));
+   await expect(touchAccept).toBeVisible();
+   await touchEditor.focus();
+   await touchPage.keyboard.insertText(' ');
+   await expect(touchAccept).toHaveCount(0);
+   assert.match((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,/every automated test suite passes cleanly\.$/);
+
+   // Reload touch page: Ctrl+Space, non-cancelable beforeinput, and multi-character dictation do NOT accept.
+   await touchPage.reload();
+   await expect(touchAccept).toBeVisible();
+   await touchEditor.focus();
+   const ctrlPrevented=await touchEditor.evaluate(node=>{
+    const down=new KeyboardEvent('keydown',{key:' ',ctrlKey:true,bubbles:true,cancelable:true});
     node.dispatchEvent(down);
     const before=new InputEvent('beforeinput',{inputType:'insertText',data:' ',bubbles:true,cancelable:true});
     node.dispatchEvent(before);
     return down.defaultPrevented||before.defaultPrevented;
    });
-   assert.equal(shiftSpacePrevented,false);
+   assert.equal(ctrlPrevented,false);
    await expect(touchAccept).toHaveCount(0);
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
+
+   await touchPage.evaluate(()=>window.suggestionFixture.select('two'));
+   await expect(touchAccept).toBeVisible();
+   await touchEditor.focus();
+   const nonCancelable=await touchEditor.evaluate(node=>{
+    node.dispatchEvent(new KeyboardEvent('keydown',{key:'Unidentified',keyCode:229,bubbles:true,cancelable:true}));
+    const before=new InputEvent('beforeinput',{inputType:'insertText',data:' ',bubbles:true,cancelable:false});
+    node.dispatchEvent(before);
+    return before.defaultPrevented;
+   });
+   assert.equal(nonCancelable,false);
+   await expect(touchAccept).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
+
+   await touchPage.evaluate(()=>window.suggestionFixture.select('three'));
+   await expect(touchAccept).toBeVisible();
+   await touchEditor.focus();
+   await touchPage.keyboard.insertText('hello ');
+   await expect(touchAccept).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'hello ');
   }finally{
    await touchContext.close();
   }

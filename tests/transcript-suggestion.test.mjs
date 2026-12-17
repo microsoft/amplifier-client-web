@@ -100,16 +100,18 @@ test('suggestionEligible and lastAssistantMessageId gate on idle top-level chats
 });
 
 test('plainSuggestionTab, plainSuggestionSpace, plainSuggestionSpaceInput and suggestionOutboxPending keep exact boundaries',()=>{
- assert.equal(plainSuggestionTab({key:'Tab',shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:9}),true);
+ assert.equal(plainSuggestionTab({key:'Tab',shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:9,cancelable:true}),true);
  assert.equal(plainSuggestionTab({key:'Tab',shiftKey:true}),false);
  assert.equal(plainSuggestionTab({key:'Tab',isComposing:true}),false);
- assert.equal(plainSuggestionSpace({key:' ',shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:32}),true);
- assert.equal(plainSuggestionSpace({key:' ',shiftKey:true}),false);
+ assert.equal(plainSuggestionTab({key:'Tab',cancelable:false}),false);
+ assert.equal(plainSuggestionSpace({key:' ',shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:32,cancelable:true}),true);
+ assert.equal(plainSuggestionSpace({key:' ',shiftKey:true,cancelable:true}),true,'iOS auto-capitalization sets shiftKey on empty fields');
  assert.equal(plainSuggestionSpace({key:' ',ctrlKey:true}),false);
  assert.equal(plainSuggestionSpace({key:' ',metaKey:true}),false);
  assert.equal(plainSuggestionSpace({key:' ',altKey:true}),false);
  assert.equal(plainSuggestionSpace({key:' ',isComposing:true}),false);
  assert.equal(plainSuggestionSpace({key:' ',keyCode:229}),false);
+ assert.equal(plainSuggestionSpace({key:' ',cancelable:false}),false);
  assert.equal(plainSuggestionSpace({key:'a'}),false);
  assert.equal(plainSuggestionSpaceInput({inputType:'insertText',data:' ',cancelable:true,isComposing:false}),true);
  assert.equal(plainSuggestionSpaceInput({inputType:'insertText',data:' ',cancelable:false,isComposing:false}),false);
@@ -160,7 +162,9 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.match(htmlWithGhost,/Check the test results/);
  assert.doesNotMatch(htmlWithGhost,/Suggested message · not sent/,'Banner label is removed');
  assert.match(htmlWithGhost,/class="a-composer-suggestion-accept"[^>]*aria-label="Use suggested message"/);
+ assert.match(htmlWithGhost,/aria-keyshortcuts="Tab"/);
  assert.match(htmlWithGhost,/<kbd>Tab<\/kbd>/);
+ assert.match(htmlWithGhost,/class="a-sr-only"[^>]*>Suggested message: Check the test results\. Press Tab to use\.<\/span>/);
  assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-touch-label/);
  assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-dismiss/);
 
@@ -175,12 +179,13 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.match(htmlWithDraft,/data-suggestion-visible="false"/);
  assert.doesNotMatch(htmlWithDraft,/class="a-composer-suggestion"/);
 
- // CSS hides Ask Amplifier... when suggestion is visible and keeps the same inline capsule on desktop and mobile.
+ // CSS hides Ask Amplifier... when suggestion is visible, keeps the same inline capsule on desktop and mobile, and expands touch hit area without distorting line height.
  const css=readFileSync(new URL('../src/transcript-suggestion.css',import.meta.url),'utf8');
  assert.match(css,/\[data-suggestion-visible=true\] \.a-markdown-composer\[data-empty=true\]::before\{content:none\}/);
  assert.match(css,/\.a-composer-suggestion\{[^}]*pointer-events:none/);
  assert.match(css,/\.a-compact-composer \.a-composer-suggestion\{padding:5px 7px\}/);
  assert.match(css,/\.a-composer-suggestion-accept\{[^}]*pointer-events:auto[^}]*min-height:0/);
+ assert.match(css,/@media\(pointer:coarse\)\{[\s\S]*\.a-composer-suggestion-accept::after\{[^}]*position:absolute/);
  assert.doesNotMatch(css,/a-composer-suggestion-touch-label|a-composer-suggestion-dismiss/);
 });
 
