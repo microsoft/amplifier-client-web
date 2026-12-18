@@ -57,13 +57,18 @@ export function composerHeightBudget({panelHeight,reservedHeight=0,chromeHeight=
   chromeScroll:chromeHeight+editorMinHeight>formMaxHeight,readingSpacePossible};
 }
 
-export function composerOverflow({scrollTop=0,scrollHeight=0,clientHeight=0}){
- const overflow=scrollHeight-clientHeight>1;
- return {above:overflow&&scrollTop>1,below:overflow&&scrollHeight-clientHeight-Math.max(0,scrollTop)>1};
+export function composerOverflow({scrollTop=0,scrollHeight=0,clientHeight=0,paddingTop=0,paddingBottom=0}){
+ const top=Math.max(0,scrollTop),overflow=scrollHeight-clientHeight>1;
+ return {above:overflow&&top-paddingTop>1,below:overflow&&scrollHeight-paddingBottom-clientHeight-top>1};
 }
 
-function updateComposerOverflow(element){
- const {above,below}=composerOverflow(element),host=element.closest?.('.a-markdown-composer-host');
+export function updateComposerOverflow(element){
+ if(!element)return;
+ const style=element.ownerDocument?.defaultView?.getComputedStyle?.(element);
+ const {above,below}=composerOverflow({
+  scrollTop:element.scrollTop,scrollHeight:element.scrollHeight,clientHeight:element.clientHeight,
+  paddingTop:number(style?.paddingTop),paddingBottom:number(style?.paddingBottom),
+ }),host=element.closest?.('.a-markdown-composer-host');
  if(host){host.dataset.overflowAbove=String(above);host.dataset.overflowBelow=String(below);}
 }
 
@@ -96,13 +101,14 @@ function revealComposerCaret(element){
  // particular during native composition). Native scrollports retain the caret.
  const range=doc.createRange();
  range.setStart(selection.focusNode,selection.focusOffset);range.collapse(true);
- const reveal=scrollport=>{
+ const reveal=(scrollport,padTop=0,padBottom=0)=>{
   const caret=range.getBoundingClientRect(),box=scrollport.getBoundingClientRect();
   if(!caret.height||!box.height)return;
-  if(caret.bottom>box.bottom)scrollport.scrollTop+=caret.bottom-box.bottom;
-  else if(caret.top<box.top)scrollport.scrollTop-=box.top-caret.top;
+  if(caret.bottom>box.bottom-padBottom)scrollport.scrollTop+=caret.bottom-(box.bottom-padBottom);
+  else if(caret.top<box.top+padTop)scrollport.scrollTop-=(box.top+padTop)-caret.top;
  };
- reveal(element);
+ const style=doc.defaultView?.getComputedStyle?.(element);
+ reveal(element,number(style?.paddingTop),number(style?.paddingBottom));
  const form=element.closest?.('.a-composer');if(form)reveal(form);
 }
 
@@ -155,7 +161,7 @@ function composerPanelBudget(element,lineHeight,editorInsets,blockHeight=0){
 }
 
 /** Re-measure after any draft update, including agent-origin updates. */
-export function resizeComposer(element){
+export function resizeComposer(element,{revealCaret=true}={}){
  if(!element)return;
  const style=element.ownerDocument?.defaultView?.getComputedStyle(element);
  const lineHeight=number(style?.lineHeight)||number(style?.fontSize)*1.5||24;
@@ -175,7 +181,7 @@ export function resizeComposer(element){
   element.style.height=`${Math.max(minimum,Math.min(maximum,element.scrollHeight+editorInsets-(style?number(style.paddingTop)+number(style.paddingBottom):20)))}px`;
   element.style.resize='none';
  }
- revealComposerCaret(element);
+ if(revealCaret)revealComposerCaret(element);
  updateComposerOverflow(element);
 }
 
@@ -238,13 +244,14 @@ const COMPOSER_INTERACTIVE_SELECTOR='button, a, input, select, textarea, label, 
 /** Focus the composer editor when clicking anywhere inside the composer borders
  * outside interactive controls and outside ProseMirror itself.
  */
-export function focusComposerFromSurface(event,editor){
+export function focusComposerFromSurface(event,editor,focus){
  if(!editor||(event?.button!==undefined&&event.button!==0))return false;
  if(editor.getAttribute?.('aria-disabled')==='true'||editor.getAttribute?.('aria-readonly')==='true')return false;
  const raw=event?.target,target=raw?.nodeType===3?raw.parentElement:raw;
  if(!target||typeof target.closest!=='function')return false;
  if(target.closest('.a-markdown-composer')||target.closest(COMPOSER_INTERACTIVE_SELECTOR))return false;
  event.preventDefault?.();
- editor.focus?.();
+ if(typeof focus==='function')focus();
+ else editor.focus?.();
  return true;
 }

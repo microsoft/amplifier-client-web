@@ -40,7 +40,7 @@ export function WorkspaceRail({state,session,act,selectSession,newSession,shell,
  useEffect(()=>{if(narrow&&!wasNarrow.current&&view.navExpanded)close();wasNarrow.current=narrow},[narrow]);
  useModalFocus(nav,narrow&&expanded,close,'#navigation-toggle');
  const workspaces=visibleWorkspaces(state),workspace=workspaces.find(w=>w.id===state.selectedWorkspaceId);
- const add=()=>{(newSession||(()=>act('session.draft',{})))();if(!pinned)patch(act,{navExpanded:false})};
+ const add=event=>{(newSession?newSession(undefined,event):act('session.draft',{}));if(!pinned)patch(act,{navExpanded:false})};
  return <NavigationOpen.Provider value={expanded}><NavigationSelection.Provider value={navigationDetailsContext(state)}><ChatShortcutScope navigation={nav} enabled={expanded&&!view.panel&&!view.toolbarMenuOpen&&!draft.mode&&!view.canvasFocused} scope={[state.selectedSessionId,view.workSurface,view.workWorkspaceId,view.navChatScope].join(':')}>{narrow&&expanded&&<div className="a-navigation-scrim" onClick={close}/>}
  <aside ref={nav} id="workspace-navigation" role={narrow?'dialog':undefined} aria-modal={narrow&&expanded||undefined} aria-owns={narrow&&expanded?'navigation-toggle':undefined} hidden={!expanded} inert={!expanded} className={`a-nav-slot ${pinned?'is-pinned':''} ${expanded?'is-expanded':''}`} data-peeking={peek?.active||undefined} data-docked={layout.docked} data-part="navigation" aria-label="Workspaces and chats" {...peek?.panel} onClick={e=>{if(narrow&&e.target.closest('[data-navigation-select],[data-action="session.select"]'))close()}}>
   <div className="a-nav-rail">

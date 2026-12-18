@@ -82,6 +82,11 @@ test('overflow cues have a one-pixel tolerance and track each edge independently
  assert.deepEqual(composerOverflow({scrollTop:40,scrollHeight:200,clientHeight:80}),{above:true,below:true});
  assert.deepEqual(composerOverflow({scrollTop:120,scrollHeight:200,clientHeight:80}),{above:true,below:false});
  assert.deepEqual(composerOverflow({scrollTop:-2,scrollHeight:80.5,clientHeight:80}),{above:false,below:false});
+ // Empty vertical padding below the last visible line must not paint the bottom fade over descenders.
+ assert.deepEqual(composerOverflow({scrollTop:115,scrollHeight:200,clientHeight:80,paddingTop:5,paddingBottom:5}),{above:true,below:false});
+ assert.deepEqual(composerOverflow({scrollTop:113,scrollHeight:200,clientHeight:80,paddingTop:5,paddingBottom:5}),{above:true,below:true});
+ assert.deepEqual(composerOverflow({scrollTop:5,scrollHeight:200,clientHeight:80,paddingTop:5,paddingBottom:5}),{above:false,below:true});
+ assert.deepEqual(composerOverflow({scrollTop:7,scrollHeight:200,clientHeight:80,paddingTop:5,paddingBottom:5}),{above:true,below:true});
 });
 
 // Deterministic geometry adapter, not DOM/browser rendering evidence.

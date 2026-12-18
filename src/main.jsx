@@ -128,6 +128,7 @@ import {executionData,turnPlacements,splitWork,conversationWorkRows,withModelCha
 import {ModelChange} from './model-change';
 import {LiveActivity} from './live-activity';
 import {resizeComposer,composerPrimaryAction,composerExpanded,focusComposerFromSurface} from './composer';
+import {composerFocusAction,createComposerPositionStore} from './composer-focus.js';
 import {ComposerOwnership} from './composer-ownership';
 import {retainedExecution} from './conversation-execution.js';
 import {Questions} from './questions';
@@ -216,10 +217,57 @@ function App(){
  const setMessagesPane=useCallback(node=>{messagesPane.current=node;setMessagesPaneNode(current=>current===node?current:node)},[]);
  const focusInteraction=useRef({touch:false});
  const workspaceEntryFocus=useRef(null);
- const answerFocus=useRef(null),composerForm=useRef(null),[,commitAnswerFocus]=useState(0);
+ const answerFocus=useRef(null),composerForm=useRef(null),composerControl=useRef(null),composerPositions=useRef(null),composerFocusContext=useRef({visible:false,pasteDisabled:false}),[,commitAnswerFocus]=useState(0);
+ if(!composerPositions.current)composerPositions.current=createComposerPositionStore();
+ const focusComposerEditor=useCallback(()=>{
+  if(composerControl.current?.focus())return true;
+  const editor=composerRef.current;
+  if(!editor)return false;
+  editor.focus({preventScroll:true});
+  return true;
+ },[]);
  const [referenceFocus,setReferenceFocus]=useState(null);
  useEffect(()=>{
-  const supersede=event=>{focusInteraction.current={touch:event.type==='pointerdown'?event.pointerType!=='mouse':event.type==='keydown'?false:focusInteraction.current.touch}};
+  // If native Tab wraps off the end/start of the document to document.body,
+  // let the next Tab continue into the opposite end instead of trapping in the composer.
+  let tabWrapping=false;
+  const resetWrap=()=>{tabWrapping=false;};
+  const onKeyDown=event=>{
+   const active=document.activeElement;
+   const plainTab=event.key==='Tab'&&!event.ctrlKey&&!event.altKey&&!event.metaKey;
+   if(plainTab){
+    const noTarget=!active||!active.isConnected||active===document.body||active===document.documentElement;
+    if(!noTarget){tabWrapping=true;return;}
+    if(tabWrapping){tabWrapping=false;return;}
+   }else tabWrapping=false;
+   const action=composerFocusAction(event,{editor:composerRef.current,active,...composerFocusContext.current,allowTabStart:true});
+   if(!action)return;
+   if(action==='tab'){event.preventDefault();focusComposerEditor();return;}
+   focusComposerEditor();
+  };
+  const onPaste=event=>{
+   tabWrapping=false;
+   const action=composerFocusAction(event,{editor:composerRef.current,active:document.activeElement,...composerFocusContext.current});
+   if(action!=='paste')return;
+   event.preventDefault();
+   if(focusComposerEditor())composerControl.current?.paste(event.clipboardData);
+  };
+  document.addEventListener('keydown',onKeyDown);
+  document.addEventListener('paste',onPaste);
+  document.addEventListener('focusin',resetWrap,true);
+  document.addEventListener('pointerdown',resetWrap,true);
+  return()=>{
+   document.removeEventListener('keydown',onKeyDown);
+   document.removeEventListener('paste',onPaste);
+   document.removeEventListener('focusin',resetWrap,true);
+   document.removeEventListener('pointerdown',resetWrap,true);
+  };
+ },[focusComposerEditor]);
+ useEffect(()=>{
+  const supersede=event=>{
+   if(event.type==='focusin'&&event.target?.closest?.('[data-history-focus-restore="true"]'))return;
+   focusInteraction.current={touch:event.type==='pointerdown'?event.pointerType!=='mouse':event.type==='keydown'?false:focusInteraction.current.touch};
+  };
   for(const name of ['pointerdown','keydown','input','focusin','compositionstart'])document.addEventListener(name,supersede,true);
   const leave=()=>{canvasFileNavigation.current++;conversationNavigation.current.cancelFocus();workspaceEntryFocus.current=null;answerFocus.current=null};
   window.addEventListener('blur',leave);
@@ -448,9 +496,14 @@ function App(){
   // the transition; rejection must not destroy the control that shows it.
   const navigationToken=openingDraft?conversationNavigation.current.beginDraft():selectedId&&!meta.workspaceLink&&!chatReference&&!handoffNavigation&&!canvasDirtyBarrier.current?conversationNavigation.current.begin(pendingView.current.apply(latest.current),selectedId,meta.navigationSession):null;
   const referenceInteraction=chatReference?focusInteraction.current:null;
-  const draftFocus=openingDraft&&meta.draftFocus?.interaction===focusInteraction.current?meta.draftFocus:null;
+  const desktopFocus=()=>automaticReturnMode(window)==='desktop-send'&&!focusInteraction.current.touch;
+  const draftFocus=openingDraft
+   ?(meta.draftFocus?.interaction===focusInteraction.current
+     ?meta.draftFocus
+     :(!meta.workspaceLink&&desktopFocus()?{interaction:focusInteraction.current,authentication:authenticationBoundary().generation,draftTarget:'editor'}:null))
+   :null;
   const focusToken=selectedId&&!meta.workspaceLink&&!chatReference&&!handoffNavigation
-   ?conversationNavigation.current.beginFocus(latest.current,selectedId,{interaction:focusInteraction.current,desktop:automaticReturnMode(window)==='desktop-send'&&!focusInteraction.current.touch})
+   ?conversationNavigation.current.beginFocus(latest.current,selectedId,{interaction:focusInteraction.current,desktop:desktopFocus()})
    :draftFocus?conversationNavigation.current.beginFocus(latest.current,null,draftFocus):null;
   if(navigationToken&&serverState.current){latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));setState(pendingView.current.apply(latest.current))}
   if(action==='canvas.visibility')args={sessionId:latest.current?.selectedSessionId??null,canvasId:latest.current?.canvas?.id??null,...args};
@@ -873,6 +926,7 @@ function App(){
  useEffect(()=>{const timer=setTimeout(publishView,300);return()=>clearTimeout(timer)},[state,draft,voice,publishView,shell.data]);
  useEffect(()=>{let timer;const schedule=()=>{clearTimeout(timer);timer=setTimeout(publishView,200)};document.addEventListener('visibilitychange',schedule);document.addEventListener('selectionchange',schedule);document.addEventListener('focusin',schedule);document.addEventListener('input',schedule);window.addEventListener('resize',schedule);return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',schedule);document.removeEventListener('selectionchange',schedule);document.removeEventListener('focusin',schedule);document.removeEventListener('input',schedule);window.removeEventListener('resize',schedule)}},[publishView]);
  useEffect(()=>{if(!state)return;const serverDraft=state.view?.draft||'';if(serverDraft!==lastDraft.current){setDraft(serverDraft);lastDraft.current=serverDraft}},[state?.view?.draft,state?.selectedSessionId]);
+ const activeDraft=state&&(state.view?.draft||'')!==lastDraft.current?(state.view?.draft||''):draft;
  useEffect(()=>{
   const appearance=state?.appearance;
   if(!hasAppearanceIdentity(appearance)||appearance.availability==='failed'){appearancePreferenceClient.current.disconnect();return}
@@ -1332,7 +1386,7 @@ function App(){
    const result=await dispatch('conversation.queue.edit',{sessionId,itemId:item.id,expectedQueueRevision},{feedback:false});
    // The service atomically restores the saved draft and attachment ownership.
    // Navigation or a lost acknowledgement must never lose the withdrawn item.
-   if(result?.accepted===true&&latest.current?.selectedSessionId===sessionId)globalThis.requestAnimationFrame(()=>composerRef.current?.focus());
+   if(result?.accepted===true&&latest.current?.selectedSessionId===sessionId)globalThis.requestAnimationFrame(()=>focusComposerEditor());
    return result;
   }finally{referenceDraftLock.current=false;setReferencingDraft(false)}
  }
@@ -1476,6 +1530,15 @@ function App(){
   suggestionOutboxPending(outbox.entries,outboxSource,session?.id));
  const suggestion=useTranscriptSuggestion({state:suggestionSettingsState(state,settingsRoute),supported:helpersSupported,act:dispatch,blocked:suggestionBlocked,connected,composing:suggestionComposing});
  suggestionFence.current=suggestion.owner;
+ const composerPositionKey=state?.client?JSON.stringify([state.client.hostInstanceId,state.client.historyScope,session?.id??'new-chat']):null;
+ composerFocusContext.current={
+  visible:!!state&&shell.ready&&!browsing&&!panel&&!settingsRoute&&!creatingWorkspace&&transcriptVisible(state,{
+   navigationNarrow,compactCanvas:narrow,
+   canvasOverlay:messagesPane.current?.closest('.a-layout')?.dataset.canvasOverlay==='true',
+   peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active,
+  }),
+  pasteDisabled:historyPending,
+ };
  useLayoutEffect(()=>{
   const editor=composerRef.current;
   const current=pendingView.current.apply(latest.current);
@@ -1495,7 +1558,8 @@ function App(){
   if(historyPending)return;
   const target=conversationNavigation.current.claimFocus(current,{interaction:focusInteraction.current,editable,
    heading:safe&&visible(heading),authentication:authenticationBoundary().generation});
-  if(target)(target==='heading'?heading:editor).focus({preventScroll:true});
+  if(target==='heading')heading.focus({preventScroll:true});
+  else if(target)focusComposerEditor();
  });
  // A positive receipt can arrive before React commits the destination chat.
  useLayoutEffect(()=>{
@@ -1592,7 +1656,7 @@ function App(){
   return ()=>requestAnimationFrame(()=>{
    if(!keyboard||!current()||latest.current?.selectedSessionId!==id||!doc.hasFocus()||
     (doc.activeElement!==doc.body&&doc.activeElement!==trigger))return;
-   composerRef.current?.focus();
+   focusComposerEditor();
   });
  };
  const renderMessage=(row,options={})=><MessageEntry key={row.id} message={row.message} session={session||{id:null}} state={state} connected={connected} statusCurrent={!detail.focused} act={act} stamp={nowLabel} working={working} forkTurn={turnEnds.get(row.id)} newest={newest.has(row.id)} pausedChat={pausedChat} retry={retryMessage} discard={discardMessage} dispatch={dispatch} captureRetryFocus={captureRetryFocus} {...options}/>;
@@ -1619,7 +1683,7 @@ function App(){
   ...(!historyDisplayPending?session?.questions||[]:[]).map(question=>notice(`question:${session.id}:${question.id}`,decisionAnchor('question',question),<Questions session={{...session,questions:[question]}} state={state} dispatch={dispatch} reviewState={questionReviewState} onAnswerStart={beginAnswerFocus}/>)),
   notice('tool-input',liveRow,!browsing&&!historyDisplayPending&&session&&<McpOperations key={`${state.client?.hostInstanceId}:${state.client?.historyScope}:${session.id}`} operations={state.smartTools?.operations||[]} servers={state.smartTools?.servers||[]} sessionId={session.id} act={dispatch}/>),
   notice('tool-events',liveRow,!browsing&&!historyDisplayPending&&session&&<McpSubscriptions key={`${state.client?.hostInstanceId}:${state.client?.historyScope}:${session.id}`} subscriptions={state.smartTools?.subscriptions} operations={state.smartTools?.operations} sessionId={session.id} act={dispatch}/>),
-  notice('failure',failureRow,!browsing&&<ConversationError state={state} session={session} act={act} onWriteMessage={()=>composerRef.current?.focus()}/>),
+  notice('failure',failureRow,!browsing&&<ConversationError state={state} session={session} act={act} onWriteMessage={()=>focusComposerEditor()}/>),
   notice('context',contextRow,<ContextDegradationNotice session={browsing?null:selectedSession} dismissalState={contextDismissalState}/>),
  ]);
  if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><WorkspaceEntry authenticationRequired={authenticationRequired} error={error||shell.error} retry={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}><AppReloadNotice/></WorkspaceEntry></AppReloadContext.Provider>;
@@ -1649,7 +1713,7 @@ function App(){
       <WorkProjectionStatus session={session} messages={messages}/>
       <SessionHistoryControls session={session?.messageWindow?.offset>0?{...session,sharedHistoryOffset:0}:session} messages={messages} act={act} hideEarlier/>
       {session?.parentId&&<div className="a-chat-origin"><GitBranch/><span>{!isTopLevelChat(session)?'Subagent conversation':session.editOrigin?'Continued from an edited message':'Forked conversation'}</span><button type="button" className="a-link" data-action="session.select" disabled={!state.sessions.some(s=>s.id===session.parentId)} onClick={()=>act('session.select',{id:session.parentId})}>{!isTopLevelChat(session)?'Open parent chat':'Open original chat'}</button></div>}
-      {!session&&conversationRows.length===0&&<NewChatSetup draft={draft} onChoose={value=>{if(lastDraft.current.trim())return;editDraft(value);composerRef.current?.focus()}}/>}
+      {!session&&conversationRows.length===0&&<NewChatSetup draft={activeDraft} onChoose={value=>{if(lastDraft.current.trim())return;editDraft(value);focusComposerEditor()}}/>}
       {conversationRows.length===0&&!session?.historyError&&!executionUnavailable&&session&&<div className="a-empty"><img src={logo} alt=""/><h2>What shall we work on?</h2><p>{session.externalAgent?'Send a message to '+(session.externalAgent.label||session.externalAgent.id)+'.':'Bring an idea, a question, or a file.'}</p></div>}
       <NewChatHandoffs key={`handoffs:${session?.id}`} state={state} dispatch={dispatch}/>
      </>}
@@ -1660,7 +1724,7 @@ function App(){
       {granted&&<p role="status">Your next message can use up to {granted.additionalCalls} additional preparation {granted.additionalCalls===1?'call':'calls'}. <button type="button" className="a-link" onClick={()=>setPreparation(null)}>Cancel allowance</button></p>}
       {!session&&<ClosedDeliveryItems entries={outbox.entries} sessionId={null} scope={outboxSource} reopen={id=>outbox.update(id,{closed:false})}/>}
      </div>
-     {!historyDisplayPending&&!detail.focused&&session&&<QueuedMessages key={session.id} session={selectedSession} state={state} dispatch={dispatch} onEdit={editQueuedMessage} onDraftFocus={()=>composerRef.current?.focus()} disabled={executionUnavailable||browsing||referencingDraft}/>}
+     {!historyDisplayPending&&!detail.focused&&session&&<QueuedMessages key={session.id} session={selectedSession} state={state} dispatch={dispatch} onEdit={editQueuedMessage} onDraftFocus={()=>focusComposerEditor()} disabled={executionUnavailable||browsing||referencingDraft}/>}
     </div>
    </TranscriptViewport>
    {!externalConversation&&!browsing&&<ComputerActivity/>}
@@ -1669,13 +1733,13 @@ function App(){
     {outbox.storageError&&outbox.entries.length>0&&<p role="alert" className="a-upload-status">This browser could not save the pending message. Keep this tab open until delivery is confirmed.</p>}
     <ComposerOwnership session={session} runtimeAvailable={state.runtime?.available!==false} dispatch={dispatch}>
     {!session&&<><ComposerWorkspace state={state} act={act}/><ExternalAgentPicker state={state} act={dispatch} refreshKey={settingsRoute} disabled={newChatPending||busy}/></>}
-    <div className="a-compose-surface" data-part="composer-surface" data-expanded={composerExpanded({draft,attachments:availableAttachments,quote:state.view?.messageReply||state.view?.draftDocument?.segments?.some(part=>part.type==='quote')})} onMouseDown={event=>focusComposerFromSurface(event,composerRef.current)}>
+    <div className="a-compose-surface" data-part="composer-surface" data-expanded={composerExpanded({draft:activeDraft,attachments:availableAttachments,quote:state.view?.messageReply||state.view?.draftDocument?.segments?.some(part=>part.type==='quote')})} onMouseDown={event=>focusComposerFromSurface(event,composerRef.current,focusComposerEditor)}>
     <div className="a-compose-writing">
     {/* act reports rejected/unconfirmed requests and resolves undefined. Release
         only the local pending UI fence; this never repeats or settles a request. */}
     <AttachmentStrip privateDraft sessionId={session?.id??null} items={availableAttachments} remove={id=>act('attachment.remove',{sessionId:session?.id??null,id}).then(result=>result??{removalPending:false})}/>{uploading&&<p role="status" className="a-upload-status">Uploading attachments…</p>}
     <ReplyPreview quote={state.view?.messageReply} sessionId={session?.id} dispatch={dispatch}/>
-    <MarkdownComposer key={session?.id??'new-chat'} returnHelpId={composerReturnHelpId} editorRef={composerRef} quoteApi={quoteApi} value={draft} document={state.view?.draftDocument} onChange={editDraft} onSend={send} suggestion={suggestion.ghost} onSuggestionSupersede={suggestion.supersede} onComposing={setSuggestionComposing} onQuoteRemoved={left=>setQuoteNotice(notice=>quoteNoticeAfterRemoval(notice,session?.id,left))} onReveal={async(quote,button)=>{
+    <MarkdownComposer key={session?.id??'new-chat'} returnHelpId={composerReturnHelpId} editorRef={composerRef} controlRef={composerControl} positionStore={composerPositions.current} positionKey={composerPositionKey} quoteApi={quoteApi} value={activeDraft} document={state.view?.draftDocument} onChange={editDraft} onSend={send} suggestion={suggestion.ghost} onSuggestionSupersede={suggestion.supersede} onComposing={setSuggestionComposing} onQuoteRemoved={left=>setQuoteNotice(notice=>quoteNoticeAfterRemoval(notice,session?.id,left))} onReveal={async(quote,button)=>{
      const sid=session?.id,owner=quoteApi.current;
      if(quote.sessionId!==sid)throw Error('This source is from another chat. Cross-chat quotation is not available.');
      const top=messagesPane.current?.scrollTop;
@@ -1694,7 +1758,7 @@ function App(){
      return digest===quote.sourceDigest?'Original revealed. Saved quotation is unchanged.':'Source changed since quoting. The earlier snapshot is retained.';
     }} onFiles={addFiles} disabled={executionUnavailable} readOnly={referencingDraft||!!state?.draftNavigationPending} pasteDisabled={historyPending}/>
     {visibleQuoteNotice(quoteNotice,session?.id)&&<small role="status">{visibleQuoteNotice(quoteNotice,session?.id)}</small>}
-    {quoteReturn&&quoteReturn.sid===session?.id&&<button type="button" className="a-link" onClick={()=>{if(chatScroll.current)chatScroll.current.restoreTop(quoteReturn.top);else if(messagesPane.current)messagesPane.current.scrollTop=quoteReturn.top;const button=quoteReturn.button;setQuoteReturn(null);if(button?.isConnected&&button.getClientRects().length)button.focus({preventScroll:true});else composerRef.current?.focus({preventScroll:true});}}>Return to reading position</button>}
+    {quoteReturn&&quoteReturn.sid===session?.id&&<button type="button" className="a-link" onClick={()=>{if(chatScroll.current)chatScroll.current.restoreTop(quoteReturn.top);else if(messagesPane.current)messagesPane.current.scrollTop=quoteReturn.top;const button=quoteReturn.button;setQuoteReturn(null);if(button?.isConnected&&button.getClientRects().length)button.focus({preventScroll:true});else focusComposerEditor();}}>Return to reading position</button>}
     </div>
     <div role="status" aria-live="polite" aria-atomic="true" className="a-sr-only">{sendingHere?'Sending message…':''}</div>
     <ComposerAdd sessionId={session?.id} panel={settingsRoute||null} disabled={uploading||executionUnavailable||historyPending} accessDisabled={browsing} external={externalConversation} fileDisabled={externalConversation&&!attachmentSupport.files} imageDisabled={externalConversation&&!attachmentSupport.images} fileReason={externalConversation?attachmentSupport.fileReason:''} imageReason={externalConversation?attachmentSupport.imageReason:''} computerOption={ComputerPicker} onFiles={kind=>{fileInput.current.accept=kind==='image'?'image/*':externalConversation?attachmentSupport.fileAccept:'';fileInput.current.click()}} onAccess={()=>open('chat-write-files')}><input ref={fileInput} type="file" multiple className="a-file-input" aria-label="Attach files" data-action="attachment.add" onChange={e=>{addFiles([...e.target.files]);e.target.value=''}}/></ComposerAdd>

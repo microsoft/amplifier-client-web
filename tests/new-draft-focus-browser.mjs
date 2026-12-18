@@ -189,7 +189,8 @@ async function journey(name,width,hasTouch=false){
    assert.deepEqual(await snapshot(),before);
   }else if(name==='pointer'||name==='touch'){
    await newChat[name==='touch'?'tap':'click']();await pending();openDraft();release();await draftReady();
-   await expect(editor).not.toBeFocused();await expect(heading).not.toBeFocused();
+   if(name==='pointer'){await expect(editor).toBeFocused();await expect(heading).not.toBeFocused();}
+   else{await expect(editor).not.toBeFocused();await expect(heading).not.toBeFocused();}
    record.after=await active(page);
   }else if(name==='saved-chat'){
   await reach(page,page.getByRole('button',{name:'Open navigation',exact:true}));await page.keyboard.press('Enter');

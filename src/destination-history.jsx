@@ -23,8 +23,11 @@ export function DestinationHistory({history,onVisit,onRecent,disabled=false}){
    // Never steal focus if the person moved elsewhere while the request ran.
    if(document.activeElement===document.body){
     const target=focusReturn.current;
-    if(target?.isConnected&&!target.disabled)target.focus();
-    else root.current?.querySelector('[aria-label="Recent places"]')?.focus();
+    const next=target?.isConnected&&!target.disabled?target:root.current?.querySelector('[aria-label="Recent places"]');
+    if(next){
+     if(root.current)root.current.dataset.historyFocusRestore='true';
+     try{next.focus();}finally{if(root.current)delete root.current.dataset.historyFocusRestore;}
+    }
    }
    focusReturn.current=null;
   }
