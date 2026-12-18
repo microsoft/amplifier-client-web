@@ -15,6 +15,13 @@
  #amp-one .a-composer-suggestion-accept{position:relative}
  #amp-one .a-composer-suggestion-accept::after{content:'';position:absolute;inset:-10px -8px -5px}
 }
+@keyframes ampSuggestionPulse{0%,100%{opacity:.26;transform:scale(.95)}50%{opacity:.82;transform:scale(1.03)}}
+#amp-one .a-suggestion-pending{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:none;color:var(--a-accent);cursor:default;user-select:none}
+#amp-one .a-suggestion-pending svg{width:15px;height:15px;animation:ampSuggestionPulse 1.85s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){
+ #amp-one .a-suggestion-pending svg{animation:none;opacity:.65}
+}
 @media(forced-colors:active){
- #amp-one .a-composer-suggestion,#amp-one .a-composer-suggestion-accept{color:CanvasText}
+ #amp-one .a-composer-suggestion,#amp-one .a-composer-suggestion-accept,#amp-one .a-suggestion-pending{color:CanvasText}
+ #amp-one .a-suggestion-pending svg{animation:none;opacity:1}
 }

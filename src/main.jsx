@@ -16,7 +16,7 @@ import {voiceWorkRows,voiceWorkStream} from './voice-work-rows.js';
 import {workProjectionReceipt} from './work-projection-receipt.js';
 import {conversationHistoryPending} from './history-window.js';
 import {ChatPages,chatPageTitles} from './chat-pages';
-import {MarkdownComposer} from './markdown-composer.jsx';
+import {MarkdownComposer,SuggestionPendingIndicator} from './markdown-composer.jsx';
 import {useTranscriptSuggestion} from './use-transcript-suggestion.jsx';
 import {settingsPatch,settingsOpenPatch} from './settings-navigation.js';
 import {UpdateActionContext,useUpdateAction} from './update-restart.jsx';
@@ -370,8 +370,9 @@ function App(){
    conversationNavigation.current.cancelFocus();answerFocus.current=null;
   }
   if(action==='session.archive')suggestionFence.current?.forgetSession(args.id??latest.current?.selectedSessionId);
-  if(['session.select','session.draft','session.create'].includes(action))suggestionFence.current?.suspend();
-  else if(['conversation.send','conversation.stop','conversation.queue.sendNow','conversation.queue.edit','conversation.queue.resume','message.edit','message.reply','attachment.add','providers.configureChatHelpers'].includes(action))suggestionFence.current?.invalidate();
+  if(['session.select','session.draft','session.create','attachment.add','message.reply','conversation.queue.edit'].includes(action))suggestionFence.current?.suspend();
+  else if(action==='providers.configureChatHelpers')suggestionFence.current?.invalidate('*');
+  else if(['conversation.send','conversation.stop','conversation.queue.sendNow','conversation.queue.resume','message.edit'].includes(action))suggestionFence.current?.invalidate(args.sessionId??latest.current?.selectedSessionId);
   layoutStarts.current.resume(serverState.current,clientResume());
   const layoutIntent=layoutStarts.current.begin(action,args,pendingView.current.apply(latest.current),layoutChoice.current,{automatic:meta.layoutAutomatic});
   const sidebarCommand=!meta.layoutAutomatic&&layoutCommand(action,args,latest.current);
@@ -1268,7 +1269,7 @@ function App(){
  }
  function addFiles(files){
   if(!files?.length||executionUnavailable||historyPending)return;
-  suggestionFence.current?.invalidate();
+  suggestionFence.current?.suspend();
   const selected=Array.from(files);
   if(externalConversation){
    const unsupported=externalAttachmentError(session,recipientAgentId,selected,{external:true,shared:sharedConversation});
@@ -1766,7 +1767,7 @@ function App(){
      {session&&responseActive&&!callActive&&primaryAction.action!=='conversation.stop'&&<button type="button" className="a-compose-stop" aria-label={session.status==='stopping'?'Cancelling response…':'Cancel response'} data-action="conversation.stop" disabled={session.status==='stopping'||executionUnavailable} onClick={()=>act('conversation.stop',{sessionId:session.id})}>{session.status==='stopping'?'Cancelling…':'Cancel'}</button>}
      <ShellSlot name="composer.actions">{!(panel==='chat-models'&&session?.failure?.code==='transition_intent_required')&&<ComposerOptions state={state} session={session} act={act} working={working} detail={presentation.interfaceDetail||presentation.executionDetail} recipientAgentId={recipientAgentId} onRecipientChange={id=>setRecipientChoices(current=>({...current,[recipientKey]:id}))} attachmentSupport={attachmentSupport}/>}</ShellSlot>
     </div>
-    <div className="a-compose-end"><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.invalidate();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onClick={primaryAction.action==='call.start'?()=>startCall():primaryAction.action==='call.end'?()=>act('call.end'):primaryAction.action==='conversation.stop'?()=>act('conversation.stop',{sessionId:session.id}):undefined}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send}/>}</div>
+    <div className="a-compose-end"><SuggestionPendingIndicator active={suggestion.pending}/><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.suspend();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onClick={primaryAction.action==='call.start'?()=>startCall():primaryAction.action==='call.end'?()=>act('call.end'):primaryAction.action==='conversation.stop'?()=>act('conversation.stop',{sessionId:session.id}):undefined}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send}/>}</div>
     </div>
     <ComposerReturnHelp id={composerReturnHelpId}/>
     </ComposerOwnership>

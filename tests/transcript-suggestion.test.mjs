@@ -14,6 +14,7 @@ import {
  suggestionDraftEmpty,
  plainSuggestionTab,
  plainSuggestionSpace,
+ plainSuggestionDismiss,
  plainSuggestionSpaceInput,
  suggestionOutboxPending,
  suggestionSettingsState,
@@ -23,7 +24,7 @@ import {focusComposerFromSurface} from '../src/composer.js';
 import {undo,redo} from 'prosemirror-history';
 
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {MarkdownComposer}=await server.ssrLoadModule('/src/markdown-composer.jsx');
+const {MarkdownComposer,SuggestionPendingIndicator}=await server.ssrLoadModule('/src/markdown-composer.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>server.close());
 
@@ -119,6 +120,22 @@ test('plainSuggestionTab, plainSuggestionSpace, plainSuggestionSpaceInput and su
  assert.equal(plainSuggestionSpaceInput({inputType:'insertText',data:'hello ',cancelable:true,isComposing:false}),false);
  assert.equal(plainSuggestionSpaceInput({inputType:'insertCompositionText',data:' ',cancelable:true,isComposing:false}),false);
  assert.equal(plainSuggestionSpaceInput({inputType:'insertFromPaste',data:' ',cancelable:true,isComposing:false}),false);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',repeat:false,shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:8,cancelable:true}),true);
+ assert.equal(plainSuggestionDismiss({key:'Delete',repeat:false,shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:46,cancelable:true}),true);
+ assert.equal(plainSuggestionDismiss({key:'Escape',repeat:false,shiftKey:false,ctrlKey:false,metaKey:false,altKey:false,isComposing:false,keyCode:27,cancelable:true}),true);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',repeat:true,cancelable:true}),false,'held Backspace repeat must not dismiss restored suggestion');
+ assert.equal(plainSuggestionDismiss({key:'Delete',repeat:true,cancelable:true}),false);
+ assert.equal(plainSuggestionDismiss({key:'Escape',repeat:true,cancelable:true}),false,'held Escape repeat must not dismiss restored suggestion');
+ assert.equal(plainSuggestionDismiss({key:'Escape',ctrlKey:true,cancelable:true}),false);
+ assert.equal(plainSuggestionDismiss({key:'Escape',cancelable:false}),false);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',shiftKey:true,cancelable:true}),false);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',ctrlKey:true,cancelable:true}),false);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',metaKey:true,cancelable:true}),false);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',altKey:true,cancelable:true}),false);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',isComposing:true,cancelable:true}),false);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',keyCode:229,cancelable:true}),false);
+ assert.equal(plainSuggestionDismiss({key:'Backspace',cancelable:false}),false);
+ assert.equal(plainSuggestionDismiss({key:'a',repeat:false,cancelable:true}),false);
  assert.equal(suggestionScope({client:{hostInstanceId:'h',historyScope:'s'}}),JSON.stringify(['h','s']));
  assert.equal(suggestionOutboxPending([{closed:false,scope:'sc',sessionId:'s1'}],'sc','s1'),true);
  assert.equal(suggestionOutboxPending([{closed:true,scope:'sc',sessionId:'s1'}],'sc','s1'),false);
@@ -186,7 +203,19 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.match(css,/\.a-compact-composer \.a-composer-suggestion\{padding:5px 7px\}/);
  assert.match(css,/\.a-composer-suggestion-accept\{[^}]*pointer-events:auto[^}]*min-height:0/);
  assert.match(css,/@media\(pointer:coarse\)\{[\s\S]*\.a-composer-suggestion-accept::after\{[^}]*position:absolute/);
+ assert.match(css,/\.a-suggestion-pending\{/);
+ assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{[\s\S]*\.a-suggestion-pending svg\{animation:none/);
+ assert.match(css,/@media\(forced-colors:active\)\{[\s\S]*\.a-suggestion-pending svg\{animation:none;opacity:1\}/);
  assert.doesNotMatch(css,/a-composer-suggestion-touch-label|a-composer-suggestion-dismiss/);
+
+ // SuggestionPendingIndicator renders only while active, with private/decorative attributes.
+ assert.equal(renderToStaticMarkup(React.createElement(SuggestionPendingIndicator,{active:false})),'');
+ const htmlPending=renderToStaticMarkup(React.createElement(SuggestionPendingIndicator,{active:true}));
+ assert.match(htmlPending,/class="a-suggestion-pending"/);
+ assert.match(htmlPending,/data-part="suggestion-pending"/);
+ assert.match(htmlPending,/data-private="true"/);
+ assert.match(htmlPending,/aria-hidden="true"/);
+ assert.match(htmlPending,/<svg[\s>]/);
 });
 
 test('focusComposerFromSurface focuses editor on clicks in empty composer space but ignores buttons, attachments and editor',()=>{
