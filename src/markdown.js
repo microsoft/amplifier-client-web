@@ -42,9 +42,61 @@ function extractTableData(children){
  return {headers,rows};
 }
 
+function hasNonEmptyCells(cells){
+ if(!cells?.length)return true;
+ let hasTextField=false;
+ for(const cell of cells){
+  if(typeof cell?.textContent!=='string')continue;
+  hasTextField=true;
+  if(cell.textContent.trim())return true;
+ }
+ return !hasTextField;
+}
+
+export function shouldStickFirstColumn({overflow,colCount,firstCellWidth,viewportWidth,hasFirstColContent=true}){
+ // Only pin column 1 when horizontal scrolling is active, column 1 has content,
+ // stays compact (<= 30% of viewport and <= 240px), and leaves >= 240px to read.
+ if(!overflow||colCount<2||!hasFirstColContent)return false;
+ if(!(firstCellWidth>0)||!(viewportWidth>0))return false;
+ return firstCellWidth<=Math.min(viewportWidth*0.3,240)&&viewportWidth-firstCellWidth>=240;
+}
+
+export function shouldStickTableHeader({paneHeight,headerHeight,colCount,bodyRowCount,hasHeaderContent=true}){
+ // Keep at least 80% of a >= 360px reading pane unobstructed (guarantees >= 288px).
+ if(!hasHeaderContent||colCount<2||bodyRowCount<2)return false;
+ if(!(paneHeight>=360)||!(headerHeight>0))return false;
+ return headerHeight<=paneHeight*0.2;
+}
+
+function measureDialogTableMetrics(element){
+ const clientWidth=element.clientWidth||0,scrollWidth=element.scrollWidth||0;
+ const clientHeight=element.clientHeight||0,scrollHeight=element.scrollHeight||0;
+ const overflow=scrollWidth>clientWidth+1,verticalOverflow=scrollHeight>clientHeight+1;
+ const colCount=element.querySelectorAll?.('thead tr:first-child th, tbody tr:first-child > *').length||0;
+ const firstCellWidth=element.querySelector?.('thead tr:first-child th, tbody tr:first-child > *')?.getBoundingClientRect?.().width||0;
+ const stickyFirst=shouldStickFirstColumn({
+  overflow,colCount,firstCellWidth,viewportWidth:clientWidth,
+  hasFirstColContent:hasNonEmptyCells(element.querySelectorAll?.('tbody tr > :first-child')),
+ });
+ const rawHeaderHeight=element.querySelector?.('thead')?.getBoundingClientRect?.().height||0;
+ const hasHeaderContent=(element.querySelectorAll?.('thead tr').length||0)===1
+  &&hasNonEmptyCells(element.querySelectorAll?.('thead tr:first-child th'));
+ const bodyRowCount=element.querySelectorAll?.('tbody tr').length||0;
+ const stickyHeader=shouldStickTableHeader({paneHeight:clientHeight,headerHeight:rawHeaderHeight,colCount,bodyRowCount,hasHeaderContent});
+ return {
+  scrollable:overflow||verticalOverflow,
+  stickyHeader,
+  stickyFirst,
+  scrollStart:overflow&&Math.abs(element.scrollLeft||0)>1,
+  scrollTop:verticalOverflow&&(element.scrollTop||0)>1,
+  headerHeight:stickyHeader?Math.ceil(rawHeaderHeight):0,
+ };
+}
+
 function ExpandedTableDialog({children,tableProps,copyPayload,onClose}){
  const [view,setView]=useState('table');
- const closeRef=useRef(null);
+ const [metrics,setMetrics]=useState({scrollable:false,stickyHeader:false,stickyFirst:false,scrollStart:false,scrollTop:false,headerHeight:0});
+ const closeRef=useRef(null),scrollRef=useRef(null);
  const titleId=useId();
  const {headers,rows}=useMemo(()=>extractTableData(children),[children]);
  const canShowCards=headers.length>=2&&rows.length>0;
@@ -60,6 +112,27 @@ function ExpandedTableDialog({children,tableProps,copyPayload,onClose}){
   document.addEventListener('keydown',onKeyDown,true);
   return()=>document.removeEventListener('keydown',onKeyDown,true);
  },[onClose]);
+
+ useEffect(()=>{
+  if(view!=='table')return;
+  const element=scrollRef.current,win=element?.ownerDocument?.defaultView;
+  if(!element)return;
+  const update=()=>{
+   const next=measureDialogTableMetrics(element);
+   setMetrics(prev=>prev.scrollable===next.scrollable&&prev.stickyHeader===next.stickyHeader&&prev.stickyFirst===next.stickyFirst&&prev.scrollStart===next.scrollStart&&prev.scrollTop===next.scrollTop&&prev.headerHeight===next.headerHeight?prev:next);
+  };
+  update();
+  const observer=win?.ResizeObserver?new win.ResizeObserver(update):null;
+  observer?.observe(element);
+  if(element.firstElementChild)observer?.observe(element.firstElementChild);
+  element.addEventListener?.('scroll',update,{passive:true});
+  win?.addEventListener('resize',update);
+  return()=>{
+   observer?.disconnect();
+   element.removeEventListener?.('scroll',update);
+   win?.removeEventListener('resize',update);
+  };
+ },[children,view]);
 
  const target=typeof document!=='undefined'?(document.getElementById('amp-one')||document.body):null;
  if(!target)return null;
@@ -82,13 +155,25 @@ function ExpandedTableDialog({children,tableProps,copyPayload,onClose}){
        React.createElement(X,{'aria-hidden':true})))),
     React.createElement('div',{className:'a-table-dialog-body a-markdown'},
      view==='cards'&&canShowCards
-      ?React.createElement('div',{className:'a-table-cards'},
-        rows.map((cells,rowIndex)=>React.createElement('article',{key:rowIndex,className:'a-table-card'},
-         React.createElement('dl',{className:'a-table-card-list'},
-          cells.map((cell,colIndex)=>React.createElement('div',{key:colIndex,className:'a-table-card-row'},
-           React.createElement('dt',null,headers[colIndex]??`Column ${colIndex+1}`),
-           React.createElement('dd',null,cell)))))))
-      :React.createElement('div',{className:'a-table-dialog-scroll'},
+      ?React.createElement('div',{className:'a-table-dialog-cards-scroll'},
+        React.createElement('div',{className:'a-table-cards'},
+         rows.map((cells,rowIndex)=>React.createElement('article',{key:rowIndex,className:'a-table-card'},
+          React.createElement('dl',{className:'a-table-card-list'},
+           cells.map((cell,colIndex)=>React.createElement('div',{key:colIndex,className:'a-table-card-row'},
+            React.createElement('dt',null,headers[colIndex]??`Column ${colIndex+1}`),
+            React.createElement('dd',null,cell))))))))
+      :React.createElement('div',{
+        ref:scrollRef,
+        className:'a-table-dialog-scroll',
+        tabIndex:metrics.scrollable?0:-1,
+        role:metrics.scrollable?'region':undefined,
+        'aria-label':metrics.scrollable?'Scrollable table':undefined,
+        'data-sticky-header':metrics.stickyHeader?'true':undefined,
+        'data-sticky-first':metrics.stickyFirst?'true':undefined,
+        'data-scroll-start':metrics.scrollStart?'true':undefined,
+        'data-scroll-top':metrics.scrollTop?'true':undefined,
+        style:metrics.headerHeight?{'--a-sticky-header-height':`${metrics.headerHeight}px`}:undefined,
+       },
         React.createElement('table',tableProps,children))))),
   target
  );
@@ -138,7 +223,8 @@ function MarkdownTable({node,children,copyPayload,...props}){
    const tableEl=element.firstElementChild;
    const colCount=element.querySelectorAll?.('thead tr:first-child th, tbody tr:first-child > *').length||0;
    const firstCellWidth=element.querySelector?.('thead tr:first-child th, tbody tr:first-child > *')?.getBoundingClientRect?.().width||0;
-   const stickyFirst=overflow&&colCount>=2&&firstCellWidth>0&&firstCellWidth<=clientWidth*0.38;
+   const hasFirstColContent=hasNonEmptyCells(element.querySelectorAll?.('tbody tr > :first-child'));
+   const stickyFirst=shouldStickFirstColumn({overflow,colCount,firstCellWidth,viewportWidth:clientWidth,hasFirstColContent});
    const tableWidth=tableEl?.scrollWidth||scrollWidth;
    const space=measureBreakoutSpace(element,view);
    setMetrics(prev=>{

@@ -20,5 +20,16 @@ export const tableSources={
  aligned:'| Left | Center | Right |\r\n| :--- | :---: | ---: |\r\n| a\\|b | **α😀** | `code` |\r\n',
  empty:'| | |\n|---|---|\n| Value | Content |\n',
  bullets:'| Aspect | Live path | Idle path |\n|---|---|---|\n| Triggers | • **Initial:** After Turn 1<br>• **Refresh:** Every 5 turns<br>• **Manual:** Regenerate | <ul><li>**Scan:** Every 15s</li><li>**Batch:** Up to 2 chats</li></ul> |\n| Scope | Uses `model_role` (~50ms to ~200ms) with `Map<K, V>` | Calls `default_provider()` for `Vec<T>` |\n',
+ tallWide:[
+  '| Item |'+Array.from({length:16},(_,i)=>` Metric ${i+1} `).join('|')+'|',
+  '|---|'+Array(16).fill('---').join('|')+'|',
+  ...Array.from({length:24},(_,r)=>`| Row ${r+1} |`+Array.from({length:16},(_,c)=>` value_${r+1}_${c+1} `).join('|')+'|'),
+ ].join('\n'),
+ wideFirstCol:[
+  '| Long First Column Description That Exceeds Two Hundred Forty Pixels | Col 2 | Col 3 | Col 4 | Col 5 | Col 6 | Col 7 | Col 8 |',
+  '|---|---|---|---|---|---|---|---|',
+  '| This_is_an_unbroken_identifier_string_forcing_a_wide_first_column_over_300px | alpha | beta | gamma | delta | epsilon | zeta | eta |',
+  '| Another_unbroken_identifier_string_forcing_a_wide_first_column_over_300px | one | two | three | four | five | six | seven |',
+ ].join('\n'),
 };
 export const readingSource='# Heading one\n\n## Heading two\n\n### Heading three\n\n#### Heading four\n\n##### Heading five\n\n###### Heading six\n\nA [safe link](https://example.test), **strong**, *emphasis* and `inline code`.\n\n- First\n  - Nested\n- [x] Finished\n- [ ] Not yet\n\n> A short quoted paragraph.\n\n---\n\n```text\n'+ 'unbroken_code_'.repeat(40)+'\n```\n';

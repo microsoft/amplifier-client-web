@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {Markdown,shouldBreakoutTable} from '../src/markdown.js';
+import {Markdown,shouldBreakoutTable,shouldStickFirstColumn,shouldStickTableHeader} from '../src/markdown.js';
 const render=text=>renderToStaticMarkup(React.createElement(Markdown,{text}));
 test('assistant and worker Markdown renders headings, code, lists, and GFM tables',()=>{
  const html=render('# Summary\n\n**Ready** with `code`.\n\n- One\n- Two\n\n| Task | Status |\n|---|---|\n| Build | Done |\n\n```python\nprint("hello")\n```');
@@ -235,4 +235,34 @@ test('MarkdownTable observes conversation width changes and never oscillates in 
  }finally{
   if(renderer)await act(async()=>renderer.unmount());
  }
+});
+
+test('shouldStickFirstColumn enforces compact width, remaining reading space, and non-empty cells',()=>{
+ // Comfortable desktop/tablet horizontal scroll with compact col 1.
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:5,firstCellWidth:140,viewportWidth:800}),true);
+ // Narrow pane where col 1 leaves >= 240px and stays <= 30%.
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:3,firstCellWidth:100,viewportWidth:380}),true);
+ // Narrow pane where col 1 exceeds 30% or leaves < 240px reading width.
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:3,firstCellWidth:130,viewportWidth:360}),false);
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:2,firstCellWidth:90,viewportWidth:320}),false);
+ // Wide pane where col 1 exceeds the 240px absolute ceiling.
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:5,firstCellWidth:260,viewportWidth:1200}),false);
+ // Non-overflowing, single-column, or empty first-column tables never stick.
+ assert.equal(shouldStickFirstColumn({overflow:false,colCount:5,firstCellWidth:120,viewportWidth:800}),false);
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:1,firstCellWidth:120,viewportWidth:800}),false);
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:5,firstCellWidth:120,viewportWidth:800,hasFirstColContent:false}),false);
+});
+
+test('shouldStickTableHeader enforces pane height floor, 20% header share, and non-empty headers',()=>{
+ // Motivating case: ~80px 3-line header in ~670px pane (~12%).
+ assert.equal(shouldStickTableHeader({paneHeight:670,headerHeight:80,colCount:5,bodyRowCount:4}),true);
+ // Cramped pane (< 360px, e.g., Settings tool output or compact inline preview).
+ assert.equal(shouldStickTableHeader({paneHeight:300,headerHeight:40,colCount:4,bodyRowCount:10}),false);
+ // Tall header eating > 20% of a 400px pane.
+ assert.equal(shouldStickTableHeader({paneHeight:400,headerHeight:85,colCount:4,bodyRowCount:10}),false);
+ // Compact 1-line header in a 400px pane (10%) fits cleanly.
+ assert.equal(shouldStickTableHeader({paneHeight:400,headerHeight:40,colCount:4,bodyRowCount:10}),true);
+ // Empty headers or single-row tables never stick.
+ assert.equal(shouldStickTableHeader({paneHeight:700,headerHeight:40,colCount:4,bodyRowCount:10,hasHeaderContent:false}),false);
+ assert.equal(shouldStickTableHeader({paneHeight:700,headerHeight:40,colCount:4,bodyRowCount:1}),false);
 });

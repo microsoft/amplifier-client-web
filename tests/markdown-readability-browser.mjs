@@ -196,6 +196,59 @@ try{
   assert.equal(firstColPos,'sticky');
   return{cellBr:2,cellUlLi:2,modalTableAndCards:true,escapeRestoresFocus:true,stickyFirst:true};
  });
+ await check('expanded-modal-2d-sticky-and-shared-first-col-guards',async()=>{
+  // Tall & wide table inside Expand modal: .a-table-dialog-scroll owns BOTH axes so
+  // thead th sticks flush at the top while scrolling down AND col 1 sticks while scrolling right.
+  await page.setViewportSize({width:900,height:640});await show('tallWide',{direction:'ltr',scale:1,scheme:'dark'});
+  await page.getByRole('button',{name:'Expand table',exact:true}).click();
+  const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();
+  const modalScroll=dialog.locator('.a-table-dialog-scroll');
+  await expect(modalScroll).toHaveAttribute('data-sticky-header','true');
+  await expect(modalScroll).toHaveAttribute('data-sticky-first','true');
+  await expect(modalScroll).toHaveAttribute('tabindex','0');
+  const beforeScroll=await modalScroll.evaluate(el=>{
+   const sr=el.getBoundingClientRect(),th=el.querySelector('thead th').getBoundingClientRect();
+   return{scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,headerTopDelta:Math.round(th.top-sr.top)};
+  });
+  assert.ok(beforeScroll.scrollHeight>beforeScroll.clientHeight+100,'modal scroll container vertically overflows');
+  assert.ok(beforeScroll.scrollWidth>beforeScroll.clientWidth+50,'modal scroll container horizontally overflows');
+  await modalScroll.evaluate(el=>{el.scrollTop=320;el.scrollLeft=220});
+  await expect(modalScroll).toHaveAttribute('data-scroll-top','true');
+  await expect(modalScroll).toHaveAttribute('data-scroll-start','true');
+  const afterScroll=await modalScroll.evaluate(el=>{
+   const sr=el.getBoundingClientRect();
+   const corner=el.querySelector('thead th:first-child').getBoundingClientRect();
+   const col2=el.querySelector('thead th:nth-child(2)').getBoundingClientRect();
+   const rowFirst=el.querySelector('tbody tr:nth-child(10) td:first-child').getBoundingClientRect();
+   return{
+    headerTopDelta:Math.round(corner.top-sr.top),
+    col2TopDelta:Math.round(col2.top-sr.top),
+    cornerLeftDelta:Math.round(corner.left-sr.left),
+    rowFirstLeftDelta:Math.round(rowFirst.left-sr.left),
+    scrollPaddingTop:parseFloat(getComputedStyle(el).scrollPaddingTop),
+   };
+  });
+  assert.ok(Math.abs(afterScroll.headerTopDelta)<=2,`modal header stays pinned flush at top (got delta ${afterScroll.headerTopDelta})`);
+  assert.ok(Math.abs(afterScroll.col2TopDelta)<=2,`modal col2 header stays pinned at top (got delta ${afterScroll.col2TopDelta})`);
+  assert.ok(Math.abs(afterScroll.cornerLeftDelta)<=2,`modal corner stays pinned at left (got delta ${afterScroll.cornerLeftDelta})`);
+  assert.ok(Math.abs(afterScroll.rowFirstLeftDelta)<=2,`modal col1 cell stays pinned at left (got delta ${afterScroll.rowFirstLeftDelta})`);
+  assert.ok(afterScroll.scrollPaddingTop>=24,'scroll-padding-top protects focused elements from sticky header');
+  // Short viewport (< 360px scrollport) disables vertical sticky header in the modal.
+  await page.setViewportSize({width:900,height:320});
+  await expect(modalScroll).not.toHaveAttribute('data-sticky-header','true');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  // Over-wide first column (> 240px) disables stickyFirst BOTH inline and in the Expand modal.
+  await page.setViewportSize({width:760,height:700});await show('wideFirstCol',{direction:'ltr',scale:1,scheme:'dark'});
+  const inlineWideFirst=await metrics();
+  assert.equal(inlineWideFirst.overflow,true,'wideFirstCol overflows horizontally');
+  assert.equal(inlineWideFirst.stickyFirst,null,'inline disables stickyFirst when col 1 exceeds 240px / 30%');
+  await page.getByRole('button',{name:'Expand table',exact:true}).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.a-table-dialog-scroll')).not.toHaveAttribute('data-sticky-first','true');
+  await page.keyboard.press('Escape');
+  return{beforeScroll,afterScroll,shortModalDisabledStickyHeader:true,wideFirstColGuarded:true};
+ });
  assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.externalRequests,[]);
 }catch(error){report.setupOrFatalFailure=error.stack;process.exitCode=1}
 finally{

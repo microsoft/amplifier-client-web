@@ -119,10 +119,12 @@
 #amp-one[dir="rtl"] .a-table-scroll-shell::after{background:linear-gradient(to right,var(--a-surface) 0%,transparent 100%)}
 #amp-one .a-table-frame[data-scroll-start="true"]:not([data-sticky-first="true"])>.a-table-scroll-shell::before,
 #amp-one .a-table-frame[data-scroll-end="true"]>.a-table-scroll-shell::after{opacity:1}
-#amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll :is(th,td):first-child{position:sticky;inset-inline-start:0;z-index:1;background-color:var(--a-surface)}
+#amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll :is(th,td):first-child{position:sticky;inset-inline-start:0;z-index:1;background-color:var(--a-table-sticky-bg,var(--a-surface))}
 #amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll th:first-child{background-color:var(--a-soft);z-index:2}
-#amp-one .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{box-shadow:4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{border-inline-end:1px solid var(--a-line);box-shadow:4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
 #amp-one[dir="rtl"] .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{box-shadow:-4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one .a-user>.a-message-body{--a-table-sticky-bg:var(--a-tint)}
+#amp-one .a-execution-payload{--a-table-sticky-bg:var(--a-soft)}
 /* Expanded table modal (Table + Cards view). */
 #amp-one .a-overlay.a-table-overlay{position:fixed;inset:0;z-index:110;display:flex;align-items:center;justify-content:center;padding:20px;background:color-mix(in srgb,var(--a-bg) 72%,transparent);backdrop-filter:blur(6px)}
 #amp-one .a-dialog.a-table-dialog{display:flex;flex-direction:column;width:min(94vw,1440px);max-width:100%;max-height:88dvh;padding:0;overflow:hidden;border:1px solid var(--a-line);border-radius:var(--a-composer-radius,16px);background:var(--a-surface);color:var(--a-ink);box-shadow:0 24px 80px rgba(0,0,0,.32)}
@@ -138,12 +140,22 @@
 #amp-one .a-table-view-switch button{min-height:32px;padding:4px 10px;border:0;border-radius:calc(var(--a-control-radius) - 2px);background:transparent;color:var(--a-muted);font-size:var(--a-text-sm,13px)}
 #amp-one .a-table-view-switch button.is-active{background:var(--a-surface);color:var(--a-ink);font-weight:600}
 #amp-one .a-table-view-switch button svg{width:14px;height:14px}
-#amp-one .a-table-dialog-body{flex:1;min-height:0;overflow:auto;padding:16px;overscroll-behavior:contain}
-#amp-one .a-table-dialog-scroll{min-width:0;max-width:100%;overflow:auto}
-#amp-one .a-table-dialog-scroll table{width:100%;border-collapse:separate;border-spacing:0;table-layout:auto}
-#amp-one .a-table-dialog-scroll thead th{position:sticky;top:0;z-index:2;padding:.7em .85em;line-height:1.45;background-color:var(--a-soft)}
-#amp-one .a-table-dialog-scroll :is(th,td):first-child{position:sticky;inset-inline-start:0;z-index:1;background-color:var(--a-surface)}
-#amp-one .a-table-dialog-scroll thead th:first-child{background-color:var(--a-soft);z-index:3}
+#amp-one .a-table-dialog-body{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;padding:0}
+#amp-one .a-table-dialog-cards-scroll{flex:1;min-height:0;overflow:auto;padding:16px;overscroll-behavior:contain}
+#amp-one .a-table-dialog-scroll{flex:1;min-height:0;min-width:0;max-width:100%;overflow:auto;overscroll-behavior:contain;scroll-padding-top:var(--a-sticky-header-height,0px)}
+#amp-one .a-table-dialog-scroll:focus-visible{outline:2px solid var(--a-accent);outline-offset:-2px}
+#amp-one .a-table-dialog-scroll table{width:100%;border-collapse:separate;border-spacing:0;table-layout:auto;overflow-wrap:normal;word-break:normal}
+#amp-one .a-table-dialog-scroll :is(th,td){padding:.7em .95em;line-height:1.45;white-space:normal;overflow-wrap:normal;word-break:normal;vertical-align:top}
+#amp-one .a-table-dialog-scroll thead th{background-color:var(--a-soft)}
+#amp-one .a-table-dialog-scroll[data-sticky-header="true"] thead th{position:sticky;top:0;z-index:2;background-color:var(--a-soft)}
+#amp-one .a-table-dialog-scroll[data-sticky-header="true"][data-scroll-top="true"] thead th{border-bottom:1px solid var(--a-line);box-shadow:0 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one .a-table-dialog-scroll[data-sticky-header="true"] tbody :is(tr,a,button,summary,[tabindex]){scroll-margin-top:var(--a-sticky-header-height,0px)}
+#amp-one .a-table-dialog-scroll[data-sticky-first="true"] :is(th,td):first-child{position:sticky;inset-inline-start:0;z-index:1;background-color:var(--a-surface)}
+#amp-one .a-table-dialog-scroll[data-sticky-first="true"] thead th:first-child{background-color:var(--a-soft);z-index:3}
+#amp-one .a-table-dialog-scroll[data-sticky-first="true"][data-scroll-start="true"] :is(th,td):first-child{border-inline-end:1px solid var(--a-line);box-shadow:4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one[dir="rtl"] .a-table-dialog-scroll[data-sticky-first="true"][data-scroll-start="true"] :is(th,td):first-child{box-shadow:-4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one .a-table-dialog-scroll[data-sticky-header="true"][data-scroll-top="true"][data-sticky-first="true"][data-scroll-start="true"] thead th:first-child{box-shadow:4px 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one[dir="rtl"] .a-table-dialog-scroll[data-sticky-header="true"][data-scroll-top="true"][data-sticky-first="true"][data-scroll-start="true"] thead th:first-child{box-shadow:-4px 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
 #amp-one .a-table-dialog-scroll :is(th,td) code{overflow-wrap:break-word}
 #amp-one .a-table-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:14px}
 #amp-one .a-table-card{padding:16px 18px;border:1px solid var(--a-line);border-radius:var(--a-card-radius);background:var(--a-bg)}
