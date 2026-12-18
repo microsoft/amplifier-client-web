@@ -1,7 +1,7 @@
 // Real composer/hook/settings with synthetic action responses, no host.
 import React,{useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {MarkdownComposer} from '../../src/markdown-composer.jsx';
+import {MarkdownComposer,SuggestionPendingIndicator} from '../../src/markdown-composer.jsx';
 import {useTranscriptSuggestion} from '../../src/use-transcript-suggestion.jsx';
 import {ChatHelpersSettings} from '../../src/chat-helpers-settings.jsx';
 import {focusComposerFromSurface} from '../../src/composer.js';
@@ -43,6 +43,7 @@ const initialState={
   {id:'one',status:'idle',messages:[{id:'user1',role:'user',text:'An earlier request.'},{id:'answer1',role:'assistant',text:'A visible answer.'}]},
   {id:'two',status:'idle',messages:[{id:'answer2',role:'assistant',text:'A second visible answer.'}]},
   {id:'three',status:'idle',messages:[{id:'answer3',role:'assistant',text:'A third visible answer.'}]},
+  {id:'slow',status:'idle',messages:[{id:'answer4',role:'assistant',text:'A fourth visible answer.'}]},
  ],
 };
 
@@ -56,6 +57,7 @@ function App(){
  const live=useRef(null);
  live.current={...state,view:{...state.view,draft}};
 
+ const slowOutcome=useRef(null);
  const act=useRef(async(action,args={})=>{
   calls.current.push({action,args});
   if(action==='providers.chatHelpers'){
@@ -74,21 +76,29 @@ function App(){
    setState(current=>({...current,configurationRevision:current.configurationRevision+1,settings:{...current.settings,chatHelpers:next}}));
    return {accepted:true,result:{chatHelpers:next,providers}};
   }
-  if(action==='session.suggestion.request'){
-   const text=args.sessionId==='one'
-    ?'**literal** follow-up'
-    :args.sessionId==='three'
-     ?'Proceed with the implementation plan, update the mobile composer touch controls so suggestions can be accepted or dismissed with one tap, verify all layout checks on narrow screens, and prepare the release once every automated test suite passes cleanly.'
-     :'Second chat follow-up';
-   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:text,sourceKey:'src:'+args.sessionId,error:null,reused:false}};
+  if(action==='session.suggestion.request'||action==='session.suggestion.status'){
+   if(args.sessionId==='slow'){
+    const settled=slowOutcome.current;
+    if(!settled)return {accepted:true,result:{sessionId:'slow',requestId:args.requestId,status:'pending',suggestion:null,sourceKey:'src:slow',error:null,reused:false}};
+    return {accepted:true,result:{sessionId:'slow',requestId:args.requestId,status:settled.status,suggestion:settled.suggestion??null,sourceKey:'src:slow',error:null,reused:false}};
+   }
+   if(action==='session.suggestion.request'){
+    const text=args.sessionId==='one'
+     ?'**literal** follow-up'
+     :args.sessionId==='three'
+      ?'Proceed with the implementation plan, update the mobile composer touch controls so suggestions can be accepted or dismissed with one tap, verify all layout checks on narrow screens, and prepare the release once every automated test suite passes cleanly.'
+      :'Second chat follow-up';
+    return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:text,sourceKey:'src:'+args.sessionId,error:null,reused:false}};
+   }
   }
   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'idle'}};
  }).current;
 
- const suggestion=useTranscriptSuggestion({state:live.current,supported:true,act,blocked:false,connected:true,composing});
+ const suggestion=useTranscriptSuggestion({state:live.current,supported:true,act,blocked:false,connected:true,composing,pollMs:40});
  window.suggestionFixture={
-  snapshot:()=>({draft,calls:calls.current,selectedSessionId:live.current.selectedSessionId,chatHelpers:live.current.settings.chatHelpers}),
+  snapshot:()=>({draft,calls:calls.current,selectedSessionId:live.current.selectedSessionId,chatHelpers:live.current.settings.chatHelpers,pending:suggestion.pending}),
   select:id=>{setDraft('');setState(current=>({...current,selectedSessionId:id}));},
+  resolveSlow:(status,suggestionTextValue=null)=>{slowOutcome.current=status?{status,suggestion:suggestionTextValue}:null;},
   visibleView:(options={})=>visibleView(document.getElementById('amp-one'),'fixture',options),
  };
 
@@ -107,6 +117,7 @@ function App(){
     />
    </div>
    <div className="a-compose-end">
+    <SuggestionPendingIndicator active={suggestion.pending}/>
     <button type="button" className="a-send" aria-label="Send message">Send</button>
    </div>
   </div>

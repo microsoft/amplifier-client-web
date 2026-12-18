@@ -67,40 +67,101 @@ if(process.argv.includes('--preflight')){
   await page.mouse.click(box.x+6,box.y+6);
   await expect(editor).toBeFocused();
 
-  // Pressing Tab accepts the suggestion literally into the editor.
+  // Pressing Tab accepts the suggestion literally into the editor; Undo restores the suggestion immediately.
   await editor.press('Tab');
   await expect(acceptBtn).toHaveCount(0);
   const snapAfterTab=await page.evaluate(()=>window.suggestionFixture.snapshot());
   assert.equal(snapAfterTab.draft,'\\*\\*literal\\*\\* follow-up');
+  await editor.press('ControlOrMeta+z');
+  assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('**literal** follow-up');
 
   // Switching to chat two loads its suggestion cleanly.
   await page.evaluate(()=>window.suggestionFixture.select('two'));
   await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Second chat follow-up');
 
-  // On desktop (fine pointer), pressing Space types a literal space and does not accept the suggestion.
+  // On desktop (fine pointer), bumping Space or ` hides the suggestion temporarily; Backspace clearing it brings the suggestion right back.
   await editor.click();
   await editor.press('Space');
   await expect(acceptBtn).toHaveCount(0);
   assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,' ');
+  await editor.press('Backspace');
+  assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Second chat follow-up');
 
-  // Switching to chat three and typing immediately replaces/clears the suggestion.
+  await editor.press('`');
+  await expect(acceptBtn).toHaveCount(0);
+  await editor.press('Backspace');
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Second chat follow-up');
+
+  // Repeated held Backspace on an empty composer does NOT dismiss the restored suggestion.
+  await editor.evaluate(node=>{
+   node.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',repeat:true,bubbles:true,cancelable:true}));
+  });
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Second chat follow-up');
+
+  // A deliberate fresh Backspace on an already-empty composer dismisses the suggestion, and it stays dismissed across chat switches.
+  await editor.press('Backspace');
+  await expect(acceptBtn).toHaveCount(0);
+  await page.evaluate(()=>window.suggestionFixture.select('one'));
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('**literal** follow-up');
+  await page.evaluate(()=>window.suggestionFixture.select('two'));
+  await expect(acceptBtn).toHaveCount(0);
+
+  // Switching back to chat one restores its cached suggestion without issuing a second request.
+  await page.evaluate(()=>window.suggestionFixture.select('one'));
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('**literal** follow-up');
+  const oneRequests=await page.evaluate(()=>window.suggestionFixture.snapshot().calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='one').length);
+  assert.equal(oneRequests,1);
+
+  // Switching to chat three: typing hides the suggestion, clearing brings it right back, and fresh Delete dismisses it.
   await page.evaluate(()=>window.suggestionFixture.select('three'));
   await expect(acceptBtn).toBeVisible();
   await editor.click();
   await editor.pressSequentially('My own message');
   await expect(acceptBtn).toHaveCount(0);
+  await editor.press('ControlOrMeta+a');
+  await editor.press('Backspace');
+  await expect(acceptBtn).toBeVisible();
+  await editor.press('Delete');
+  await expect(acceptBtn).toHaveCount(0);
 
-  // Chat helpers settings: open Helper model popover and switch to ChatGPT Plan.
+  // Pending indicator: lightbulb appears only while generating, carries data-private="true", and disappears when ready or empty.
+  const pendingIndicator=page.locator('[data-part="suggestion-pending"]');
+  await expect(pendingIndicator).toHaveCount(0);
+  await page.evaluate(()=>{window.suggestionFixture.resolveSlow(null);window.suggestionFixture.select('slow');});
+  await expect(pendingIndicator).toBeVisible();
+  await expect(pendingIndicator).toHaveAttribute('data-private','true');
+  await expect(acceptBtn).toHaveCount(0);
+  await page.evaluate(()=>window.suggestionFixture.resolveSlow('ready','Slow suggestion landed'));
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Slow suggestion landed');
+  await expect(pendingIndicator).toHaveCount(0);
+
+  // Repeated Escape does NOT dismiss; fresh Escape DOES dismiss.
+  await editor.click();
+  await editor.evaluate(node=>{
+   node.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',repeat:true,bubbles:true,cancelable:true}));
+  });
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Slow suggestion landed');
+  await editor.press('Escape');
+  await expect(acceptBtn).toHaveCount(0);
+
+  // Changing helper settings invalidates and allows re-verifying pending -> empty cleanly clears the indicator.
   const trigger=page.locator('.a-helper-model-trigger');
   await expect(trigger).toContainText('Auto');
   await trigger.click();
   const dialog=page.getByRole('dialog',{name:'Helper model'});
   await expect(dialog).toBeVisible();
+  await page.evaluate(()=>window.suggestionFixture.resolveSlow(null));
   await dialog.getByLabel('Connection',{exact:true}).selectOption('chatgpt');
   await dialog.getByLabel('Helper model',{exact:true}).selectOption('gpt-5.4-mini');
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toContainText('ChatGPT Plan');
   await expect(trigger).toContainText('gpt-5.4-mini');
+  await expect(pendingIndicator).toBeVisible();
+  await page.evaluate(()=>window.suggestionFixture.resolveSlow('empty',null));
+  await expect(pendingIndicator).toHaveCount(0);
+  await expect(acceptBtn).toHaveCount(0);
 
   // Coarse pointer (mobile/touch): same inline capsule UI as desktop, with Space instead of Tab.
   const touchContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
@@ -156,6 +217,7 @@ if(process.argv.includes('--preflight')){
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'\\*\\*literal\\*\\* follow-up');
    await touchEditor.press('ControlOrMeta+z');
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'');
+   await expect(touchAccept).toBeVisible();
 
    // Android soft keyboard Space (keydown 229 + cancelable beforeinput insertText ' ') accepts.
    await touchPage.evaluate(()=>window.suggestionFixture.select('two'));

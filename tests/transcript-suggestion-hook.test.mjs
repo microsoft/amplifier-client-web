@@ -86,7 +86,7 @@ test('does not request when disabled in settings or unsupported',async()=>{
  }finally{await h2.unmount();}
 });
 
-test('polls pending suggestions until ready and shows result',async()=>{
+test('polls pending suggestions until ready, reports pending state, and shows result',async()=>{
  let statusCalls=0;
  const h=await mountHook(makeState(),async(action,args)=>{
   if(action==='session.suggestion.request'){
@@ -101,8 +101,10 @@ test('polls pending suggestions until ready and shows result',async()=>{
  },{pollMs:15,timeoutMs:2000});
  try{
   assert.equal(h.current.ghost,null);
+  assert.equal(h.current.pending,true);
   await renderAct(async()=>{await new Promise(r=>setTimeout(r,80));});
   assert.equal(statusCalls,2);
+  assert.equal(h.current.pending,false);
   assert.equal(h.current.ghost?.text,'Run the build now');
  }finally{await h.unmount();}
 });
@@ -124,11 +126,272 @@ test('cancels in-flight request on chat switch, typing, and unmount, and never l
   await h.render(s2State);
   assert.ok(h.calls.some(c=>c.action==='session.suggestion.cancel'&&c.args.sessionId==='s1'));
   assert.equal(h.current.ghost?.text,'Follow up on s2');
+  assert.equal(h.current.pending,false);
 
-  // User starts typing -> ghost clears immediately and does not leak.
+  // User starts typing -> ghost hides immediately and does not leak.
   await renderAct(async()=>{h.current.supersede('editor-input');});
   assert.equal(h.current.ghost,null);
   await h.render({...s2State,view:{draft:'Hello'}});
   assert.equal(h.current.ghost,null);
+ }finally{await h.unmount();}
+});
+
+test('restores cached suggestion after typing/clearing, undo after accept, and switching chats without re-requesting',async()=>{
+ const state=makeState();
+ const h=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   const text=args.sessionId==='s1'?'Follow up on s1':'Follow up on s2';
+   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:text,sourceKey:'src-'+args.sessionId,error:null,reused:false}};
+  }
+  return {accepted:true,result:{status:'idle'}};
+ });
+ try{
+  assert.equal(h.current.ghost?.text,'Follow up on s1');
+  assert.equal(h.current.pending,false);
+
+  // Accidental keypress (` or Space) hides ghost; clearing restores it immediately with zero extra requests.
+  await renderAct(async()=>{h.current.supersede('editor-input');});
+  await h.render({...state,view:{draft:'`'}});
+  await renderAct(async()=>{h.current.supersede('editor-input-end');});
+  assert.equal(h.current.ghost,null);
+  await h.render({...state,view:{draft:''}});
+  assert.equal(h.current.ghost?.text,'Follow up on s1');
+  assert.equal(h.calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='s1').length,1);
+
+  // Accepting then undoing back to an empty composer restores the suggestion.
+  await renderAct(async()=>{h.current.ghost.accept();});
+  assert.equal(h.current.ghost,null);
+  await h.render({...state,view:{draft:'Follow up on s1'}});
+  await h.render({...state,view:{draft:''}});
+  assert.equal(h.current.ghost?.text,'Follow up on s1');
+
+  // Switching to s2 and back to s1 preserves both chats' cached suggestions without re-requesting s1.
+  await renderAct(async()=>{h.current.owner.suspend();});
+  await h.render({...state,selectedSessionId:'s2'});
+  assert.equal(h.current.ghost?.text,'Follow up on s2');
+  await renderAct(async()=>{h.current.owner.suspend();});
+  await h.render({...state,selectedSessionId:'s1'});
+  assert.equal(h.current.ghost?.text,'Follow up on s1');
+  assert.equal(h.calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='s1').length,1);
+ }finally{await h.unmount();}
+});
+
+test('explicit dismissal keeps suggestion hidden until next turn or invalidate',async()=>{
+ const state=makeState();
+ const h=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:'Suggested reply',sourceKey:'src-1',error:null,reused:false}};
+  }
+  return {accepted:true,result:{status:'idle'}};
+ });
+ try{
+  assert.equal(h.current.ghost?.text,'Suggested reply');
+  await renderAct(async()=>{h.current.ghost.dismiss();});
+  assert.equal(h.current.ghost,null);
+
+  // Typing and clearing or switching away and back must keep it dismissed.
+  await h.render({...state,view:{draft:'x'}});
+  await h.render({...state,view:{draft:''}});
+  assert.equal(h.current.ghost,null);
+  await h.render({...state,selectedSessionId:'s2'});
+  await h.render({...state,selectedSessionId:'s1'});
+  assert.equal(h.current.ghost,null);
+
+  // A new assistant turn clears dismissal and requests a fresh suggestion.
+  const nextTurn=makeState({
+   sessions:[
+    {id:'s1',status:'idle',messages:[{id:'u1',role:'user',text:'Hi'},{id:'a1',role:'assistant',text:'Hello!'},{id:'u2',role:'user',text:'More'},{id:'a2',role:'assistant',text:'Done!'}]},
+    state.sessions[1],
+   ],
+  });
+  await h.render(nextTurn);
+  assert.equal(h.current.ghost?.text,'Suggested reply');
+ }finally{await h.unmount();}
+});
+
+test('re-requests cleanly after mid-flight cancellation, skips unconfigured helpers, and remembers settled empty',async()=>{
+ let s1Calls=0;
+ const state=makeState();
+ const h=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   if(args.sessionId==='s1'){
+    s1Calls++;
+    if(s1Calls===1)return {accepted:true,result:{sessionId:'s1',requestId:args.requestId,status:'pending',suggestion:null,sourceKey:'src-1',error:null,reused:false}};
+    return {accepted:true,result:{sessionId:'s1',requestId:args.requestId,status:'ready',suggestion:'Recovered suggestion',sourceKey:'src-1',error:null,reused:false}};
+   }
+   return {accepted:true,result:{sessionId:'s2',requestId:args.requestId,status:'empty',suggestion:null,sourceKey:'src-2',error:null,reused:false}};
+  }
+  return {accepted:true,result:{status:'idle'}};
+ },{pollMs:5000,timeoutMs:10000});
+ try{
+  assert.equal(h.current.pending,true);
+  // Switch away while s1 is still pending -> cancels s1.
+  await h.render({...state,selectedSessionId:'s2'});
+  assert.equal(h.current.pending,false);
+  assert.equal(h.current.ghost,null);
+
+  // Switch back to s1 -> s1 was cancelled (not settled), so it cleanly requests again and lands.
+  await h.render({...state,selectedSessionId:'s1'});
+  assert.equal(s1Calls,2);
+  assert.equal(h.current.ghost?.text,'Recovered suggestion');
+
+  // Switch back to s2 -> s2 settled as empty, so it does not spam another request.
+  await h.render({...state,selectedSessionId:'s2'});
+  assert.equal(h.calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='s2').length,1);
+ }finally{await h.unmount();}
+
+ const unconfigured=makeState({settings:{chatHelpers:{suggestedMessages:true,resolved:{configured:false},revision:'rev-u'}}});
+ const hUnconf=await mountHook(unconfigured,async()=>({accepted:true,result:{status:'ready',suggestion:'Should not fire'}}));
+ try{
+  assert.deepEqual(hUnconf.calls,[]);
+  assert.equal(hUnconf.current.pending,false);
+ }finally{await hUnconf.unmount();}
+});
+
+test('retries transient failures on re-eligibility with a bounded attempt cap and ignores late cancelled results',async()=>{
+ // 1. Failed response retries once composer cycles through typing/clearing, and respects MAX_ATTEMPTS=3.
+ let attempts=0;
+ const state=makeState();
+ const hFail=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   attempts++;
+   if(attempts===1)return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'failed',suggestion:null,sourceKey:null,error:'transient',reused:false}};
+   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:'Recovered after failure',sourceKey:'src-r',error:null,reused:false}};
+  }
+  return {accepted:true,result:{status:'idle'}};
+ });
+ try{
+  assert.equal(attempts,1);
+  assert.equal(hFail.current.ghost,null);
+  // Staying eligible does not spin-loop.
+  await hFail.render({...state});
+  assert.equal(attempts,1);
+  // Typing and clearing re-arms retry and succeeds.
+  await hFail.render({...state,view:{draft:'a'}});
+  await hFail.render({...state,view:{draft:''}});
+  assert.equal(attempts,2);
+  assert.equal(hFail.current.ghost?.text,'Recovered after failure');
+ }finally{await hFail.unmount();}
+
+ // Persistent failures enter cooldown after 3 failures, then recover once cooldown expires.
+ let capCalls=0;
+ const hCap=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   capCalls++;
+   if(capCalls<=3)return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'failed',suggestion:null,sourceKey:null,error:'down',reused:false}};
+   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:'Recovered after cooldown',sourceKey:'src-cd',error:null,reused:false}};
+  }
+  return {accepted:true,result:{status:'idle'}};
+ },{failureCooldownMs:35});
+ try{
+  for(let i=0;i<5;i++){
+   await hCap.render({...state,view:{draft:'x'}});
+   await hCap.render({...state,view:{draft:''}});
+  }
+  assert.equal(capCalls,3,'cooldown stops immediate failure storms after 3 failures');
+  await renderAct(async()=>{await new Promise(r=>setTimeout(r,45));});
+  await hCap.render({...state,view:{draft:'y'}});
+  await hCap.render({...state,view:{draft:''}});
+  assert.equal(capCalls,4);
+  assert.equal(hCap.current.ghost?.text,'Recovered after cooldown');
+ }finally{await hCap.unmount();}
+
+ // Cancellations and backend idle races NEVER exhaust the failure budget: 4th attempt succeeds cleanly.
+ let cancelAttempts=0;
+ const hCancel=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   cancelAttempts++;
+   if(cancelAttempts<=3)return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'pending',suggestion:null,sourceKey:'src-c',error:null,reused:false}};
+   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:'Recovered after 3 cancels',sourceKey:'src-c',error:null,reused:false}};
+  }
+  return {accepted:true,result:{status:'idle'}};
+ },{pollMs:5000,timeoutMs:10000});
+ try{
+  for(let i=0;i<3;i++){
+   await hCancel.render({...state,view:{draft:'z'}});
+   await hCancel.render({...state,view:{draft:''}});
+  }
+  assert.equal(cancelAttempts,4);
+  assert.equal(hCancel.current.ghost?.text,'Recovered after 3 cancels');
+ }finally{await hCancel.unmount();}
+
+ let idleAttempts=0;
+ const hIdle=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   idleAttempts++;
+   if(idleAttempts<=3)return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'idle',suggestion:null,sourceKey:null,error:null,reused:false}};
+   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:'Recovered after 3 idles',sourceKey:'src-i',error:null,reused:false}};
+  }
+  return {accepted:true,result:{status:'idle'}};
+ });
+ try{
+  for(let i=0;i<3;i++){
+   await hIdle.render({...state,view:{draft:'q'}});
+   await hIdle.render({...state,view:{draft:''}});
+  }
+  assert.equal(idleAttempts,4);
+  assert.equal(hIdle.current.ghost?.text,'Recovered after 3 idles');
+ }finally{await hIdle.unmount();}
+
+ // 2. Late deferred ready response resolving after suspend() cancellation is ignored completely.
+ let resolveDeferred;
+ const hLate=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   return await new Promise(resolve=>{resolveDeferred=resolve;});
+  }
+  return {accepted:true,result:{status:'idle'}};
+ });
+ try{
+  await renderAct(async()=>{hLate.current.owner.suspend();});
+  await renderAct(async()=>{
+   resolveDeferred({accepted:true,result:{sessionId:'s1',requestId:'late',status:'ready',suggestion:'Should be fenced',sourceKey:'src-late',error:null,reused:false}});
+   await Promise.resolve();
+  });
+  assert.equal(hLate.current.ghost,null);
+  assert.equal(hLate.current.pending,false);
+ }finally{await hLate.unmount();}
+});
+
+test('forgetSession and session-addressed invalidate isolate sessions without restarting unrelated pending requests',async()=>{
+ const state=makeState();
+ const h=await mountHook(state,async(action,args)=>{
+  if(action==='session.suggestion.request'){
+   if(args.sessionId==='s1'){
+    return {accepted:true,result:{sessionId:'s1',requestId:args.requestId,status:'pending',suggestion:null,sourceKey:'src-1',error:null,reused:false}};
+   }
+   return {accepted:true,result:{sessionId:'s2',requestId:args.requestId,status:'ready',suggestion:'Ready on s2',sourceKey:'src-2',error:null,reused:false}};
+  }
+  return {accepted:true,result:{status:'idle'}};
+ },{pollMs:5000,timeoutMs:10000});
+ try{
+  assert.equal(h.current.pending,true);
+  assert.equal(h.calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='s1').length,1);
+
+  // Archiving or invalidating unrelated s2 must NOT cancel or restart s1's active pending request.
+  await renderAct(async()=>{h.current.owner.forgetSession('s2');});
+  await renderAct(async()=>{h.current.owner.invalidate('s2');});
+  assert.equal(h.calls.filter(c=>c.action==='session.suggestion.cancel'&&c.args.sessionId==='s1').length,0);
+  assert.equal(h.calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='s1').length,1);
+  assert.equal(h.current.pending,true);
+
+  // Switch to s2, dismiss it, then navigate to new-chat (null selection) and call invalidate() -> s2 stays dismissed.
+  await h.render({...state,selectedSessionId:'s2'});
+  assert.equal(h.current.ghost?.text,'Ready on s2');
+  await renderAct(async()=>{h.current.ghost.dismiss();});
+  assert.equal(h.current.ghost,null);
+  await h.render({...state,selectedSessionId:null});
+  await renderAct(async()=>{h.current.owner.invalidate();});
+  await h.render({...state,selectedSessionId:'s2'});
+  assert.equal(h.current.ghost,null);
+
+  // Explicit global invalidate('*') (e.g. Chat helpers config change) clears s2's dismissal and re-requests.
+  await renderAct(async()=>{h.current.owner.invalidate('*');});
+  assert.equal(h.current.ghost?.text,'Ready on s2');
+
+  // Archiving the currently open chat (forgetSession(selectedSid)) clears it without immediately issuing a new request.
+  const s2BeforeForget=h.calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='s2').length;
+  await renderAct(async()=>{h.current.owner.forgetSession('s2');});
+  assert.equal(h.current.ghost,null);
+  assert.equal(h.calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='s2').length,s2BeforeForget);
  }finally{await h.unmount();}
 });

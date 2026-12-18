@@ -1,6 +1,6 @@
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Link,Bold,Italic,Code,Strikethrough} from 'lucide-react';
+import {Link,Bold,Italic,Code,Strikethrough,Lightbulb} from 'lucide-react';
 import 'prosemirror-view/style/prosemirror.css';
 import {EditorView} from 'prosemirror-view';
 import {Selection,TextSelection} from 'prosemirror-state';
@@ -12,8 +12,14 @@ import {clipboardPaste} from './clipboard-paste';
 import {resizeComposer,observeComposerLayout,observeComposerToolbar,focusComposerFromSurface,updateComposerOverflow} from './composer';
 import './composer-formatting.css';
 import {insertComposerSuggestion} from './markdown-composer.js';
-import {suggestionText,suggestionEditorEmpty,plainSuggestionTab,plainSuggestionSpace,plainSuggestionSpaceInput} from './transcript-suggestion.js';
+import {suggestionText,suggestionEditorEmpty,plainSuggestionTab,plainSuggestionSpace,plainSuggestionDismiss,plainSuggestionSpaceInput} from './transcript-suggestion.js';
 import './transcript-suggestion.css';
+
+/** Subtle footer indicator shown only while a suggested message is actively generating. */
+export function SuggestionPendingIndicator({active=false}){
+ if(!active)return null;
+ return <span className="a-suggestion-pending" data-part="suggestion-pending" data-private="true" title="Thinking of a suggested message…" aria-hidden="true"><Lightbulb/></span>;
+}
 
 const quoteCount=doc=>{let count=0;doc.forEach(node=>{if(node.type.name==='reference')count++;});return count;};
 const isEmptyDoc=doc=>doc.childCount===1&&doc.firstChild.type.name==='paragraph'&&doc.firstChild.content.size===0;
@@ -132,7 +138,8 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     const candidate=latest.current.suggestion;
     if(candidate&&suggestionEditorEmpty(view.state.doc)&&suggestionText(candidate.text)){
      if((plainSuggestionTab(event)||(latest.current.coarsePointer&&plainSuggestionSpace(event)))&&view.hasFocus()&&acceptSuggestion(candidate)){event.preventDefault();return true}
-     if(event.key==='Escape'){event.preventDefault();candidate.dismiss?.();invalidateSuggestion('dismiss');return true}
+     if(plainSuggestionDismiss(event)){event.preventDefault();candidate.dismiss?.();invalidateSuggestion('dismiss');return true}
+     if(event.repeat&&(event.key==='Backspace'||event.key==='Delete'||event.key==='Escape')&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey&&!event.isComposing){event.preventDefault();return true}
     }
     if(moveComposerBoundary(view,event)){event.preventDefault();return true;}
     if(event.key==='Escape'&&!view.state.selection.empty){dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);return true;}
@@ -164,7 +171,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     },
     keyup(view,event){modifiedKeyDown.current=false;view.domObserver?.flush?.();savePosition(view);returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
     input(view,event){modifiedKeyDown.current=false;returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
-    blur(view,event){modifiedKeyDown.current=false;view.domObserver?.flush?.();savePosition(view);return returnEvents.release(view,event);},
+    blur(view,event){modifiedKeyDown.current=false;view.domObserver?.flush?.();savePosition(view);latest.current.onSuggestionSupersede?.('editor-input-end');return returnEvents.release(view,event);},
     compositionstart(){modifiedKeyDown.current=false;returnEvents.release();composing.current=true;latest.current.onComposing?.(true);invalidateSuggestion('editor-change');return false},
     compositionend(){composing.current=false;invalidateSuggestion('editor-change');latest.current.onComposing?.(false);return false},
     contextmenu(){

@@ -35,6 +35,7 @@ export function suggestionScope(state){
 const plainSuggestionKey=(event,key,allowShift=false)=>event.key===key&&(allowShift||!event.shiftKey)&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229&&event.cancelable!==false;
 export const plainSuggestionTab=event=>plainSuggestionKey(event,'Tab');
 export const plainSuggestionSpace=event=>plainSuggestionKey(event,' ',true);
+export const plainSuggestionDismiss=event=>!event.repeat&&(plainSuggestionKey(event,'Backspace')||plainSuggestionKey(event,'Delete')||plainSuggestionKey(event,'Escape'));
 export const plainSuggestionSpaceInput=event=>event.inputType==='insertText'&&event.data===' '&&!!event.cancelable&&!event.isComposing;
 
 export const suggestionOutboxPending=(entries,scope,sessionId)=>entries.some(row=>!row.closed&&row.scope===scope&&row.sessionId===(sessionId??null));
