@@ -27,7 +27,7 @@ export function ComposerAdd({children,sessionId,panel=null,disabled=false,access
    <button type="button" className="a-composer-option" data-tooltip="off" aria-label="Attach files" aria-describedby={`${descriptionId}-files`} data-add-choice disabled={disabled||fileDisabled} onClick={()=>choose('files')}><Paperclip/><span>Attach files<small id={`${descriptionId}-files`}>{fileReason||'Files and images · up to 32 MB each'}</small></span></button>
    <button type="button" className="a-composer-option" data-tooltip="off" aria-label="Add an image" aria-describedby={imageDisabled?`${descriptionId}-image`:undefined} data-add-choice disabled={disabled||imageDisabled} onClick={()=>choose('image')}><Image/><span>Add an image{imageReason&&<small id={`${descriptionId}-image`}>{imageReason}</small>}</span></button>
    {!external&&<button type="button" className="a-composer-option" data-tooltip="off" aria-label="Chat access" aria-describedby={!sessionId||accessDisabled?`${descriptionId}-access`:undefined} disabled={!sessionId||accessDisabled} onClick={()=>{close();onAccess()}}><Shield/><span>Chat access{(!sessionId||accessDisabled)&&<small id={`${descriptionId}-access`}>{!sessionId?'Available after this chat starts':'Return to this chat to review access'}</small>}</span></button>}
-   {!external&&ComputerOption&&<ComputerOption onChoose={close}/>}
+   {!external&&ComputerOption&&<ComputerOption menu onChoose={close}/>}
   </section>)}
  </div>;
 }
