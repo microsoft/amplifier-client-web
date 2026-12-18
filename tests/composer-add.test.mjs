@@ -30,13 +30,14 @@ test('Add only opens a menu; file and image choices reuse the caller and access 
   assert.deepEqual(access,[true]);
  }finally{await act(async()=>root?.unmount())}
 });
-test('computer choice is injected inside Add and selecting it closes the menu',async()=>{
- let root;const chosen=[];
- function ComputerOption({onChoose}){return React.createElement('button',{type:'button','aria-label':'Choose computer',onClick:()=>{chosen.push(true);onChoose()}},'Choose computer');}
+test('computer choice is injected inside Add with menu=true and selecting it closes the menu',async()=>{
+ let root;const chosen=[];const receivedMenu=[];
+ function ComputerOption({menu,onChoose}){receivedMenu.push(menu);return React.createElement('button',{type:'button','aria-label':'Choose computer',onClick:()=>{chosen.push(true);onChoose()}},'Choose computer');}
  const render=computerOption=>React.createElement(ComposerAdd,{computerOption,onFiles:()=>{},onAccess:()=>{}});
  try{
   await act(async()=>{root=create(render(ComputerOption))});
   await act(async()=>root.root.findByProps({'aria-label':'Add attachments'}).props.onClick());
+  assert.equal(receivedMenu.at(-1),true);
   assert.equal(root.root.findAllByProps({'aria-label':'Choose computer'}).length,1);
   assert.equal(root.root.findByProps({'aria-label':'Chat access'}).props.disabled,true);
   await act(async()=>root.root.findByProps({'aria-label':'Choose computer'}).props.onClick());
