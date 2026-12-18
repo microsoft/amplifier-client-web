@@ -386,16 +386,19 @@ async function checkOverflowCues(page){
  await field.focus();
  const expectCues=async(above,below)=>{
   await settle(page);const {cueTop,cueBottom,mask,above:actualAbove,below:actualBelow}=await geometry(page);
-  // Native caret reveal can leave some hidden content (such as bottom
-  // padding). Only explicit scroll-to-edge actions require an exact endpoint.
-  below??=await field.evaluate(node=>node.scrollHeight-node.clientHeight-node.scrollTop>1);
+  // Only actual hidden content beyond the editor's bottom padding triggers the
+  // bottom edge fade; descenders on the last visible line must stay unfaded.
+  below??=await field.evaluate(node=>{
+   const padBottom=parseFloat(getComputedStyle(node).paddingBottom)||0;
+   return node.scrollHeight-padBottom-node.clientHeight-node.scrollTop>1;
+  });
   assert.deepEqual([actualAbove,actualBelow,cueTop,cueBottom],[above,below,above?'1':'0',below?'1':'0']);
   assert.equal(mask,'none','The focused editor is not masked');
   await expect(field).toBeFocused();
  };
  await expectCues(false,false);
  await page.keyboard.insertText('Synthetic editing '.repeat(15));
- await expectCues(true);
+ await expectCues(true,false);
  for(const [fraction,above,below] of [[0,false,true],[.5,true,true],[1,true,false]]){
   await field.evaluate((node,fraction)=>{node.scrollTop=(node.scrollHeight-node.clientHeight)*fraction;},fraction);
   await expectCues(above,below);
@@ -416,7 +419,7 @@ async function checkOverflowCues(page){
  assert.deepEqual(await snapshot(page),beforeReflow,'Fitting the same text after resize leaves draft, selection and editor identity intact');
  await page.evaluate(()=>window.readingSpaceFixture.configure({width:320}));
  await expectCues(true);
- await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
+ await page.keyboard.press('ControlOrMeta+a');await page.keyboard.press('Backspace');
  await expectCues(false,false);
  report.cases.push({scenario:'editor-overflow-cues-input-scroll-resize-forced-colors',...await geometry(page)});
 }
