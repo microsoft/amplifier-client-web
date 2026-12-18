@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {Markdown,shouldBreakoutTable,shouldStickFirstColumn,shouldStickTableHeader} from '../src/markdown.js';
+import {Markdown,ensureFocusClearOfStickyHeader,findStickyHeaderPane,shouldBreakoutTable,shouldStickFirstColumn,shouldStickTableHeader} from '../src/markdown.js';
 const render=text=>renderToStaticMarkup(React.createElement(Markdown,{text}));
 test('assistant and worker Markdown renders headings, code, lists, and GFM tables',()=>{
  const html=render('# Summary\n\n**Ready** with `code`.\n\n- One\n- Two\n\n| Task | Status |\n|---|---|\n| Build | Done |\n\n```python\nprint("hello")\n```');
@@ -265,4 +265,41 @@ test('shouldStickTableHeader enforces pane height floor, 20% header share, and n
  // Empty headers or single-row tables never stick.
  assert.equal(shouldStickTableHeader({paneHeight:700,headerHeight:40,colCount:4,bodyRowCount:10,hasHeaderContent:false}),false);
  assert.equal(shouldStickTableHeader({paneHeight:700,headerHeight:40,colCount:4,bodyRowCount:1}),false);
+});
+
+test('findStickyHeaderPane opts in vertical reading panes and excludes cramped or nested scroll containers',()=>{
+ const view={getComputedStyle:node=>({overflowY:node.overflowY||'visible'})};
+ const messages={selector:'.a-messages'};
+ const assistant={parentElement:messages};
+ const tableScroll={
+  parentElement:assistant,
+  closest:sel=>sel.includes('.a-messages')?messages:null,
+ };
+ assert.equal(findStickyHeaderPane(tableScroll,view),messages,'top-level message table resolves .a-messages');
+
+ // Intermediate scroll/clip ancestor (e.g. .a-execution-turn or .a-execution-summary) opts out.
+ const nestedScroll={parentElement:messages,overflowY:'auto'};
+ const nestedTable={parentElement:nestedScroll,closest:sel=>sel.includes('.a-messages')?messages:null};
+ assert.equal(findStickyHeaderPane(nestedTable,view),null,'intermediate scroll container disables sticky header');
+
+ // Explicitly excluded ancestor (e.g. .a-execution-payload) opts out.
+ const execTable={parentElement:assistant,closest:sel=>sel.includes('.a-messages')?messages:sel.includes('.a-execution-payload')?{}:null};
+ assert.equal(findStickyHeaderPane(execTable,view),null,'execution payload disables sticky header');
+});
+
+test('ensureFocusClearOfStickyHeader nudges scrollTop when focus lands underneath a pinned header',()=>{
+ const scrollPane={scrollTop:400};
+ const th={getBoundingClientRect:()=>({bottom:140})};
+ const thead={contains:node=>node===th,querySelector:sel=>sel==='th'?th:null};
+ const container={querySelector:sel=>sel==='thead'?thead:null};
+ const obscuredLink={getBoundingClientRect:()=>({top:96})};
+ ensureFocusClearOfStickyHeader(scrollPane,container,obscuredLink);
+ assert.equal(scrollPane.scrollTop,400-(140-96+8),'scrolls target 8px below pinned header bottom');
+
+ // Already-clear link or header cell itself is a no-op.
+ const clearLink={getBoundingClientRect:()=>({top:180})};
+ const before=scrollPane.scrollTop;
+ ensureFocusClearOfStickyHeader(scrollPane,container,clearLink);
+ ensureFocusClearOfStickyHeader(scrollPane,container,th);
+ assert.equal(scrollPane.scrollTop,before);
 });

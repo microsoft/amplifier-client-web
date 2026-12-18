@@ -2,6 +2,58 @@ import {nearBottomThreshold,SCROLL_APPLIED_EVENT} from './chat-scroll.js';
 
 export const TOP_FADE_TRIGGER=8;
 
+const stickyTablesByPane=new WeakMap();
+const stickyPaneReporters=new WeakMap();
+
+export function registerStickyTable(pane,scrollElement){
+ if(!pane||!scrollElement)return ()=>{};
+ let tables=stickyTablesByPane.get(pane);
+ if(!tables){tables=new Set();stickyTablesByPane.set(pane,tables)}
+ tables.add(scrollElement);
+ stickyPaneReporters.get(pane)?.();
+ return ()=>{
+  const frame=scrollElement.closest?.('.a-table-frame');
+  if(frame?.dataset&&'stickyPinned' in frame.dataset)delete frame.dataset.stickyPinned;
+  const current=stickyTablesByPane.get(pane);
+  if(current){
+   current.delete(scrollElement);
+   if(!current.size)stickyTablesByPane.delete(pane);
+  }
+  stickyPaneReporters.get(pane)?.();
+ };
+}
+
+function syncStickyTableHeaders(pane){
+ const tables=stickyTablesByPane.get(pane);
+ if(!tables?.size){
+  if('stickyHeaderPinned' in pane.dataset)delete pane.dataset.stickyHeaderPinned;
+  if(pane.style?.getPropertyValue?.('--a-active-sticky-header-height'))pane.style.removeProperty('--a-active-sticky-header-height');
+  return;
+ }
+ const paneTop=pane.getBoundingClientRect().top;
+ let activeHeight=0;
+ for(const scrollEl of tables){
+  const sr=scrollEl.getBoundingClientRect?.();
+  const th=scrollEl.querySelector?.('thead th');
+  const headH=th?.getBoundingClientRect?.().height||0;
+  const pinned=!!(sr&&headH>0&&sr.top<=paneTop+1&&sr.bottom>paneTop+headH);
+  const frame=scrollEl.closest?.('.a-table-frame');
+  if(frame?.dataset){
+   if(pinned){if(frame.dataset.stickyPinned!=='true')frame.dataset.stickyPinned='true'}
+   else if('stickyPinned' in frame.dataset)delete frame.dataset.stickyPinned;
+  }
+  if(pinned)activeHeight=Math.max(activeHeight,Math.ceil(headH));
+ }
+ if(activeHeight>0){
+  if(pane.dataset.stickyHeaderPinned!=='true')pane.dataset.stickyHeaderPinned='true';
+  const cssValue=`${activeHeight}px`;
+  if(pane.style?.getPropertyValue?.('--a-active-sticky-header-height')!==cssValue)pane.style?.setProperty?.('--a-active-sticky-header-height',cssValue);
+ }else{
+  if('stickyHeaderPinned' in pane.dataset)delete pane.dataset.stickyHeaderPinned;
+  if(pane.style?.getPropertyValue?.('--a-active-sticky-header-height'))pane.style.removeProperty('--a-active-sticky-header-height');
+ }
+}
+
 function createGutterTracker(pane,view){
  const names=['--_a-transcript-gutter-left','--_a-transcript-gutter-right'];
  const previous=new Map(names.map(name=>[name,{value:pane.style.getPropertyValue(name),priority:pane.style.getPropertyPriority(name)}]));
@@ -54,6 +106,7 @@ export function observeTranscriptOverflow(pane,onAway=()=>{}){
   const remaining=Math.max(0,pane.scrollHeight-pane.clientHeight-pane.scrollTop);
   setDatasetFlag('overflowAbove',pane.scrollTop>TOP_FADE_TRIGGER);
   setDatasetFlag('overflowBelow',remaining>1);
+  syncStickyTableHeaders(pane);
   gutters.update();
   const away=remaining>cachedNearBottom;
   if(away!==lastAway){lastAway=away;onAway(away)}
@@ -101,11 +154,13 @@ export function observeTranscriptOverflow(pane,onAway=()=>{}){
  view.addEventListener('blur',queueIframeFocus);
  view.addEventListener('focus',queueIframeFocus);
 
+ stickyPaneReporters.set(pane,schedule);
  report();
  queueIframeFocus();
 
  return ()=>{
   disposed=true;
+  if(stickyPaneReporters.get(pane)===schedule)stickyPaneReporters.delete(pane);
   view.cancelAnimationFrame(frame);frame=0;
   view.cancelAnimationFrame(iframeFocusFrame);iframeFocusFrame=0;
   resize.disconnect();
@@ -119,6 +174,8 @@ export function observeTranscriptOverflow(pane,onAway=()=>{}){
   delete pane.dataset.overflowAbove;
   delete pane.dataset.overflowBelow;
   delete pane.dataset.transcriptIframeFocus;
+  if('stickyHeaderPinned' in pane.dataset)delete pane.dataset.stickyHeaderPinned;
+  if(pane.style?.getPropertyValue?.('--a-active-sticky-header-height'))pane.style.removeProperty('--a-active-sticky-header-height');
   gutters.restore();
  };
 }

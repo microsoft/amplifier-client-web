@@ -123,6 +123,15 @@
 #amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll th:first-child{background-color:var(--a-soft);z-index:2}
 #amp-one .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{border-inline-end:1px solid var(--a-line);box-shadow:4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
 #amp-one[dir="rtl"] .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{box-shadow:-4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+/* Inline vertical sticky headers for non-overflowing tables in opted-in vertical reading panes. */
+#amp-one .a-messages{--a-sticky-table-top:0px}
+#amp-one .a-messages[data-sticky-header-pinned="true"]{scroll-padding-top:var(--a-active-sticky-header-height,0px)}
+#amp-one .a-canvas-preview{--a-sticky-table-top:-16px}
+#amp-one .a-peer-preview-scroll{--a-sticky-table-top:-12px}
+#amp-one .a-table-frame[data-sticky-header="true"] .a-table-scroll{overflow-x:clip;overflow-y:visible}
+#amp-one .a-table-frame[data-sticky-header="true"] .a-table-scroll thead th{position:sticky;top:var(--a-sticky-table-top,0px);z-index:3;background-color:var(--a-soft);border-bottom:1px solid var(--a-line)}
+#amp-one .a-table-frame[data-sticky-header="true"][data-sticky-pinned="true"] .a-table-scroll thead th{box-shadow:0 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one .a-table-frame[data-sticky-header="true"] .a-table-scroll tbody :is(tr,a,button,summary,[tabindex]){scroll-margin-top:var(--a-sticky-header-height,0px)}
 #amp-one .a-user>.a-message-body{--a-table-sticky-bg:var(--a-tint)}
 #amp-one .a-execution-payload{--a-table-sticky-bg:var(--a-soft)}
 /* Expanded table modal (Table + Cards view). */

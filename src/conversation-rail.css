@@ -44,6 +44,9 @@
 #amp-one .a-messages[data-overflow-above=true]{
  --_a-transcript-fade-top:min(clamp(0px,var(--a-transcript-fade-top,18px),48px),50%);
 }
+#amp-one .a-messages[data-overflow-above=true][data-sticky-header-pinned=true]{
+ --_a-transcript-fade-top:0px;
+}
 #amp-one .a-messages[data-overflow-below=true]{
  --_a-transcript-fade-bottom:min(clamp(0px,var(--a-transcript-fade-bottom,24px),48px),50%);
 }

@@ -18,7 +18,7 @@ const ref=process.env.MARKDOWN_READABILITY_SOURCE_REF;
 if(ref&&!/^[a-f0-9]{40}$/.test(ref))throw Error('Use an exact committed source revision');
 await mkdir(out,{recursive:true});
 const hash=value=>createHash('sha256').update(value).digest('hex');
-const files=['src/markdown.js','src/markdown-plugins.js','src/reference.css','src/markdown-content.css','src/chat-presentation.css'];
+const files=['src/markdown.js','src/markdown-plugins.js','src/transcript-overflow.js','src/reference.css','src/markdown-content.css','src/conversation-rail.css','src/chat-presentation.css'];
 const sources=Object.fromEntries(await Promise.all(files.map(async name=>[name,ref?execFileSync('git',['show',`${ref}:${name}`],{cwd:root,encoding:'utf8'}):await readFile(path.join(root,name),'utf8')])));
 const delta=process.env.AMPLIFIER_TEST_APPEARANCE_CSS?await readFile(process.env.AMPLIFIER_TEST_APPEARANCE_CSS,'utf8'):'';
 const report={tier:'SYNTHETIC_PRODUCTION_MARKDOWN_COMPONENT_NOT_HOST_OR_RELEASE_ACCEPTANCE',node:process.version,sourceRef:ref||null,sourceHashes:Object.fromEntries(Object.entries(sources).map(([name,text])=>[name,hash(text)])),fixtureHash:hash(await readFile(new URL('./markdown-readability-fixtures.mjs',import.meta.url))),deltaHash:delta?hash(delta):null,deltaStatus:delta?'SUPPLIED_NOT_VISUALLY_ACCEPTED':'UNRUN_NOT_SUPPLIED',cases:[],pageErrors:[],externalRequests:[]};
@@ -248,6 +248,55 @@ try{
   await expect(dialog.locator('.a-table-dialog-scroll')).not.toHaveAttribute('data-sticky-first','true');
   await page.keyboard.press('Escape');
   return{beforeScroll,afterScroll,shortModalDisabledStickyHeader:true,wideFirstColGuarded:true};
+ });
+ await check('inline-sticky-header-fade-mask-canvas-padding-and-focus-guard',async()=>{
+  // 1) Chat .a-messages pane: non-overflowing tall table gets sticky header + overflow-x: clip,
+  //    pins flush at top, suppresses top fade mask while pinned, restores fade after leaving.
+  await page.setViewportSize({width:960,height:760});
+  await show('tallFit',{direction:'ltr',scale:1,scheme:'dark',scope:'messages-pane'});
+  const frame=page.locator('.a-table-frame');
+  const pane=page.locator('.a-messages');
+  await expect(frame).toHaveAttribute('data-sticky-header','true');
+  const clipCheck=await page.locator('.a-table-scroll').evaluate(n=>({ox:getComputedStyle(n).overflowX,oy:getComputedStyle(n).overflowY}));
+  assert.equal(clipCheck.ox,'clip','inline sticky header uses overflow-x: clip');
+  assert.equal(clipCheck.oy,'visible','inline sticky header leaves overflow-y: visible');
+  await pane.evaluate(el=>{el.scrollTop=420});
+  await expect(pane).toHaveAttribute('data-sticky-header-pinned','true');
+  await expect(frame).toHaveAttribute('data-sticky-pinned','true');
+  const chatMid=await pane.evaluate(el=>{
+   const pr=el.getBoundingClientRect(),th=el.querySelector('thead th').getBoundingClientRect();
+   return{thDelta:Math.round(th.top-pr.top),fadeTop:getComputedStyle(el).getPropertyValue('--_a-transcript-fade-top').trim()};
+  });
+  assert.ok(Math.abs(chatMid.thDelta)<=2,`chat sticky header pins flush at pane top (delta ${chatMid.thDelta})`);
+  assert.equal(chatMid.fadeTop,'0px','top fade mask suppresses while table header is pinned');
+  // Focus on an earlier-row link stays unobstructed below the sticky header.
+  const focusGuard=await pane.evaluate(el=>{
+   const link=el.querySelector('tbody a');
+   link.focus();
+   const lr=link.getBoundingClientRect(),hr=el.querySelector('thead th').getBoundingClientRect();
+   return{linkTop:Math.round(lr.top),headerBottom:Math.round(hr.bottom)};
+  });
+  assert.ok(focusGuard.linkTop>=focusGuard.headerBottom-1,`focused link stays clear of sticky header (${focusGuard.linkTop} >= ${focusGuard.headerBottom})`);
+  // Scrolling completely past the table restores the top fade mask.
+  await pane.evaluate(el=>{el.scrollTop=el.scrollHeight});
+  await expect(pane).not.toHaveAttribute('data-sticky-header-pinned','true');
+  await expect(frame).not.toHaveAttribute('data-sticky-pinned','true');
+
+  // 2) Canvas padded pane (.a-canvas-preview { padding: 16px }): top: -16px pins header flush at top.
+  await show('tallFit',{direction:'ltr',scale:1,scheme:'dark',scope:'canvas-pane'});
+  await expect(frame).toHaveAttribute('data-sticky-header','true');
+  const canvasPane=page.locator('.a-canvas-preview');
+  await canvasPane.evaluate(el=>{el.scrollTop=320});
+  const canvasMid=await canvasPane.evaluate(el=>{
+   const pr=el.getBoundingClientRect(),th=el.querySelector('thead th').getBoundingClientRect();
+   return{thDelta:Math.round(th.top-pr.top)};
+  });
+  assert.ok(Math.abs(canvasMid.thDelta)<=2,`canvas sticky header pins flush despite 16px pane padding (delta ${canvasMid.thDelta})`);
+
+  // 3) Execution payload inside .a-messages opts OUT of sticky vertical headers.
+  await show('tallFit',{direction:'ltr',scale:1,scheme:'dark',scope:'execution-pane'});
+  await expect(frame).not.toHaveAttribute('data-sticky-header','true');
+  return{clipCheck,chatMid,focusGuard,canvasMid,executionOptedOut:true};
  });
  assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.externalRequests,[]);
 }catch(error){report.setupOrFatalFailure=error.stack;process.exitCode=1}

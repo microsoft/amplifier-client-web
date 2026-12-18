@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {transcriptVisible,readingResponses} from '../src/chat-reading.js';
 const {createChatScroll,scrollMetrics}=await import(process.env.AMPLIFIER_CHAT_SCROLL_MODULE||'../src/chat-scroll.js');
-import {observeTranscriptOverflow} from '../src/transcript-overflow.js';
+import {observeTranscriptOverflow,registerStickyTable} from '../src/transcript-overflow.js';
 
 const LEFT_GUTTER='--_a-transcript-gutter-left';
 const RIGHT_GUTTER='--_a-transcript-gutter-right';
@@ -1081,4 +1081,50 @@ test('scroll-to-bottom and overflow fades still report while pinned-anchor or ma
  assert.equal(r.away.at(-1),false,'scrollbar move to bottom clears away even while restore is pending');
  finishRestore(false);await new Promise(resolve=>setImmediate(resolve));
  r.controller.dispose();
+});
+
+test('registerStickyTable coordinates top-fade suppression on .a-messages and stays zero-cost without tables',()=>{
+ assert.match(maskCss,/data-overflow-above=true\]\[data-sticky-header-pinned=true\]\{\s*--_a-transcript-fade-top:0px/);
+ const h=harness({messages:[message('m1',0,1800)],scrollHeight:1800,clientHeight:500});
+ // Without registered sticky tables, scroll reporting makes zero extra geometry reads.
+ const readsBefore=h.effects.geometryReads,queriesBefore=h.effects.messageQueries;
+ h.scrollTo(200);
+ assert.equal(h.effects.geometryReads,readsBefore,'no geometry reads when no sticky tables registered');
+ assert.equal(h.effects.messageQueries,queriesBefore,'no querySelectorAll calls when no sticky tables registered');
+ assert.equal(h.pane.dataset.stickyHeaderPinned,undefined);
+
+ // Register a sticky table starting at content y=250, height=500, header height=48.
+ const frame={dataset:{}};
+ const th={getBoundingClientRect:()=>({height:48})};
+ const scrollEl={
+  closest:sel=>sel==='.a-table-frame'?frame:null,
+  querySelector:sel=>sel==='thead th'?th:null,
+  getBoundingClientRect:()=>({top:250-h.pane.scrollTop,bottom:750-h.pane.scrollTop}),
+ };
+ const unregister=registerStickyTable(h.pane,scrollEl);
+ h.flushFrames();
+ // At scrollTop=200, table top is at +50 (not yet pinned).
+ assert.equal(h.pane.dataset.stickyHeaderPinned,undefined);
+ assert.equal(frame.dataset.stickyPinned,undefined);
+
+ // Scroll into table (scrollTop=360 -> table top=-110, bottom=+390): pinned!
+ h.scrollTo(360);
+ assert.equal(h.pane.dataset.stickyHeaderPinned,'true');
+ assert.equal(frame.dataset.stickyPinned,'true');
+ assert.equal(h.pane.style.getPropertyValue('--a-active-sticky-header-height'),'48px');
+
+ // Scroll past table bottom (scrollTop=760 -> table bottom=-10): cleanly unpinned!
+ h.scrollTo(760);
+ assert.equal(h.pane.dataset.stickyHeaderPinned,undefined);
+ assert.equal(frame.dataset.stickyPinned,undefined);
+ assert.equal(h.pane.style.getPropertyValue('--a-active-sticky-header-height'),'');
+
+ // Unregister while pinned immediately clears pane and frame flags.
+ h.scrollTo(360);
+ assert.equal(h.pane.dataset.stickyHeaderPinned,'true');
+ unregister();
+ h.flushFrames();
+ assert.equal(h.pane.dataset.stickyHeaderPinned,undefined);
+ assert.equal(frame.dataset.stickyPinned,undefined);
+ h.controller.dispose();
 });
