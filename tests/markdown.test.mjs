@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {Markdown,shouldBreakoutTable} from '../src/markdown.js';
+import {Markdown,ensureFocusClearOfSticky,findStickyHeaderPane,shouldBreakoutTable,shouldStickFirstColumn,shouldStickTableHeader} from '../src/markdown.js';
 const render=text=>renderToStaticMarkup(React.createElement(Markdown,{text}));
 test('assistant and worker Markdown renders headings, code, lists, and GFM tables',()=>{
  const html=render('# Summary\n\n**Ready** with `code`.\n\n- One\n- Two\n\n| Task | Status |\n|---|---|\n| Build | Done |\n\n```python\nprint("hello")\n```');
@@ -235,4 +235,123 @@ test('MarkdownTable observes conversation width changes and never oscillates in 
  }finally{
   if(renderer)await act(async()=>renderer.unmount());
  }
+});
+
+test('shouldStickFirstColumn enforces compact width, remaining reading space, and non-empty cells',()=>{
+ // Comfortable desktop/tablet horizontal scroll with compact col 1.
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:5,firstCellWidth:140,viewportWidth:800}),true);
+ // Narrow pane where col 1 leaves >= 240px and stays <= 30%.
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:3,firstCellWidth:100,viewportWidth:380}),true);
+ // Narrow pane where col 1 exceeds 30% or leaves < 240px reading width.
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:3,firstCellWidth:130,viewportWidth:360}),false);
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:2,firstCellWidth:90,viewportWidth:320}),false);
+ // Wide pane where col 1 exceeds the 240px absolute ceiling.
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:5,firstCellWidth:260,viewportWidth:1200}),false);
+ // Non-overflowing, single-column, or empty first-column tables never stick.
+ assert.equal(shouldStickFirstColumn({overflow:false,colCount:5,firstCellWidth:120,viewportWidth:800}),false);
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:1,firstCellWidth:120,viewportWidth:800}),false);
+ assert.equal(shouldStickFirstColumn({overflow:true,colCount:5,firstCellWidth:120,viewportWidth:800,hasFirstColContent:false}),false);
+});
+
+test('shouldStickTableHeader enforces pane height floor, 20% header share, and non-empty headers',()=>{
+ // Motivating case: ~80px 3-line header in ~670px pane (~12%).
+ assert.equal(shouldStickTableHeader({paneHeight:670,headerHeight:80,colCount:5,bodyRowCount:4}),true);
+ // Cramped pane (< 360px, e.g., Settings tool output or compact inline preview).
+ assert.equal(shouldStickTableHeader({paneHeight:300,headerHeight:40,colCount:4,bodyRowCount:10}),false);
+ // Tall header eating > 20% of a 400px pane.
+ assert.equal(shouldStickTableHeader({paneHeight:400,headerHeight:85,colCount:4,bodyRowCount:10}),false);
+ // Compact 1-line header in a 400px pane (10%) fits cleanly.
+ assert.equal(shouldStickTableHeader({paneHeight:400,headerHeight:40,colCount:4,bodyRowCount:10}),true);
+ // Empty headers or single-row tables never stick.
+ assert.equal(shouldStickTableHeader({paneHeight:700,headerHeight:40,colCount:4,bodyRowCount:10,hasHeaderContent:false}),false);
+ assert.equal(shouldStickTableHeader({paneHeight:700,headerHeight:40,colCount:4,bodyRowCount:1}),false);
+});
+
+test('findStickyHeaderPane opts in vertical reading panes and excludes cramped or nested scroll containers',()=>{
+ const view={getComputedStyle:node=>({overflowY:node.overflowY||'visible'})};
+ const messages={selector:'.a-messages'};
+ const assistant={parentElement:messages};
+ const tableScroll={
+  parentElement:assistant,
+  closest:sel=>sel.includes('.a-messages')?messages:null,
+ };
+ assert.equal(findStickyHeaderPane(tableScroll,view),messages,'top-level message table resolves .a-messages');
+
+ // Intermediate scroll/clip ancestor (e.g. .a-execution-turn or .a-execution-summary) opts out.
+ const nestedScroll={parentElement:messages,overflowY:'auto'};
+ const nestedTable={parentElement:nestedScroll,closest:sel=>sel.includes('.a-messages')?messages:null};
+ assert.equal(findStickyHeaderPane(nestedTable,view),null,'intermediate scroll container disables sticky header');
+
+ // Explicitly excluded ancestor (e.g. .a-execution-payload) opts out.
+ const execTable={parentElement:assistant,closest:sel=>sel.includes('.a-messages')?messages:sel.includes('.a-execution-payload')?{}:null};
+ assert.equal(findStickyHeaderPane(execTable,view),null,'execution payload disables sticky header');
+});
+
+test('ensureFocusClearOfSticky protects tbody + thead keyboard focus vertically and horizontally (LTR + RTL) without jumping on container/pointer focus',()=>{
+ const firstCell={getBoundingClientRect:()=>({left:0,right:120}),contains:()=>false};
+ const row={firstElementChild:firstCell};
+ const col2Cell={parentElement:row};
+ const headFirstCell={getBoundingClientRect:()=>({left:0,right:120}),contains:()=>false};
+ const headCol2Cell={parentElement:{firstElementChild:headFirstCell}};
+ const th={getBoundingClientRect:()=>({bottom:140})};
+ const obscuredLink={
+  closest:()=>col2Cell,
+  getBoundingClientRect:()=>({top:96,left:60,right:110}),
+  matches:sel=>sel===':focus'||sel===':focus-visible',
+ };
+ const headerCol2Link={
+  closest:()=>headCol2Cell,
+  getBoundingClientRect:()=>({top:10,left:60,right:110}),
+  matches:sel=>sel===':focus'||sel===':focus-visible',
+ };
+ const pointerLink={
+  closest:()=>col2Cell,
+  getBoundingClientRect:()=>({top:96,left:60,right:110}),
+  matches:sel=>sel===':focus',
+ };
+ const col1Link={
+  closest:()=>firstCell,
+  getBoundingClientRect:()=>({top:180,left:10,right:90}),
+  matches:sel=>sel===':focus'||sel===':focus-visible',
+ };
+ const tbody={contains:node=>node===obscuredLink||node===pointerLink||node===col1Link};
+ const thead={contains:node=>node===headerCol2Link};
+ const container={querySelector:sel=>sel==='tbody'?tbody:sel==='thead'?thead:sel==='thead th'?th:null,getBoundingClientRect:()=>({top:-500,left:0,right:800})};
+ const scrollPane={
+  scrollTop:400,scrollLeft:200,
+  ownerDocument:{defaultView:{getComputedStyle:()=>({direction:'ltr'})}},
+ };
+
+ // Container/scrollPane focus or pointer click never shifts scroll position.
+ ensureFocusClearOfSticky(scrollPane,container,scrollPane,{vertical:true,horizontal:true});
+ ensureFocusClearOfSticky(scrollPane,container,container,{vertical:true,horizontal:true});
+ ensureFocusClearOfSticky(scrollPane,container,pointerLink,{vertical:true,horizontal:true});
+ assert.equal(scrollPane.scrollTop,400,'container or pointer focus must not shift scrollTop');
+ assert.equal(scrollPane.scrollLeft,200,'container or pointer focus must not shift scrollLeft');
+
+ // Keyboard-visible focus inside tbody clears both pinned header and pinned first column (LTR).
+ ensureFocusClearOfSticky(scrollPane,container,obscuredLink,{vertical:true,horizontal:true});
+ assert.equal(scrollPane.scrollTop,400-(140-96+8),'nudges scrollTop 8px below pinned header');
+ assert.equal(scrollPane.scrollLeft,200-(120-60+8),'nudges scrollLeft 8px right of pinned col 1 in LTR');
+
+ // Keyboard-visible focus on a link in thead col 2+ clears pinned col 1 horizontally without changing scrollTop.
+ scrollPane.scrollTop=300;
+ scrollPane.scrollLeft=200;
+ ensureFocusClearOfSticky(scrollPane,container,headerCol2Link,{vertical:true,horizontal:true});
+ assert.equal(scrollPane.scrollTop,300,'header link focus must not nudge scrollTop');
+ assert.equal(scrollPane.scrollLeft,200-(120-60+8),'header link focus clears pinned col 1 horizontally');
+
+ // Column 1 itself is not horizontally nudged.
+ const leftAfter=scrollPane.scrollLeft;
+ ensureFocusClearOfSticky(scrollPane,container,col1Link,{horizontal:true});
+ assert.equal(scrollPane.scrollLeft,leftAfter);
+
+ // RTL horizontal clearance increases negative scrollLeft toward 0 (inline-start edge on right).
+ const rtlFirst={getBoundingClientRect:()=>({left:680,right:800}),contains:()=>false};
+ const rtlCol2={parentElement:{firstElementChild:rtlFirst}};
+ const rtlLink={closest:()=>rtlCol2,getBoundingClientRect:()=>({top:200,left:650,right:740}),matches:()=>true};
+ const rtlPane={scrollTop:0,scrollLeft:-200,ownerDocument:{defaultView:{getComputedStyle:()=>({direction:'rtl'})}}};
+ const rtlContainer={querySelector:sel=>sel==='tbody'?{contains:node=>node===rtlLink}:null};
+ ensureFocusClearOfSticky(rtlPane,rtlContainer,rtlLink,{horizontal:true});
+ assert.equal(rtlPane.scrollLeft,-200+(740-680+8),'nudges RTL scrollLeft toward 0 to clear pinned right col 1');
 });

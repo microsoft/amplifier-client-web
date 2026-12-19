@@ -11,6 +11,7 @@ import {canvasReference,CanvasReferenceLink} from './canvas-links.js';
 import {localFilePath,LocalFileLink,remarkLocalFiles} from './local-file-links.js';
 import {BlockCopy,CopyControl,copySourceBlocks} from './block-copy.js';
 import {GFM_OPTIONS,remarkSafeHtml} from './markdown-plugins.js';
+import {registerStickyTable} from './transcript-overflow.js';
 
 function elementTag(child){
  if(!isValidElement(child))return '';
@@ -42,9 +43,123 @@ function extractTableData(children){
  return {headers,rows};
 }
 
+function hasNonEmptyCells(cells){
+ if(!cells?.length)return true;
+ let hasTextField=false;
+ for(const cell of cells){
+  if(typeof cell?.textContent!=='string')continue;
+  hasTextField=true;
+  if(cell.textContent.trim())return true;
+ }
+ return !hasTextField;
+}
+
+export function shouldStickFirstColumn({overflow,colCount,firstCellWidth,viewportWidth,hasFirstColContent=true}){
+ // Only pin column 1 when horizontal scrolling is active, column 1 has content,
+ // stays compact (<= 30% of viewport and <= 240px), and leaves >= 240px to read.
+ if(!overflow||colCount<2||!hasFirstColContent)return false;
+ if(!(firstCellWidth>0)||!(viewportWidth>0))return false;
+ return firstCellWidth<=Math.min(viewportWidth*0.3,240)&&viewportWidth-firstCellWidth>=240;
+}
+
+export function shouldStickTableHeader({paneHeight,headerHeight,colCount,bodyRowCount,hasHeaderContent=true}){
+ // Keep at least 80% of a >= 360px reading pane unobstructed (guarantees >= 288px).
+ if(!hasHeaderContent||colCount<2||bodyRowCount<2)return false;
+ if(!(paneHeight>=360)||!(headerHeight>0))return false;
+ return headerHeight<=paneHeight*0.2;
+}
+
+const STICKY_HEADER_PANE_SELECTOR='.a-messages, .a-canvas-preview, .a-peer-preview-scroll';
+const STICKY_HEADER_EXCLUDED_ANCESTOR='.a-execution-payload, .a-question-sheet, .a-message-editor';
+
+export function findStickyHeaderPane(element,view){
+ const pane=element?.closest?.(STICKY_HEADER_PANE_SELECTOR);
+ if(!pane||element.closest?.(STICKY_HEADER_EXCLUDED_ANCESTOR))return null;
+ for(let cur=element.parentElement;cur&&cur!==pane;cur=cur.parentElement){
+  const oy=view?.getComputedStyle?.(cur)?.overflowY;
+  if(oy==='auto'||oy==='scroll'||oy==='hidden')return null;
+ }
+ return pane;
+}
+
+function measureColCount(element){
+ const headerCells=element.querySelectorAll?.('thead tr:first-child > *');
+ if(headerCells?.length)return headerCells.length;
+ return element.querySelectorAll?.('tbody tr:first-child > *').length||0;
+}
+
+function stickyStyleVars(headerHeight,firstColWidth){
+ if(!headerHeight&&!firstColWidth)return undefined;
+ const style={};
+ if(headerHeight)style['--a-sticky-header-height']=`${headerHeight}px`;
+ if(firstColWidth)style['--a-sticky-first-width']=`${firstColWidth}px`;
+ return style;
+}
+
+export function ensureFocusClearOfSticky(scrollPane,tableContainer,target,{vertical=false,horizontal=false}={}){
+ if(!scrollPane||!tableContainer||!target||target===scrollPane||target===tableContainer)return;
+ if(typeof target.matches==='function'&&target.matches(':focus')&&!target.matches(':focus-visible'))return;
+ const tbody=tableContainer.querySelector?.('tbody');
+ const thead=tableContainer.querySelector?.('thead');
+ const inBody=!!tbody?.contains?.(target);
+ const inHead=!!thead?.contains?.(target);
+ if(!inBody&&!inHead)return;
+ const targetRect=target.getBoundingClientRect?.();
+ if(!targetRect)return;
+ if(vertical&&inBody){
+  const th=tableContainer.querySelector?.('thead th');
+  const headerBottom=th?.getBoundingClientRect?.().bottom;
+  if(typeof headerBottom==='number'&&targetRect.top<headerBottom){
+   scrollPane.scrollTop=Math.max(0,(scrollPane.scrollTop||0)-(headerBottom-targetRect.top+8));
+  }
+ }
+ if(horizontal){
+  const cell=target.closest?.('td, th');
+  const firstCell=cell?.parentElement?.firstElementChild||tableContainer.querySelector?.('tbody tr > :first-child, thead tr:first-child > :first-child');
+  if(!firstCell||firstCell===cell||firstCell.contains?.(target))return;
+  const firstRect=firstCell.getBoundingClientRect?.();
+  if(!firstRect)return;
+  const dir=scrollPane.ownerDocument?.defaultView?.getComputedStyle?.(scrollPane)?.direction||'ltr';
+  if(dir==='rtl'){
+   if(targetRect.right>firstRect.left){
+    scrollPane.scrollLeft=Math.min(0,(scrollPane.scrollLeft||0)+(targetRect.right-firstRect.left+8));
+   }
+  }else if(targetRect.left<firstRect.right){
+   scrollPane.scrollLeft=Math.max(0,(scrollPane.scrollLeft||0)-(firstRect.right-targetRect.left+8));
+  }
+ }
+}
+
+function measureDialogTableMetrics(element){
+ const clientWidth=element.clientWidth||0,scrollWidth=element.scrollWidth||0;
+ const clientHeight=element.clientHeight||0,scrollHeight=element.scrollHeight||0;
+ const overflow=scrollWidth>clientWidth+1,verticalOverflow=scrollHeight>clientHeight+1;
+ const colCount=measureColCount(element);
+ const firstCellWidth=element.querySelector?.('thead tr:first-child > *, tbody tr:first-child > *')?.getBoundingClientRect?.().width||0;
+ const stickyFirst=shouldStickFirstColumn({
+  overflow,colCount,firstCellWidth,viewportWidth:clientWidth,
+  hasFirstColContent:hasNonEmptyCells(element.querySelectorAll?.('tbody tr > :first-child')),
+ });
+ const rawHeaderHeight=element.querySelector?.('thead')?.getBoundingClientRect?.().height||0;
+ const hasHeaderContent=(element.querySelectorAll?.('thead tr').length||0)===1
+  &&hasNonEmptyCells(element.querySelectorAll?.('thead tr:first-child th'));
+ const bodyRowCount=element.querySelectorAll?.('tbody tr').length||0;
+ const stickyHeader=shouldStickTableHeader({paneHeight:clientHeight,headerHeight:rawHeaderHeight,colCount,bodyRowCount,hasHeaderContent});
+ return {
+  scrollable:overflow||verticalOverflow,
+  stickyHeader,
+  stickyFirst,
+  scrollStart:overflow&&Math.abs(element.scrollLeft||0)>1,
+  scrollTop:verticalOverflow&&(element.scrollTop||0)>1,
+  headerHeight:stickyHeader?Math.ceil(rawHeaderHeight):0,
+  firstColWidth:stickyFirst?Math.ceil(firstCellWidth):0,
+ };
+}
+
 function ExpandedTableDialog({children,tableProps,copyPayload,onClose}){
  const [view,setView]=useState('table');
- const closeRef=useRef(null);
+ const [metrics,setMetrics]=useState({scrollable:false,stickyHeader:false,stickyFirst:false,scrollStart:false,scrollTop:false,headerHeight:0,firstColWidth:0});
+ const closeRef=useRef(null),scrollRef=useRef(null);
  const titleId=useId();
  const {headers,rows}=useMemo(()=>extractTableData(children),[children]);
  const canShowCards=headers.length>=2&&rows.length>0;
@@ -60,6 +175,41 @@ function ExpandedTableDialog({children,tableProps,copyPayload,onClose}){
   document.addEventListener('keydown',onKeyDown,true);
   return()=>document.removeEventListener('keydown',onKeyDown,true);
  },[onClose]);
+
+ useEffect(()=>{
+  if(view!=='table')return;
+  const element=scrollRef.current,win=element?.ownerDocument?.defaultView;
+  if(!element)return;
+  const updateLayout=()=>{
+   const next=measureDialogTableMetrics(element);
+   setMetrics(prev=>prev.scrollable===next.scrollable&&prev.stickyHeader===next.stickyHeader&&prev.stickyFirst===next.stickyFirst&&prev.scrollStart===next.scrollStart&&prev.scrollTop===next.scrollTop&&prev.headerHeight===next.headerHeight&&prev.firstColWidth===next.firstColWidth?prev:next);
+  };
+  const updateScroll=()=>{
+   const overflow=(element.scrollWidth||0)>(element.clientWidth||0)+1;
+   const verticalOverflow=(element.scrollHeight||0)>(element.clientHeight||0)+1;
+   const scrollStart=overflow&&Math.abs(element.scrollLeft||0)>1;
+   const scrollTop=verticalOverflow&&(element.scrollTop||0)>1;
+   setMetrics(prev=>prev.scrollStart===scrollStart&&prev.scrollTop===scrollTop?prev:{...prev,scrollStart,scrollTop});
+  };
+  updateLayout();
+  const observer=win?.ResizeObserver?new win.ResizeObserver(updateLayout):null;
+  observer?.observe(element);
+  if(element.firstElementChild)observer?.observe(element.firstElementChild);
+  const onFocusIn=event=>{
+   const vertical=element.dataset?.stickyHeader==='true';
+   const horizontal=element.dataset?.stickyFirst==='true';
+   if(vertical||horizontal)ensureFocusClearOfSticky(element,element,event.target,{vertical,horizontal});
+  };
+  element.addEventListener?.('scroll',updateScroll,{passive:true});
+  element.addEventListener?.('focusin',onFocusIn);
+  win?.addEventListener('resize',updateLayout);
+  return()=>{
+   observer?.disconnect();
+   element.removeEventListener?.('scroll',updateScroll);
+   element.removeEventListener?.('focusin',onFocusIn);
+   win?.removeEventListener('resize',updateLayout);
+  };
+ },[children,view]);
 
  const target=typeof document!=='undefined'?(document.getElementById('amp-one')||document.body):null;
  if(!target)return null;
@@ -82,13 +232,25 @@ function ExpandedTableDialog({children,tableProps,copyPayload,onClose}){
        React.createElement(X,{'aria-hidden':true})))),
     React.createElement('div',{className:'a-table-dialog-body a-markdown'},
      view==='cards'&&canShowCards
-      ?React.createElement('div',{className:'a-table-cards'},
-        rows.map((cells,rowIndex)=>React.createElement('article',{key:rowIndex,className:'a-table-card'},
-         React.createElement('dl',{className:'a-table-card-list'},
-          cells.map((cell,colIndex)=>React.createElement('div',{key:colIndex,className:'a-table-card-row'},
-           React.createElement('dt',null,headers[colIndex]??`Column ${colIndex+1}`),
-           React.createElement('dd',null,cell)))))))
-      :React.createElement('div',{className:'a-table-dialog-scroll'},
+      ?React.createElement('div',{className:'a-table-dialog-cards-scroll'},
+        React.createElement('div',{className:'a-table-cards'},
+         rows.map((cells,rowIndex)=>React.createElement('article',{key:rowIndex,className:'a-table-card'},
+          React.createElement('dl',{className:'a-table-card-list'},
+           cells.map((cell,colIndex)=>React.createElement('div',{key:colIndex,className:'a-table-card-row'},
+            React.createElement('dt',null,headers[colIndex]??`Column ${colIndex+1}`),
+            React.createElement('dd',null,cell))))))))
+      :React.createElement('div',{
+        ref:scrollRef,
+        className:'a-table-dialog-scroll',
+        tabIndex:metrics.scrollable?0:-1,
+        role:metrics.scrollable?'region':undefined,
+        'aria-label':metrics.scrollable?'Scrollable table':undefined,
+        'data-sticky-header':metrics.stickyHeader?'true':undefined,
+        'data-sticky-first':metrics.stickyFirst?'true':undefined,
+        'data-scroll-start':metrics.scrollStart?'true':undefined,
+        'data-scroll-top':metrics.scrollTop?'true':undefined,
+        style:stickyStyleVars(metrics.headerHeight,metrics.firstColWidth),
+       },
         React.createElement('table',tableProps,children))))),
   target
  );
@@ -123,46 +285,82 @@ function measureBreakoutSpace(element,view){
 
 function MarkdownTable({node,children,copyPayload,...props}){
  const scrollRef=useRef(null),expandRef=useRef(null);
- const [metrics,setMetrics]=useState({overflow:false,wide:false,stickyFirst:false,scrollStart:false,scrollEnd:false});
+ const [metrics,setMetrics]=useState({overflow:false,wide:false,stickyFirst:false,stickyHeader:false,headerHeight:0,firstColWidth:0,scrollStart:false,scrollEnd:false});
  const [expanded,setExpanded]=useState(false);
 
  useEffect(()=>{
   const element=scrollRef.current,view=element?.ownerDocument?.defaultView;
   if(!element)return;
-  const update=()=>{
+  const pane=findStickyHeaderPane(element,view);
+  const updateLayout=()=>{
    const clientWidth=element.clientWidth||0,scrollWidth=element.scrollWidth||0;
    const overflow=scrollWidth>clientWidth+1;
    const offset=Math.abs(element.scrollLeft||0);
    const scrollStart=overflow&&offset>1;
    const scrollEnd=overflow&&offset+clientWidth<scrollWidth-1;
    const tableEl=element.firstElementChild;
-   const colCount=element.querySelectorAll?.('thead tr:first-child th, tbody tr:first-child > *').length||0;
-   const firstCellWidth=element.querySelector?.('thead tr:first-child th, tbody tr:first-child > *')?.getBoundingClientRect?.().width||0;
-   const stickyFirst=overflow&&colCount>=2&&firstCellWidth>0&&firstCellWidth<=clientWidth*0.38;
+   const colCount=measureColCount(element);
+   const firstCellWidth=element.querySelector?.('thead tr:first-child > *, tbody tr:first-child > *')?.getBoundingClientRect?.().width||0;
+   const hasFirstColContent=hasNonEmptyCells(element.querySelectorAll?.('tbody tr > :first-child'));
+   const stickyFirst=shouldStickFirstColumn({overflow,colCount,firstCellWidth,viewportWidth:clientWidth,hasFirstColContent});
+   const activePane=!overflow?findStickyHeaderPane(element,view):null;
+   const rawHeaderHeight=activePane?element.querySelector?.('thead')?.getBoundingClientRect?.().height||0:0;
+   const hasHeaderContent=activePane&&(element.querySelectorAll?.('thead tr').length||0)===1
+    &&hasNonEmptyCells(element.querySelectorAll?.('thead tr:first-child th'));
+   const bodyRowCount=activePane?element.querySelectorAll?.('tbody tr').length||0:0;
+   const stickyHeader=!!activePane&&shouldStickTableHeader({paneHeight:activePane.clientHeight||0,headerHeight:rawHeaderHeight,colCount,bodyRowCount,hasHeaderContent});
+   const headerHeight=stickyHeader?Math.ceil(rawHeaderHeight):0;
+   const firstColWidth=stickyFirst?Math.ceil(firstCellWidth):0;
    const tableWidth=tableEl?.scrollWidth||scrollWidth;
    const space=measureBreakoutSpace(element,view);
    setMetrics(prev=>{
     const wide=shouldBreakoutTable({...space,tableWidth,colCount,prevWide:prev.wide});
-    return prev.overflow===overflow&&prev.wide===wide&&prev.stickyFirst===stickyFirst&&prev.scrollStart===scrollStart&&prev.scrollEnd===scrollEnd
-     ?prev:{overflow,wide,stickyFirst,scrollStart,scrollEnd};
+    return prev.overflow===overflow&&prev.wide===wide&&prev.stickyFirst===stickyFirst&&prev.stickyHeader===stickyHeader&&prev.headerHeight===headerHeight&&prev.firstColWidth===firstColWidth&&prev.scrollStart===scrollStart&&prev.scrollEnd===scrollEnd
+     ?prev:{overflow,wide,stickyFirst,stickyHeader,headerHeight,firstColWidth,scrollStart,scrollEnd};
    });
   };
-  update();
-  const observer=view?.ResizeObserver?new view.ResizeObserver(update):null;
+  const updateScroll=()=>{
+   const clientWidth=element.clientWidth||0,scrollWidth=element.scrollWidth||0;
+   const overflow=scrollWidth>clientWidth+1;
+   const offset=Math.abs(element.scrollLeft||0);
+   const scrollStart=overflow&&offset>1;
+   const scrollEnd=overflow&&offset+clientWidth<scrollWidth-1;
+   setMetrics(prev=>prev.scrollStart===scrollStart&&prev.scrollEnd===scrollEnd?prev:{...prev,scrollStart,scrollEnd});
+  };
+  updateLayout();
+  const observer=view?.ResizeObserver?new view.ResizeObserver(updateLayout):null;
   observer?.observe(element);
   if(element.firstElementChild)observer?.observe(element.firstElementChild);
   const frame=element.closest?.('.a-table-frame');
   if(frame?.parentElement)observer?.observe(frame.parentElement);
   const conversation=frame?.closest?.('.a-conversation[data-chat-width]');
   if(conversation&&conversation!==frame?.parentElement)observer?.observe(conversation);
-  element.addEventListener?.('scroll',update,{passive:true});
-  view?.addEventListener('resize',update);
+  if(pane&&pane!==frame?.parentElement&&pane!==conversation)observer?.observe(pane);
+  element.addEventListener?.('scroll',updateScroll,{passive:true});
+  view?.addEventListener('resize',updateLayout);
   return()=>{
    observer?.disconnect();
-   element.removeEventListener?.('scroll',update);
-   view?.removeEventListener('resize',update);
+   element.removeEventListener?.('scroll',updateScroll);
+   view?.removeEventListener('resize',updateLayout);
   };
  },[children]);
+
+ useEffect(()=>{
+  if(!metrics.stickyHeader&&!metrics.stickyFirst)return;
+  const element=scrollRef.current,view=element?.ownerDocument?.defaultView;
+  if(!element)return;
+  const pane=metrics.stickyHeader?findStickyHeaderPane(element,view):null;
+  const unregister=pane?.classList?.contains?.('a-messages')?registerStickyTable(pane,element):null;
+  const onFocusIn=event=>{
+   if(metrics.stickyHeader&&pane)ensureFocusClearOfSticky(pane,element,event.target,{vertical:true});
+   if(metrics.stickyFirst)ensureFocusClearOfSticky(element,element,event.target,{horizontal:true});
+  };
+  element.addEventListener?.('focusin',onFocusIn);
+  return()=>{
+   element.removeEventListener?.('focusin',onFocusIn);
+   unregister?.();
+  };
+ },[metrics.stickyHeader,metrics.stickyFirst]);
 
  const closeExpanded=()=>{
   setExpanded(false);
@@ -183,8 +381,10 @@ function MarkdownTable({node,children,copyPayload,...props}){
   'data-overflow':metrics.overflow?'true':undefined,
   'data-wide':metrics.wide?'true':undefined,
   'data-sticky-first':metrics.stickyFirst?'true':undefined,
+  'data-sticky-header':metrics.stickyHeader?'true':undefined,
   'data-scroll-start':metrics.scrollStart?'true':undefined,
   'data-scroll-end':metrics.scrollEnd?'true':undefined,
+  style:stickyStyleVars(metrics.headerHeight,metrics.firstColWidth),
  },
   React.createElement('div',{className:'a-table-toolbar'},
    React.createElement('button',{ref:expandRef,type:'button',className:'a-icon a-table-expand','aria-label':'Expand table',title:'Expand table',onClick:()=>setExpanded(true)},

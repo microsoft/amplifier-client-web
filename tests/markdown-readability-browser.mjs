@@ -18,7 +18,7 @@ const ref=process.env.MARKDOWN_READABILITY_SOURCE_REF;
 if(ref&&!/^[a-f0-9]{40}$/.test(ref))throw Error('Use an exact committed source revision');
 await mkdir(out,{recursive:true});
 const hash=value=>createHash('sha256').update(value).digest('hex');
-const files=['src/markdown.js','src/markdown-plugins.js','src/reference.css','src/markdown-content.css','src/chat-presentation.css'];
+const files=['src/markdown.js','src/markdown-plugins.js','src/transcript-overflow.js','src/reference.css','src/markdown-content.css','src/conversation-rail.css','src/chat-presentation.css'];
 const sources=Object.fromEntries(await Promise.all(files.map(async name=>[name,ref?execFileSync('git',['show',`${ref}:${name}`],{cwd:root,encoding:'utf8'}):await readFile(path.join(root,name),'utf8')])));
 const delta=process.env.AMPLIFIER_TEST_APPEARANCE_CSS?await readFile(process.env.AMPLIFIER_TEST_APPEARANCE_CSS,'utf8'):'';
 const report={tier:'SYNTHETIC_PRODUCTION_MARKDOWN_COMPONENT_NOT_HOST_OR_RELEASE_ACCEPTANCE',node:process.version,sourceRef:ref||null,sourceHashes:Object.fromEntries(Object.entries(sources).map(([name,text])=>[name,hash(text)])),fixtureHash:hash(await readFile(new URL('./markdown-readability-fixtures.mjs',import.meta.url))),deltaHash:delta?hash(delta):null,deltaStatus:delta?'SUPPLIED_NOT_VISUALLY_ACCEPTED':'UNRUN_NOT_SUPPLIED',cases:[],pageErrors:[],externalRequests:[]};
@@ -195,6 +195,204 @@ try{
   const firstColPos=await page.locator('.a-table-scroll tbody td:first-child').evaluate(n=>getComputedStyle(n).position);
   assert.equal(firstColPos,'sticky');
   return{cellBr:2,cellUlLi:2,modalTableAndCards:true,escapeRestoresFocus:true,stickyFirst:true};
+ });
+ await check('expanded-modal-2d-sticky-and-shared-first-col-guards',async()=>{
+  // Tall & wide table inside Expand modal: .a-table-dialog-scroll owns BOTH axes so
+  // thead th sticks flush at the top while scrolling down AND col 1 sticks while scrolling right.
+  await page.setViewportSize({width:900,height:640});await show('tallWide',{direction:'ltr',scale:1,scheme:'dark'});
+  await page.getByRole('button',{name:'Expand table',exact:true}).click();
+  const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();
+  const modalScroll=dialog.locator('.a-table-dialog-scroll');
+  await expect(modalScroll).toHaveAttribute('data-sticky-header','true');
+  await expect(modalScroll).toHaveAttribute('data-sticky-first','true');
+  await expect(modalScroll).toHaveAttribute('tabindex','0');
+  const beforeScroll=await modalScroll.evaluate(el=>{
+   const sr=el.getBoundingClientRect(),th=el.querySelector('thead th').getBoundingClientRect();
+   return{scrollHeight:el.scrollHeight,clientHeight:el.clientHeight,scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,headerTopDelta:Math.round(th.top-sr.top)};
+  });
+  assert.ok(beforeScroll.scrollHeight>beforeScroll.clientHeight+100,'modal scroll container vertically overflows');
+  assert.ok(beforeScroll.scrollWidth>beforeScroll.clientWidth+50,'modal scroll container horizontally overflows');
+  await modalScroll.evaluate(el=>{el.scrollTop=320;el.scrollLeft=220});
+  await expect(modalScroll).toHaveAttribute('data-scroll-top','true');
+  await expect(modalScroll).toHaveAttribute('data-scroll-start','true');
+  const afterScroll=await modalScroll.evaluate(el=>{
+   const sr=el.getBoundingClientRect();
+   const corner=el.querySelector('thead th:first-child').getBoundingClientRect();
+   const col2=el.querySelector('thead th:nth-child(2)').getBoundingClientRect();
+   const rowFirst=el.querySelector('tbody tr:nth-child(10) td:first-child').getBoundingClientRect();
+   return{
+    headerTopDelta:Math.round(corner.top-sr.top),
+    col2TopDelta:Math.round(col2.top-sr.top),
+    cornerLeftDelta:Math.round(corner.left-sr.left),
+    rowFirstLeftDelta:Math.round(rowFirst.left-sr.left),
+    scrollPaddingTop:parseFloat(getComputedStyle(el).scrollPaddingTop),
+   };
+  });
+  assert.ok(Math.abs(afterScroll.headerTopDelta)<=2,`modal header stays pinned flush at top (got delta ${afterScroll.headerTopDelta})`);
+  assert.ok(Math.abs(afterScroll.col2TopDelta)<=2,`modal col2 header stays pinned at top (got delta ${afterScroll.col2TopDelta})`);
+  assert.ok(Math.abs(afterScroll.cornerLeftDelta)<=2,`modal corner stays pinned at left (got delta ${afterScroll.cornerLeftDelta})`);
+  assert.ok(Math.abs(afterScroll.rowFirstLeftDelta)<=2,`modal col1 cell stays pinned at left (got delta ${afterScroll.rowFirstLeftDelta})`);
+  assert.ok(afterScroll.scrollPaddingTop>=24,'scroll-padding-top protects focused elements from sticky header');
+  // Short viewport (< 360px scrollport) disables vertical sticky header in the modal.
+  await page.setViewportSize({width:900,height:320});
+  await expect(modalScroll).not.toHaveAttribute('data-sticky-header','true');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  // Over-wide first column (> 240px) disables stickyFirst BOTH inline and in the Expand modal.
+  await page.setViewportSize({width:760,height:700});await show('wideFirstCol',{direction:'ltr',scale:1,scheme:'dark'});
+  const inlineWideFirst=await metrics();
+  assert.equal(inlineWideFirst.overflow,true,'wideFirstCol overflows horizontally');
+  assert.equal(inlineWideFirst.stickyFirst,null,'inline disables stickyFirst when col 1 exceeds 240px / 30%');
+  await page.getByRole('button',{name:'Expand table',exact:true}).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.a-table-dialog-scroll')).not.toHaveAttribute('data-sticky-first','true');
+  await page.keyboard.press('Escape');
+  return{beforeScroll,afterScroll,shortModalDisabledStickyHeader:true,wideFirstColGuarded:true};
+ });
+ await check('inline-sticky-header-fade-mask-canvas-padding-and-focus-guard',async()=>{
+  // 1) Chat .a-messages pane: non-overflowing tall table gets sticky header + overflow-x: clip,
+  //    pins flush at top, suppresses top fade mask while pinned, restores fade after leaving.
+  await page.setViewportSize({width:960,height:760});
+  await show('tallFit',{direction:'ltr',scale:1,scheme:'dark',scope:'messages-pane'});
+  const frame=page.locator('.a-table-frame');
+  const pane=page.locator('.a-messages');
+  await expect(frame).toHaveAttribute('data-sticky-header','true');
+  const clipCheck=await page.locator('.a-table-scroll').evaluate(n=>({ox:getComputedStyle(n).overflowX,oy:getComputedStyle(n).overflowY}));
+  assert.equal(clipCheck.ox,'clip','inline sticky header uses overflow-x: clip');
+  assert.equal(clipCheck.oy,'visible','inline sticky header leaves overflow-y: visible');
+  await pane.evaluate(el=>{el.scrollTop=420});
+  await expect(pane).toHaveAttribute('data-sticky-header-pinned','true');
+  await expect(frame).toHaveAttribute('data-sticky-pinned','true');
+  const chatMid=await pane.evaluate(el=>{
+   const pr=el.getBoundingClientRect(),th=el.querySelector('thead th').getBoundingClientRect();
+   return{thDelta:Math.round(th.top-pr.top),fadeTop:getComputedStyle(el).getPropertyValue('--_a-transcript-fade-top').trim()};
+  });
+  assert.ok(Math.abs(chatMid.thDelta)<=2,`chat sticky header pins flush at pane top (delta ${chatMid.thDelta})`);
+  assert.equal(chatMid.fadeTop,'0px','top fade mask suppresses while table header is pinned');
+  // Focus on an earlier-row link stays unobstructed below the sticky header.
+  const focusGuard=await pane.evaluate(el=>{
+   const link=el.querySelector('tbody a');
+   link.focus();
+   const lr=link.getBoundingClientRect(),hr=el.querySelector('thead th').getBoundingClientRect();
+   return{linkTop:Math.round(lr.top),headerBottom:Math.round(hr.bottom)};
+  });
+  assert.ok(focusGuard.linkTop>=focusGuard.headerBottom-1,`focused link stays clear of sticky header (${focusGuard.linkTop} >= ${focusGuard.headerBottom})`);
+  // Clicking a body cell while pinned must NOT yank scrollTop back to the table top.
+  await pane.evaluate(el=>{el.scrollTop=440});
+  await expect(pane).toHaveAttribute('data-sticky-header-pinned','true');
+  const scrollBeforeClick=await pane.evaluate(el=>Math.round(el.scrollTop));
+  await page.locator('.a-table-scroll tbody tr:nth-child(8) td:nth-child(2)').click();
+  const scrollAfterClick=await pane.evaluate(el=>Math.round(el.scrollTop));
+  assert.equal(scrollAfterClick,scrollBeforeClick,'clicking a body cell while pinned must not jump scrollTop');
+  // Scrolling completely past the table restores the top fade mask.
+  await pane.evaluate(el=>{el.scrollTop=el.scrollHeight});
+  await expect(pane).not.toHaveAttribute('data-sticky-header-pinned','true');
+  await expect(frame).not.toHaveAttribute('data-sticky-pinned','true');
+
+  // 2) Canvas padded pane (.a-canvas-preview { padding: 16px }): top: -16px pins header flush at top.
+  await show('tallFit',{direction:'ltr',scale:1,scheme:'dark',scope:'canvas-pane'});
+  await expect(frame).toHaveAttribute('data-sticky-header','true');
+  const canvasPane=page.locator('.a-canvas-preview');
+  await canvasPane.evaluate(el=>{el.scrollTop=320});
+  const canvasMid=await canvasPane.evaluate(el=>{
+   const pr=el.getBoundingClientRect(),th=el.querySelector('thead th').getBoundingClientRect();
+   return{thDelta:Math.round(th.top-pr.top)};
+  });
+  assert.ok(Math.abs(canvasMid.thDelta)<=2,`canvas sticky header pins flush despite 16px pane padding (delta ${canvasMid.thDelta})`);
+
+  // 3) Execution payload inside .a-messages opts OUT of sticky vertical headers.
+  await show('tallFit',{direction:'ltr',scale:1,scheme:'dark',scope:'execution-pane'});
+  await expect(frame).not.toHaveAttribute('data-sticky-header','true');
+
+  // 4) Single-column table never qualifies for sticky header (colCount must not double-count header + body).
+  await show('singleCol',{direction:'ltr',scale:1,scheme:'dark',scope:'messages-pane'});
+  await expect(frame).not.toHaveAttribute('data-sticky-header','true');
+
+  // 5) Horizontal sticky-first: scrollWidth is invariant before/after scrollStart (inset box-shadow, no border shift),
+  //    header + body col-2 links clear pinned col 1 in LTR, RTL, and Expand modal, AND sweeping viewport width
+  //    across the 30% sticky-first eligibility boundary settles without oscillation.
+  await page.setViewportSize({width:700,height:640});
+  await show('wideWithLinks',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
+  await expect(frame).toHaveAttribute('data-sticky-first','true');
+  const widthBeforeScroll=await page.locator('.a-table-scroll').evaluate(el=>el.scrollWidth);
+  await page.locator('.a-table-scroll').evaluate(el=>{el.scrollLeft=120});
+  await expect(frame).toHaveAttribute('data-scroll-start','true');
+  const widthAfterScroll=await page.locator('.a-table-scroll').evaluate(el=>el.scrollWidth);
+  assert.equal(widthAfterScroll,widthBeforeScroll,'scrollStart must not alter table scrollWidth');
+  const horizFocus=await page.locator('.a-table-scroll').evaluate(el=>{
+   const bodyLink=el.querySelector('tbody tr:first-child td:nth-child(2) a');
+   bodyLink.focus();
+   const blr=bodyLink.getBoundingClientRect(),bFirst=el.querySelector('tbody tr:first-child td:first-child').getBoundingClientRect();
+   el.scrollLeft=140;
+   const headLink=el.querySelector('thead th:nth-child(2) a');
+   headLink.focus();
+   const hlr=headLink.getBoundingClientRect(),hFirst=el.querySelector('thead th:first-child').getBoundingClientRect();
+   return{
+    bodyLeft:Math.round(blr.left),bodyFirstRight:Math.round(bFirst.right),
+    headLeft:Math.round(hlr.left),headFirstRight:Math.round(hFirst.right),
+   };
+  });
+  assert.ok(horizFocus.bodyLeft>=horizFocus.bodyFirstRight-1,`col-2 body link clears pinned col 1 (${horizFocus.bodyLeft} >= ${horizFocus.bodyFirstRight})`);
+  assert.ok(horizFocus.headLeft>=horizFocus.headFirstRight-1,`col-2 header link clears pinned col 1 (${horizFocus.headLeft} >= ${horizFocus.headFirstRight})`);
+
+  // RTL horizontal focus clearance in browser.
+  await show('wideWithLinks',{direction:'rtl',scale:1,scheme:'dark',scope:'chat'});
+  await expect(frame).toHaveAttribute('data-sticky-first','true');
+  const rtlFocus=await page.locator('.a-table-scroll').evaluate(el=>{
+   el.scrollLeft=-140;
+   const bodyLink=el.querySelector('tbody tr:first-child td:nth-child(2) a');
+   bodyLink.focus();
+   const blr=bodyLink.getBoundingClientRect(),bFirst=el.querySelector('tbody tr:first-child td:first-child').getBoundingClientRect();
+   return{bodyRight:Math.round(blr.right),bodyFirstLeft:Math.round(bFirst.left)};
+  });
+  assert.ok(rtlFocus.bodyRight<=rtlFocus.bodyFirstLeft+1,`RTL col-2 link clears pinned right col 1 (${rtlFocus.bodyRight} <= ${rtlFocus.bodyFirstLeft})`);
+
+  // Expand modal horizontal focus clearance + scrolled container focus (no jump).
+  await show('wideWithLinks',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
+  await page.getByRole('button',{name:'Expand table',exact:true}).click();
+  const modalScrollWide=page.getByRole('dialog').locator('.a-table-dialog-scroll');
+  await expect(modalScrollWide).toHaveAttribute('data-sticky-first','true');
+  const modalHorizFocus=await modalScrollWide.evaluate(el=>{
+   el.scrollLeft=140;
+   const headLink=el.querySelector('thead th:nth-child(2) a');
+   headLink.focus();
+   const hlr=headLink.getBoundingClientRect(),hFirst=el.querySelector('thead th:first-child').getBoundingClientRect();
+   return{headLeft:Math.round(hlr.left),headFirstRight:Math.round(hFirst.right)};
+  });
+  assert.ok(modalHorizFocus.headLeft>=modalHorizFocus.headFirstRight-1,`modal col-2 header link clears pinned col 1 (${modalHorizFocus.headLeft} >= ${modalHorizFocus.headFirstRight})`);
+  await page.keyboard.press('Escape');
+
+  // Width-boundary sweep across sticky-first eligibility threshold settles cleanly with zero oscillation.
+  await show('wideWithLinks',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
+  const col1W=await page.locator('.a-table-scroll tbody tr:first-child td:first-child').evaluate(el=>Math.round(el.getBoundingClientRect().width));
+  const boundaryWidth=Math.max(320,Math.round(col1W/0.30)+48);
+  const boundaryTrace=[];
+  for(let w=boundaryWidth-4;w<=boundaryWidth+4;w++){
+   await page.setViewportSize({width:w,height:640});
+   const samples=await page.locator('.a-table-frame').evaluate(async el=>{
+    const seen=[];
+    for(let i=0;i<3;i++){
+     await new Promise(r=>requestAnimationFrame(()=>r()));
+     seen.push(el.getAttribute('data-sticky-first')||'false');
+    }
+    return seen;
+   });
+   assert.equal(new Set(samples.slice(-2)).size,1,`sticky-first settled without oscillation at viewport width ${w}: ${samples.join(',')}`);
+   boundaryTrace.push({w,state:samples.at(-1)});
+  }
+
+  // Focusing the scrolled Expand modal scroll container itself must not jump scrollTop.
+  await page.setViewportSize({width:700,height:640});
+  await show('tallWide',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
+  await page.getByRole('button',{name:'Expand table',exact:true}).click();
+  const modalScroll=page.getByRole('dialog').locator('.a-table-dialog-scroll');
+  await expect(modalScroll).toHaveAttribute('data-sticky-header','true');
+  await modalScroll.evaluate(el=>{el.scrollTop=300});
+  await modalScroll.focus();
+  const modalScrollAfterFocus=await modalScroll.evaluate(el=>Math.round(el.scrollTop));
+  assert.equal(modalScrollAfterFocus,300,'focusing scrolled modal region must not jump scrollTop');
+  await page.keyboard.press('Escape');
+  return{clipCheck,chatMid,focusGuard,scrollAfterClick,canvasMid,executionOptedOut:true,singleColExcluded:true,widthAfterScroll,horizFocus,rtlFocus,modalHorizFocus,boundaryTrace,modalScrollAfterFocus};
  });
  assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.externalRequests,[]);
 }catch(error){report.setupOrFatalFailure=error.stack;process.exitCode=1}

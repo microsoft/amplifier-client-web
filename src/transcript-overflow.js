@@ -2,6 +2,57 @@ import {nearBottomThreshold,SCROLL_APPLIED_EVENT} from './chat-scroll.js';
 
 export const TOP_FADE_TRIGGER=8;
 
+const stickyTablesByPane=new WeakMap();
+const stickyPaneReporters=new WeakMap();
+
+export function registerStickyTable(pane,scrollElement){
+ if(!pane||!scrollElement)return ()=>{};
+ let tables=stickyTablesByPane.get(pane);
+ if(!tables){tables=new Map();stickyTablesByPane.set(pane,tables)}
+ const entry={
+  scrollEl:scrollElement,
+  frame:scrollElement.closest?.('.a-table-frame')||null,
+  th:scrollElement.querySelector?.('thead th')||null,
+ };
+ tables.set(scrollElement,entry);
+ stickyPaneReporters.get(pane)?.();
+ return ()=>{
+  if(entry.frame?.dataset&&'stickyPinned' in entry.frame.dataset)delete entry.frame.dataset.stickyPinned;
+  const current=stickyTablesByPane.get(pane);
+  if(current){
+   current.delete(scrollElement);
+   if(!current.size)stickyTablesByPane.delete(pane);
+  }
+  stickyPaneReporters.get(pane)?.();
+ };
+}
+
+function syncStickyTableHeaders(pane){
+ const tables=stickyTablesByPane.get(pane);
+ if(!tables?.size){
+  if('stickyHeaderPinned' in pane.dataset)delete pane.dataset.stickyHeaderPinned;
+  return;
+ }
+ const paneTop=pane.getBoundingClientRect().top;
+ let anyPinned=false;
+ for(const entry of tables.values()){
+  if(!entry.th||entry.th.isConnected===false)entry.th=entry.scrollEl.querySelector?.('thead th')||null;
+  const sr=entry.scrollEl.getBoundingClientRect?.();
+  const headH=entry.th?.getBoundingClientRect?.().height||0;
+  const pinned=!!(sr&&headH>0&&sr.top<=paneTop+1&&sr.bottom>paneTop+headH);
+  if(entry.frame?.dataset){
+   if(pinned){if(entry.frame.dataset.stickyPinned!=='true')entry.frame.dataset.stickyPinned='true'}
+   else if('stickyPinned' in entry.frame.dataset)delete entry.frame.dataset.stickyPinned;
+  }
+  if(pinned)anyPinned=true;
+ }
+ if(anyPinned){
+  if(pane.dataset.stickyHeaderPinned!=='true')pane.dataset.stickyHeaderPinned='true';
+ }else if('stickyHeaderPinned' in pane.dataset){
+  delete pane.dataset.stickyHeaderPinned;
+ }
+}
+
 function createGutterTracker(pane,view){
  const names=['--_a-transcript-gutter-left','--_a-transcript-gutter-right'];
  const previous=new Map(names.map(name=>[name,{value:pane.style.getPropertyValue(name),priority:pane.style.getPropertyPriority(name)}]));
@@ -54,6 +105,7 @@ export function observeTranscriptOverflow(pane,onAway=()=>{}){
   const remaining=Math.max(0,pane.scrollHeight-pane.clientHeight-pane.scrollTop);
   setDatasetFlag('overflowAbove',pane.scrollTop>TOP_FADE_TRIGGER);
   setDatasetFlag('overflowBelow',remaining>1);
+  syncStickyTableHeaders(pane);
   gutters.update();
   const away=remaining>cachedNearBottom;
   if(away!==lastAway){lastAway=away;onAway(away)}
@@ -101,11 +153,13 @@ export function observeTranscriptOverflow(pane,onAway=()=>{}){
  view.addEventListener('blur',queueIframeFocus);
  view.addEventListener('focus',queueIframeFocus);
 
+ stickyPaneReporters.set(pane,schedule);
  report();
  queueIframeFocus();
 
  return ()=>{
   disposed=true;
+  if(stickyPaneReporters.get(pane)===schedule)stickyPaneReporters.delete(pane);
   view.cancelAnimationFrame(frame);frame=0;
   view.cancelAnimationFrame(iframeFocusFrame);iframeFocusFrame=0;
   resize.disconnect();
@@ -119,6 +173,7 @@ export function observeTranscriptOverflow(pane,onAway=()=>{}){
   delete pane.dataset.overflowAbove;
   delete pane.dataset.overflowBelow;
   delete pane.dataset.transcriptIframeFocus;
+  if('stickyHeaderPinned' in pane.dataset)delete pane.dataset.stickyHeaderPinned;
   gutters.restore();
  };
 }
