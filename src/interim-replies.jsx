@@ -72,7 +72,7 @@ export function ConversationWork({row,data,state,act,dispatch,session,working,re
  return <>
   <WorkTimeline row={row} items={row.items} data={data} state={state} act={act}
    renderMessage={message=>message.streaming?<StreamingMessage session={session} state={state} embedded/>:<>{renderMessage?renderMessage({id:message.id,message},{workEmbedded:!!row.voiceWork,omitMedia:true}):<MessageEntry message={message} session={session} state={state} act={act} dispatch={dispatch} working={working} workEmbedded={!!row.voiceWork} omitMedia/>}{outputs(message)}</>}/>
-  {(row.interim||row.voiceWork)&&!open&&row.outputs.map(output=>
-   <React.Fragment key={output.message.id}>{outputs(output.message)}</React.Fragment>)}
+  {(row.interim||row.voiceWork)&&!open&&row.items.filter(item=>item.message&&!item.message.streaming).map(({message})=>
+   <React.Fragment key={message.id}>{outputs(message)}</React.Fragment>)}
  </>;
 }

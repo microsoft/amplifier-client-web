@@ -21,32 +21,17 @@ export function foldInterimRows(rows,data,enabled,{deferred=new Set(),revealId=n
  });
  for(const row of rows){
   // Voice work is placed by exact input ownership before this optional fold.
-  const message=row.kind==='message'?row.message:null;
-  const owned=row.kind==='message'&&!isVoiceWorkMessage(message)&&interimResponse(message);
-  const response=owned&&!deferred.has(owned.generationId)?owned:null;
-  if(response){
+  const response=row.kind==='message'&&!isVoiceWorkMessage(row.message)&&interimResponse(row.message);
+  if(response&&!deferred.has(response.generationId)){
    if(!group||group.generationId!==response.generationId){
     const previous=result.at(-1),work=previous?.kind==='work'&&!previous.interim&&!previous.voiceWork&&compatible(previous.items,response)?result.pop():null;
     group={kind:'work',interim:true,id:`interim:${response.generationId}:${row.id}`,
      generationId:response.generationId,response,items:[...(work?.items||[])],outputs:[],reveal:false};
-    // Keep the group anchored where its work began; a later message in the
-    // same generation must not drag the card after prose it also owns.
-    if(work||previous?.kind==='message')result.push(group);
-    else{
-     // Re-anchor at the first owned turn placement so the card stays in
-     // position instead of floating after messages that precede its items.
-     const first=row.items?.[0]?.turnId||row.items?.[0]?.message?.id;
-     const anchor=result.findIndex(candidate=>candidate.items?.some(item=>item.turnId===first||item.message?.id===first));
-     if(anchor>=0)result.splice(anchor,0,group);else result.push(group);
-    }
+    result.push(group);
    }
-   group.items.push({message});
+   group.items.push({message:row.message});
    if(row.id===revealId)group.reveal=true;
-  }else if(message&&group&&owned?.generationId===group.generationId){
-   // Later prose from the same generation is owned by the group: fold it in
-   // so collapsed updates occupy no separate layout space.
-   group.items.push({message});
-  }else if(row.kind==='artifacts'&&group&&group.items.some(item=>item.message?.id===row.message.id)){
+  }else if(row.kind==='artifacts'&&group?.items.some(item=>item.message?.id===row.message.id)){
    // Keep the original output association outside the collapsed prose.
    group.outputs.push(row);
   }else if(row.kind==='work'&&!row.voiceWork&&group&&compatible(row.items,group.response)){
@@ -83,9 +68,16 @@ export function groupForMessage(rows,id){
 }
 
 // A collapsed interim group is a one-line receipt: its updates are hidden by
-// the user's preference, so their prose must not reserve layout height.
+// the user's preference, so their prose must not reserve layout height. Only a
+// fully settled group qualifies -- any streaming message, any referenced turn
+// that cannot be resolved, or any running/failed turn keeps the full card so a
+// live or error state is never hidden inside a collapsed receipt.
+const INTERIM_COMPACT_FAILURES=new Set(['failed','error','cancelled','interrupted','stopped']);
 export function interimCompact(data,items){
- const turns=items.filter(item=>item.turnId).map(item=>data.turns.find(turn=>turn.id===item.turnId)).filter(Boolean);
- return items.some(item=>item.message&&!item.message.streaming)&&
-  !turns.some(turn=>isRunning(turn)||['failed','error','cancelled','interrupted'].includes(turn.phase||turn.status));
+ const turns=items.filter(item=>item.turnId).map(item=>data.turns.find(turn=>turn.id===item.turnId));
+ const messages=items.filter(item=>item.message);
+ if(messages.length===0||messages.some(item=>item.message.streaming))return false;
+ // An unresolved referenced turn means the group is not fully settled.
+ if(turns.some(turn=>!turn))return false;
+ return !turns.some(turn=>isRunning(turn)||INTERIM_COMPACT_FAILURES.has(turn.status||turn.phase));
 }

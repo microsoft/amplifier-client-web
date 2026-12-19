@@ -261,7 +261,7 @@ try{
  // Sandboxed hosts pin the system browser with hardened single-process flags;
  // other machines fall back to the Playwright-managed chromium, unmodified.
  const fArgs=['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage'];
- const fPath=process.env.F_CHROMIUM||(process.env.F_SANDBOXED===true?'/usr/bin/chromium':null);
+ const fPath=process.env.F_CHROMIUM||((process.env.F_SANDBOXED==='true'||process.env.F_SANDBOXED==='1')?'/usr/bin/chromium':null);
  browser=await chromium.launch({headless:true,...(fPath?{executablePath:fPath,args:fArgs}:{})});
  page=await browser.newPage({viewport:{width:Number(process.env.F_WIDTH||390),height:1100},reducedMotion:'reduce',acceptDownloads:true});page.setDefaultTimeout(4500);page.on('pageerror',error=>report.pageErrors.push(error.message));
  await page.route('**/*',async route=>{
