@@ -4,7 +4,7 @@ import {workGroups} from '../work-status.js';
 export function navigationResources(state,sidebarVisible=true,supportsStatus=true){
  const view=state?.view||{},surface=view.workSurface||'chat';
  const resources=!sidebarVisible?[]:supportsStatus&&view.navMode==='status'
-  ?Object.entries(workGroups).filter(([kind])=>!(view.navStatusCollapsed||[]).includes(kind)).map(([,group])=>group.resource)
+  ?Object.entries(workGroups).filter(([kind])=>kind==='unread'||!(view.navStatusCollapsed||[]).includes(kind)).map(([,group])=>group.resource)
   :['pinnedNavigation','recentNavigation','workspaceShortcuts'];
  if(surface==='home')resources.push('workHome','workspaceShortcuts');
  if(surface==='chats')resources.push('sidebarSearch');
@@ -18,4 +18,27 @@ export function navigationResources(state,sidebarVisible=true,supportsStatus=tru
 
 export function hasNavigationResource(snapshot,resource){
  return Array.isArray(snapshot?.navigationResources)&&snapshot.navigationResources.includes(resource);
+}
+
+export function statusGroupBadgeCount(state,kind,closed,requested=0){
+ const group=workGroups[kind];
+ if(!group||kind==='idle')return null;
+ const scope=state?.workHomePinnedScope||'all';
+ const isCovered=resource=>hasNavigationResource(state,resource)&&!state?.navigationResourcePending?.[resource];
+ const page=state?.[group.resource];
+ if(!closed){
+  return isCovered(group.resource)&&page&&!page.unavailable&&page.requestedIndex===requested&&page.workScope===scope
+   &&Number.isSafeInteger(page.total)&&page.total>=0?page.total:null;
+ }
+ if(isCovered(group.resource)&&page&&!page.unavailable&&page.workScope===scope){
+  return Number.isSafeInteger(page.total)&&page.total>0?page.total:null;
+ }
+ for(const peerGroup of Object.values(workGroups)){
+  if(!isCovered(peerGroup.resource))continue;
+  const peer=state?.[peerGroup.resource];
+  if(!peer||peer.unavailable||peer.workScope!==scope||!peer.activityCounts||typeof peer.activityCounts!=='object')continue;
+  const count=peer.activityCounts[kind];
+  return Number.isSafeInteger(count)&&count>0?count:null;
+ }
+ return null;
 }

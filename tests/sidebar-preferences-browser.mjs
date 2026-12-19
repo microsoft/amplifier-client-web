@@ -195,6 +195,10 @@ try{
   await idle.getByRole('button',{name:'Show more pick up again chats',exact:true}).click();
   for(const kind of ['attention','idle'])await nav.locator(`[data-status-group="${kind}"] .a-sidebar-section-heading button`).click();
   await expect.poll(async()=> (await saved(page))?.navStatusCollapsed).toEqual(['attention','idle']);
+  const unreadHeading=nav.locator('[data-status-group="unread"] .a-sidebar-section-heading button');
+  await unreadHeading.click();
+  await expect(unreadHeading).toHaveAttribute('aria-expanded','false');
+  await expect.poll(async()=> (await saved(page))?.navStatusCollapsed).toEqual(['attention','idle']);
   await expect.poll(async()=> (await saved(page))?.navSectionsCollapsed).toEqual(['pinned','workspaces','recent']);
   await expect.poll(async()=> (await saved(page))?.navAge).toBe('14d');
   await expect(nav.locator('.a-instance-footer-label')).toHaveCount(0);
@@ -207,6 +211,7 @@ try{
   currentCase='reload restore';
   await page.reload();await visibleRail(nav);
   await expect(nav.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(nav.locator('[data-status-group="unread"] .a-sidebar-section-heading button')).toHaveAttribute('aria-expanded','true');
   await expect(age).toHaveAttribute('aria-valuetext','Within the last 14 days');
   assert.deepEqual(await saved(page),expected);
   currentCase='runtime restart restore';

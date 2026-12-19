@@ -107,3 +107,20 @@ test('browser-wide navigation overrides old per-chat restore and starting defaul
   assert.deepEqual(plan.actions.map(row=>row.action),['canvas.visibility']);
  }
 });
+test('unread status group is never persisted or restored collapsed while other groups and expanded state survive',()=>{
+ assert.deepEqual(sidebarPreferencePatch({navStatusCollapsed:['unread'],navStatusExpanded:['unread','working']}),
+  {navStatusCollapsed:[],navStatusExpanded:['unread','working']});
+ assert.deepEqual(sidebarPreferencePatch({navStatusCollapsed:['unread','attention','idle','unread']}),
+  {navStatusCollapsed:['attention','idle']});
+ assert.deepEqual(sidebarPreferencePatch({navStatusCollapsed:['unread','unknown']}),{});
+ const storage=store(),owner=createSidebarPreferences({storage:()=>storage});
+ save(owner,{navMode:'status',navStatusCollapsed:['unread','idle'],navStatusExpanded:['unread']});
+ assert.deepEqual(owner.read(client),{navMode:'status',navStatusCollapsed:['idle'],navStatusExpanded:['unread']});
+ assert.deepEqual(JSON.parse([...storage.rows.values()][0]),{navMode:'status',navStatusCollapsed:['idle'],navStatusExpanded:['unread']});
+ // Legacy localStorage records containing ['unread'] normalize on read without dropping other fields.
+ storage.setItem('amplifier.sidebar.v1:'+client.historyScope,JSON.stringify({navMode:'status',navStatusCollapsed:['unread'],navSectionsCollapsed:['workspaces']}));
+ const fresh=createSidebarPreferences({storage:()=>storage});
+ assert.deepEqual(fresh.read(client),{navMode:'status',navStatusCollapsed:[],navSectionsCollapsed:['workspaces']});
+ storage.setItem('amplifier.sidebar.v1:'+client.historyScope,JSON.stringify({navMode:'status',navStatusCollapsed:['unread','attention','idle']}));
+ assert.deepEqual(createSidebarPreferences({storage:()=>storage}).read(client),{navMode:'status',navStatusCollapsed:['attention','idle']});
+});

@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {transformSync} from 'esbuild';
 import {activityFor,relativeActivity,sessionIdentity} from '../src/navigation-presentation.js';
-import {hasNavigationResource} from '../src/shell/navigation-demand.js';
+import {hasNavigationResource,statusGroupBadgeCount} from '../src/shell/navigation-demand.js';
 import {workGroups} from '../src/work-status.js';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
@@ -29,7 +29,7 @@ const compiled=transformSync([
 ].join('\n'),{loader:'jsx',format:'cjs',jsx:'transform',sourcefile:'sidebar-leaves.source.jsx'}).code;
 const opaque=()=>null;
 const dependencies={
- activityFor,relativeActivity,sessionIdentity,hasNavigationResource,workGroups,
+ activityFor,relativeActivity,sessionIdentity,hasNavigationResource,statusGroupBadgeCount,workGroups,
  ...Object.fromEntries([
   'MessageCircle','Check','RefreshCw','X','Pin','Pencil','ArrowUpRight','Trash2','ChevronRight',
   'NavigationStatus','CopyDetail','DependencyWaitingContent','ArchiveButton','ChatRow','NavigationResourceStatus',
@@ -482,4 +482,24 @@ test('Status: an older failed ACK cannot cancel the newer page return',async()=>
   second.resolve({accepted:true});await microtasks();
   assert.equal(f.document.focusCalls.length,1);
  }finally{f.unit.unmount()}
+});
+test('Status: collapsed non-idle groups render positive count badges from covered unread or peer activityCounts',()=>{
+ const document=focusDocument(),unit=sourceUnit('StatusGroup',document);
+ try{
+  const unreadPage={items:[],total:2,pages:1,index:0,requestedIndex:0,start:0,end:2,workScope:'all',
+   activityCounts:{attention:1,unread:2,working:0,idle:4}};
+  const model={state:{navigationResourceScope:['client','chats'],generation:1,workHomePinnedScope:'all',
+   navigationResources:['workStatusUnread'],workStatusUnread:unreadPage},refreshResources(){}};
+  const navigation={sidebarView:{navStatusCollapsed:['unread','attention','working','idle']},updateSidebar:()=>{}};
+  unit.render({kind:'unread',model,navigation,now:2});
+  const unreadBadge=one(unit.tree,node=>node.type==='small','collapsed unread badge');
+  assert.equal(text(unreadBadge),'2');
+  unit.render({kind:'attention',model,navigation,now:2});
+  const attentionBadge=one(unit.tree,node=>node.type==='small','collapsed attention badge');
+  assert.equal(text(attentionBadge),'1');
+  unit.render({kind:'working',model,navigation,now:2});
+  assert.equal(elements(unit.tree).filter(node=>node.type==='small').length,0,'zero count omits collapsed badge');
+  unit.render({kind:'idle',model,navigation,now:2});
+  assert.equal(elements(unit.tree).filter(node=>node.type==='small').length,0,'idle omits badge');
+ }finally{unit.unmount()}
 });
