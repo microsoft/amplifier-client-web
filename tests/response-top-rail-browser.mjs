@@ -153,6 +153,7 @@ const browser=await chromium.launch({
 
 try{
  const page=await browser.newPage({viewport:{width:1440,height:820}});
+ await page.emulateMedia({reducedMotion:'no-preference'});
  page.on('pageerror',e=>errors.push(e.stack||e.message));
  await page.addInitScript(installFixtureEvents);
  await page.goto(server.origin);
@@ -183,19 +184,37 @@ try{
   assert.ok(wideGeom.spine.left>=wideGeom.convRailRect.right,'spine must clear visible ConversationRail');
  }
 
- // Clicking spine cap scrolls cleanly to top of assistant response (NOT user prompt above) and hides rail.
+ // Clicking spine cap smoothly glides (eased over ~190-340ms under standard motion)
+ // to top of assistant response (NOT user prompt above) and hides rail.
  const capCenter={x:wideGeom.cap.left+wideGeom.cap.width/2,y:wideGeom.cap.top+wideGeom.cap.height/2};
+ await page.evaluate(()=>{
+  const p=document.querySelector('.a-messages');
+  window.__scrollTrace=[Math.round(p.scrollTop)];
+  window.__scrollTraceHandler=()=>window.__scrollTrace.push(Math.round(p.scrollTop));
+  p.addEventListener('scroll',window.__scrollTraceHandler,{passive:true});
+ });
  await page.mouse.click(capCenter.x,capCenter.y);
  await expect(rail).toHaveCount(0);
  await expect(jumpBottom).toHaveCount(1);
- const landed=await page.evaluate(()=>{
+ await expect.poll(()=>page.evaluate(()=>{
   const p=document.querySelector('.a-messages').getBoundingClientRect();
   const a=document.querySelector('article[data-message-id="a-2"]').getBoundingClientRect();
+  return Math.abs(Math.round(a.top-p.top)-16)<=4;
+ })).toBe(true);
+ const landed=await page.evaluate(()=>{
+  const p=document.querySelector('.a-messages');
+  p.removeEventListener('scroll',window.__scrollTraceHandler);
+  const pRect=p.getBoundingClientRect();
+  const a=document.querySelector('article[data-message-id="a-2"]').getBoundingClientRect();
   const u=document.querySelector('article[data-message-id="u-2"]').getBoundingClientRect();
-  return {articleOffset:Math.round(a.top-p.top),userTop:Math.round(u.top-p.top)};
+  const trace=[...new Set(window.__scrollTrace)];
+  const start=trace[0],end=Math.round(p.scrollTop);
+  const intermediates=trace.filter(v=>v<start-20&&v>end+20);
+  return {articleOffset:Math.round(a.top-pRect.top),userTop:Math.round(u.top-pRect.top),intermediates:intermediates.length,trace};
  });
  assert.ok(Math.abs(landed.articleOffset-16)<=4,`expected assistant top near 16px scroll padding, got ${landed.articleOffset}`);
  assert.ok(landed.userTop<0,'target should be assistant response top, not the preceding user prompt');
+ assert.ok(landed.intermediates>=2,`standard motion should ease across intermediate frames, got trace=${JSON.stringify(landed.trace)}`);
 
  // 2. Wheel forwarding: leave pointer right where cap reappears and wheel down continuously -> pane never stalls!
  let prevTop=await pane.evaluate(el=>el.scrollTop);
@@ -206,9 +225,28 @@ try{
  }
  await expect(rail).toHaveAttribute('data-mode','spine');
 
- // Clicking the vertical spine track jumps back to top.
+ // Clicking the vertical spine track smoothly glides back to top; double-clicking the cap
+ // mid-glide (second click landing on pane after rail unmounts) must still finish cleanly at 16px!
  await page.locator('.a-response-spine-track').click();
  await expect(rail).toHaveCount(0);
+ await expect.poll(()=>page.evaluate(()=>{
+  const p=document.querySelector('.a-messages').getBoundingClientRect();
+  const a=document.querySelector('article[data-message-id="a-2"]').getBoundingClientRect();
+  return Math.abs(Math.round(a.top-p.top)-16)<=2;
+ })).toBe(true);
+
+ await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
+ await expect(rail).toHaveAttribute('data-mode','spine');
+ const dblBox=await button.boundingBox();
+ await page.mouse.click(dblBox.x+dblBox.width/2,dblBox.y+dblBox.height/2);
+ // Second click fires as rail hides so pointerdown lands on pane — glide must still finish cleanly at 16px.
+ await expect(rail).toHaveCount(0);
+ await page.mouse.click(dblBox.x+dblBox.width/2,dblBox.y+dblBox.height/2);
+ await expect.poll(()=>page.evaluate(()=>{
+  const p=document.querySelector('.a-messages').getBoundingClientRect();
+  const a=document.querySelector('article[data-message-id="a-2"]').getBoundingClientRect();
+  return Math.abs(Math.round(a.top-p.top)-16)<=2;
+ })).toBe(true);
 
  // 3. Short response (~256px, fits on screen) scrolled partway off-screen with >64px still visible stays hidden!
  await pane.evaluate(el=>{
@@ -324,6 +362,11 @@ try{
  await expect(rail).toHaveAttribute('data-mode','spine');
  await button.click();
  await expect(rail).toHaveCount(0);
+ await expect.poll(()=>page.evaluate(()=>{
+  const p=document.querySelector('.a-messages').getBoundingClientRect();
+  const a=document.querySelector('article[data-stream-id="stream-live-1"]').getBoundingClientRect();
+  return Math.abs(Math.round(a.top-p.top)-16)<=4;
+ })).toBe(true);
  const beforeStreamMore=await pane.evaluate(el=>({top:el.scrollTop,height:el.scrollHeight}));
  const appendedText=streamChat.streaming+'\n\n### Streamed appendix\n\n'+'Fresh live tokens arriving while reading the top. '.repeat(24);
  state={
@@ -338,9 +381,12 @@ try{
  assert.ok(Math.abs(topAfterMoreTokens-beforeStreamMore.top)<=4,`streaming must not yank scrollTop back to bottom (${beforeStreamMore.top} -> ${topAfterMoreTokens})`);
  await expect(jumpBottom).toHaveCount(1);
 
- // Scroll back to bottom of stream so spine is visible, then finalize into persisted article with SAME ID ('stream-live-1')!
+ // Scroll back to bottom of stream, activate via keyboard (Alt+ArrowUp), and finalize stream into
+ // persisted article with SAME ID ('stream-live-1') MID-GLIDE -> glide finishes at 16px AND transfers focus!
  await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
  await expect(rail).toHaveAttribute('data-mode','spine');
+ await page.evaluate(()=>document.activeElement?.blur());
+ await page.keyboard.press('Alt+ArrowUp');
  state={
   ...state,
   revision:state.revision+1,
@@ -350,9 +396,13 @@ try{
  };
  await page.evaluate(s=>window.emitState(s),snapshot());
  await expect(page.locator('article[data-message-id="stream-live-1"]')).toBeVisible();
- await expect(rail).toHaveAttribute('data-mode','spine');
- await button.click();
  await expect(rail).toHaveCount(0);
+ await expect.poll(()=>page.evaluate(()=>{
+  const p=document.querySelector('.a-messages').getBoundingClientRect();
+  const a=document.querySelector('article[data-message-id="stream-live-1"]').getBoundingClientRect();
+  return Math.abs(Math.round(a.top-p.top)-16)<=2;
+ })).toBe(true);
+ assert.equal(await page.evaluate(()=>document.activeElement?.dataset?.messageId),'stream-live-1','mid-glide same-ID stream finalization should preserve keyboard focus on the finalized article');
 
  // 8. Resize focus preservation (spine -> pill keeps button focused) + Space activation + wheel over pill.
  state={...state,revision:state.revision+1,selectedSessionId:'chat-long'};
@@ -379,8 +429,36 @@ try{
  await expect(rail).toHaveCount(0);
  assert.equal(await page.evaluate(()=>document.activeElement?.dataset?.messageId),'a-2');
 
+ // 9. Reduced motion (Appearance -> Motion / prefers-reduced-motion: reduce) jumps immediately without intermediate frames.
+ await page.setViewportSize({width:1440,height:820});
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
+ await expect(rail).toHaveAttribute('data-mode','spine');
+ const reducedResult=await page.evaluate(async()=>{
+  const p=document.querySelector('.a-messages');
+  const start=Math.round(p.scrollTop);
+  const trace=[start];
+  const handler=()=>trace.push(Math.round(p.scrollTop));
+  p.addEventListener('scroll',handler,{passive:true});
+  document.querySelector('[data-part="response-top-button"]').click();
+  const immediateTop=Math.round(p.scrollTop);
+  const a=document.querySelector('article[data-message-id="a-2"]').getBoundingClientRect();
+  const pRect=p.getBoundingClientRect();
+  const articleOffset=Math.round(a.top-pRect.top);
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  const finalTop=Math.round(p.scrollTop);
+  p.removeEventListener('scroll',handler);
+  const intermediates=[...new Set(trace)].filter(v=>v<start-20&&v>finalTop+20);
+  return {start,immediateTop,finalTop,articleOffset,intermediates};
+ });
+ assert.ok(reducedResult.immediateTop<reducedResult.start-200,'reduced motion should jump immediately on click');
+ assert.ok(Math.abs(reducedResult.articleOffset-16)<=4,`reduced motion should land synchronously at 16px, got ${reducedResult.articleOffset}`);
+ assert.equal(reducedResult.finalTop,reducedResult.immediateTop,'reduced motion should not continue animating after click');
+ assert.deepEqual(reducedResult.intermediates,[],'reduced motion must have zero intermediate scroll positions');
+ await expect(rail).toHaveCount(0);
+
  assert.deepEqual(errors,[]);
- console.log('response-top-rail-browser: all wide spine, wheel-forwarding, wide-table, short-reply, streaming-finalization, keyboard/modal, and narrow pill checks passed');
+ console.log('response-top-rail-browser: all wide spine, smooth-scroll, reduced-motion, wheel-forwarding, wide-table, short-reply, streaming-finalization, keyboard/modal, and narrow pill checks passed');
 }finally{
  await browser.close();
  await server.close();
