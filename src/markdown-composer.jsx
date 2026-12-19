@@ -1,10 +1,10 @@
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Link,Bold,Italic,Code,Strikethrough,Lightbulb} from 'lucide-react';
+import {Link,Bold,Italic,Code,Strikethrough,Lightbulb,IndentIncrease,IndentDecrease,Square,SquareCheck} from 'lucide-react';
 import 'prosemirror-view/style/prosemirror.css';
 import {EditorView} from 'prosemirror-view';
 import {Selection,TextSelection} from 'prosemirror-state';
-import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,pastePlainText,isPlainPasteSelection,composerClipboard,composerFormat,composerMarkAvailable,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark} from './markdown-composer.js';
+import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,pastePlainText,isPlainPasteSelection,composerClipboard,composerFormat,composerListState,composerMarkAvailable,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark,indentComposerList,outdentComposerList,toggleComposerTask} from './markdown-composer.js';
 import {composerReturnEvents,composingReturn} from './composer-return.js';
 import {ComposerReturnHelp,useComposerReturn} from './composer-return-preference.jsx';
 import {quoteNodeView,refreshQuoteControls} from './composer-quote-view.js';
@@ -46,7 +46,7 @@ function restoreComposerSelection(doc,saved){
 
 export function MarkdownComposer({value,document:documentValue,onChange,onSend,onFiles,onReveal,onQuoteRemoved,quoteApi,controlRef,positionStore,positionKey,disabled=false,readOnly=false,pasteDisabled=false,editorRef,returnHelpId:providedReturnHelpId,ariaLabel='Message Amplifier',suggestion=null,onSuggestionSupersede,onComposing}){
  const host=useRef(null),editor=useRef(null),latest=useRef(null),published=useRef(value),publishedDocument=useRef(documentValue);
- const toolbar=useRef(null),refresh=useRef(()=>{}),dismissed=useRef(null),toolbarFocusRequested=useRef(null);
+ const toolbar=useRef(null),listBar=useRef(null),refresh=useRef(()=>{}),dismissed=useRef(null),toolbarFocusRequested=useRef(null);
  const pendingRestore=useRef(null),restoreFrame=useRef(null),applyingRestore=useRef(false),applySavedPosition=useRef(()=>{});
  const insertionMode=useRef('caret');
  const composing=useRef(false),modifiedKeyDown=useRef(false),plainPasteUntil=useRef(0),previewId=useId(),suggestionHelpId=useId(),suggestionPreview=useRef(null);
@@ -70,7 +70,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   media.addEventListener?.('change',sync);
   return()=>media.removeEventListener?.('change',sync);
  },[]);
- const [selection,setSelection]=useState(null),[linkOpen,setLinkOpen]=useState(false),[link,setLink]=useState(''),[linkError,setLinkError]=useState('');
+ const [selection,setSelection]=useState(null),[caretList,setCaretList]=useState(null),[linkOpen,setLinkOpen]=useState(false),[link,setLink]=useState(''),[linkError,setLinkError]=useState('');
  useLayoutEffect(()=>{
   if(selection&&toolbar.current)return observeComposerToolbar(toolbar.current,selection);
  },[selection,linkOpen,linkError]);
@@ -182,7 +182,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     },
     keyup(view,event){modifiedKeyDown.current=false;view.domObserver?.flush?.();savePosition(view);returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
     input(view,event){modifiedKeyDown.current=false;returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
-    blur(view,event){modifiedKeyDown.current=false;plainPasteUntil.current=0;view.domObserver?.flush?.();savePosition(view);latest.current.onSuggestionSupersede?.('editor-input-end');return returnEvents.release(view,event);},
+    blur(view,event){modifiedKeyDown.current=false;plainPasteUntil.current=0;view.domObserver?.flush?.();savePosition(view);if(!toolbar.current?.contains(event.relatedTarget)&&!listBar.current?.contains(event.relatedTarget))setCaretList(null);latest.current.onSuggestionSupersede?.('editor-input-end');return returnEvents.release(view,event);},
     compositionstart(){modifiedKeyDown.current=false;returnEvents.release();composing.current=true;latest.current.onComposing?.(true);invalidateSuggestion('editor-change');return false},
     compositionend(){composing.current=false;invalidateSuggestion('editor-change');latest.current.onComposing?.(false);return false},
     contextmenu(){
@@ -271,7 +271,14 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   let frame;
   const update=()=>{
    const {from,to,empty}=view.state.selection,key=from+':'+to;
-   const focused=view.hasFocus()||toolbar.current?.contains(document.activeElement);
+   const focused=view.hasFocus()||toolbar.current?.contains(document.activeElement)||listBar.current?.contains(document.activeElement);
+   const list=editable()&&focused&&empty?composerListState(view.state):null;
+   setCaretList(prev=>{
+    const next=list?.inList?list:null;
+    if(!prev&&!next)return prev;
+    if(prev&&next&&prev.inList===next.inList&&prev.canIndent===next.canIndent&&prev.canOutdent===next.canOutdent&&prev.isTask===next.isTask&&prev.checked===next.checked)return prev;
+    return next;
+   });
    if(empty||!editable()||!focused||!composerSelectionEditable(view.state)||dismissed.current===key){toolbarFocusRequested.current=null;setSelection(null);if(empty||!focused)setLinkOpen(false);return;}
    const a=view.coordsAtPos(from),b=view.coordsAtPos(to),bounds=view.dom.getBoundingClientRect();
    if(b.bottom<bounds.top||a.top>bounds.bottom){toolbarFocusRequested.current=null;setSelection(null);return;}
@@ -336,7 +343,11 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  },[value,documentValue]);
  const dismiss=()=>{const view=editor.current;dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);view.focus();};
  const mark=name=>toggleComposerMark(editor.current,name);
- return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom,()=>editor.current?.focus())}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span>{' '}<button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} aria-keyshortcuts={coarsePointer?'Space':'Tab'} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>{coarsePointer?'Space':'Tab'}</kbd></button></div>}</div>{ghost&&<span className="a-sr-only" id={suggestionHelpId} data-private="true">{`Suggested message: ${ghost.text}. Press ${coarsePointer?'Space':'Tab'} to use.`}</span>}{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{selection&&!disabled&&!readOnly&&createPortal(
+ return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom,()=>editor.current?.focus())}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span>{' '}<button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} aria-keyshortcuts={coarsePointer?'Space':'Tab'} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>{coarsePointer?'Space':'Tab'}</kbd></button></div>}</div>{coarsePointer&&caretList&&!selection&&!disabled&&!readOnly&&<div ref={listBar} role="toolbar" aria-label="List controls" className="a-composer-list-bar" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();editor.current?.focus();}}}>
+  <button type="button" aria-label="Outdent list item" disabled={!caretList.canOutdent} onMouseDown={e=>e.preventDefault()} onClick={()=>outdentComposerList(editor.current)}><IndentDecrease size={18}/><span>Outdent</span></button>
+  <button type="button" aria-label="Indent list item" disabled={!caretList.canIndent} onMouseDown={e=>e.preventDefault()} onClick={()=>indentComposerList(editor.current)}><IndentIncrease size={18}/><span>Indent</span></button>
+  {caretList.isTask&&<button type="button" aria-label={caretList.checked?'Mark task incomplete':'Mark task complete'} aria-pressed={caretList.checked} onMouseDown={e=>e.preventDefault()} onClick={()=>toggleComposerTask(editor.current)}>{caretList.checked?<SquareCheck size={18}/>:<Square size={18}/>}<span>{caretList.checked?'Done':'To do'}</span></button>}
+ </div>}{ghost&&<span className="a-sr-only" id={suggestionHelpId} data-private="true">{`Suggested message: ${ghost.text}. Press ${coarsePointer?'Space':'Tab'} to use.`}</span>}{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{selection&&!disabled&&!readOnly&&createPortal(
   <div className="a-composer-format" ref={toolbar} style={{left:selection.left,top:selection.top}} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dismiss();}}}>
    <div role="toolbar" aria-label="Format selected text" className="a-composer-format-row">
     <button type="button" aria-label="Link" disabled={!selection.available.link} title="Link (Ctrl/⌘ K)" aria-pressed={selection.link} onMouseDown={e=>e.preventDefault()} onClick={openLink}><Link size={18}/></button>
@@ -344,6 +355,10 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     <button type="button" aria-label="Italic" disabled={!selection.available.em} title="Italic (Ctrl/⌘ I)" aria-pressed={selection.italic} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('em')}><Italic size={18}/></button>
     <button type="button" aria-label="Inline code" disabled={!selection.available.code} title="Inline code" aria-pressed={selection.code} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('code')}><Code size={18}/></button>
     <button type="button" aria-label="Strikethrough" disabled={!selection.available.strike} title="Strikethrough (Ctrl/⌘ Shift X)" aria-pressed={selection.strike} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strike')}><Strikethrough size={18}/></button>
+    {selection.list?.inList&&<>
+     <button type="button" aria-label="Outdent list item" disabled={!selection.list.canOutdent} title="Outdent (Shift+Tab or Ctrl/⌘ [)" onMouseDown={e=>e.preventDefault()} onClick={()=>outdentComposerList(editor.current)}><IndentDecrease size={18}/></button>
+     <button type="button" aria-label="Indent list item" disabled={!selection.list.canIndent} title="Indent (Tab or Ctrl/⌘ ])" onMouseDown={e=>e.preventDefault()} onClick={()=>indentComposerList(editor.current)}><IndentIncrease size={18}/></button>
+    </>}
     <select aria-label="Text style" value={selection.block} onChange={e=>formatComposerBlock(editor.current,e.target.value)}>
      {selection.block==='table'?<option value="table" disabled>Table</option>:<>
       <option value="text">Text</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="h4">Heading 4</option><option value="h5">Heading 5</option><option value="h6">Heading 6</option><option value="ordered_list">Numbered list</option><option value="bullet_list">Bulleted list</option><option value="task_list">Task list</option><option value="blockquote">Block quote</option><option value="code_block">Code block</option>

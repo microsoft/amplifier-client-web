@@ -19,9 +19,26 @@
 #amp-one .a-composer-format{max-height:calc(100dvh - 16px);overflow:auto}
 #amp-one .a-markdown-composer .a-composer-table{border-collapse:collapse;width:100%;table-layout:fixed;margin:8px 0}
 #amp-one .a-composer-table th,#amp-one .a-composer-table td{border:1px solid var(--a-line);padding:6px;overflow-wrap:anywhere;white-space:pre-wrap}
+#amp-one .a-markdown-composer ol{list-style-type:decimal}
+#amp-one .a-markdown-composer ol ol{list-style-type:lower-alpha}
+#amp-one .a-markdown-composer ol ol ol{list-style-type:lower-roman}
+#amp-one .a-markdown-composer ol ol ol ol{list-style-type:decimal}
+#amp-one .a-markdown-composer ol ol ol ol ol{list-style-type:lower-alpha}
+#amp-one .a-markdown-composer ol ol ol ol ol ol{list-style-type:lower-roman}
+#amp-one .a-markdown-composer ul{list-style-type:disc}
+#amp-one .a-markdown-composer ul ul{list-style-type:circle}
+#amp-one .a-markdown-composer ul ul ul{list-style-type:square}
+#amp-one .a-markdown-composer ul ul ul ul{list-style-type:disc}
 #amp-one .a-markdown-composer li[data-task]{list-style:none}
 #amp-one .a-markdown-composer li[data-task]::marker{content:''}
 #amp-one .a-markdown-composer li[data-task]::before{content:'☐';float:left;margin-left:-1.3em}
 #amp-one .a-markdown-composer li[data-task=true]::before{content:'☑'}
 #amp-one .a-markdown-composer .a-composer-markdown-source{border:1px dashed var(--a-line);white-space:pre-wrap;overflow-wrap:anywhere}
 #amp-one .a-markdown-composer .a-composer-markdown-source::before{content:'Markdown source · preserved literally';display:block;font:12px system-ui;color:var(--a-muted);margin-bottom:6px;user-select:none}
+/* Compact caret-in-list strip shown on touch/coarse-pointer devices where Tab is absent. */
+#amp-one .a-composer-list-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid var(--a-line)}
+#amp-one .a-composer-list-bar button{display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:6px 10px;border:1px solid var(--a-line);border-radius:8px;background:var(--a-soft);color:var(--a-ink);font:inherit;font-size:var(--a-text-sm,13px);line-height:1;cursor:pointer}
+#amp-one .a-composer-list-bar button:hover:not(:disabled),#amp-one .a-composer-list-bar button[aria-pressed=true]{background:var(--a-tint);border-color:var(--a-accent)}
+#amp-one .a-composer-list-bar button:disabled{opacity:.4;cursor:default}
+#amp-one .a-composer-list-bar :focus-visible{outline:2px solid var(--a-accent);outline-offset:1px}
+@media(pointer:coarse){#amp-one .a-composer-list-bar button{min-height:44px;padding:8px 12px}}
