@@ -468,3 +468,16 @@ export function pasteMarkdown(view,text){
  }
  view.dispatch(view.state.tr.replaceSelection(Slice.maxOpen(doc.content)).scrollIntoView());
 }
+export function isPlainPasteSelection(state){
+ const parent=state?.selection?.$from?.parent;
+ if(!parent)return false;
+ return Boolean(parent.type.spec.code||parent.type===composerSchema.nodes.table_cell);
+}
+export function pastePlainText(view,text){
+ const normalized=text.replace(/\r\n?/g,'\n');
+ if(!normalized)return;
+ if(view.state.selection.$from.parent.type===composerSchema.nodes.table_cell&&/\n/.test(normalized)){
+  exitComposerTable(view.state,view.dispatch);
+ }
+ view.dispatch(view.state.tr.replaceSelectionWith(composerSchema.text(normalized),false).scrollIntoView());
+}

@@ -111,6 +111,10 @@ test('composerFocusAction routes printable typing, keyboard paste, and unfocused
  assert.equal(composerFocusAction({type:'keydown',key:'Dead'},{editor,active:doc.body}),'type');
  assert.equal(composerFocusAction({type:'keydown',key:'v',metaKey:true},{editor,active:doc.body}),'paste');
  assert.equal(composerFocusAction({type:'keydown',key:'V',ctrlKey:true,shiftKey:true},{editor,active:doc.body}),'paste');
+ assert.equal(composerFocusAction({type:'keydown',key:'м',code:'KeyV',ctrlKey:true},{editor,active:doc.body}),'paste');
+ assert.equal(composerFocusAction({type:'keydown',key:'М',code:'KeyV',ctrlKey:true,shiftKey:true},{editor,active:doc.body}),'paste');
+ assert.equal(composerFocusAction({type:'keydown',key:'c',code:'KeyV',ctrlKey:true},{editor,active:doc.body}),null);
+ assert.equal(composerFocusAction({type:'keydown',key:'k',code:'KeyV',ctrlKey:true},{editor,active:doc.body}),null);
  assert.equal(composerFocusAction({type:'keydown',key:'Insert',shiftKey:true},{editor,active:doc.body}),'paste');
  assert.equal(composerFocusAction({type:'paste',target:doc.body},{editor,active:doc.body}),'paste');
 

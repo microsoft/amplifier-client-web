@@ -4,11 +4,12 @@ import {Link,Bold,Italic,Code,Strikethrough,Lightbulb} from 'lucide-react';
 import 'prosemirror-view/style/prosemirror.css';
 import {EditorView} from 'prosemirror-view';
 import {Selection,TextSelection} from 'prosemirror-state';
-import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,composerClipboard,composerFormat,composerMarkAvailable,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark} from './markdown-composer.js';
+import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,pastePlainText,isPlainPasteSelection,composerClipboard,composerFormat,composerMarkAvailable,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark} from './markdown-composer.js';
 import {composerReturnEvents,composingReturn} from './composer-return.js';
 import {ComposerReturnHelp,useComposerReturn} from './composer-return-preference.jsx';
 import {quoteNodeView,refreshQuoteControls} from './composer-quote-view.js';
-import {clipboardPaste} from './clipboard-paste';
+import {clipboardPaste,isPlainPasteShortcut} from './clipboard-paste';
+import {htmlToMarkdown} from './html-to-markdown';
 import {resizeComposer,observeComposerLayout,observeComposerToolbar,focusComposerFromSurface,updateComposerOverflow} from './composer';
 import './composer-formatting.css';
 import {insertComposerSuggestion} from './markdown-composer.js';
@@ -48,7 +49,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  const toolbar=useRef(null),refresh=useRef(()=>{}),dismissed=useRef(null),toolbarFocusRequested=useRef(null);
  const pendingRestore=useRef(null),restoreFrame=useRef(null),applyingRestore=useRef(false),applySavedPosition=useRef(()=>{});
  const insertionMode=useRef('caret');
- const composing=useRef(false),modifiedKeyDown=useRef(false),previewId=useId(),suggestionHelpId=useId(),suggestionPreview=useRef(null);
+ const composing=useRef(false),modifiedKeyDown=useRef(false),plainPasteUntil=useRef(0),previewId=useId(),suggestionHelpId=useId(),suggestionPreview=useRef(null);
  const invalidateSuggestion=reason=>{latest.current.onSuggestionSupersede?.(reason)};
  const acceptSuggestion=candidate=>{
   const view=editor.current;
@@ -101,11 +102,18 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     docSize:target.state.doc.content.size,
    });
   };
-  const applyPaste=(target,clipboardData)=>{
+  const applyPaste=(target,clipboardData,options={})=>{
    if(!editable()||latest.current.pasteDisabled||!clipboardData)return false;
-   const paste=clipboardPaste(clipboardData);
+   const armedPlain=Date.now()<=plainPasteUntil.current;
+   plainPasteUntil.current=0;
+   const requestedPlain=Boolean(options?.plainText||armedPlain);
+   const caretPlain=isPlainPasteSelection(target.state);
+   const paste=clipboardPaste(clipboardData,{plainText:requestedPlain||caretPlain});
    invalidateSuggestion(paste.files.length?'attachments':'editor-input');
-   if(paste.text)pasteMarkdown(target,paste.text);
+   if(paste.text){
+    if(requestedPlain||caretPlain)pastePlainText(target,paste.text);
+    else pasteMarkdown(target,paste.text);
+   }
    if(paste.files.length)latest.current.onFiles(paste.files);
    latest.current.onSuggestionSupersede?.('editor-input-end');
    return true;
@@ -158,6 +166,9 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     // DOM handlers do not prevent the native default merely by returning true.
     keydown(view,event){
      modifiedKeyDown.current=!!(event.ctrlKey||event.metaKey||event.altKey);
+     const key=event.key?.toLowerCase?.()||'';
+     if(isPlainPasteShortcut(event))plainPasteUntil.current=Date.now()+1000;
+     else if(key&&key!=='shift'&&key!=='control'&&key!=='meta'&&key!=='alt')plainPasteUntil.current=0;
      return returnEvents.observeKeyDown(view,event);
     },
     beforeinput(view,event){
@@ -171,7 +182,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     },
     keyup(view,event){modifiedKeyDown.current=false;view.domObserver?.flush?.();savePosition(view);returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
     input(view,event){modifiedKeyDown.current=false;returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
-    blur(view,event){modifiedKeyDown.current=false;view.domObserver?.flush?.();savePosition(view);latest.current.onSuggestionSupersede?.('editor-input-end');return returnEvents.release(view,event);},
+    blur(view,event){modifiedKeyDown.current=false;plainPasteUntil.current=0;view.domObserver?.flush?.();savePosition(view);latest.current.onSuggestionSupersede?.('editor-input-end');return returnEvents.release(view,event);},
     compositionstart(){modifiedKeyDown.current=false;returnEvents.release();composing.current=true;latest.current.onComposing?.(true);invalidateSuggestion('editor-change');return false},
     compositionend(){composing.current=false;invalidateSuggestion('editor-change');latest.current.onComposing?.(false);return false},
     contextmenu(){
@@ -190,8 +201,25 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
      invalidateSuggestion(event.dataTransfer?.files.length?'attachments':'editor-input');
      if(event.dataTransfer?.files.length){event.preventDefault();event.stopPropagation();latest.current.onFiles([...event.dataTransfer.files]);return true;}
      // External text drops follow the same plain-text/Markdown policy as paste.
-     if(!view.dragging&&event.dataTransfer?.getData('text/plain')){event.preventDefault();pasteMarkdown(view,event.dataTransfer.getData('text/plain'));latest.current.onSuggestionSupersede?.('editor-input-end');return true;}
-     if(!view.dragging&&event.dataTransfer?.getData('text/html')){event.preventDefault();pasteMarkdown(view,event.dataTransfer.getData('text/html'));latest.current.onSuggestionSupersede?.('editor-input-end');return true;}
+     if(!view.dragging&&event.dataTransfer?.getData('text/plain')){
+      event.preventDefault();
+      const plain=event.dataTransfer.getData('text/plain');
+      if(isPlainPasteSelection(view.state))pastePlainText(view,plain);
+      else pasteMarkdown(view,plain);
+      latest.current.onSuggestionSupersede?.('editor-input-end');
+      return true;
+     }
+     if(!view.dragging&&event.dataTransfer?.getData('text/html')){
+      // Always consume HTML-only drops so ProseMirror never falls through to raw HTML parsing.
+      event.preventDefault();
+      const converted=htmlToMarkdown(event.dataTransfer.getData('text/html'));
+      if(converted){
+       if(isPlainPasteSelection(view.state))pastePlainText(view,converted);
+       else pasteMarkdown(view,converted);
+      }
+      latest.current.onSuggestionSupersede?.('editor-input-end');
+      return true;
+     }
      latest.current.onSuggestionSupersede?.('editor-input-end');
      return false;
     },
@@ -230,7 +258,8 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   view.dom.addEventListener('keydown',userInteract);
   if(controlRef)controlRef.current={
    focus:()=>{if(!alive||!editable())return false;view.focus();return true;},
-   paste:clipboardData=>{if(!alive)return false;return applyPaste(view,clipboardData);},
+   armPlainPaste:(active=true)=>{if(!alive)return false;plainPasteUntil.current=active?Date.now()+1000:0;return true;},
+   paste:(clipboardData,options)=>{if(!alive)return false;return applyPaste(view,clipboardData,options);},
   };
   if(quoteApi)quoteApi.current={
    capture:()=>({doc:view.state.doc,mode:insertionMode.current,pos:usedCaret&&insertionMode.current==='caret'?view.state.selection.to:view.state.doc.content.size}),
