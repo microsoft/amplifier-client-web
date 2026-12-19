@@ -4,13 +4,13 @@ export const RESPONSE_CLIP_TRIGGER_PX=48;
 export const RESPONSE_MIN_VISIBLE_PX=64;
 export const SPINE_WIDTH_PX=24;
 export const SPINE_CARD_GAP_PX=6;
-export const SPINE_EDGE_MARGIN_PX=4;
+export const SPINE_EDGE_MARGIN_PX=5;
 export const SPINE_REQUIRED_SPACE_PX=SPINE_WIDTH_PX+SPINE_CARD_GAP_PX;
 export const PILL_MAX_PANE_WIDTH_PX=600;
 const SPINE_TOP_INSET_PX=8;
-const SPINE_MIN_HEIGHT_PX=40;
 
 const ASSISTANT_SELECTOR='article.a-message.a-assistant';
+const WIDE_TABLE_SELECTOR='.a-table-frame[data-wide="true"]';
 
 function isVisibleElement(node,view){
  if(!node||node.isConnected===false)return false;
@@ -20,18 +20,27 @@ function isVisibleElement(node,view){
  return true;
 }
 
-function assistantCandidates(pane,view){
- if(!pane||typeof pane.querySelectorAll!=='function')return [];
- return Array.from(pane.querySelectorAll(ASSISTANT_SELECTOR)).filter(node=>{
-  if(!isVisibleElement(node,view))return false;
-  const parent=node.parentElement;
-  return !(parent&&typeof parent.closest==='function'&&parent.closest(ASSISTANT_SELECTOR));
- });
+function isNestedAssistant(node){
+ const parent=node.parentElement;
+ return !!(parent&&typeof parent.closest==='function'&&parent.closest(ASSISTANT_SELECTOR));
 }
 
 function resolveCardElement(article){
  if(typeof article?.querySelector!=='function')return article;
  return article.querySelector(':scope > .a-message-body')||article;
+}
+
+function cardInlineStartEdge(article,cardRect,ctx){
+ let edge=ctx.rtl?ctx.viewportRect.right-cardRect.right:cardRect.left-ctx.viewportRect.left;
+ if(typeof article.querySelectorAll!=='function')return edge;
+ for(const table of article.querySelectorAll(WIDE_TABLE_SELECTOR)){
+  const rect=table.getBoundingClientRect?.();
+  if(!rect||rect.width<=0||rect.height<=0)continue;
+  if(!isVisibleElement(table,ctx.view))continue;
+  const tableEdge=ctx.rtl?ctx.viewportRect.right-rect.right:rect.left-ctx.viewportRect.left;
+  if(tableEdge<edge)edge=tableEdge;
+ }
+ return edge;
 }
 
 function visibleRailClearance(viewport,viewportRect,rtl,view){
@@ -50,26 +59,28 @@ function visibleRailClearance(viewport,viewportRect,rtl,view){
 function measureCandidate(article,ctx){
  const articleRect=article.getBoundingClientRect?.();
  if(!articleRect||articleRect.height<=0)return null;
+ // Cheap viewport rejection before computed-style and nested-card checks.
+ if(articleRect.bottom<ctx.paneRect.top+RESPONSE_MIN_VISIBLE_PX)return null;
  const clippedAbove=ctx.paneRect.top-articleRect.top;
  if(clippedAbove<=ctx.clipTrigger)return null;
+ if(!isVisibleElement(article,ctx.view)||isNestedAssistant(article))return null;
 
  const cardRect=resolveCardElement(article).getBoundingClientRect?.()||articleRect;
+ // Only activate for long responses that cannot fit on screen.
+ if(cardRect.height<=ctx.paneRect.height-ctx.anchorPadding)return null;
  const visibleBottom=Math.min(ctx.paneRect.bottom,cardRect.bottom);
  if(visibleBottom-ctx.paneRect.top<RESPONSE_MIN_VISIBLE_PX)return null;
 
- const cardHeight=Math.max(1,cardRect.height);
- const scrollableSpan=Math.max(1,cardHeight-Math.min(cardHeight,ctx.paneRect.height*0.45));
+ const scrollableSpan=Math.max(1,cardRect.height-ctx.paneRect.height);
  const progress=Math.max(0,Math.min(100,Math.round((clippedAbove/scrollableSpan)*100)));
 
- const cardInlineStart=ctx.rtl
-  ?ctx.viewportRect.right-cardRect.right
-  :cardRect.left-ctx.viewportRect.left;
+ const cardInlineStart=cardInlineStartEdge(article,cardRect,ctx);
  const availableGutter=cardInlineStart-ctx.railSafeEdge;
  const useSpine=!ctx.coarsePointer&&ctx.paneRect.width>PILL_MAX_PANE_WIDTH_PX&&availableGutter>=SPINE_REQUIRED_SPACE_PX;
 
  const spineTop=Math.max(SPINE_TOP_INSET_PX,Math.round(ctx.paneRect.top-ctx.viewportRect.top+SPINE_TOP_INSET_PX));
  const spineBottom=Math.round(visibleBottom-ctx.viewportRect.top-4);
- const spineHeight=Math.max(SPINE_MIN_HEIGHT_PX,spineBottom-spineTop);
+ const spineHeight=Math.max(0,spineBottom-spineTop);
  const spineInlineStart=Math.max(ctx.railSafeEdge,Math.round(cardInlineStart-SPINE_WIDTH_PX-SPINE_CARD_GAP_PX));
 
  const id=article.dataset?.messageId||article.dataset?.streamId||null;
@@ -90,12 +101,12 @@ function measureCandidate(article,ctx){
 }
 
 /**
- * Pure geometry inspection of the active clipped assistant response inside a
- * transcript scroll pane. Returns null when no assistant response has its top
- * scrolled meaningfully above the viewport.
+ * Pure geometry inspection of the active clipped long assistant response inside
+ * a transcript scroll pane. Returns null when no long assistant response has
+ * its top scrolled meaningfully above the viewport.
  */
 export function measureClippedAssistantResponse(pane){
- if(!pane||pane.isConnected===false||pane.clientHeight<=0)return null;
+ if(!pane||pane.isConnected===false||pane.clientHeight<=0||typeof pane.querySelectorAll!=='function')return null;
  const doc=pane.ownerDocument,view=doc?.defaultView;
  const paneRect=pane.getBoundingClientRect?.();
  if(!paneRect||paneRect.height<=0||paneRect.width<=0)return null;
@@ -105,6 +116,7 @@ export function measureClippedAssistantResponse(pane){
  const rtl=view?.getComputedStyle?.(pane)?.direction==='rtl';
  const metrics=scrollMetrics(pane);
  const ctx={
+  view,
   paneRect,
   viewportRect,
   rtl,
@@ -114,7 +126,7 @@ export function measureClippedAssistantResponse(pane){
   railSafeEdge:visibleRailClearance(viewport,viewportRect,rtl,view),
  };
 
- for(const article of assistantCandidates(pane,view)){
+ for(const article of pane.querySelectorAll(ASSISTANT_SELECTOR)){
   const measured=measureCandidate(article,ctx);
   if(measured)return measured;
  }
@@ -150,9 +162,9 @@ export function applyResponseTopLayout(node,layout){
 
 /**
  * Passive, rAF-coalesced observer for the active clipped assistant response.
- * Separates discrete state transitions (passed to `onTarget`) from continuous
- * geometry updates (passed to `onLayout`) so scrolling never triggers unneeded
- * React re-renders.
+ * Separates discrete state transitions (passed to `onTarget`, without retaining
+ * DOM nodes in React state) from continuous geometry updates (passed to
+ * `onLayout`) so scrolling never triggers unneeded React re-renders.
  */
 export function observeResponseTopTarget(pane,{onTarget=()=>{},onLayout=()=>{}}={}){
  const doc=pane.ownerDocument,view=doc.defaultView;
@@ -165,7 +177,7 @@ export function observeResponseTopTarget(pane,{onTarget=()=>{},onLayout=()=>{}}=
   const discreteKey=next?`${next.key}|${next.mode}|${next.rtl}`:null;
   if(discreteKey!==lastDiscrete){
    lastDiscrete=discreteKey;
-   onTarget(next?{key:next.key,id:next.id,element:next.element,mode:next.mode,rtl:next.rtl}:null);
+   onTarget(next?{key:next.key,id:next.id,mode:next.mode,rtl:next.rtl}:null);
   }
   onLayout(next);
  };

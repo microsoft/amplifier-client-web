@@ -1,7 +1,8 @@
 // Real compiled Chromium verification of the responsive long-response top rail:
 // D (Card Spine Rail) on wide panes -> B (Top-Center Mirror Pill) on narrow panes,
-// targeting the top of the active assistant response with keyboard focus hygiene
-// and live-stream follow-tail pausing.
+// targeting the top of the active assistant response with wheel forwarding,
+// wide-table clearance, short-response silence, streaming finalization, and
+// keyboard focus/modal hygiene.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -29,15 +30,39 @@ function makeLongMarkdown(label,sections=12){
  ].join('\n\n');
 }
 
+function makeWideTableMarkdown(){
+ const cols=['Component','Owner','Viewport','Breakout','Gutter','Fallback','Status'];
+ const header='| '+cols.join(' | ')+' |';
+ const sep='| '+cols.map(()=>'---').join(' | ')+' |';
+ const rows=Array.from({length:18},(_,i)=>
+  `| module-component-row-${i+1} | amplifier-client-web-owner | 1440x820-desktop | symmetric-1240px-wide | measured-inline-start | top-center-pill | verified-pass-${i+1} |`
+ );
+ return [
+  '## Wide Table Audit',
+  'Introductory paragraph before a wide 7-column table.',
+  [header,sep,...rows].join('\n'),
+  ...Array.from({length:8},(_,i)=>`### Post-table section ${i+1}\n\n`+'Additional prose below the wide table to ensure the response spans multiple viewports cleanly. '.repeat(5)),
+ ].join('\n\n');
+}
+
 const workspace={id:'work',name:'Fixture workspace',path:'/fixture-workspace',available:true};
 const longChat={
  id:'chat-long',sessionKind:'root',title:'Long response chat',workspace:workspace.path,workspaceId:workspace.id,status:'idle',
  historyManaged:false,historyLoaded:true,draft:'',
  messages:[
   {id:'u-1',role:'user',text:'First short question',createdAt:1000},
-  {id:'a-1',role:'assistant',text:'Short reply that fits easily on screen.',createdAt:1001},
+  {id:'a-1',role:'assistant',text:'Short reply that fits easily on screen. '.repeat(4),createdAt:1001},
   {id:'u-2',role:'user',text:'Give me the full audit report',createdAt:1002},
   {id:'a-2',role:'assistant',text:makeLongMarkdown('audit',14),createdAt:1003},
+ ],
+ execution:{nodes:[],turns:[]},
+};
+const wideTableChat={
+ id:'chat-table',sessionKind:'root',title:'Wide table chat',workspace:workspace.path,workspaceId:workspace.id,status:'idle',
+ historyManaged:false,historyLoaded:true,draft:'',
+ messages:[
+  {id:'wtu-1',role:'user',text:'Show the wide matrix',createdAt:2500},
+  {id:'wta-1',role:'assistant',text:makeWideTableMarkdown(),createdAt:2501},
  ],
  execution:{nodes:[],turns:[]},
 };
@@ -69,7 +94,7 @@ let state={
  selectedSessionId:'chat-long',
  selectedWorkspaceId:workspace.id,
  workspaces:[workspace],
- sessions:[longChat,shortChat,streamChat],
+ sessions:[longChat,wideTableChat,shortChat,streamChat],
  canvas:{open:false},
 };
 
@@ -138,10 +163,11 @@ try{
  const jumpBottom=page.locator('.a-chat-jump button');
  const longArticle=page.locator('article[data-message-id="a-2"]');
 
- // 1. Wide desktop at bottom of long response -> Spine mode (D), zero overlap, unclipped focus outline.
+ // 1. Wide desktop at bottom of long response -> Spine mode (D), zero overlap, unclipped focused outline.
  await expect(longArticle).toBeVisible();
  await expect(rail).toHaveAttribute('data-mode','spine');
 
+ await button.focus();
  const wideGeom=await page.evaluate(()=>{
   const vp=document.querySelector('[data-part="transcript-viewport"]').getBoundingClientRect();
   const spine=document.querySelector('[data-part="response-top-rail"]').getBoundingClientRect();
@@ -152,13 +178,14 @@ try{
   return {vp,spine,cap,card,convRailRect};
  });
  assert.ok(wideGeom.spine.right<=wideGeom.card.left,'spine must sit outside the assistant card with zero text overlap');
- assert.ok(wideGeom.cap.left>=wideGeom.vp.left+4,'spine cap focus outline must not clip against viewport start edge');
+ assert.ok(wideGeom.cap.left>=wideGeom.vp.left+4,'focused spine cap outline must not clip against viewport start edge');
  if(wideGeom.convRailRect&&wideGeom.convRailRect.width>0){
   assert.ok(wideGeom.spine.left>=wideGeom.convRailRect.right,'spine must clear visible ConversationRail');
  }
 
  // Clicking spine cap scrolls cleanly to top of assistant response (NOT user prompt above) and hides rail.
- await button.click();
+ const capCenter={x:wideGeom.cap.left+wideGeom.cap.width/2,y:wideGeom.cap.top+wideGeom.cap.height/2};
+ await page.mouse.click(capCenter.x,capCenter.y);
  await expect(rail).toHaveCount(0);
  await expect(jumpBottom).toHaveCount(1);
  const landed=await page.evaluate(()=>{
@@ -170,30 +197,79 @@ try{
  assert.ok(Math.abs(landed.articleOffset-16)<=4,`expected assistant top near 16px scroll padding, got ${landed.articleOffset}`);
  assert.ok(landed.userTop<0,'target should be assistant response top, not the preceding user prompt');
 
- // 2. Mid-response scroll shows spine again; clicking the vertical spine track jumps back to top.
- await pane.evaluate(el=>{
-  const a=el.querySelector('article[data-message-id="a-2"]');
-  el.scrollTop=a.offsetTop+Math.round(a.offsetHeight*0.45);
-  el.dispatchEvent(new Event('scroll'));
- });
+ // 2. Wheel forwarding: leave pointer right where cap reappears and wheel down continuously -> pane never stalls!
+ let prevTop=await pane.evaluate(el=>el.scrollTop);
+ for(let i=0;i<5;i++){
+  await page.mouse.wheel(0,180);
+  await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBeGreaterThan(prevTop);
+  prevTop=await pane.evaluate(el=>el.scrollTop);
+ }
  await expect(rail).toHaveAttribute('data-mode','spine');
+
+ // Clicking the vertical spine track jumps back to top.
  await page.locator('.a-response-spine-track').click();
  await expect(rail).toHaveCount(0);
 
- // 3. Keyboard navigation: Enter on spine cap + Alt+ArrowUp + text-input guard + next Tab inside response.
+ // 3. Short response scrolled partway off-screen in a scrollable multi-turn chat stays hidden!
+ await pane.evaluate(el=>{
+  const a=el.querySelector('article[data-message-id="a-1"]');
+  el.scrollTop=a.offsetTop+60;
+  el.dispatchEvent(new Event('scroll'));
+ });
+ await expect.poll(()=>pane.evaluate(el=>{
+  const p=el.getBoundingClientRect(),a=el.querySelector('article[data-message-id="a-1"]').getBoundingClientRect();
+  return p.top-a.top>48&&a.bottom-p.top>20;
+ })).toBe(true);
+ await expect(rail).toHaveCount(0);
+
+ // 4. Wide breakout table (7 columns): spine NEVER overlaps the table (either clears it or falls back to pill).
+ state={...state,revision:state.revision+1,selectedSessionId:'chat-table'};
+ await page.evaluate(s=>window.emitState(s),snapshot());
+ await expect(pane).toHaveAttribute('data-session-id','chat-table');
+ await expect(rail).toBeVisible();
+ const tableCheck=await page.evaluate(()=>{
+  const r=document.querySelector('[data-part="response-top-rail"]');
+  const mode=r.dataset.mode;
+  const rRect=r.getBoundingClientRect();
+  const table=document.querySelector('article[data-message-id="wta-1"] .a-table-frame[data-wide="true"]');
+  const tRect=table?.getBoundingClientRect()||null;
+  return {mode,rRect,tRect};
+ });
+ assert.ok(tableCheck.tRect,'fixture should render a wide breakout table');
+ if(tableCheck.mode==='spine'){
+  assert.ok(tableCheck.rRect.right<=tableCheck.tRect.left,`spine (${tableCheck.rRect.right}) must not overlap wide table (${tableCheck.tRect.left})`);
+ }else{
+  assert.equal(tableCheck.mode,'pill');
+ }
+
+ // 5. Keyboard navigation: Alt+ArrowUp, composer guard, modal guard, Enter focus handoff, next Tab, blur cleanup.
+ state={...state,revision:state.revision+1,selectedSessionId:'chat-long'};
+ await page.evaluate(s=>window.emitState(s),snapshot());
+ await expect(pane).toHaveAttribute('data-session-id','chat-long');
  await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
  await expect(rail).toHaveAttribute('data-mode','spine');
 
- // Focus inside composer: Alt+ArrowUp must NOT hijack text editing.
+ // Composer guard: Alt+ArrowUp inside composer must not jump.
  const composer=page.locator('.a-markdown-composer');
  await composer.click();
  const scrollBeforeComposerKey=await pane.evaluate(el=>el.scrollTop);
  await page.keyboard.press('Alt+ArrowUp');
- await page.waitForTimeout(120);
- assert.equal(await pane.evaluate(el=>el.scrollTop),scrollBeforeComposerKey,'Alt+ArrowUp must not hijack composer editing');
+ await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBe(scrollBeforeComposerKey);
 
- // Blur composer -> Alt+ArrowUp jumps to assistant top, focuses <article>, and Tab moves into its link.
- await page.evaluate(()=>document.activeElement?.blur());
+ // Blocking modal guard: Alt+ArrowUp with dialog open must not scroll transcript behind modal.
+ await page.evaluate(()=>{
+  document.activeElement?.blur();
+  const dlg=document.createElement('div');
+  dlg.id='test-blocking-dialog';
+  dlg.setAttribute('role','dialog');
+  dlg.style.cssText='position:fixed;inset:40px;width:200px;height:100px;background:#000';
+  document.body.appendChild(dlg);
+ });
+ await page.keyboard.press('Alt+ArrowUp');
+ await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBe(scrollBeforeComposerKey);
+ await page.evaluate(()=>document.getElementById('test-blocking-dialog')?.remove());
+
+ // Unblocked Alt+ArrowUp jumps to assistant top, focuses <article>, and Tab enters its first link.
  await page.keyboard.press('Alt+ArrowUp');
  await expect(rail).toHaveCount(0);
  const activeAfterShortcut=await page.evaluate(()=>({
@@ -220,46 +296,77 @@ try{
  await expect(rail).toHaveCount(0);
  assert.equal(await page.evaluate(()=>document.activeElement?.dataset?.messageId),'a-2');
 
- // 4. Short chat stays completely quiet.
+ // 6. Short chat stays completely quiet.
  state={...state,revision:state.revision+1,selectedSessionId:'chat-short'};
  await page.evaluate(s=>window.emitState(s),snapshot());
  await expect(pane).toHaveAttribute('data-session-id','chat-short');
  await expect(rail).toHaveCount(0);
 
- // 5. Live streaming response: jumping to top pauses follow-tail so new streamed chunks do not yank back down.
+ // 7. Live streaming response: jump pauses follow-tail (verified after new tokens actually render + increase height),
+ //    and finalizing stream into same-ID persisted article keeps the button functional!
  state={...state,revision:state.revision+1,selectedSessionId:'chat-stream'};
  await page.evaluate(s=>window.emitState(s),snapshot());
  await expect(pane).toHaveAttribute('data-session-id','chat-stream');
  await expect(rail).toHaveAttribute('data-mode','spine');
  await button.click();
  await expect(rail).toHaveCount(0);
- const topAfterStreamJump=await pane.evaluate(el=>el.scrollTop);
+ const beforeStreamMore=await pane.evaluate(el=>({top:el.scrollTop,height:el.scrollHeight}));
+ const appendedText=streamChat.streaming+'\n\n### Streamed appendix\n\n'+'Fresh live tokens arriving while reading the top. '.repeat(24);
+ state={
+  ...state,
+  revision:state.revision+1,
+  sessions:state.sessions.map(s=>s.id==='chat-stream'?{...s,streaming:appendedText}:s),
+ };
+ await page.evaluate(s=>window.emitState(s),snapshot());
+ await expect(page.getByRole('heading',{name:'Streamed appendix'})).toBeAttached();
+ await expect.poll(()=>pane.evaluate(el=>el.scrollHeight)).toBeGreaterThan(beforeStreamMore.height);
+ const topAfterMoreTokens=await pane.evaluate(el=>el.scrollTop);
+ assert.ok(Math.abs(topAfterMoreTokens-beforeStreamMore.top)<=4,`streaming must not yank scrollTop back to bottom (${beforeStreamMore.top} -> ${topAfterMoreTokens})`);
+ await expect(jumpBottom).toHaveCount(1);
+
+ // Scroll back to bottom of stream so spine is visible, then finalize into persisted article with SAME ID ('stream-live-1')!
+ await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
+ await expect(rail).toHaveAttribute('data-mode','spine');
  state={
   ...state,
   revision:state.revision+1,
   sessions:state.sessions.map(s=>s.id==='chat-stream'
-   ?{...s,streaming:s.streaming+'\n\n### Streamed appendix\n\n'+'Fresh live tokens arriving while reading the top. '.repeat(24)}
+   ?{...s,status:'idle',streaming:'',streamingId:undefined,messages:[...s.messages,{id:'stream-live-1',role:'assistant',text:appendedText,createdAt:3001}]}
    :s),
  };
  await page.evaluate(s=>window.emitState(s),snapshot());
- await page.waitForTimeout(180);
- const topAfterMoreTokens=await pane.evaluate(el=>el.scrollTop);
- assert.ok(Math.abs(topAfterMoreTokens-topAfterStreamJump)<=4,`streaming must not yank scrollTop back to bottom (${topAfterStreamJump} -> ${topAfterMoreTokens})`);
- await expect(jumpBottom).toHaveCount(1);
-
- // 6. Narrow viewport (480x800): automatically switches to B (Top-Center Mirror Pill) and jumps cleanly.
- state={...state,revision:state.revision+1,selectedSessionId:'chat-long'};
- await page.evaluate(s=>window.emitState(s),snapshot());
- await expect(pane).toHaveAttribute('data-session-id','chat-long');
- await page.setViewportSize({width:480,height:800});
- await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
- await expect(rail).toHaveAttribute('data-mode','pill');
- await expect(button).toContainText('Top of response');
+ await expect(page.locator('article[data-message-id="stream-live-1"]')).toBeVisible();
+ await expect(rail).toHaveAttribute('data-mode','spine');
  await button.click();
  await expect(rail).toHaveCount(0);
 
+ // 8. Resize focus preservation (spine -> pill keeps button focused) + Space activation + wheel over pill.
+ state={...state,revision:state.revision+1,selectedSessionId:'chat-long'};
+ await page.evaluate(s=>window.emitState(s),snapshot());
+ await expect(pane).toHaveAttribute('data-session-id','chat-long');
+ await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
+ await expect(rail).toHaveAttribute('data-mode','spine');
+ await button.focus();
+ await page.setViewportSize({width:480,height:800});
+ await expect(rail).toHaveAttribute('data-mode','pill');
+ await expect(button).toContainText('Top of response');
+ await expect(button).toBeFocused();
+
+ // Wheel over the narrow pill forwards cleanly to the transcript pane.
+ const pillBox=await button.boundingBox();
+ const beforePillWheel=await pane.evaluate(el=>el.scrollTop);
+ await page.mouse.move(pillBox.x+pillBox.width/2,pillBox.y+pillBox.height/2);
+ await page.mouse.wheel(0,-160);
+ await expect.poll(()=>pane.evaluate(el=>el.scrollTop)).toBeLessThan(beforePillWheel);
+
+ // Space key activates the focused narrow pill and focuses destination article.
+ await button.focus();
+ await page.keyboard.press('Space');
+ await expect(rail).toHaveCount(0);
+ assert.equal(await page.evaluate(()=>document.activeElement?.dataset?.messageId),'a-2');
+
  assert.deepEqual(errors,[]);
- console.log('response-top-rail-browser: all desktop spine, keyboard, streaming, short-reply, and narrow pill checks passed');
+ console.log('response-top-rail-browser: all wide spine, wheel-forwarding, wide-table, short-reply, streaming-finalization, keyboard/modal, and narrow pill checks passed');
 }finally{
  await browser.close();
  await server.close();

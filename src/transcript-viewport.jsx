@@ -1,7 +1,12 @@
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ArrowDown,ArrowUpToLine,Ellipsis} from 'lucide-react';
 import {observeTranscriptOverflow} from './transcript-overflow.js';
-import {applyResponseTopLayout,observeResponseTopTarget,responseTopScrollPosition} from './response-top-rail.js';
+import {
+ applyResponseTopLayout,
+ measureClippedAssistantResponse,
+ observeResponseTopTarget,
+ responseTopScrollPosition,
+} from './response-top-rail.js';
 import {hasBlockingOverlay,isTextInputTarget} from './composer-focus.js';
 
 // A work-status change is committed and the reading position settled in one
@@ -35,24 +40,18 @@ function isKeyboardJumpKey(event){
   event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&event.key==='ArrowUp';
 }
 
-// The scroll owner stays native .a-messages. Floating controls anchor to the
-// transcript viewport so they never steal height, shift layout, or get clipped
-// by transcript edge masks or theme card overflow rules.
-// Passive overflow affordances (edge fades, jump-to-bottom, and response-top
-// rail) bind directly to the mounted .a-messages node, independent of
-// chat-scroll readiness.
-export function TranscriptViewport({children,navigation,pane,away:awayProp=false,focused,active,pendingQuestions=0,onEnd,onJumpTop}){
- const [measuredAway,setMeasuredAway]=useState(false);
+function isApplePlatform(){
+ return typeof navigator!=='undefined'&&/Mac|iPhone|iPad/.test(navigator.platform||'');
+}
+
+function useResponseTopRail(pane,onJumpTop){
  const [responseTop,setResponseTop]=useState(null);
- const responseControlRef=useRef(null);
+ const controlRef=useRef(null);
  const latestLayoutRef=useRef(null);
  const responseTopRef=useRef(null);
+ const onJumpTopRef=useRef(onJumpTop);
  responseTopRef.current=responseTop;
-
- useLayoutEffect(()=>{
-  if(!pane){setMeasuredAway(false);return}
-  return observeTranscriptOverflow(pane,setMeasuredAway);
- },[pane]);
+ onJumpTopRef.current=onJumpTop;
 
  useLayoutEffect(()=>{
   if(!pane){latestLayoutRef.current=null;setResponseTop(null);return}
@@ -60,29 +59,31 @@ export function TranscriptViewport({children,navigation,pane,away:awayProp=false
    onTarget:setResponseTop,
    onLayout:layout=>{
     latestLayoutRef.current=layout;
-    if(layout&&responseControlRef.current)applyResponseTopLayout(responseControlRef.current,layout);
+    if(layout&&controlRef.current)applyResponseTopLayout(controlRef.current,layout);
    },
   });
  },[pane]);
 
  useLayoutEffect(()=>{
-  if(responseTop&&latestLayoutRef.current&&responseControlRef.current){
-   applyResponseTopLayout(responseControlRef.current,latestLayoutRef.current);
+  if(responseTop&&latestLayoutRef.current&&controlRef.current){
+   applyResponseTopLayout(controlRef.current,latestLayoutRef.current);
   }
  },[responseTop]);
 
- const jumpToResponseTop=useCallback((keyboard=false)=>{
-  const element=responseTopRef.current?.element;
-  if(!pane||!element?.isConnected)return;
+ const jump=useCallback((keyboard=false)=>{
+  if(!pane)return;
+  const cached=latestLayoutRef.current?.element;
+  const element=cached?.isConnected?cached:measureClippedAssistantResponse(pane)?.element;
+  if(!element?.isConnected)return;
   const top=responseTopScrollPosition(pane,element);
-  if(onJumpTop)onJumpTop(top);
+  if(onJumpTopRef.current)onJumpTopRef.current(top);
   else{pane.scrollTop=top;pane.dispatchEvent(new Event('scroll'))}
   if(keyboard)focusResponseTop(element);
- },[pane,onJumpTop]);
+ },[pane]);
 
- const hasResponseTop=!!responseTop;
+ const active=!!responseTop;
  useEffect(()=>{
-  if(!pane||!hasResponseTop)return;
+  if(!pane||!active)return;
   const doc=pane.ownerDocument,view=doc?.defaultView;
   if(!doc||!view)return;
   const onKeyDown=event=>{
@@ -91,16 +92,55 @@ export function TranscriptViewport({children,navigation,pane,away:awayProp=false
    if(view.getComputedStyle?.(pane)?.visibility==='hidden')return;
    if(isTextInputTarget(doc.activeElement)||hasBlockingOverlay(doc))return;
    event.preventDefault();
-   jumpToResponseTop(true);
+   jump(true);
   };
   doc.addEventListener('keydown',onKeyDown);
   return()=>doc.removeEventListener('keydown',onKeyDown);
- },[pane,hasResponseTop,jumpToResponseTop]);
+ },[pane,active,jump]);
+
+ useEffect(()=>{
+  const node=controlRef.current;
+  if(!pane||!active||!node)return;
+  const onWheel=event=>{
+   if(event.ctrlKey)return;
+   const unit=event.deltaMode===1?16:event.deltaMode===2?pane.clientHeight:1;
+   const dx=(event.deltaX||0)*unit,dy=(event.deltaY||0)*unit;
+   if(!dx&&!dy)return;
+   event.preventDefault();
+   if(typeof pane.scrollBy==='function')pane.scrollBy({top:dy,left:dx});
+   else{pane.scrollTop+=dy;pane.scrollLeft+=dx}
+  };
+  node.addEventListener('wheel',onWheel,{passive:false});
+  return()=>node.removeEventListener('wheel',onWheel);
+ },[pane,active]);
+
+ return {responseTop,controlRef,jump};
+}
+
+// The scroll owner stays native .a-messages. Floating controls anchor to the
+// transcript viewport so they never steal height, shift layout, or get clipped
+// by transcript edge masks or theme card overflow rules.
+// Passive overflow affordances (edge fades, jump-to-bottom, and response-top
+// rail) bind directly to the mounted .a-messages node, independent of
+// chat-scroll readiness.
+export function TranscriptViewport({children,navigation,pane,away:awayProp=false,focused,active,pendingQuestions=0,onEnd,onJumpTop}){
+ const [measuredAway,setMeasuredAway]=useState(false);
+ const {responseTop,controlRef,jump}=useResponseTopRail(pane,onJumpTop);
+
+ useLayoutEffect(()=>{
+  if(!pane){setMeasuredAway(false);return}
+  return observeTranscriptOverflow(pane,setMeasuredAway);
+ },[pane]);
 
  const handleResponseTopClick=event=>{
   const keyboard=event.detail===0||!!event.currentTarget?.matches?.(':focus-visible');
-  jumpToResponseTop(keyboard);
+  jump(keyboard);
  };
+
+ const apple=isApplePlatform();
+ const responseTopTooltip=apple?'Top of response (\u2325\u2191)':'Top of response (Alt+\u2191)';
+ const responseTopDesc=apple?'Jump to the start of the current assistant response (Option+Up).':'Jump to the start of the current assistant response (Alt+Up).';
+ const isSpine=responseTop?.mode==='spine';
 
  const away=pane?measuredAway:awayProp;
  const questionLabel=pendingQuestions===1?'1 question waiting':`${pendingQuestions} questions waiting`;
@@ -113,22 +153,15 @@ export function TranscriptViewport({children,navigation,pane,away:awayProp=false
  };
  return <div className="a-transcript-viewport" data-part="transcript-viewport">
   {children}
-  {responseTop&&(responseTop.mode==='spine'
-   ?<div ref={responseControlRef} className="a-response-spine" data-part="response-top-rail" data-mode="spine" data-rtl={responseTop.rtl||undefined}>
-    <div className="a-response-spine-track" aria-hidden="true" onClick={()=>jumpToResponseTop(false)}>
-     <span className="a-response-spine-fill"/>
-    </div>
-    <button type="button" className="a-response-spine-cap" data-part="response-top-button" aria-label="Scroll to top of response" aria-description="Jump to the start of the current assistant response (Alt+Up)." data-tooltip="Top of response (Alt+↑)" onClick={handleResponseTopClick}>
-     <ArrowUpToLine aria-hidden="true"/>
-    </button>
-   </div>
-   :<div ref={responseControlRef} className="a-response-top-pill" data-part="response-top-rail" data-mode="pill">
-    <button type="button" className="a-soft" data-part="response-top-button" aria-label="Scroll to top of response" aria-description="Jump to the start of the current assistant response (Alt+Up)." data-tooltip="Top of response (Alt+↑)" onClick={handleResponseTopClick}>
-     <ArrowUpToLine aria-hidden="true"/>
-     <span>Top of response</span>
-     <span className="a-response-pill-progress" aria-hidden="true"/>
-    </button>
-   </div>)}
+  {responseTop&&<div ref={controlRef} className={isSpine?'a-response-spine':'a-response-top-pill'} data-part="response-top-rail" data-mode={responseTop.mode} data-rtl={responseTop.rtl||undefined}>
+   {isSpine&&<div className="a-response-spine-track" aria-hidden="true" onClick={()=>jump(false)}>
+    <span className="a-response-spine-fill"/>
+   </div>}
+   <button type="button" className={isSpine?'a-response-spine-cap':'a-soft'} data-part="response-top-button" aria-label="Scroll to top of response" aria-description={responseTopDesc} data-tooltip={responseTopTooltip} onClick={handleResponseTopClick}>
+    <ArrowUpToLine aria-hidden="true"/>
+    {!isSpine&&<><span>Top of response</span><span className="a-response-pill-progress" aria-hidden="true"/></>}
+   </button>
+  </div>}
   {navigation}
   {(pendingQuestions>0||away||focused)&&<div className="a-chat-jump" data-question={pendingQuestions>0||undefined}>
    <button type="button" className="a-soft" aria-label={label} aria-description={description} data-tooltip={`${label}. ${description}`} onClick={reveal}>
