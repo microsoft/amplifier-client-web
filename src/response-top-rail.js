@@ -7,8 +7,11 @@ export const SPINE_CARD_GAP_PX=4;
 export const SPINE_EDGE_MARGIN_PX=5;
 export const SPINE_REQUIRED_SPACE_PX=SPINE_WIDTH_PX+SPINE_CARD_GAP_PX;
 export const PILL_MAX_PANE_WIDTH_PX=600;
+export const RESPONSE_SCROLL_MIN_DURATION_MS=190;
+export const RESPONSE_SCROLL_MAX_DURATION_MS=340;
 const SPINE_TOP_INSET_PX=8;
 const PILL_TOP_INSET_PX=10;
+const CANCEL_SCROLL_KEYS=new Set(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' ']);
 
 const ASSISTANT_SELECTOR='article.a-message.a-assistant';
 const WIDE_TABLE_SELECTOR='.a-table-frame[data-wide="true"]';
@@ -160,6 +163,130 @@ export function responseTopScrollPosition(pane,element){
  if(!paneRect||!elRect)return 0;
  const padding=scrollMetrics(pane).anchorPadding;
  return Math.max(0,Math.round(pane.scrollTop+(elRect.top-paneRect.top)-padding));
+}
+
+export function prefersReducedMotion(view){
+ return !!view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+}
+
+/**
+ * Adaptive animation duration (190-340ms) scaled by sqrt(distance) so short
+ * and very long responses both feel brisk, smooth, and orienting.
+ */
+export function responseTopScrollDuration(distance){
+ const px=Math.abs(Number(distance)||0);
+ if(px<4)return 0;
+ return Math.round(Math.min(RESPONSE_SCROLL_MAX_DURATION_MS,Math.max(RESPONSE_SCROLL_MIN_DURATION_MS,170+Math.sqrt(px)*3.2)));
+}
+
+function easeOutCubic(t){
+ const clamped=Math.max(0,Math.min(1,t));
+ return 1-(1-clamped)**3;
+}
+
+function resolveLiveTarget(pane,current,targetId){
+ if(current?.isConnected)return current;
+ if(!targetId||typeof pane?.querySelectorAll!=='function')return null;
+ for(const node of pane.querySelectorAll(ASSISTANT_SELECTOR)){
+  if((node.dataset?.messageId===targetId||node.dataset?.streamId===targetId)&&node.isConnected!==false){
+   return node;
+  }
+ }
+ return null;
+}
+
+/**
+ * Smoothly glides `pane` to the top of `element` using cubic ease-out,
+ * immediately falling back to an instant jump when reduced motion is enabled
+ * (matching Appearance -> Motion / device prefers-reduced-motion) or when the
+ * travel distance is tiny. Cancels immediately on any user scroll/gesture,
+ * external scrollTop change, chat switch, or disposal.
+ */
+export function animateResponseTopScroll(pane,element,{onStep,onDone=()=>{}}={}){
+ if(!pane||!element||element.isConnected===false)return ()=>{};
+ const doc=pane.ownerDocument,view=doc?.defaultView;
+ const apply=top=>{
+  if(onStep)onStep(top);
+  else{pane.scrollTop=top;pane.dispatchEvent(new Event('scroll'))}
+ };
+ const startTop=pane.scrollTop;
+ const initialTarget=responseTopScrollPosition(pane,element);
+ const duration=prefersReducedMotion(view)?0:responseTopScrollDuration(startTop-initialTarget);
+
+ if(duration<=0||typeof view?.requestAnimationFrame!=='function'){
+  apply(initialTarget);
+  onDone(true);
+  return ()=>{};
+ }
+
+ // Disengage follow-tail immediately on frame 0 so incoming stream chunks
+ // cannot snap scrollTop back to the bottom before the first rAF tick.
+ apply(startTop);
+ let lastWrittenTop=pane.scrollTop;
+ let activeEl=element;
+ const targetId=element.dataset?.messageId||element.dataset?.streamId||null;
+ const startSessionId=pane.dataset?.sessionId;
+ const wheelHost=pane.parentElement||pane;
+ const now=()=>typeof view.performance?.now==='function'?view.performance.now():null;
+ let startTime=now(),frame=0,stopped=false;
+
+ const cleanup=()=>{
+  if(frame){view.cancelAnimationFrame?.(frame);frame=0}
+  wheelHost.removeEventListener?.('wheel',cancel);
+  pane.removeEventListener?.('touchstart',cancel);
+  pane.removeEventListener?.('pointerdown',cancel);
+  doc?.removeEventListener?.('keydown',onKeyDown,true);
+ };
+
+ const cancel=()=>{
+  if(stopped)return;
+  stopped=true;
+  cleanup();
+  onDone(false);
+ };
+
+ const onKeyDown=event=>{
+  if(event.altKey||event.ctrlKey||event.metaKey)return;
+  if(!CANCEL_SCROLL_KEYS.has(event.key))return;
+  const target=event.target;
+  if(target?.isContentEditable||target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))return;
+  cancel();
+ };
+
+ wheelHost.addEventListener?.('wheel',cancel,{passive:true});
+ pane.addEventListener?.('touchstart',cancel,{passive:true});
+ pane.addEventListener?.('pointerdown',cancel,{passive:true});
+ doc?.addEventListener?.('keydown',onKeyDown,true);
+
+ const step=timestamp=>{
+  frame=0;
+  if(stopped)return;
+  if(pane.isConnected===false||pane.dataset?.sessionId!==startSessionId){cancel();return}
+  if(Math.abs(pane.scrollTop-lastWrittenTop)>2){cancel();return}
+  activeEl=resolveLiveTarget(pane,activeEl,targetId);
+  if(!activeEl){cancel();return}
+
+  const currentTime=Number.isFinite(timestamp)?timestamp:(now()??0);
+  if(startTime===null||currentTime<startTime-50)startTime=currentTime;
+  const elapsed=Math.max(0,currentTime-startTime);
+  const progress=Math.min(1,elapsed/duration);
+  const endTop=responseTopScrollPosition(pane,activeEl);
+  const nextTop=progress>=1?endTop:Math.round(startTop+(endTop-startTop)*easeOutCubic(progress));
+
+  apply(nextTop);
+  lastWrittenTop=pane.scrollTop;
+
+  if(progress>=1||Math.abs(lastWrittenTop-endTop)<=1){
+   stopped=true;
+   cleanup();
+   onDone(true);
+   return;
+  }
+  frame=view.requestAnimationFrame(step);
+ };
+
+ frame=view.requestAnimationFrame(step);
+ return cancel;
 }
 
 /**

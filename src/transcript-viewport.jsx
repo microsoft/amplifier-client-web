@@ -2,10 +2,10 @@ import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react
 import {ArrowDown,ArrowUpToLine,Ellipsis} from 'lucide-react';
 import {observeTranscriptOverflow} from './transcript-overflow.js';
 import {
+ animateResponseTopScroll,
  applyResponseTopLayout,
  measureClippedAssistantResponse,
  observeResponseTopTarget,
- responseTopScrollPosition,
 } from './response-top-rail.js';
 import {hasBlockingOverlay,isTextInputTarget} from './composer-focus.js';
 
@@ -50,6 +50,7 @@ function useResponseTopRail(pane,onJumpTop){
  const latestLayoutRef=useRef(null);
  const responseTopRef=useRef(null);
  const onJumpTopRef=useRef(onJumpTop);
+ const cancelScrollRef=useRef(null);
  responseTopRef.current=responseTop;
  onJumpTopRef.current=onJumpTop;
 
@@ -64,6 +65,8 @@ function useResponseTopRail(pane,onJumpTop){
   });
  },[pane]);
 
+ useEffect(()=>()=>{cancelScrollRef.current?.();cancelScrollRef.current=null},[pane]);
+
  useLayoutEffect(()=>{
   if(responseTop&&latestLayoutRef.current&&controlRef.current){
    applyResponseTopLayout(controlRef.current,latestLayoutRef.current);
@@ -75,10 +78,17 @@ function useResponseTopRail(pane,onJumpTop){
   const cached=latestLayoutRef.current?.element;
   const element=cached?.isConnected?cached:measureClippedAssistantResponse(pane)?.element;
   if(!element?.isConnected)return;
-  const top=responseTopScrollPosition(pane,element);
-  if(onJumpTopRef.current)onJumpTopRef.current(top);
-  else{pane.scrollTop=top;pane.dispatchEvent(new Event('scroll'))}
+  cancelScrollRef.current?.();
   if(keyboard)focusResponseTop(element);
+  let finished=false,cancel=null;
+  cancel=animateResponseTopScroll(pane,element,{
+   onStep:top=>{
+    if(onJumpTopRef.current)onJumpTopRef.current(top);
+    else{pane.scrollTop=top;pane.dispatchEvent(new Event('scroll'))}
+   },
+   onDone:()=>{finished=true;if(cancelScrollRef.current===cancel)cancelScrollRef.current=null},
+  });
+  cancelScrollRef.current=finished?null:cancel;
  },[pane]);
 
  const active=!!responseTop;

@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import {
  PILL_MAX_PANE_WIDTH_PX,
  RESPONSE_CLIP_TRIGGER_PX,
+ RESPONSE_SCROLL_MAX_DURATION_MS,
+ RESPONSE_SCROLL_MIN_DURATION_MS,
  SPINE_CARD_GAP_PX,
  SPINE_EDGE_MARGIN_PX,
  SPINE_WIDTH_PX,
+ animateResponseTopScroll,
  applyResponseTopLayout,
  measureClippedAssistantResponse,
  observeResponseTopTarget,
+ responseTopScrollDuration,
  responseTopScrollPosition,
 } from '../src/response-top-rail.js';
 import {SCROLL_APPLIED_EVENT} from '../src/chat-scroll.js';
@@ -59,6 +63,8 @@ function makePane({
  scrollHeight=2600,
  direction='ltr',
  coarsePointer=false,
+ reducedMotion=false,
+ sessionId='chat-1',
  railRect=null,
  scrollPaddingTop='16px',
  messages=[],
@@ -91,7 +97,9 @@ function makePane({
    if(node===rail)return {display:'flex',visibility:'visible'};
    return {direction,scrollPaddingTop,lineHeight:'24px',fontSize:'16px',display:'block',visibility:'visible'};
   },
-  matchMedia:query=>({matches:query==='(pointer: coarse)'?coarsePointer:false}),
+  matchMedia:query=>({
+   matches:query==='(pointer: coarse)'?coarsePointer:query==='(prefers-reduced-motion: reduce)'?reducedMotion:false,
+  }),
  });
 
  const rail=railRect?{
@@ -100,10 +108,10 @@ function makePane({
   getBoundingClientRect:()=>railRect,
  }:null;
 
- const viewport={
+ const viewport=Object.assign(new TrackedEventTarget(),{
   querySelector:sel=>sel===':scope > .a-conversation-rail'?rail:null,
   getBoundingClientRect:()=>({top:0,left:0,right:width,bottom:height,width,height}),
- };
+ });
 
  const pane=new TrackedEventTarget();
  let currentScrollTop=scrollTop;
@@ -116,6 +124,7 @@ function makePane({
  Object.assign(pane,{
   ownerDocument:doc,
   parentElement:viewport,
+  dataset:{sessionId},
   isConnected:true,
   children:messages,
   querySelectorAll:sel=>sel==='article.a-message.a-assistant'?messages:[],
@@ -127,9 +136,9 @@ function makePane({
   if(!m.nested)m.parentElement=pane;
  }
  return {
-  pane,view,doc,frames,resizeObservers,mutationObservers,messages,
+  pane,viewport,view,doc,frames,resizeObservers,mutationObservers,messages,
   stats:()=>({frameRequests,frameCancels,styleReads}),
-  flushFrames(){for(const [id,cb] of [...frames])if(frames.delete(id))cb()},
+  flushFrames(timestamp){for(const [id,cb] of [...frames])if(frames.delete(id))cb(timestamp)},
   scrollTo(v){pane.scrollTop=v;pane.dispatchEvent(new Event('scroll'))},
  };
 }
@@ -326,4 +335,121 @@ test('observer coalesces bursts, tracks same-ID DOM replacement via onLayout, ca
  assert.equal(h.view.listenerCount(),0);
  assert.ok(h.resizeObservers.every(o=>o.disconnected));
  assert.ok(h.mutationObservers.every(o=>o.disconnected));
+});
+
+test('responseTopScrollDuration scales smoothly within 190-340ms and skips tiny distances',()=>{
+ assert.equal(responseTopScrollDuration(0),0);
+ assert.equal(responseTopScrollDuration(3),0);
+ const shortDur=responseTopScrollDuration(200);
+ const medDur=responseTopScrollDuration(1000);
+ const longDur=responseTopScrollDuration(5000);
+ assert.ok(shortDur>=RESPONSE_SCROLL_MIN_DURATION_MS&&shortDur<medDur);
+ assert.ok(medDur<longDur&&longDur===RESPONSE_SCROLL_MAX_DURATION_MS);
+});
+
+test('animateResponseTopScroll eases smoothly to target, respects reduced motion, and cleans up all listeners',()=>{
+ // Standard motion: eases across intermediate frames and settles at targetTop (100 - 16 = 84).
+ const msg=makeAssistant({id:'a-anim',top:100,height:1800});
+ const h=makePane({width:1000,height:500,messages:[msg],scrollTop:1200});
+ const steps=[],done=[];
+ animateResponseTopScroll(h.pane,msg,{
+  onStep:top=>{steps.push(top);h.pane.scrollTop=top},
+  onDone:completed=>done.push(completed),
+ });
+ assert.deepEqual(steps,[1200],'frame 0 should immediately pause follow-tail at startTop');
+ assert.equal(h.frames.size,1);
+
+ h.flushFrames(0);
+ h.flushFrames(80);
+ h.flushFrames(160);
+ const midTop=h.pane.scrollTop;
+ assert.ok(midTop<1200&&midTop>84,`expected eased intermediate position, got ${midTop}`);
+ h.flushFrames(400);
+ assert.equal(h.pane.scrollTop,84);
+ assert.deepEqual(done,[true]);
+ assert.equal(h.frames.size,0);
+ assert.equal(h.viewport.listenerCount(),0);
+ assert.equal(h.pane.listenerCount(),0);
+ assert.equal(h.doc.listenerCount(),0);
+
+ // Reduced motion (Appearance -> Motion): immediate single-step jump with zero animation frames.
+ const rmMsg=makeAssistant({id:'a-rm',top:100,height:1800});
+ const rm=makePane({width:1000,height:500,reducedMotion:true,messages:[rmMsg],scrollTop:1200});
+ const rmSteps=[],rmDone=[];
+ animateResponseTopScroll(rm.pane,rmMsg,{
+  onStep:top=>{rmSteps.push(top);rm.pane.scrollTop=top},
+  onDone:completed=>rmDone.push(completed),
+ });
+ assert.deepEqual(rmSteps,[84]);
+ assert.deepEqual(rmDone,[true]);
+ assert.equal(rm.stats().frameRequests,0);
+});
+
+test('animateResponseTopScroll cancels immediately on wheel, external scroll, or chat switch, and tracks same-ID finalization',()=>{
+ // 1. User wheel cancels mid-glide and removes all listeners.
+ const msg1=makeAssistant({id:'a-w',top:100,height:1800});
+ const h1=makePane({width:1000,height:500,messages:[msg1],scrollTop:1200});
+ const done1=[];
+ animateResponseTopScroll(h1.pane,msg1,{
+  onStep:top=>{h1.pane.scrollTop=top},
+  onDone:c=>done1.push(c),
+ });
+ h1.flushFrames(0);
+ h1.flushFrames(60);
+ const beforeWheel=h1.pane.scrollTop;
+ h1.viewport.dispatchEvent(new Event('wheel'));
+ assert.deepEqual(done1,[false]);
+ assert.equal(h1.frames.size,0);
+ assert.equal(h1.pane.scrollTop,beforeWheel);
+ assert.equal(h1.viewport.listenerCount(),0);
+ assert.equal(h1.pane.listenerCount(),0);
+ assert.equal(h1.doc.listenerCount(),0);
+
+ // 2. External scrollTop jump (e.g. End & follow) aborts without overwriting user position.
+ const msg2=makeAssistant({id:'a-ext',top:100,height:1800});
+ const h2=makePane({width:1000,height:500,messages:[msg2],scrollTop:1200});
+ const done2=[];
+ animateResponseTopScroll(h2.pane,msg2,{
+  onStep:top=>{h2.pane.scrollTop=top},
+  onDone:c=>done2.push(c),
+ });
+ h2.flushFrames(0);
+ h2.flushFrames(60);
+ h2.pane.scrollTop=1400;
+ h2.flushFrames(120);
+ assert.deepEqual(done2,[false]);
+ assert.equal(h2.pane.scrollTop,1400);
+
+ // 3. Session switch aborts cleanly.
+ const msg3=makeAssistant({id:'a-ses',top:100,height:1800});
+ const h3=makePane({width:1000,height:500,sessionId:'chat-a',messages:[msg3],scrollTop:1200});
+ const done3=[];
+ animateResponseTopScroll(h3.pane,msg3,{
+  onStep:top=>{h3.pane.scrollTop=top},
+  onDone:c=>done3.push(c),
+ });
+ h3.flushFrames(0);
+ h3.pane.dataset.sessionId='chat-b';
+ h3.flushFrames(80);
+ assert.deepEqual(done3,[false]);
+
+ // 4. Same-ID stream finalization mid-glide seamlessly finishes at the finalized response's top.
+ const streamNode=makeAssistant({streamId:'msg-live',top:100,height:1800});
+ const h4=makePane({width:1000,height:500,messages:[streamNode],scrollTop:1200});
+ const done4=[];
+ animateResponseTopScroll(h4.pane,streamNode,{
+  onStep:top=>{h4.pane.scrollTop=top},
+  onDone:c=>done4.push(c),
+ });
+ h4.flushFrames(0);
+ h4.flushFrames(80);
+ streamNode.isConnected=false;
+ const finalNode=makeAssistant({id:'msg-live',top:100,height:1800});
+ finalNode.pane=h4.pane;
+ finalNode.body.pane=h4.pane;
+ finalNode.parentElement=h4.pane;
+ h4.messages.splice(0,1,finalNode);
+ h4.flushFrames(400);
+ assert.deepEqual(done4,[true]);
+ assert.equal(h4.pane.scrollTop,84);
 });
