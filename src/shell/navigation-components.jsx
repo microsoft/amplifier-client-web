@@ -23,7 +23,7 @@ import {ChatDelete} from '../chat-delete';
 import {readItems,unreadChatItems} from '../attention';
 import {useNavigation} from '../../.build-inputs/packages/shell-sdk/index.js';
 import {waitForSnapshot} from './wait-for-snapshot';
-import {hasNavigationResource} from './navigation-demand';
+import {hasNavigationResource,statusGroupBadgeCount} from './navigation-demand';
 import {NavigationResourceStatus} from './navigation-resource-status';
 import {usePinOrderSettlement,pinOrderPending,pinOrderScope} from './pin-order-settlement';
 import {sidebarReadingSnapshot} from './resources';
@@ -854,6 +854,7 @@ function StatusGroup({kind,model,navigation,now}){
  const covered=hasNavigationResource(model.state,group.resource)&&!model.state.navigationResourcePending?.[group.resource];
  const ready=(hasNavigationResource(model.state,group.resource)||!!model.state.navigationResourceRetained?.[group.resource])&&page?.requestedIndex===requested
   &&page.workScope===(model.state.workHomePinnedScope||'all');
+ const badgeCount=statusGroupBadgeCount(model.state,kind,closed,requested);
  const update=navigation.updateSidebar;
  const focusScope=JSON.stringify([model.state.navigationResourceScope?.slice(0,2),model.state.generation,model.state.selectedSessionId,model.state.selectedWorkspaceId,model.state.workHomePinnedScope||'all']);
  useLayoutEffect(()=>{
@@ -871,7 +872,7 @@ function StatusGroup({kind,model,navigation,now}){
    .catch(()=>{if(restore.current===pending)restore.current=null});
  };
  return <section ref={root} className="a-sidebar-section a-status-group" aria-label={group.title} data-status-group={kind}>
-  <div className="a-sidebar-section-heading"><button type="button" aria-expanded={!closed} aria-controls={id} onClick={()=>update({navStatusCollapsed:closed?collapsed.filter(key=>key!==kind):[...collapsed,kind]})}><span>{group.title}</span><ChevronRight className={closed?'':'is-open'}/>{!closed&&ready&&covered&&kind!=='idle'&&<small>{page.total}</small>}</button></div>
+  <div className="a-sidebar-section-heading"><button type="button" aria-expanded={!closed} aria-controls={id} onClick={()=>update({navStatusCollapsed:closed?collapsed.filter(key=>key!==kind):[...collapsed,kind]})}><span>{group.title}</span><ChevronRight className={closed?'':'is-open'}/>{badgeCount!==null&&<small>{badgeCount}</small>}</button></div>
   <div id={id} hidden={closed}>
    {!closed&&<><NavigationResourceStatus state={model.state} resource={group.resource} label={group.title.toLowerCase()} refresh={model.refreshResources}/>
     {!ready&&!model.state.navigationResourcePending?.[group.resource]&&<p role="status" className="a-nav-empty">Loading chats…</p>}

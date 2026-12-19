@@ -17,7 +17,12 @@ export function sidebarPreferencePatch(value){
  if(typeof value.navHidePinned==='boolean')patch.navHidePinned=value.navHidePinned;
  if(['pinned','workspaces'].includes(value.navPinnedWorkspaceLocation))patch.navPinnedWorkspaceLocation=value.navPinnedWorkspaceLocation;
  for(const [name,allowed] of [['navSectionsCollapsed',sections],['navStatusCollapsed',groups],['navStatusExpanded',groups]]){
-  if(Array.isArray(value[name])&&value[name].every(item=>allowed.includes(item)))patch[name]=[...new Set(value[name])];
+  if(Array.isArray(value[name])&&value[name].every(item=>allowed.includes(item))){
+   const items=[...new Set(value[name])];
+   // Never persist or restore 'unread' collapsed across launches so chats with
+   // unread responses are always visible on startup; in-session collapse still works.
+   patch[name]=name==='navStatusCollapsed'?items.filter(item=>item!=='unread'):items;
+  }
  }
  return patch;
 }
