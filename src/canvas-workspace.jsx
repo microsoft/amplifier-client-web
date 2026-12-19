@@ -38,7 +38,7 @@ class RendererBoundary extends React.Component{
 }
 function Mounted({report}){useEffect(()=>{report('ready','Renderer mounted')},[report]);return null}
 
-export function Renderer({view,canvas,dispatch,recovery,connectionKey,lifecycleRef}){
+export function Renderer({view,canvas,dispatch,recovery,connectionKey,lifecycleRef,active=true}){
  const reloadGuard=useCanvasReloadGuard();
  const targetKey=JSON.stringify(targetOf(view));
  const target=useMemo(()=>JSON.parse(targetKey),[targetKey]);
@@ -77,15 +77,15 @@ export function Renderer({view,canvas,dispatch,recovery,connectionKey,lifecycleR
   return()=>{current=false};
  },[selected,choice?.url,report]);
  const fail=message=>{setError(message);report('error',message)};
- const fallback=Default?<Default canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef}/>:<p role="alert">No standard viewer supports this artifact.</p>;
+ const fallback=Default?<Default canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef} active={active}/>:<p role="alert">No standard viewer supports this artifact.</p>;
  const Builtin=builtins[selected],Component=external;
  return <>
   {(error||!choice||recovery)&&<div role="status" className="a-renderer-notice"><span>{recovery?'Recovery mode uses standard viewers.':error?`This renderer needs attention: ${error}`:'The saved renderer is unavailable. Showing the standard viewer; your artifact is retained.'}</span><button type="button" className="a-link" onClick={()=>dispatch('canvas.views.recover',target)}>Use standard viewer</button></div>}
-  {Builtin?<><Builtin canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef}/>{canvas.kind!=='gif'&&<Mounted report={reportMounted}/>}</>:Component?<RendererBoundary onError={fail} fallback={fallback}><Component host={host}/><Mounted report={reportMounted}/></RendererBoundary>:error?fallback:<p role="status">Loading viewer…</p>}
+  {Builtin?<><Builtin canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef} active={active}/>{canvas.kind!=='gif'&&<Mounted report={reportMounted}/>}</>:Component?<RendererBoundary onError={fail} fallback={fallback}><Component host={host}/><Mounted report={reportMounted}/></RendererBoundary>:error?fallback:<p role="status">Loading viewer…</p>}
  </>;
 }
 
-function ResourceView({view,state,dispatch,recovery,lifecycleRef}){
+function ResourceView({view,state,dispatch,recovery,lifecycleRef,active=true}){
  const [error,setError]=useState(''),[choice,setChoice]=useState(null),[choosing,setChoosing]=useState(false),choicePending=useRef(false);
  const {state:[load,setLoad],pending:loadPending}=useCanvasVersionLoad();
  const selection=canvasLoadSelection(view),binding=canvasLoadBinding(view);
@@ -117,8 +117,9 @@ function ResourceView({view,state,dispatch,recovery,lifecycleRef}){
   finally{choicePending.current=false;setChoosing(false);if(confirmed)loadPending.current=false}
  };
  useEffect(()=>{setChoice(null);setError('')},[view.resourceId,view.resourceRevision,view.generation]);
- if(canvas?.kind==='context-inspector')return <section className="a-resource-view" data-canvas-view={view.viewId} aria-label="Context inspector view"><div className="a-resource-renderer"><Renderer key={view.resourceId} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery}/></div></section>;
- return <CanvasViewControls label="Artifact controls"><section className="a-resource-view" data-canvas-view={view.viewId} aria-label="Artifact view">
+ const viewAttr=active?{'data-canvas-view':view.viewId}:{'data-canvas-parked-view':view.viewId};
+ if(canvas?.kind==='context-inspector')return <section className="a-resource-view" {...viewAttr} aria-label="Context inspector view"><div className="a-resource-renderer"><Renderer key={view.resourceId} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery}/></div></section>;
+ return <CanvasViewControls label="Artifact controls"><section className="a-resource-view" {...viewAttr} aria-label="Artifact view">
   <CanvasControl><div className="a-resource-view-controls a-canvas-toolbar">
    {!!view.versions?.length&&<><label>Version<select aria-label="Artifact version" disabled={!!unresolved} value={view.selectedVersion??'latest'} onChange={event=>choose(event.target.value==='latest'?null:Number(event.target.value))}>
     <option value="latest">Latest · Version {view.latestVersion}</option>
@@ -136,10 +137,24 @@ function ResourceView({view,state,dispatch,recovery,lifecycleRef}){
   {view.selectedVersion!=null&&<p role="status" className="a-renderer-notice"><span>{canvas?.kind==='browser'?'Saved address · Website is live':'Saved version · Read only'}</span>{canvas?.kind==='mcp-app'&&<button type="button" className="a-link" onClick={()=>run('canvas.select',{id:view.resourceId})}>Open live view</button>}</p>}
   {error&&<p role="alert" className="a-renderer-notice">{error}</p>}
   {load?.selection===selection&&load.source==='details'&&load.error&&(load.needsCheck||load.binding===binding)&&<CanvasControl><p role="alert" className="a-renderer-notice">{load.error}{load.needsCheck&&' Use Refresh in Canvas details to check the current version.'}</p></CanvasControl>}
-  <div className="a-resource-renderer">{canvas?.app?<CanvasAppViewer key={view.resourceId+':'+(view.selectedVersion??'latest')} canvas={canvas} dispatch={dispatch}/>:canvas?<Renderer key={view.resourceId+':'+(view.renderIdentity||view.resourceRevision+':'+view.generation)} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery} connectionKey={connectionKey} lifecycleRef={lifecycleRef}/>:<p role="status">Loading saved artifact…</p>}</div>
+  <div className="a-resource-renderer">{canvas?.app?<CanvasAppViewer key={view.resourceId+':'+(view.selectedVersion??'latest')} canvas={canvas} dispatch={dispatch}/>:canvas?<Renderer key={view.resourceId+':'+(view.renderIdentity||view.resourceRevision+':'+view.generation)} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery} connectionKey={connectionKey} lifecycleRef={lifecycleRef} active={active}/>:<p role="status">Loading saved artifact…</p>}</div>
  </section></CanvasViewControls>;
 }
 
+export const DEFAULT_CANVAS_POOL_SIZE=4;
+const POOLABLE_CANVAS_KINDS=new Set(['mcp-app','html','babylon']);
+export function isPoolableCanvas(state,view,recovery=false){
+ const canvas=state?.canvas;
+ if(!view||!canvas||canvas.app||canvas.readOnlyVersion||canvas.selectedVersion!=null||view.selectedVersion!=null)return false;
+ const renderer=recovery||!view.choices?.some(choice=>choice.id===view.renderer)?'builtin.canvas.'+canvas.kind:view.renderer;
+ if(!renderer.startsWith('builtin.canvas.'))return false;
+ return POOLABLE_CANVAS_KINDS.has(canvas.kind);
+}
+export function canvasPresentationKey(resourceId,view,canvas){
+ if(!resourceId)return null;
+ const version=view?.runningVersion??view?.selectedVersion??canvas?.runningVersion??canvas?.selectedVersion??view?.latestVersion??canvas?.revision??null;
+ return version!=null?`${resourceId}:${version}`:null;
+}
 export function canvasResourceIdentity(state,view,recovery=false){
  const renderer=view&&(recovery||!view.choices?.some(choice=>choice.id===view.renderer)?'builtin.canvas.'+state.canvas?.kind:view.renderer);
  // Native Canvas Apps already own revision changes and dirty-state recovery.
@@ -149,60 +164,217 @@ export function canvasResourceIdentity(state,view,recovery=false){
 }
 export function CanvasWorkspace({state,dispatch,hidden=false}){
  const recovery=typeof location!=='undefined'&&new URLSearchParams(location.search).get('shell')==='recovery';
- const view=state.canvas?.kind!=='settings'&&!state.canvas?._presentationDisposed&&(state.canvasWorkspace?.views||[]).find(view=>view.viewId==='primary');
+ const allViews=state.canvasWorkspace?.views||[];
+ const view=state.canvas?.kind!=='settings'&&!state.canvas?._presentationDisposed&&allViews.find(view=>view.viewId==='primary');
  const identity=canvasResourceIdentity(state,view,recovery);
- const snapshot=view?{identity,view,state:{canvas:state.canvas,smartTools:{servers:state.smartTools?.servers}},dispatch,recovery,mcp:state.canvas?.kind==='mcp-app'&&!state.canvas?.app}:null;
- return <RetainedCanvasResource desired={snapshot} open={!!state.canvas?.open} pending={!!state.navigationPending} hidden={hidden}/>;
+ const scopeKey=JSON.stringify([state.client?.hostInstanceId??null,state.client?.historyScope??null]);
+ const snapshot=view?{
+  identity,view,state:{canvas:state.canvas,smartTools:{servers:state.smartTools?.servers}},dispatch,recovery,
+  mcp:state.canvas?.kind==='mcp-app'&&!state.canvas?.app,
+  poolable:isPoolableCanvas(state,view,recovery),
+  scopeKey,
+  sessionId:state.selectedSessionId??null,
+  resourceKey:JSON.stringify([state.selectedSessionId??null,view.resourceId??null]),
+  presentationKey:canvasPresentationKey(view.resourceId,view,state.canvas),
+ }:null;
+ const disposedResourceId=state.canvas?._presentationDisposed?(state.canvas.id??null):null;
+ const inlinePresentationKeys=useMemo(()=>{
+  const keys=new Set();
+  for(const item of allViews){
+   if(item.viewId==='primary'||!item.resourceId)continue;
+   const key=canvasPresentationKey(item.resourceId,item,null);
+   if(key)keys.add(key);
+  }
+  return keys;
+ },[allViews]);
+ return <RetainedCanvasResource desired={snapshot} open={!!state.canvas?.open} pending={!!state.navigationPending} hidden={hidden}
+  artifacts={state.canvasArtifacts??null} sessionId={state.selectedSessionId??null} scopeKey={scopeKey}
+  disposedResourceId={disposedResourceId} inlinePresentationKeys={inlinePresentationKeys}/>;
 }
 
-// One resource slot owns its DOM position across confirmed chat/resource
-// changes. Only outgoing MCP Apps defer removal; no iframe is moved or cloned.
-export function RetainedCanvasResource({desired,open,pending=false,hidden=false,View=ResourceView}){
+// Parked slots skip re-renders while concealed so chat streaming does not
+// re-render every hidden iframe subtree.
+const PooledSlot=React.memo(function PooledSlot({View,snapshot,active,concealed,visible,controls,actions,token,lifecycleRef}){
+ return <CanvasControlsHost.Provider value={concealed&&controls!==undefined?null:controls}>
+  <CanvasPrimaryActionsHost.Provider value={concealed&&actions!==undefined?null:actions}>
+   <McpAppVisibilityProvider visible={visible}>
+    <div className="a-canvas-workspace-slot" data-canvas-slot={token} data-canvas-slot-active={active&&!concealed?'true':'false'} hidden={concealed} inert={concealed}>
+     <View {...snapshot} active={active} lifecycleRef={lifecycleRef}/>
+    </div>
+   </McpAppVisibilityProvider>
+  </CanvasPrimaryActionsHost.Provider>
+ </CanvasControlsHost.Provider>;
+},(prev,next)=>{
+ if(prev.concealed&&next.concealed&&prev.active===next.active&&prev.visible===next.visible&&prev.snapshot===next.snapshot&&prev.View===next.View&&prev.token===next.token
+  &&(prev.controls!==undefined)===(next.controls!==undefined)&&(prev.actions!==undefined)===(next.actions!==undefined)){
+  return true;
+ }
+ return prev.View===next.View&&prev.snapshot===next.snapshot&&prev.active===next.active&&prev.concealed===next.concealed
+  &&prev.visible===next.visible&&prev.controls===next.controls&&prev.actions===next.actions&&prev.token===next.token&&prev.lifecycleRef===next.lifecycleRef;
+});
+
+// Bounded LRU keep-alive pool for interactive Canvas views (MCP Apps, HTML,
+// Babylon). Entries stay in append-only creation order so existing iframes are
+// never moved in the DOM; inactive entries are concealed with hidden/inert,
+// MCP visibility=false, and detached external portals. Evictions, tab closes,
+// upgrades, and non-poolable swaps retire MCP Apps gracefully before removal.
+export function RetainedCanvasResource({
+ desired,open,pending=false,hidden=false,View=ResourceView,maxEntries=DEFAULT_CANVAS_POOL_SIZE,
+ artifacts=null,sessionId=null,scopeKey=null,disposedResourceId=null,inlinePresentationKeys=null,
+}){
  const controls=useContext(CanvasControlsHost),actions=useContext(CanvasPrimaryActionsHost),visible=useMcpAppVisibility(open);
  const admit=visible&&!hidden&&!pending;
- const initial=desired&&admit?desired:null;
- const serial=useRef(0);
- const [slot,setSlot]=useState(()=>initial?{snapshot:initial,token:0}:null),[retiring,setRetiring]=useState(false);
- const committed=useRef(initial),next=useRef(null),retirement=useRef(null),lifecycleRef=useRef(null),alive=useRef(true);
- // Hidden newly selected artifacts are not initialized. A mounted App is kept
+ const capacity=Math.max(1,Number.isFinite(maxEntries)?Math.floor(maxEntries):DEFAULT_CANVAS_POOL_SIZE);
+ const serial=useRef(0),useTick=useRef(0),alive=useRef(true),retiringTokens=useRef(new Set()),completedRetirements=useRef(new Set()),lastCurrentToken=useRef(null);
+ const createEntry=snap=>({
+  token:++serial.current,
+  identity:snap.identity,
+  resourceKey:snap.resourceKey??null,
+  sessionId:snap.sessionId??null,
+  resourceId:snap.view?.resourceId??snap.state?.canvas?.id??null,
+  presentationKey:snap.presentationKey??canvasPresentationKey(snap.view?.resourceId??snap.state?.canvas?.id??null,snap.view,snap.state?.canvas),
+  scopeKey:snap.scopeKey??null,
+  poolable:!!snap.poolable&&capacity>1,
+  mcp:!!snap.mcp,
+  snapshot:snap,
+  lastUsed:++useTick.current,
+  retiring:false,
+  lifecycleRef:{current:null},
+ });
+ const [entries,setEntries]=useState(()=>desired&&admit?[createEntry(desired)]:[]);
+ const matched=desired?entries.find(entry=>!entry.retiring&&entry.identity===desired.identity):null;
+ // Hidden newly selected artifacts are not initialized. A mounted view is kept
  // when merely hidden; GIF keeps its pre-existing close/disposal behavior.
- const target=desired&&(admit||slot?.snapshot.identity===desired.identity&&desired.state?.canvas?.kind!=='gif')?desired:null;
- const same=slot?.snapshot.identity===target?.identity;
- const shown=!retiring&&!pending&&same?target:committed.current;
- const concealed=!visible||hidden||pending||retiring||!same;
+ const target=desired&&(admit||(matched&&desired.state?.canvas?.kind!=='gif'))?desired:null;
  useLayoutEffect(()=>{
   alive.current=true;
   return()=>{alive.current=false;};
  },[]);
  useLayoutEffect(()=>{
-  next.current={target,pending};
-  if(pending||retirement.current!==null)return;
-  if(same){committed.current=target;return;}
-  const outgoing=slot;
-  const replace=()=>{
-   if(!alive.current)return;
-   const latest=next.current;
-   // A navigation in flight is not a confirmed destination. The old retired
-   // instance is removed now, but nothing for that optimistic chat is mounted.
-   const incoming=latest.pending?null:latest.target;
-   committed.current=incoming;setSlot(incoming?{snapshot:incoming,token:++serial.current}:null);setRetiring(false);
-  };
-  if(outgoing?.snapshot.mcp&&lifecycleRef.current){
-   const token=outgoing.token;retirement.current=token;setRetiring(true);
-   let wait;try{wait=lifecycleRef.current.retire()}catch{wait=Promise.resolve();}
+  if(completedRetirements.current.size){
+   const present=new Set(entries.map(entry=>entry.token));
+   for(const token of completedRetirements.current){
+    if(!present.has(token)&&!retiringTokens.current.has(token))completedRetirements.current.delete(token);
+   }
+  }
+  if(pending)return;
+  const targetPoolable=!!target?.poolable&&capacity>1;
+  const evictTokens=new Set();
+  for(const entry of entries){
+   if(entry.retiring)continue;
+   const isCurrent=!!target&&entry.identity===target.identity;
+   if(scopeKey!=null&&entry.scopeKey!=null&&entry.scopeKey!==scopeKey){evictTokens.add(entry.token);continue;}
+   if(entry.resourceId!=null&&disposedResourceId!=null&&entry.resourceId===disposedResourceId&&!isCurrent){evictTokens.add(entry.token);continue;}
+   if(entry.presentationKey!=null&&inlinePresentationKeys?.has(entry.presentationKey)&&!isCurrent){evictTokens.add(entry.token);continue;}
+   if(Array.isArray(artifacts)&&sessionId!=null&&entry.sessionId===sessionId&&entry.resourceId!=null&&!isCurrent){
+    if(!artifacts.some(row=>row.id===entry.resourceId&&row.tabOpen)){evictTokens.add(entry.token);continue;}
+   }
+   if((!entry.poolable||capacity<=1)&&!isCurrent){evictTokens.add(entry.token);continue;}
+   if(artifacts==null&&!desired&&!hidden&&visible&&(sessionId==null||entry.sessionId===sessionId)){evictTokens.add(entry.token);continue;}
+   if(target&&!matched&&entry.resourceKey!=null&&target.resourceKey!=null&&entry.resourceKey===target.resourceKey&&entry.identity!==target.identity){
+    evictTokens.add(entry.token);continue;
+   }
+  }
+  const willRetire=entry=>entry.retiring||(evictTokens.has(entry.token)&&entry.mcp&&!!entry.lifecycleRef.current);
+  const willRemoveNow=entry=>!entry.retiring&&evictTokens.has(entry.token)&&(!entry.mcp||!entry.lifecycleRef.current);
+  let blocked=false;
+  if(target&&!matched){
+   // Never revive a retiring instance of the same identity or overlap a retiring
+   // version of the same resource.
+   if(entries.some(entry=>willRetire(entry)&&entry.identity===target.identity))blocked=true;
+   if(target.resourceKey!=null&&entries.some(entry=>willRetire(entry)&&entry.resourceKey===target.resourceKey))blocked=true;
+   if(!blocked){
+    if(capacity<=1){
+     if(entries.some(entry=>willRetire(entry)))blocked=true;
+    }else if(!targetPoolable){
+     // Non-poolable views share one immediate slot without evicting pooled iframes.
+     if(entries.some(entry=>!entry.poolable&&willRetire(entry)))blocked=true;
+    }else{
+     const survivingPoolable=entries.filter(entry=>entry.poolable&&!willRemoveNow(entry));
+     if(survivingPoolable.length>=capacity){
+      const retiringPoolable=survivingPoolable.filter(entry=>willRetire(entry));
+      if(survivingPoolable.length-retiringPoolable.length<capacity){
+       blocked=true;
+      }else{
+       const needed=survivingPoolable.length-retiringPoolable.length-capacity+1;
+       const victims=survivingPoolable
+        .filter(entry=>!entry.retiring&&!evictTokens.has(entry.token)&&entry.identity!==target.identity)
+        .sort((a,b)=>(a.snapshot.view?.dirty?1:0)-(b.snapshot.view?.dirty?1:0)||a.lastUsed-b.lastUsed)
+        .slice(0,needed);
+       for(const victim of victims)evictTokens.add(victim.token);
+       if(entries.filter(entry=>entry.poolable&&!willRemoveNow(entry)).length>=capacity)blocked=true;
+      }
+     }
+    }
+   }
+  }
+  let changed=false;
+  const toStartRetiring=[];
+  const syncRemovedTokens=new Set();
+  for(const entry of entries){
+   if(!entry.retiring&&evictTokens.has(entry.token)){
+    changed=true;
+    if(entry.mcp&&entry.lifecycleRef.current)toStartRetiring.push(entry);
+    else syncRemovedTokens.add(entry.token);
+   }else if(matched&&entry.token===matched.token&&target){
+    // Refresh snapshot, presentation key, and poolability in place (e.g. an
+    // automatically pinned MCP App transitions from live to read-only while
+    // retaining its mounted DOM, then retires cleanly once the user leaves it).
+    entry.snapshot=target;
+    entry.poolable=!!target.poolable&&capacity>1;
+    entry.presentationKey=target.presentationKey??canvasPresentationKey(entry.resourceId,target.view,target.state?.canvas);
+    if(admit)entry.lastUsed=++useTick.current;
+   }
+  }
+  const newEntry=target&&!matched&&!blocked?createEntry(target):null;
+  if(newEntry)changed=true;
+  const startTokens=new Set(toStartRetiring.map(entry=>entry.token));
+  for(const retiringEntry of toStartRetiring){
+   const token=retiringEntry.token;
+   if(retiringTokens.current.has(token))continue;
+   retiringTokens.current.add(token);
+   let wait;try{wait=retiringEntry.lifecycleRef.current.retire()}catch{wait=Promise.resolve();}
    Promise.resolve(wait).catch(()=>{}).then(()=>{
-    if(retirement.current!==token)return;
-    retirement.current=null;replace();
+    retiringTokens.current.delete(token);
+    completedRetirements.current.add(token);
+    if(!alive.current)return;
+    setEntries(current=>current.filter(item=>item.token!==token));
    });
-  }else replace();
+  }
+  if(changed){
+   // Always use functional setEntries filtering completedRetirements so an
+   // async retirement completion can never be resurrected by a stale snapshot.
+   setEntries(current=>{
+    const next=[];
+    for(const item of current){
+     if(completedRetirements.current.has(item.token)||syncRemovedTokens.has(item.token))continue;
+     if(!item.retiring&&startTokens.has(item.token))next.push({...item,retiring:true});
+     else next.push(item);
+    }
+    if(newEntry&&!next.some(item=>item.token===newEntry.token))next.push(newEntry);
+    return next;
+   });
+  }
  });
+ const activeEntry=!pending&&target?entries.find(entry=>!entry.retiring&&entry.identity===target.identity):null;
+ if(activeEntry)lastCurrentToken.current=activeEntry.token;
+ else if(!pending&&!target&&!entries.some(entry=>entry.token===lastCurrentToken.current))lastCurrentToken.current=null;
+ const currentToken=activeEntry?activeEntry.token:(pending?lastCurrentToken.current:null);
+ const workspaceConcealed=!visible||hidden||pending||!activeEntry;
  // undefined means controls are inline, not a portal waiting for its host.
  // Preserve that mode when hidden: switching it to null changes the wrapper
  // tree in CanvasViewControls and remounts the retained iframe. Inline controls
  // are already hidden/inert with this resource; only external portals need null.
- return <CanvasControlsHost.Provider value={concealed&&controls!==undefined?null:controls}><CanvasPrimaryActionsHost.Provider value={concealed&&actions!==undefined?null:actions}>
-  <McpAppVisibilityProvider visible={visible&&!concealed}><div className="a-canvas-workspace" hidden={concealed} inert={concealed}>
-   {slot&&shown&&<View key={slot.token} {...shown} lifecycleRef={lifecycleRef}/>}
-  </div></McpAppVisibilityProvider>
- </CanvasPrimaryActionsHost.Provider></CanvasControlsHost.Provider>;
+ return <div className="a-canvas-workspace" hidden={workspaceConcealed} inert={workspaceConcealed}>
+  {entries.map(entry=>{
+   const isCurrentSlot=currentToken!==null&&entry.token===currentToken;
+   const isActive=!!activeEntry&&entry.token===activeEntry.token&&!workspaceConcealed;
+   const entryConcealed=!isActive;
+   // Pass fresh target props to the matched entry even while concealed so
+   // open=false and peer modelContext updates apply without a 1-render lag.
+   const entrySnapshot=!entry.retiring&&matched&&entry.token===matched.token&&target?target:entry.snapshot;
+   return <PooledSlot key={entry.token} View={View} snapshot={entrySnapshot} active={isCurrentSlot} concealed={entryConcealed}
+    visible={visible&&isActive} controls={controls} actions={actions} token={entry.token} lifecycleRef={entry.lifecycleRef}/>;
+  })}
+ </div>;
 }

@@ -61,8 +61,11 @@ function useHostTheme(scheme){
  return scheme==='dark'||scheme==='light'?scheme:systemTheme;
 }
 
-export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef}){
- const frame=useRef(null),current=useRef(canvas),bridgeRef=useRef(null),hostContext=useRef(null),themeRef=useRef(),[status,setStatus]=useState({phase:'loading',text:'Connecting tool view…'});
+export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef,active=true}){
+ const frame=useRef(null),current=useRef(canvas),actRef=useRef(act),bridgeRef=useRef(null),hostContext=useRef(null),themeRef=useRef(),[status,setStatus]=useState({phase:'loading',text:'Connecting tool view…'});
+ const lastSettledReport=useRef(null),reportedGeneration=useRef(null),mountGeneration=useRef(canvas.generation);
+ const [resumeEpoch,setResumeEpoch]=useState(0);
+ actRef.current=act;
  const connection=useRef(null),booted=useRef(false),[recovery,setRecovery]=useState(null),[recovering,setRecovering]=useState(false);
  const renderReport=useRef(null),resetCatalog=useRef(null),refreshConnection=useRef(null),lastConnection=useRef(null);
  const reconnectRevision=useRef(0),availabilityEpoch=useRef(0);
@@ -145,7 +148,22 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
   if(!bridge||!hostContext.current||!booted.current||canvas.readOnlyVersion)return;
   syncRemoteContext(bridge,canvas.mcp);
  },[canvas.mcp?.context,canvas.mcp?.contextUpdatedAt,canvas.mcp?.contextWriteId,canvas.readOnlyVersion]);
+ useEffect(()=>{
+  if(!active)return;
+  if(!booted.current){
+   if(mountGeneration.current!==canvas.generation){
+    mountGeneration.current=canvas.generation;
+    setResumeEpoch(epoch=>epoch+1);
+   }
+   return;
+  }
+  if(!lastSettledReport.current||reportedGeneration.current===canvas.generation)return;
+  const {phase,text}=lastSettledReport.current;
+  reportedGeneration.current=canvas.generation;
+  actRef.current('canvas.report',{id:canvas.id,part:'mcp-app',status:phase==='ready'?'ready':phase==='error'?'error':'pending',message:text});
+ },[active,canvas.id,canvas.generation,renderIdentity]);
  useLayoutEffect(()=>{
+  lastSettledReport.current=null;reportedGeneration.current=null;mountGeneration.current=current.current.generation;
   const controller=new AbortController();let bridge,teardown,resizeObserver,checkTimer,proxyTimer,initTimer,live=true,proxyReady=false,proxyFailed=false,initialized=false,lastReport='',availabilityRevision=0,latestAvailability;
   const clearTimers=()=>{clearTimeout(checkTimer);clearTimeout(proxyTimer);clearTimeout(initTimer);};
   const requireLive=()=>{if(!live)throw new Error('This tool view is closing. Input was not replayed.');if(!initialized)throw new Error('Initialize the tool view before sending requests.');};
@@ -153,7 +171,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
   let catalog;
   const clearCatalog=()=>{catalog=undefined};resetCatalog.current=clearCatalog;
   const listTools=()=>{requireLive();return current.current.readOnlyVersion||connection.current?.author==='agent'?Promise.resolve({tools:[]}):catalog||(catalog=request(viewUrl(current.current,'tools'),{signal:controller.signal}).catch(error=>{catalog=null;throw error}))};
-  const report=(phase,text)=>{if(!live||lastReport===phase+text)return;lastReport=phase+text;setStatus({phase,text});act('canvas.report',{id:canvas.id,part:'mcp-app',status:phase==='ready'?'ready':phase==='error'?'error':'pending',message:text})};
+  const report=(phase,text)=>{if(!live||lastReport===phase+text)return;lastReport=phase+text;setStatus({phase,text});lastSettledReport.current={phase,text};reportedGeneration.current=current.current.generation;actRef.current('canvas.report',{id:canvas.id,part:'mcp-app',status:phase==='ready'?'ready':phase==='error'?'error':'pending',message:text})};
   renderReport.current=report;
   const inspectConnection=()=>{
    const epoch=++availabilityEpoch.current;
@@ -183,7 +201,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
    if(!live)return;
    if(availability.source!=='available'){report('error',availability.message);return}
    if(availability.sandbox?.ready===false){report('error',availability.sandbox.message||'Tool sandbox is unavailable.');return}
-   const sandbox=sandboxDescriptor(await request(viewUrl(canvas,'sandbox'),{signal:controller.signal}),location.origin);
+   const sandbox=sandboxDescriptor(await request(viewUrl(current.current,'sandbox'),{signal:controller.signal}),location.origin);
    if(!live)return;
    clearTimeout(checkTimer);
    const mountCandidate=async(index)=>{
@@ -341,7 +359,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
       await attemptBridge.sendToolInput({arguments:current.current.mcp?.toolArguments||{}});
       if(!live)return;
       const operationId=current.current.mcp?.operationId;
-      const result=current.current.mcp?.savedResult?(await request(viewUrl(canvas,'result'),{signal:controller.signal})).result:operationId?(await request(`/api/smart-tools/operations/${encodeURIComponent(operationId)}`,{signal:controller.signal})).result:current.current.mcp?.result;
+      const result=current.current.mcp?.savedResult?(await request(viewUrl(current.current,'result'),{signal:controller.signal})).result:operationId?(await request(`/api/smart-tools/operations/${encodeURIComponent(operationId)}`,{signal:controller.signal})).result:current.current.mcp?.result;
       if(!live)return;
       if(result)await attemptBridge.sendToolResult(result);
       const availability=connection.current;
@@ -397,7 +415,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
   if(lifecycleRef)lifecycleRef.current=lifecycle;
   const unregister=registerMcpRetirement(retire);
   return()=>{unregister();retire();if(lifecycleRef?.current===lifecycle)lifecycleRef.current=null;};
- },[canvas.id,renderIdentity,canvas.view?.reload]);
+ },[canvas.id,renderIdentity,canvas.view?.reload,resumeEpoch]);
  // A second client or a backgrounded phone can keep its iframe mounted while
  // the shared connection changes. Refresh status only; never reconnect/replay.
  useEffect(()=>{

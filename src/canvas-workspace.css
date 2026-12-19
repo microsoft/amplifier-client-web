@@ -1,5 +1,7 @@
 #amp-one .a-canvas-workspace{flex:1;display:grid;grid-template-rows:minmax(0,1fr);height:100%;min-height:0;min-width:0}
 #amp-one .a-canvas-workspace[hidden]{display:none}
+#amp-one .a-canvas-workspace-slot{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;overflow:hidden}
+#amp-one .a-canvas-workspace-slot[hidden]{display:none}
 #amp-one .a-resource-view{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;overflow:hidden}
 #amp-one .a-resource-view-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 10px}
 #amp-one .a-resource-view-controls label{display:flex;align-items:center;gap:6px;font-size:var(--a-text-base,14px);margin:0;flex:1;min-width:0}
