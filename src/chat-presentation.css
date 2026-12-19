@@ -181,7 +181,25 @@
 #amp-one .a-table-card-row li+li{margin-top:.35em}
 #amp-one .a-copy-frame>.a-canvas-result{padding:16px 52px 16px 16px}
 #amp-one .a-copy-frame>pre,#amp-one .a-copy-frame>.a-canvas-code-block{margin:0;border:0;border-radius:inherit;padding:16px 52px 16px 16px;background:transparent}
+/* Inline Mermaid diagram blocks inside chat Markdown. */
+#amp-one .a-mermaid-frame{display:flex;flex-direction:column;min-width:0;max-width:100%;overflow:hidden}
+#amp-one .a-mermaid-frame>pre{margin:0;border:0;border-radius:0;padding:14px 16px;background:transparent;max-width:100%;overflow:auto}
+#amp-one .a-mermaid-toolbar{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--a-line);background:var(--a-soft)}
+#amp-one .a-mermaid-label{margin-inline-end:auto;font-size:var(--a-text-xs,12px);font-weight:600;color:var(--a-muted);letter-spacing:.02em}
+#amp-one .a-mermaid-view-switch{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--a-line);border-radius:var(--a-control-radius);background:var(--a-bg)}
+#amp-one .a-mermaid-view-switch button{display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:4px 9px;border:0;border-radius:calc(var(--a-control-radius) - 2px);background:transparent;color:var(--a-muted);font-size:var(--a-text-xs,12px);cursor:pointer}
+#amp-one .a-mermaid-view-switch button.is-active{background:var(--a-surface);color:var(--a-ink);font-weight:600}
+#amp-one .a-mermaid-view-switch button:focus-visible{outline:2px solid var(--a-accent);outline-offset:2px}
+#amp-one .a-mermaid-view-switch button svg{width:14px;height:14px;flex:none}
+#amp-one .a-mermaid-toolbar .a-block-copy-control.is-compact{position:static;display:inline-flex;flex-direction:row-reverse;align-items:center;gap:6px;opacity:1;pointer-events:auto}
+#amp-one .a-mermaid-toolbar .a-block-copy-control.is-compact .a-icon{width:32px;height:32px;min-width:32px;min-height:32px;padding:0;border-radius:var(--a-control-radius);background:transparent;border:1px solid transparent;color:var(--a-muted)}
+#amp-one .a-mermaid-toolbar .a-block-copy-control.is-compact .a-icon:hover,#amp-one .a-mermaid-toolbar .a-block-copy-control.is-compact .a-icon:focus-visible{color:var(--a-ink);background:var(--a-surface)}
+#amp-one .a-mermaid-toolbar .a-block-copy-control.is-compact .a-block-copy-notice{position:static;right:auto;top:auto;width:auto;max-width:100%;opacity:1;pointer-events:auto}
+#amp-one .a-mermaid-toolbar .a-block-copy-control.is-compact .a-block-copy-notice:empty{display:none}
+#amp-one .a-mermaid-stage{padding:16px;overflow-x:auto;background:var(--a-surface);text-align:center;min-width:0;max-width:100%}
+#amp-one .a-mermaid-stage img{display:block;margin:0 auto;max-width:100%;height:auto}
 @media(pointer:coarse){#amp-one .a-copy-frame>.a-block-copy-control .a-icon,#amp-one .a-table-toolbar .a-icon{width:44px;height:44px;min-width:44px;min-height:44px}#amp-one .a-copy-frame>pre{padding-right:60px}}
+@media(pointer:coarse){#amp-one .a-mermaid-toolbar .a-block-copy-control.is-compact .a-icon{width:44px;height:44px;min-width:44px;min-height:44px}#amp-one .a-mermaid-view-switch button{min-height:44px;padding:6px 12px}}
 @media(hover:hover) and (pointer:fine){
  #amp-one .a-copy-frame>.a-block-copy-control{opacity:0;pointer-events:none}
  #amp-one .a-copy-frame:hover>.a-block-copy-control,#amp-one .a-copy-frame:focus-within>.a-block-copy-control,#amp-one .a-copy-frame>.a-block-copy-control[data-feedback=pending],#amp-one .a-copy-frame>.a-block-copy-control[data-feedback=error]{opacity:1;pointer-events:auto}

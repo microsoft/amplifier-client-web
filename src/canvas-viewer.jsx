@@ -3,7 +3,6 @@ import {CanvasControl,CanvasPrimaryAction,usePrimaryCanvas} from './canvas-contr
 import {ImageActions} from './image-actions';
 import {clientUrl} from './api';
 import React,{lazy,Suspense,useEffect,useId,useMemo,useRef,useState} from 'react';
-import DOMPurify from 'dompurify';
 import {Code,Eye,Copy,ZoomIn,ZoomOut,Maximize,Check,AlertCircle} from 'lucide-react';
 import {Markdown} from './markdown';
 import {FormattedCopy} from './formatted-copy';
@@ -11,6 +10,7 @@ import {BlockCopy,CopyControl} from './block-copy.js';
 import {MediaFigure,validateMediaMetadata} from './inline-media';
 import {useDiagramNavigation} from './diagram-navigation';
 import {SavedFileDownload} from './artifact-file-details';
+import {mermaidSvgDataUri,renderMermaidSvg} from './mermaid-diagram.js';
 
 const PdfPreview=lazy(()=>import('./pdf-preview'));
 const localReport=()=>Promise.resolve();
@@ -51,10 +51,6 @@ export function GifCanvasViewer({canvas,act,reportStatus}){
   <MediaFigure item={reference.item} messageId={reference.messageId} reportMedia={reportMedia}/>
  </div>;
 }
-function cleanSvg(svg){
- return DOMPurify.sanitize(svg,{USE_PROFILES:{svg:true,svgFilters:true},FORBID_TAGS:['foreignObject','script','image','a','use','animate','set'],FORBID_ATTR:['href','xlink:href']});
-}
-let mermaidPromise;
 export function Diagram({kind,source,canvas,act,part='preview',embedded=false,sourceLine,unreported=false}){
  return <DiagramView key={[canvas.id,canvas.selectedVersion,canvas.resourceRevision,canvas.generation,kind,part].join(':')} {...{kind,source,canvas,act,part,embedded,sourceLine,unreported}}/>;
 }
@@ -72,12 +68,13 @@ function DiagramView({kind,source,canvas,act,part,embedded,sourceLine,unreported
    worker.onmessage=e=>complete(e.data);worker.onerror=e=>complete({error:e.message||'Graph renderer failed'});
    worker.postMessage({source,engine:view.engine||'dot'});
   }else{
-   mermaidPromise ||= import('mermaid').then(({default:m})=>{m.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:50000,maxEdges:500,suppressErrorRendering:true,theme:'base',themeVariables:{primaryColor:'#f3f2ff',primaryTextColor:'#24213e',primaryBorderColor:'#aaa1df',lineColor:'#8981b5',secondaryColor:'#eff6ff',tertiaryColor:'#f3f4f6',fontFamily:'Arial, sans-serif',fontSize:'14px'},flowchart:{htmlLabels:false},htmlLabels:false});return m});
-   mermaidPromise.then(m=>m.render(`canvas${id}`,source)).then(({svg})=>complete({svg})).catch(e=>complete({error:e.message||String(e)}));
+   // The Canvas diagram stage always uses a light surface (color-scheme: light),
+   // so keep Canvas Mermaid diagrams on the light palette in all app themes.
+   renderMermaidSvg(source,'light',`canvas${id}`).then(svg=>complete({svg})).catch(e=>complete({error:e.message||String(e)}));
   }
   return()=>{active=false;clearTimeout(timer);worker?.terminate()};
  },[kind,source,view.engine,id,report,sourceLine]);
- const uri=useMemo(()=>result.svg?'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(cleanSvg(result.svg)):null,[result.svg]);
+ const uri=useMemo(()=>result.svg?mermaidSvgDataUri(result.svg):null,[result.svg]);
  const set=patch=>viewAction(canvas,act,patch),selected=result.nodes?.find(n=>n.name===view.node);
  const fit=natural&&navigation.size.width?Math.min(navigation.size.width/natural.width,navigation.size.height/natural.height):null;
  return <div className={`a-diagram ${embedded?'embedded':''}`}>
