@@ -1095,29 +1095,31 @@ test('registerStickyTable coordinates top-fade suppression on .a-messages and st
 
  // Register a sticky table starting at content y=250, height=500, header height=48.
  const frame={dataset:{}};
- const th={getBoundingClientRect:()=>({height:48})};
+ const th={isConnected:true,getBoundingClientRect:()=>({height:48})};
+ let closestCalls=0,queryCalls=0;
  const scrollEl={
-  closest:sel=>sel==='.a-table-frame'?frame:null,
-  querySelector:sel=>sel==='thead th'?th:null,
+  closest:sel=>{closestCalls++;return sel==='.a-table-frame'?frame:null},
+  querySelector:sel=>{queryCalls++;return sel==='thead th'?th:null},
   getBoundingClientRect:()=>({top:250-h.pane.scrollTop,bottom:750-h.pane.scrollTop}),
  };
  const unregister=registerStickyTable(h.pane,scrollEl);
  h.flushFrames();
+ const closestAfterRegister=closestCalls,queryAfterRegister=queryCalls;
  // At scrollTop=200, table top is at +50 (not yet pinned).
  assert.equal(h.pane.dataset.stickyHeaderPinned,undefined);
  assert.equal(frame.dataset.stickyPinned,undefined);
 
- // Scroll into table (scrollTop=360 -> table top=-110, bottom=+390): pinned!
+ // Scroll into table (scrollTop=360 -> table top=-110, bottom=+390): pinned without extra DOM lookups!
  h.scrollTo(360);
  assert.equal(h.pane.dataset.stickyHeaderPinned,'true');
  assert.equal(frame.dataset.stickyPinned,'true');
- assert.equal(h.pane.style.getPropertyValue('--a-active-sticky-header-height'),'48px');
+ assert.equal(closestCalls,closestAfterRegister,'scroll does not re-query closest(.a-table-frame)');
+ assert.equal(queryCalls,queryAfterRegister,'scroll does not re-query thead th while connected');
 
  // Scroll past table bottom (scrollTop=760 -> table bottom=-10): cleanly unpinned!
  h.scrollTo(760);
  assert.equal(h.pane.dataset.stickyHeaderPinned,undefined);
  assert.equal(frame.dataset.stickyPinned,undefined);
- assert.equal(h.pane.style.getPropertyValue('--a-active-sticky-header-height'),'');
 
  // Unregister while pinned immediately clears pane and frame flags.
  h.scrollTo(360);

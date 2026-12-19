@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {Markdown,ensureFocusClearOfStickyHeader,findStickyHeaderPane,shouldBreakoutTable,shouldStickFirstColumn,shouldStickTableHeader} from '../src/markdown.js';
+import {Markdown,ensureFocusClearOfSticky,findStickyHeaderPane,shouldBreakoutTable,shouldStickFirstColumn,shouldStickTableHeader} from '../src/markdown.js';
 const render=text=>renderToStaticMarkup(React.createElement(Markdown,{text}));
 test('assistant and worker Markdown renders headings, code, lists, and GFM tables',()=>{
  const html=render('# Summary\n\n**Ready** with `code`.\n\n- One\n- Two\n\n| Task | Status |\n|---|---|\n| Build | Done |\n\n```python\nprint("hello")\n```');
@@ -287,19 +287,56 @@ test('findStickyHeaderPane opts in vertical reading panes and excludes cramped o
  assert.equal(findStickyHeaderPane(execTable,view),null,'execution payload disables sticky header');
 });
 
-test('ensureFocusClearOfStickyHeader nudges scrollTop when focus lands underneath a pinned header',()=>{
- const scrollPane={scrollTop:400};
+test('ensureFocusClearOfSticky protects tbody keyboard focus vertically and horizontally (LTR + RTL) without jumping on container/pointer focus',()=>{
+ const firstCell={getBoundingClientRect:()=>({left:0,right:120}),contains:()=>false};
+ const row={firstElementChild:firstCell};
+ const col2Cell={parentElement:row};
  const th={getBoundingClientRect:()=>({bottom:140})};
- const thead={contains:node=>node===th,querySelector:sel=>sel==='th'?th:null};
- const container={querySelector:sel=>sel==='thead'?thead:null};
- const obscuredLink={getBoundingClientRect:()=>({top:96})};
- ensureFocusClearOfStickyHeader(scrollPane,container,obscuredLink);
- assert.equal(scrollPane.scrollTop,400-(140-96+8),'scrolls target 8px below pinned header bottom');
+ const obscuredLink={
+  closest:()=>col2Cell,
+  getBoundingClientRect:()=>({top:96,left:60,right:110}),
+  matches:sel=>sel===':focus'||sel===':focus-visible',
+ };
+ const pointerLink={
+  closest:()=>col2Cell,
+  getBoundingClientRect:()=>({top:96,left:60,right:110}),
+  matches:sel=>sel===':focus',
+ };
+ const col1Link={
+  closest:()=>firstCell,
+  getBoundingClientRect:()=>({top:180,left:10,right:90}),
+  matches:sel=>sel===':focus'||sel===':focus-visible',
+ };
+ const tbody={contains:node=>node===obscuredLink||node===pointerLink||node===col1Link};
+ const container={querySelector:sel=>sel==='tbody'?tbody:sel==='thead th'?th:null,getBoundingClientRect:()=>({top:-500,left:0,right:800})};
+ const scrollPane={
+  scrollTop:400,scrollLeft:200,
+  ownerDocument:{defaultView:{getComputedStyle:()=>({direction:'ltr'})}},
+ };
 
- // Already-clear link or header cell itself is a no-op.
- const clearLink={getBoundingClientRect:()=>({top:180})};
- const before=scrollPane.scrollTop;
- ensureFocusClearOfStickyHeader(scrollPane,container,clearLink);
- ensureFocusClearOfStickyHeader(scrollPane,container,th);
- assert.equal(scrollPane.scrollTop,before);
+ // Container/scrollPane focus or pointer click never shifts scroll position.
+ ensureFocusClearOfSticky(scrollPane,container,scrollPane,{vertical:true,horizontal:true});
+ ensureFocusClearOfSticky(scrollPane,container,container,{vertical:true,horizontal:true});
+ ensureFocusClearOfSticky(scrollPane,container,pointerLink,{vertical:true,horizontal:true});
+ assert.equal(scrollPane.scrollTop,400,'container or pointer focus must not shift scrollTop');
+ assert.equal(scrollPane.scrollLeft,200,'container or pointer focus must not shift scrollLeft');
+
+ // Keyboard-visible focus inside tbody clears both pinned header and pinned first column (LTR).
+ ensureFocusClearOfSticky(scrollPane,container,obscuredLink,{vertical:true,horizontal:true});
+ assert.equal(scrollPane.scrollTop,400-(140-96+8),'nudges scrollTop 8px below pinned header');
+ assert.equal(scrollPane.scrollLeft,200-(120-60+8),'nudges scrollLeft 8px right of pinned col 1 in LTR');
+
+ // Column 1 itself is not horizontally nudged.
+ const leftAfter=scrollPane.scrollLeft;
+ ensureFocusClearOfSticky(scrollPane,container,col1Link,{horizontal:true});
+ assert.equal(scrollPane.scrollLeft,leftAfter);
+
+ // RTL horizontal clearance increases negative scrollLeft toward 0 (inline-start edge on right).
+ const rtlFirst={getBoundingClientRect:()=>({left:680,right:800}),contains:()=>false};
+ const rtlCol2={parentElement:{firstElementChild:rtlFirst}};
+ const rtlLink={closest:()=>rtlCol2,getBoundingClientRect:()=>({top:200,left:650,right:740}),matches:()=>true};
+ const rtlPane={scrollTop:0,scrollLeft:-200,ownerDocument:{defaultView:{getComputedStyle:()=>({direction:'rtl'})}}};
+ const rtlContainer={querySelector:sel=>sel==='tbody'?{contains:node=>node===rtlLink}:null};
+ ensureFocusClearOfSticky(rtlPane,rtlContainer,rtlLink,{horizontal:true});
+ assert.equal(rtlPane.scrollLeft,-200+(740-680+8),'nudges RTL scrollLeft toward 0 to clear pinned right col 1');
 });

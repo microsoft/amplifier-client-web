@@ -8,12 +8,16 @@ const stickyPaneReporters=new WeakMap();
 export function registerStickyTable(pane,scrollElement){
  if(!pane||!scrollElement)return ()=>{};
  let tables=stickyTablesByPane.get(pane);
- if(!tables){tables=new Set();stickyTablesByPane.set(pane,tables)}
- tables.add(scrollElement);
+ if(!tables){tables=new Map();stickyTablesByPane.set(pane,tables)}
+ const entry={
+  scrollEl:scrollElement,
+  frame:scrollElement.closest?.('.a-table-frame')||null,
+  th:scrollElement.querySelector?.('thead th')||null,
+ };
+ tables.set(scrollElement,entry);
  stickyPaneReporters.get(pane)?.();
  return ()=>{
-  const frame=scrollElement.closest?.('.a-table-frame');
-  if(frame?.dataset&&'stickyPinned' in frame.dataset)delete frame.dataset.stickyPinned;
+  if(entry.frame?.dataset&&'stickyPinned' in entry.frame.dataset)delete entry.frame.dataset.stickyPinned;
   const current=stickyTablesByPane.get(pane);
   if(current){
    current.delete(scrollElement);
@@ -27,30 +31,25 @@ function syncStickyTableHeaders(pane){
  const tables=stickyTablesByPane.get(pane);
  if(!tables?.size){
   if('stickyHeaderPinned' in pane.dataset)delete pane.dataset.stickyHeaderPinned;
-  if(pane.style?.getPropertyValue?.('--a-active-sticky-header-height'))pane.style.removeProperty('--a-active-sticky-header-height');
   return;
  }
  const paneTop=pane.getBoundingClientRect().top;
- let activeHeight=0;
- for(const scrollEl of tables){
-  const sr=scrollEl.getBoundingClientRect?.();
-  const th=scrollEl.querySelector?.('thead th');
-  const headH=th?.getBoundingClientRect?.().height||0;
+ let anyPinned=false;
+ for(const entry of tables.values()){
+  if(!entry.th||entry.th.isConnected===false)entry.th=entry.scrollEl.querySelector?.('thead th')||null;
+  const sr=entry.scrollEl.getBoundingClientRect?.();
+  const headH=entry.th?.getBoundingClientRect?.().height||0;
   const pinned=!!(sr&&headH>0&&sr.top<=paneTop+1&&sr.bottom>paneTop+headH);
-  const frame=scrollEl.closest?.('.a-table-frame');
-  if(frame?.dataset){
-   if(pinned){if(frame.dataset.stickyPinned!=='true')frame.dataset.stickyPinned='true'}
-   else if('stickyPinned' in frame.dataset)delete frame.dataset.stickyPinned;
+  if(entry.frame?.dataset){
+   if(pinned){if(entry.frame.dataset.stickyPinned!=='true')entry.frame.dataset.stickyPinned='true'}
+   else if('stickyPinned' in entry.frame.dataset)delete entry.frame.dataset.stickyPinned;
   }
-  if(pinned)activeHeight=Math.max(activeHeight,Math.ceil(headH));
+  if(pinned)anyPinned=true;
  }
- if(activeHeight>0){
+ if(anyPinned){
   if(pane.dataset.stickyHeaderPinned!=='true')pane.dataset.stickyHeaderPinned='true';
-  const cssValue=`${activeHeight}px`;
-  if(pane.style?.getPropertyValue?.('--a-active-sticky-header-height')!==cssValue)pane.style?.setProperty?.('--a-active-sticky-header-height',cssValue);
- }else{
-  if('stickyHeaderPinned' in pane.dataset)delete pane.dataset.stickyHeaderPinned;
-  if(pane.style?.getPropertyValue?.('--a-active-sticky-header-height'))pane.style.removeProperty('--a-active-sticky-header-height');
+ }else if('stickyHeaderPinned' in pane.dataset){
+  delete pane.dataset.stickyHeaderPinned;
  }
 }
 
@@ -175,7 +174,6 @@ export function observeTranscriptOverflow(pane,onAway=()=>{}){
   delete pane.dataset.overflowBelow;
   delete pane.dataset.transcriptIframeFocus;
   if('stickyHeaderPinned' in pane.dataset)delete pane.dataset.stickyHeaderPinned;
-  if(pane.style?.getPropertyValue?.('--a-active-sticky-header-height'))pane.style.removeProperty('--a-active-sticky-header-height');
   gutters.restore();
  };
 }

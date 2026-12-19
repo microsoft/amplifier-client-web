@@ -277,6 +277,13 @@ try{
    return{linkTop:Math.round(lr.top),headerBottom:Math.round(hr.bottom)};
   });
   assert.ok(focusGuard.linkTop>=focusGuard.headerBottom-1,`focused link stays clear of sticky header (${focusGuard.linkTop} >= ${focusGuard.headerBottom})`);
+  // Clicking a body cell while pinned must NOT yank scrollTop back to the table top.
+  await pane.evaluate(el=>{el.scrollTop=440});
+  await expect(pane).toHaveAttribute('data-sticky-header-pinned','true');
+  const scrollBeforeClick=await pane.evaluate(el=>Math.round(el.scrollTop));
+  await page.locator('.a-table-scroll tbody tr:nth-child(8) td:nth-child(2)').click();
+  const scrollAfterClick=await pane.evaluate(el=>Math.round(el.scrollTop));
+  assert.equal(scrollAfterClick,scrollBeforeClick,'clicking a body cell while pinned must not jump scrollTop');
   // Scrolling completely past the table restores the top fade mask.
   await pane.evaluate(el=>{el.scrollTop=el.scrollHeight});
   await expect(pane).not.toHaveAttribute('data-sticky-header-pinned','true');
@@ -296,7 +303,41 @@ try{
   // 3) Execution payload inside .a-messages opts OUT of sticky vertical headers.
   await show('tallFit',{direction:'ltr',scale:1,scheme:'dark',scope:'execution-pane'});
   await expect(frame).not.toHaveAttribute('data-sticky-header','true');
-  return{clipCheck,chatMid,focusGuard,canvasMid,executionOptedOut:true};
+
+  // 4) Single-column table never qualifies for sticky header (colCount must not double-count header + body).
+  await show('singleCol',{direction:'ltr',scale:1,scheme:'dark',scope:'messages-pane'});
+  await expect(frame).not.toHaveAttribute('data-sticky-header','true');
+
+  // 5) Horizontal sticky-first: scrollWidth is invariant before/after scrollStart (no 1px border jump)
+  //    AND focusing a col-2 link obscured behind pinned col 1 clears col 1, AND focusing the modal scroll
+  //    region while scrolled does not jump scrollTop.
+  await page.setViewportSize({width:700,height:640});
+  await show('wideWithLinks',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
+  await expect(frame).toHaveAttribute('data-sticky-first','true');
+  const widthBeforeScroll=await page.locator('.a-table-scroll').evaluate(el=>el.scrollWidth);
+  await page.locator('.a-table-scroll').evaluate(el=>{el.scrollLeft=120});
+  await expect(frame).toHaveAttribute('data-scroll-start','true');
+  const widthAfterScroll=await page.locator('.a-table-scroll').evaluate(el=>el.scrollWidth);
+  assert.equal(widthAfterScroll,widthBeforeScroll,'scrollStart border color change must not alter table scrollWidth');
+  const horizFocus=await page.locator('.a-table-scroll').evaluate(el=>{
+   const link=el.querySelector('tbody tr:first-child td:nth-child(2) a');
+   link.focus();
+   const lr=link.getBoundingClientRect(),first=el.querySelector('tbody tr:first-child td:first-child').getBoundingClientRect();
+   return{linkLeft:Math.round(lr.left),firstRight:Math.round(first.right)};
+  });
+  assert.ok(horizFocus.linkLeft>=horizFocus.firstRight-1,`col-2 focused link stays clear of pinned col 1 (${horizFocus.linkLeft} >= ${horizFocus.firstRight})`);
+
+  // Focusing the scrolled Expand modal scroll container itself must not jump scrollTop.
+  await show('tallWide',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
+  await page.getByRole('button',{name:'Expand table',exact:true}).click();
+  const modalScroll=page.getByRole('dialog').locator('.a-table-dialog-scroll');
+  await expect(modalScroll).toHaveAttribute('data-sticky-header','true');
+  await modalScroll.evaluate(el=>{el.scrollTop=300});
+  await modalScroll.focus();
+  const modalScrollAfterFocus=await modalScroll.evaluate(el=>Math.round(el.scrollTop));
+  assert.equal(modalScrollAfterFocus,300,'focusing scrolled modal region must not jump scrollTop');
+  await page.keyboard.press('Escape');
+  return{clipCheck,chatMid,focusGuard,scrollAfterClick,canvasMid,executionOptedOut:true,singleColExcluded:true,widthAfterScroll,horizFocus,modalScrollAfterFocus};
  });
  assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.externalRequests,[]);
 }catch(error){report.setupOrFatalFailure=error.stack;process.exitCode=1}

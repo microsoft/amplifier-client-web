@@ -36,5 +36,15 @@ export const tableSources={
   '|---|---|---|---|',
   ...Array.from({length:18},(_,r)=>`| Item ${r+1} | Ready for check ${r+1} | Verified on row ${r+1} | [Inspect ${r+1}](#item-${r+1}) |`),
  ].join('\n'),
+ singleCol:[
+  '| Only Column |',
+  '|---|',
+  ...Array.from({length:12},(_,r)=>`| Single column item ${r+1} |`),
+ ].join('\n'),
+ wideWithLinks:[
+  '| Tool |'+Array.from({length:12},(_,i)=>` Col ${i+2} `).join('|')+'|',
+  '|---|'+Array(12).fill('---').join('|')+'|',
+  ...Array.from({length:6},(_,r)=>`| Row ${r+1} |`+Array.from({length:12},(_,c)=>c===0?` [Link_${r+1}](#r${r+1}) `:` val_${r+1}_${c+2} `).join('|')+'|'),
+ ].join('\n'),
 };
 export const readingSource='# Heading one\n\n## Heading two\n\n### Heading three\n\n#### Heading four\n\n##### Heading five\n\n###### Heading six\n\nA [safe link](https://example.test), **strong**, *emphasis* and `inline code`.\n\n- First\n  - Nested\n- [x] Finished\n- [ ] Not yet\n\n> A short quoted paragraph.\n\n---\n\n```text\n'+ 'unbroken_code_'.repeat(40)+'\n```\n';
