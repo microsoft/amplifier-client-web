@@ -270,6 +270,40 @@
 #amp-one .a-chat-jump[data-question] button{width:auto;gap:8px;padding-inline:14px;border-radius:24px}
 #amp-one .a-chat-jump button:focus-visible{outline:2px solid var(--a-accent);outline-offset:3px}
 #amp-one .a-chat-jump svg{width:22px;height:22px}
+/* Active long-response top rail: quiet vertical spine beside the card on wide
+   panes, automatically falling back to a compact top-center pill on narrow or
+   coarse-pointer viewports. Positioned on .a-transcript-viewport so it stays
+   outside .a-messages edge masks and theme card overflow rules. */
+#amp-one .a-response-spine{position:absolute;top:var(--a-spine-top,8px);left:var(--a-spine-inline-start,8px);height:var(--a-spine-height,64px);width:22px;z-index:6;pointer-events:none;display:flex;flex-direction:column;align-items:center}
+#amp-one .a-response-spine[data-rtl]{left:auto;right:var(--a-spine-inline-start,8px)}
+#amp-one .a-response-spine-track{position:absolute;top:13px;bottom:0;left:50%;transform:translateX(-50%);width:14px;cursor:pointer;pointer-events:auto}
+#amp-one .a-response-spine-track::before{content:"";position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);width:2px;border-radius:999px;background:color-mix(in srgb,var(--a-line) 75%,transparent);transition:width .14s ease,background-color .14s ease}
+#amp-one .a-response-spine-fill{position:absolute;top:0;left:50%;transform:translateX(-50%);width:2px;height:var(--a-response-progress,0%);min-height:4px;max-height:100%;border-radius:999px;background:var(--a-accent);opacity:.72;transition:width .14s ease,opacity .14s ease}
+#amp-one .a-response-spine:hover .a-response-spine-track::before,#amp-one .a-response-spine:focus-within .a-response-spine-track::before{width:3px;background:var(--a-line)}
+#amp-one .a-response-spine:hover .a-response-spine-fill,#amp-one .a-response-spine:focus-within .a-response-spine-fill{width:3px;opacity:1}
+#amp-one .a-response-spine-cap{position:relative;z-index:1;pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;width:22px;min-width:22px;height:22px;min-height:22px;padding:0;border:1px solid var(--a-line);border-radius:50%;background:var(--a-surface);color:var(--a-muted);box-shadow:0 2px 8px rgba(0,0,0,.22);cursor:pointer;transition:color .14s ease,border-color .14s ease,background-color .14s ease,transform .14s ease}
+#amp-one .a-response-spine-cap::after{content:"";position:absolute;inset:-7px;border-radius:50%}
+#amp-one .a-response-spine:hover .a-response-spine-cap,#amp-one .a-response-spine-cap:hover,#amp-one .a-response-spine-cap:focus-visible{color:var(--a-ink);border-color:var(--a-accent);background:var(--a-soft,var(--a-surface));transform:scale(1.04)}
+#amp-one .a-response-spine-cap:focus-visible{outline:2px solid var(--a-accent);outline-offset:2px}
+#amp-one .a-response-spine-cap svg{width:12px;height:12px;flex-shrink:0}
+#amp-one .a-response-top-pill{position:absolute;inset:var(--a-pill-top,10px) 0 auto;z-index:6;display:flex;justify-content:center;pointer-events:none;padding:0 12px}
+#amp-one .a-response-top-pill button{pointer-events:auto;position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border:1px solid var(--a-line);border-radius:999px;background:var(--a-surface);color:var(--a-ink);font-size:var(--a-text-xs,12px);font-weight:500;line-height:1.2;box-shadow:0 2px 10px #0004;cursor:pointer;transition:border-color .14s ease,background-color .14s ease}
+#amp-one .a-response-top-pill button:hover,#amp-one .a-response-top-pill button:focus-visible{border-color:var(--a-accent);background:var(--a-soft,var(--a-surface))}
+#amp-one .a-response-top-pill button:focus-visible{outline:2px solid var(--a-accent);outline-offset:3px}
+#amp-one .a-response-top-pill svg{width:14px;height:14px;flex-shrink:0;color:var(--a-accent)}
+#amp-one .a-response-pill-progress{position:absolute;inset-inline-start:0;bottom:0;height:2px;width:var(--a-response-progress,0%);background:var(--a-accent);opacity:.78;pointer-events:none}
+@media(pointer:coarse){
+ #amp-one .a-response-top-pill button{min-height:44px;padding:0 16px;font-size:var(--a-text-sm,13px)}
+}
+@media(prefers-reduced-motion:reduce){
+ #amp-one .a-response-spine-track::before,#amp-one .a-response-spine-fill,#amp-one .a-response-spine-cap,#amp-one .a-response-top-pill button{transition:none}
+ #amp-one .a-response-spine:hover .a-response-spine-cap,#amp-one .a-response-spine-cap:hover,#amp-one .a-response-spine-cap:focus-visible{transform:none}
+}
+@media(forced-colors:active){
+ #amp-one .a-response-spine-track::before{background:CanvasText}
+ #amp-one .a-response-spine-fill,#amp-one .a-response-pill-progress{background:Highlight;opacity:1}
+ #amp-one .a-response-spine-cap,#amp-one .a-response-top-pill button{background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none}
+}
 #amp-one .a-messages .a-timeline-notices:empty{display:none}
 #amp-one .a-messages .a-timeline-notices{min-width:0}
 #amp-one .a-messages :is(.a-approvals,.a-live-activity,.a-dependency-waiting,.a-chat-plan){position:static;max-height:none;overflow:visible;flex:none}

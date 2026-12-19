@@ -11,11 +11,13 @@ on:
       - 'src/main-refresh.css'
       - 'src/main.jsx'
       - 'src/transcript-viewport.jsx'
+      - 'src/response-top-rail.js'
       - 'src/*suggestion*'
       - 'tests/reading-space-composer*'
       - 'tests/reading-first-browser.mjs'
       - 'tests/chat-reading.test.mjs'
       - 'tests/transcript-overflow.test.mjs'
+      - 'tests/response-top-rail*'
       - 'package*.json'
       - 'build-inputs.lock.json'
   workflow_dispatch:
@@ -42,6 +44,8 @@ jobs:
             journey: reading-space
           - source: candidate
             journey: suggestions
+          - source: candidate
+            journey: response-top-rail
     env:
       SOURCE: ${{ matrix.source }}
       JOURNEY: ${{ matrix.journey }}
@@ -86,7 +90,7 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium
       - name: Focused units and source guards
         if: matrix.source == 'candidate' && matrix.journey == 'reading-space'
-        run: node --test tests/reading-space-composer.test.mjs tests/chat-reading.test.mjs tests/transcript-overflow.test.mjs tests/composer.test.mjs tests/reading-space-composer-label.test.mjs tests/attachment-view.test.mjs tests/composer-add.test.mjs 2>&1 | tee "$AMPLIFIER_TEST_ARTIFACTS/unit.log"
+        run: node --test tests/reading-space-composer.test.mjs tests/chat-reading.test.mjs tests/transcript-overflow.test.mjs tests/response-top-rail.test.mjs tests/composer.test.mjs tests/reading-space-composer-label.test.mjs tests/attachment-view.test.mjs tests/composer-add.test.mjs 2>&1 | tee "$AMPLIFIER_TEST_ARTIFACTS/unit.log"
       - name: Render independent journey
         run: |
           set +e
@@ -98,6 +102,7 @@ jobs:
             tail) node tests/reading-first-browser.mjs --whitespace ;;
             reading-space) node tests/reading-space-composer-browser.mjs ;;
             suggestions) node tests/transcript-suggestion-mounted-browser.mjs ;;
+            response-top-rail) node tests/response-top-rail-browser.mjs --build ;;
           esac 2>&1 | tee "$AMPLIFIER_TEST_ARTIFACTS/browser.log"
           result=${PIPESTATUS[0]}
           echo "$result" > "$AMPLIFIER_TEST_ARTIFACTS/exit-code.txt"

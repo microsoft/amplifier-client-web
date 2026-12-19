@@ -1,0 +1,329 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+ PILL_MAX_PANE_WIDTH_PX,
+ RESPONSE_CLIP_TRIGGER_PX,
+ SPINE_CARD_GAP_PX,
+ SPINE_EDGE_MARGIN_PX,
+ SPINE_WIDTH_PX,
+ applyResponseTopLayout,
+ measureClippedAssistantResponse,
+ observeResponseTopTarget,
+ responseTopScrollPosition,
+} from '../src/response-top-rail.js';
+import {SCROLL_APPLIED_EVENT} from '../src/chat-scroll.js';
+
+class TrackedEventTarget extends EventTarget{
+ listeners=new Map();
+ addEventListener(type,listener,options){
+  super.addEventListener(type,listener,options);
+  if(!this.listeners.has(type))this.listeners.set(type,new Set());
+  this.listeners.get(type).add(listener);
+ }
+ removeEventListener(type,listener,options){
+  super.removeEventListener(type,listener,options);
+  this.listeners.get(type)?.delete(listener);
+ }
+ listenerCount(){return [...this.listeners.values()].reduce((sum,set)=>sum+set.size,0)}
+}
+
+function makeAssistant({id,streamId,agentId,top,height,left=120,width=760,hidden=false,bodyHeight=height,nested=false,wideTables=[]}){
+ const body={
+  getBoundingClientRect:()=>({top:body.top-body.pane.scrollTop,bottom:body.top+body.height-body.pane.scrollTop,left:body.left,right:body.left+body.width,width:body.width,height:body.height}),
+  top,height:bodyHeight,left,width,
+ };
+ const tables=wideTables.map(t=>({
+  isConnected:true,
+  closest:()=>null,
+  getBoundingClientRect:()=>({top:t.top-body.pane.scrollTop,bottom:t.top+t.height-body.pane.scrollTop,left:t.left,right:t.left+t.width,width:t.width,height:t.height}),
+ }));
+ const article={
+  dataset:{...(id?{messageId:id}:{}),...(streamId?{streamId}:{}),...(agentId?{agentId}:{})},
+  top,height,left,width,hidden,nested,body,isConnected:true,
+  parentElement:nested?{closest:sel=>sel.includes('a-assistant')?{}:null}:null,
+  closest:sel=>{
+   if(hidden&&sel.includes('[hidden]'))return article;
+   return null;
+  },
+  querySelector:sel=>sel===':scope > .a-message-body'?body:null,
+  querySelectorAll:sel=>sel==='.a-table-frame[data-wide="true"]'?tables:[],
+  getBoundingClientRect:()=>({top:article.top-article.pane.scrollTop,bottom:article.top+article.height-article.pane.scrollTop,left:article.left,right:article.left+article.width,width:article.width,height:article.height}),
+ };
+ return article;
+}
+
+function makePane({
+ width=1000,
+ height=500,
+ scrollTop=0,
+ scrollHeight=2600,
+ direction='ltr',
+ coarsePointer=false,
+ railRect=null,
+ scrollPaddingTop='16px',
+ messages=[],
+}={}){
+ const frames=new Map();
+ let frameId=0,frameRequests=0,frameCancels=0,styleReads=0;
+ const resizeObservers=[],mutationObservers=[];
+ const view=new TrackedEventTarget();
+ const doc=new TrackedEventTarget();
+ doc.defaultView=view;
+
+ class ResizeObserver{
+  constructor(cb){this.cb=cb;this.observed=new Set();resizeObservers.push(this)}
+  observe(el){this.observed.add(el)}
+  unobserve(el){this.observed.delete(el)}
+  disconnect(){this.disconnected=true}
+ }
+ class MutationObserver{
+  constructor(cb){this.cb=cb;mutationObservers.push(this)}
+  observe(){}
+  disconnect(){this.disconnected=true}
+ }
+ Object.assign(view,{
+  ResizeObserver,
+  MutationObserver,
+  requestAnimationFrame(cb){frameRequests++;const id=++frameId;frames.set(id,cb);return id},
+  cancelAnimationFrame(id){if(frames.delete(id))frameCancels++},
+  getComputedStyle(node){
+   if(node!==pane&&node!==rail)styleReads++;
+   if(node===rail)return {display:'flex',visibility:'visible'};
+   return {direction,scrollPaddingTop,lineHeight:'24px',fontSize:'16px',display:'block',visibility:'visible'};
+  },
+  matchMedia:query=>({matches:query==='(pointer: coarse)'?coarsePointer:false}),
+ });
+
+ const rail=railRect?{
+  isConnected:true,
+  closest:()=>null,
+  getBoundingClientRect:()=>railRect,
+ }:null;
+
+ const viewport={
+  querySelector:sel=>sel===':scope > .a-conversation-rail'?rail:null,
+  getBoundingClientRect:()=>({top:0,left:0,right:width,bottom:height,width,height}),
+ };
+
+ const pane=new TrackedEventTarget();
+ let currentScrollTop=scrollTop;
+ Object.defineProperties(pane,{
+  scrollTop:{get:()=>currentScrollTop,set:v=>{currentScrollTop=Math.max(0,Number(v)||0)}},
+  scrollHeight:{get:()=>scrollHeight},
+  clientHeight:{get:()=>height},
+  clientWidth:{get:()=>width},
+ });
+ Object.assign(pane,{
+  ownerDocument:doc,
+  parentElement:viewport,
+  isConnected:true,
+  children:messages,
+  querySelectorAll:sel=>sel==='article.a-message.a-assistant'?messages:[],
+  getBoundingClientRect:()=>({top:0,left:0,right:width,bottom:height,width,height}),
+ });
+ for(const m of messages){
+  m.pane=pane;
+  m.body.pane=pane;
+  if(!m.nested)m.parentElement=pane;
+ }
+ return {
+  pane,view,doc,frames,resizeObservers,mutationObservers,messages,
+  stats:()=>({frameRequests,frameCancels,styleReads}),
+  flushFrames(){for(const [id,cb] of [...frames])if(frames.delete(id))cb()},
+  scrollTo(v){pane.scrollTop=v;pane.dispatchEvent(new Event('scroll'))},
+ };
+}
+
+test('stays hidden when assistant response fits on screen or is barely clipped',()=>{
+ const longMsg=makeAssistant({id:'a-1',top:20,height:1400});
+ const h=makePane({messages:[longMsg],scrollTop:0});
+ assert.equal(measureClippedAssistantResponse(h.pane),null);
+
+ // Barely scrolled past top (within clipTrigger = 48px) stays quiet.
+ h.pane.scrollTop=20+RESPONSE_CLIP_TRIGGER_PX;
+ assert.equal(measureClippedAssistantResponse(h.pane),null);
+
+ // Short response (260px in a 500px pane) stays hidden even when scrolled partway off-screen.
+ const shortMsg=makeAssistant({id:'a-short',top:0,height:260});
+ const filler=makeAssistant({id:'a-after',top:300,height:1200});
+ const multi=makePane({height:500,messages:[shortMsg,filler],scrollTop:120});
+ assert.equal(measureClippedAssistantResponse(multi.pane),null);
+});
+
+test('activates spine mode on wide desktop and progress reaches 50% mid and 100% at bottom',()=>{
+ // Card height 1500 in 500px pane -> scrollableSpan = 1000px.
+ const msg=makeAssistant({id:'a-1',top:100,height:1500,left:140,width:720});
+ const h=makePane({width:1000,height:500,messages:[msg],scrollTop:600});
+ const mid=measureClippedAssistantResponse(h.pane);
+ assert.ok(mid);
+ assert.equal(mid.id,'a-1');
+ assert.equal(mid.mode,'spine');
+ assert.equal(mid.rtl,false);
+ assert.equal(mid.spineInlineStart,140-SPINE_WIDTH_PX-SPINE_CARD_GAP_PX);
+ assert.equal(mid.progress,50);
+ assert.equal(responseTopScrollPosition(h.pane,msg),100-16);
+
+ // At the very bottom of the card (scrollTop = 100 + 1500 - 500 = 1100): progress reaches 100%.
+ h.pane.scrollTop=1100;
+ const end=measureClippedAssistantResponse(h.pane);
+ assert.ok(end);
+ assert.equal(end.progress,100);
+});
+
+test('switches to top-center pill on narrow panes, tight gutters, or coarse pointers',()=>{
+ const narrowMsg=makeAssistant({id:'a-n',top:0,height:1400,left:60,width:440});
+ const narrow=makePane({width:PILL_MAX_PANE_WIDTH_PX,height:500,messages:[narrowMsg],scrollTop:400});
+ assert.equal(measureClippedAssistantResponse(narrow.pane)?.mode,'pill');
+
+ const tightMsg=makeAssistant({id:'a-t',top:0,height:1400,left:20,width:860});
+ const tight=makePane({width:900,height:500,messages:[tightMsg],scrollTop:400});
+ assert.equal(measureClippedAssistantResponse(tight.pane)?.mode,'pill');
+
+ const touchMsg=makeAssistant({id:'a-touch',top:0,height:1400,left:160,width:680});
+ const touch=makePane({width:1000,height:500,coarsePointer:true,messages:[touchMsg],scrollTop:400});
+ assert.equal(measureClippedAssistantResponse(touch.pane)?.mode,'pill');
+});
+
+test('clears wide breakout tables by shifting spine outside table or falling back to pill',()=>{
+ // Body at left=200, wide table breaks out to left=120 -> plenty of gutter (120 - 5 = 115 >= 26) -> spine at 94.
+ const shiftedMsg=makeAssistant({
+  id:'a-wt-ok',top:0,height:1600,left:200,width:960,
+  wideTables:[{top:300,height:400,left:120,width:1120}],
+ });
+ const shifted=makePane({width:1360,height:600,messages:[shiftedMsg],scrollTop:400});
+ const shiftedTarget=measureClippedAssistantResponse(shifted.pane);
+ assert.equal(shiftedTarget?.mode,'spine');
+ assert.equal(shiftedTarget?.spineInlineStart,120-SPINE_WIDTH_PX-SPINE_CARD_GAP_PX);
+
+ // Wide table breaks out to left=24 -> only 19px left of table -> falls back cleanly to pill (no table overlap).
+ const crampedTableMsg=makeAssistant({
+  id:'a-wt-pill',top:0,height:1600,left:140,width:960,
+  wideTables:[{top:300,height:400,left:24,width:1192}],
+ });
+ const cramped=makePane({width:1240,height:600,messages:[crampedTableMsg],scrollTop:400});
+ assert.equal(measureClippedAssistantResponse(cramped.pane)?.mode,'pill');
+});
+
+test('respects visible ConversationRail clearance and 5px edge margin for focus outline',()=>{
+ const roomMsg=makeAssistant({id:'a-r',top:0,height:1400,left:120,width:960});
+ const roomy=makePane({width:1200,height:600,railRect:{left:4,right:52,top:16,bottom:400,width:48,height:384},messages:[roomMsg],scrollTop:400});
+ const roomyTarget=measureClippedAssistantResponse(roomy.pane);
+ assert.equal(roomyTarget?.mode,'spine');
+ assert.equal(roomyTarget?.spineInlineStart,120-SPINE_WIDTH_PX-SPINE_CARD_GAP_PX);
+ assert.ok(roomyTarget.spineInlineStart>=56);
+
+ const crampedMsg=makeAssistant({id:'a-c',top:0,height:1400,left:76,width:960});
+ const cramped=makePane({width:1112,height:600,railRect:{left:4,right:52,top:16,bottom:400,width:48,height:384},messages:[crampedMsg],scrollTop:400});
+ assert.equal(measureClippedAssistantResponse(cramped.pane)?.mode,'pill');
+
+ // Without ConversationRail, 31px gutter places spine at 5px (>= SPINE_EDGE_MARGIN_PX) for unclipped focus ring.
+ const edgeMsg=makeAssistant({id:'a-edge',top:0,height:1400,left:31,width:900});
+ const edgePane=makePane({width:970,height:500,messages:[edgeMsg],scrollTop:400});
+ const edgeTarget=measureClippedAssistantResponse(edgePane.pane);
+ assert.equal(edgeTarget?.mode,'spine');
+ assert.equal(edgeTarget?.spineInlineStart,SPINE_EDGE_MARGIN_PX);
+
+ // Pill clears a pinned sticky table header cell (thead th) at the top of .a-messages.
+ const pinnedHeadCell={isConnected:true,closest:()=>null,getBoundingClientRect:()=>({top:0,bottom:38,height:38,width:120})};
+ const pillMsg=makeAssistant({id:'a-pin',top:0,height:1400,left:20,width:500});
+ const pinnedPane=makePane({width:540,height:500,messages:[pillMsg],scrollTop:400});
+ pinnedPane.pane.dataset={stickyHeaderPinned:'true'};
+ pinnedPane.pane.querySelector=sel=>sel.includes('data-sticky-pinned="true"] thead th')?pinnedHeadCell:null;
+ const pinnedTarget=measureClippedAssistantResponse(pinnedPane.pane);
+ assert.equal(pinnedTarget?.mode,'pill');
+ assert.equal(pinnedTarget?.pillTop,46);
+ const pillStyle=new Map();
+ applyResponseTopLayout({style:{setProperty:(k,v)=>pillStyle.set(k,v)}},pinnedTarget);
+ assert.equal(pillStyle.get('--a-pill-top'),'46px');
+});
+
+test('positions spine on inline-start (right) edge in RTL without false collision with left ConversationRail',()=>{
+ const rtlMsg=makeAssistant({id:'a-rtl',top:0,height:1400,left:140,width:720});
+ const rtl=makePane({
+  width:1000,height:500,direction:'rtl',
+  railRect:{left:4,right:52,top:16,bottom:400,width:48,height:384},
+  messages:[rtlMsg],scrollTop:400,
+ });
+ const target=measureClippedAssistantResponse(rtl.pane);
+ assert.ok(target);
+ assert.equal(target.rtl,true);
+ assert.equal(target.mode,'spine');
+ assert.equal(target.spineInlineStart,140-SPINE_WIDTH_PX-SPINE_CARD_GAP_PX);
+ assert.ok(target.spineInlineStart>=SPINE_EDGE_MARGIN_PX);
+});
+
+test('targets live streaming responses, skips hidden/nested cards, and avoids computed-style reads on out-of-view rows',()=>{
+ const farAbove=Array.from({length:25},(_,i)=>makeAssistant({id:`old-${i}`,top:i*100,height:80}));
+ const hidden=makeAssistant({id:'a-hidden',top:2500,height:1400,hidden:true});
+ const nested=makeAssistant({id:'a-nested',top:2500,height:1400,nested:true});
+ const active=makeAssistant({streamId:'streaming-1',top:2600,height:1600});
+ const farBelow=Array.from({length:25},(_,i)=>makeAssistant({id:`future-${i}`,top:4400+i*100,height:80}));
+ const h=makePane({width:1000,height:500,scrollHeight:8000,messages:[...farAbove,hidden,nested,active,...farBelow],scrollTop:3000});
+ const target=measureClippedAssistantResponse(h.pane);
+ assert.ok(target);
+ assert.equal(target.id,'streaming-1');
+ assert.equal(target.element,active);
+ // Only the 3 viewport-overlapping candidates (hidden, nested, active) touched computed style — not all 53 rows.
+ assert.ok(h.stats().styleReads<=3,`expected lazy style reads <= 3, got ${h.stats().styleReads}`);
+});
+
+test('observer coalesces bursts, tracks same-ID DOM replacement via onLayout, cancels pending frame on dispose',()=>{
+ const streamNode=makeAssistant({streamId:'msg-42',top:0,height:1800,left:140,width:720});
+ const h=makePane({width:1000,height:500,messages:[streamNode],scrollTop:0});
+ const targets=[],layouts=[];
+ const dispose=observeResponseTopTarget(h.pane,{
+  onTarget:t=>targets.push(t),
+  onLayout:l=>layouts.push(l),
+ });
+
+ assert.equal(targets.length,1);
+ assert.equal(targets[0],null);
+
+ // 5 rapid scroll events coalesce into a single rAF request.
+ h.scrollTo(200);
+ h.scrollTo(300);
+ h.scrollTo(400);
+ h.scrollTo(500);
+ h.scrollTo(600);
+ assert.equal(h.stats().frameRequests,1,'rapid scroll burst must coalesce into one rAF');
+ h.flushFrames();
+ assert.equal(targets.length,2);
+ assert.equal(targets[1]?.id,'msg-42');
+ assert.equal('element' in targets[1],false,'React discrete target should not retain DOM nodes');
+ assert.equal(layouts.at(-1).element,streamNode);
+
+ // Replace streaming node with completed node bearing the SAME ID -> onLayout tracks the live connected node!
+ streamNode.isConnected=false;
+ const finalNode=makeAssistant({id:'msg-42',top:0,height:1800,left:140,width:720});
+ finalNode.pane=h.pane;
+ finalNode.body.pane=h.pane;
+ finalNode.parentElement=h.pane;
+ h.messages.splice(0,1,finalNode);
+ h.scrollTo(650);
+ h.flushFrames();
+ assert.equal(targets.length,2,'discrete React state stays stable for same ID/mode/rtl');
+ assert.equal(layouts.at(-1).element,finalNode,'onLayout must update to the new live DOM element');
+
+ // CSS variable applicator writes expected custom properties.
+ const styleProps=new Map();
+ applyResponseTopLayout({style:{setProperty:(k,v)=>styleProps.set(k,v)}},layouts.at(-1));
+ assert.equal(styleProps.get('--a-response-progress'),`${layouts.at(-1).progress}%`);
+ assert.ok(styleProps.get('--a-spine-inline-start').endsWith('px'));
+
+ // SCROLL_APPLIED_EVENT updates synchronously back to top -> clears target.
+ h.pane.scrollTop=0;
+ h.pane.dispatchEvent(new Event(SCROLL_APPLIED_EVENT));
+ assert.equal(targets.length,3);
+ assert.equal(targets[2],null);
+
+ // Queue one pending frame, then dispose -> frame is cancelled and all observers/listeners clean up.
+ h.scrollTo(400);
+ assert.equal(h.frames.size,1);
+ dispose();
+ assert.equal(h.frames.size,0);
+ assert.equal(h.stats().frameCancels,1);
+ assert.equal(h.pane.listenerCount(),0);
+ assert.equal(h.view.listenerCount(),0);
+ assert.ok(h.resizeObservers.every(o=>o.disconnected));
+ assert.ok(h.mutationObservers.every(o=>o.disconnected));
+});
