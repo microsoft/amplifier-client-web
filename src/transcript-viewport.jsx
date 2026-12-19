@@ -44,6 +44,27 @@ function isApplePlatform(){
  return typeof navigator!=='undefined'&&/Mac|iPhone|iPad/.test(navigator.platform||'');
 }
 
+function watchReplacementFocus(doc,initialElement){
+ focusResponseTop(initialElement);
+ let owned=doc?.activeElement===initialElement,focused=initialElement;
+ const onFocusIn=event=>{if(event.target!==focused)owned=false};
+ if(owned)doc?.addEventListener?.('focusin',onFocusIn,true);
+ return {
+  transfer(previousEl,nextEl){
+   if(!owned)return;
+   const activeEl=doc?.activeElement;
+   if(activeEl===previousEl||!activeEl||activeEl===doc?.body||activeEl===doc?.documentElement){
+    focused=nextEl;
+    focusResponseTop(nextEl);
+    owned=doc?.activeElement===nextEl;
+   }else{
+    owned=false;
+   }
+  },
+  dispose(){doc?.removeEventListener?.('focusin',onFocusIn,true)},
+ };
+}
+
 function useResponseTopRail(pane,onJumpTop){
  const [responseTop,setResponseTop]=useState(null);
  const controlRef=useRef(null);
@@ -79,14 +100,17 @@ function useResponseTopRail(pane,onJumpTop){
   const element=cached?.isConnected?cached:measureClippedAssistantResponse(pane)?.element;
   if(!element?.isConnected)return;
   cancelScrollRef.current?.();
-  if(keyboard)focusResponseTop(element);
+  const focusWatch=keyboard?watchReplacementFocus(pane.ownerDocument,element):null;
+
   let finished=false,cancel=null;
   cancel=animateResponseTopScroll(pane,element,{
-   onStep:top=>{
-    if(onJumpTopRef.current)onJumpTopRef.current(top);
-    else{pane.scrollTop=top;pane.dispatchEvent(new Event('scroll'))}
+   onStep:onJumpTopRef.current?top=>onJumpTopRef.current?.(top):undefined,
+   onTargetReplaced:focusWatch?.transfer,
+   onDone:()=>{
+    finished=true;
+    focusWatch?.dispose();
+    if(cancelScrollRef.current===cancel)cancelScrollRef.current=null;
    },
-   onDone:()=>{finished=true;if(cancelScrollRef.current===cancel)cancelScrollRef.current=null},
   });
   cancelScrollRef.current=finished?null:cancel;
  },[pane]);

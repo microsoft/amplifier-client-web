@@ -153,6 +153,7 @@ const browser=await chromium.launch({
 
 try{
  const page=await browser.newPage({viewport:{width:1440,height:820}});
+ await page.emulateMedia({reducedMotion:'no-preference'});
  page.on('pageerror',e=>errors.push(e.stack||e.message));
  await page.addInitScript(installFixtureEvents);
  await page.goto(server.origin);
@@ -224,13 +225,27 @@ try{
  }
  await expect(rail).toHaveAttribute('data-mode','spine');
 
- // Clicking the vertical spine track smoothly glides back to top.
+ // Clicking the vertical spine track smoothly glides back to top; double-clicking the cap
+ // mid-glide (second click landing on pane after rail unmounts) must still finish cleanly at 16px!
  await page.locator('.a-response-spine-track').click();
  await expect(rail).toHaveCount(0);
  await expect.poll(()=>page.evaluate(()=>{
   const p=document.querySelector('.a-messages').getBoundingClientRect();
   const a=document.querySelector('article[data-message-id="a-2"]').getBoundingClientRect();
-  return Math.abs(Math.round(a.top-p.top)-16)<=4;
+  return Math.abs(Math.round(a.top-p.top)-16)<=2;
+ })).toBe(true);
+
+ await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
+ await expect(rail).toHaveAttribute('data-mode','spine');
+ const dblBox=await button.boundingBox();
+ await page.mouse.click(dblBox.x+dblBox.width/2,dblBox.y+dblBox.height/2);
+ // Second click fires as rail hides so pointerdown lands on pane — glide must still finish cleanly at 16px.
+ await expect(rail).toHaveCount(0);
+ await page.mouse.click(dblBox.x+dblBox.width/2,dblBox.y+dblBox.height/2);
+ await expect.poll(()=>page.evaluate(()=>{
+  const p=document.querySelector('.a-messages').getBoundingClientRect();
+  const a=document.querySelector('article[data-message-id="a-2"]').getBoundingClientRect();
+  return Math.abs(Math.round(a.top-p.top)-16)<=2;
  })).toBe(true);
 
  // 3. Short response (~256px, fits on screen) scrolled partway off-screen with >64px still visible stays hidden!
@@ -366,9 +381,12 @@ try{
  assert.ok(Math.abs(topAfterMoreTokens-beforeStreamMore.top)<=4,`streaming must not yank scrollTop back to bottom (${beforeStreamMore.top} -> ${topAfterMoreTokens})`);
  await expect(jumpBottom).toHaveCount(1);
 
- // Scroll back to bottom of stream so spine is visible, then finalize into persisted article with SAME ID ('stream-live-1')!
+ // Scroll back to bottom of stream, activate via keyboard (Alt+ArrowUp), and finalize stream into
+ // persisted article with SAME ID ('stream-live-1') MID-GLIDE -> glide finishes at 16px AND transfers focus!
  await pane.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'))});
  await expect(rail).toHaveAttribute('data-mode','spine');
+ await page.evaluate(()=>document.activeElement?.blur());
+ await page.keyboard.press('Alt+ArrowUp');
  state={
   ...state,
   revision:state.revision+1,
@@ -378,9 +396,13 @@ try{
  };
  await page.evaluate(s=>window.emitState(s),snapshot());
  await expect(page.locator('article[data-message-id="stream-live-1"]')).toBeVisible();
- await expect(rail).toHaveAttribute('data-mode','spine');
- await button.click();
  await expect(rail).toHaveCount(0);
+ await expect.poll(()=>page.evaluate(()=>{
+  const p=document.querySelector('.a-messages').getBoundingClientRect();
+  const a=document.querySelector('article[data-message-id="stream-live-1"]').getBoundingClientRect();
+  return Math.abs(Math.round(a.top-p.top)-16)<=2;
+ })).toBe(true);
+ assert.equal(await page.evaluate(()=>document.activeElement?.dataset?.messageId),'stream-live-1','mid-glide same-ID stream finalization should preserve keyboard focus on the finalized article');
 
  // 8. Resize focus preservation (spine -> pill keeps button focused) + Space activation + wheel over pill.
  state={...state,revision:state.revision+1,selectedSessionId:'chat-long'};

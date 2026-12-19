@@ -202,14 +202,14 @@ function resolveLiveTarget(pane,current,targetId){
  * travel distance is tiny. Cancels immediately on any user scroll/gesture,
  * external scrollTop change, chat switch, or disposal.
  */
-export function animateResponseTopScroll(pane,element,{onStep,onDone=()=>{}}={}){
+export function animateResponseTopScroll(pane,element,{onStep,onTargetReplaced,onDone=()=>{}}={}){
  if(!pane||!element||element.isConnected===false)return ()=>{};
  const doc=pane.ownerDocument,view=doc?.defaultView;
  const apply=top=>{
   if(onStep)onStep(top);
   else{pane.scrollTop=top;pane.dispatchEvent(new Event('scroll'))}
  };
- const startTop=pane.scrollTop;
+ let startTop=pane.scrollTop;
  const initialTarget=responseTopScrollPosition(pane,element);
  const duration=prefersReducedMotion(view)?0:responseTopScrollDuration(startTop-initialTarget);
 
@@ -223,6 +223,7 @@ export function animateResponseTopScroll(pane,element,{onStep,onDone=()=>{}}={})
  // cannot snap scrollTop back to the bottom before the first rAF tick.
  apply(startTop);
  let lastWrittenTop=pane.scrollTop;
+ let lastEndTop=initialTarget;
  let activeEl=element;
  const targetId=element.dataset?.messageId||element.dataset?.streamId||null;
  const startSessionId=pane.dataset?.sessionId;
@@ -233,8 +234,7 @@ export function animateResponseTopScroll(pane,element,{onStep,onDone=()=>{}}={})
  const cleanup=()=>{
   if(frame){view.cancelAnimationFrame?.(frame);frame=0}
   wheelHost.removeEventListener?.('wheel',cancel);
-  pane.removeEventListener?.('touchstart',cancel);
-  pane.removeEventListener?.('pointerdown',cancel);
+  pane.removeEventListener?.('touchmove',cancel);
   doc?.removeEventListener?.('keydown',onKeyDown,true);
  };
 
@@ -254,29 +254,42 @@ export function animateResponseTopScroll(pane,element,{onStep,onDone=()=>{}}={})
  };
 
  wheelHost.addEventListener?.('wheel',cancel,{passive:true});
- pane.addEventListener?.('touchstart',cancel,{passive:true});
- pane.addEventListener?.('pointerdown',cancel,{passive:true});
+ pane.addEventListener?.('touchmove',cancel,{passive:true});
  doc?.addEventListener?.('keydown',onKeyDown,true);
 
  const step=timestamp=>{
   frame=0;
   if(stopped)return;
   if(pane.isConnected===false||pane.dataset?.sessionId!==startSessionId){cancel();return}
-  if(Math.abs(pane.scrollTop-lastWrittenTop)>2){cancel();return}
+  const previousEl=activeEl;
   activeEl=resolveLiveTarget(pane,activeEl,targetId);
   if(!activeEl){cancel();return}
+  if(activeEl!==previousEl)onTargetReplaced?.(previousEl,activeEl);
+
+  const endTop=responseTopScrollPosition(pane,activeEl);
+  const deltaEnd=endTop-lastEndTop;
+  const maxScroll=Math.max(0,pane.scrollHeight-pane.clientHeight);
+  const expectedTop=Math.min(Math.max(0,lastWrittenTop+deltaEnd),maxScroll);
+  // Compensated reflow above the reading anchor shifts pane.scrollTop and
+  // endTop equally, and bottom shrinking can clamp scrollTop to maxScroll;
+  // only genuine external scroll/navigation moves away from expectedTop.
+  if(Math.abs(pane.scrollTop-expectedTop)>2){cancel();return}
+  if(deltaEnd!==0)startTop+=deltaEnd;
+  if(startTop>maxScroll)startTop=maxScroll;
 
   const currentTime=Number.isFinite(timestamp)?timestamp:(now()??0);
   if(startTime===null||currentTime<startTime-50)startTime=currentTime;
   const elapsed=Math.max(0,currentTime-startTime);
   const progress=Math.min(1,elapsed/duration);
-  const endTop=responseTopScrollPosition(pane,activeEl);
-  const nextTop=progress>=1?endTop:Math.round(startTop+(endTop-startTop)*easeOutCubic(progress));
+  const rawNext=progress>=1?endTop:Math.round(startTop+(endTop-startTop)*easeOutCubic(progress));
+  const atDestination=progress>=1||Math.abs(rawNext-endTop)<=1;
+  const nextTop=atDestination?endTop:rawNext;
 
   apply(nextTop);
   lastWrittenTop=pane.scrollTop;
+  lastEndTop=endTop;
 
-  if(progress>=1||Math.abs(lastWrittenTop-endTop)<=1){
+  if(atDestination){
    stopped=true;
    cleanup();
    onDone(true);

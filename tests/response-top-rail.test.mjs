@@ -114,10 +114,10 @@ function makePane({
  });
 
  const pane=new TrackedEventTarget();
- let currentScrollTop=scrollTop;
+ let currentScrollTop=scrollTop,currentScrollHeight=scrollHeight;
  Object.defineProperties(pane,{
-  scrollTop:{get:()=>currentScrollTop,set:v=>{currentScrollTop=Math.max(0,Number(v)||0)}},
-  scrollHeight:{get:()=>scrollHeight},
+  scrollTop:{get:()=>currentScrollTop,set:v=>{currentScrollTop=Math.min(Math.max(0,currentScrollHeight-height),Math.max(0,Number(v)||0))}},
+  scrollHeight:{get:()=>currentScrollHeight,set:v=>{currentScrollHeight=Math.max(0,Number(v)||0)}},
   clientHeight:{get:()=>height},
   clientWidth:{get:()=>width},
  });
@@ -347,10 +347,12 @@ test('responseTopScrollDuration scales smoothly within 190-340ms and skips tiny 
  assert.ok(medDur<longDur&&longDur===RESPONSE_SCROLL_MAX_DURATION_MS);
 });
 
-test('animateResponseTopScroll eases smoothly to target, respects reduced motion, and cleans up all listeners',()=>{
- // Standard motion: eases across intermediate frames and settles at targetTop (100 - 16 = 84).
+test('animateResponseTopScroll eases smoothly with cubic ease-out, respects reduced motion, and cleans up all listeners',()=>{
+ // Standard motion: eases across intermediate frames and settles at exact targetTop (100 - 16 = 84).
+ // Travel = 1116px -> duration = round(170 + sqrt(1116)*3.2) = 277ms.
  const msg=makeAssistant({id:'a-anim',top:100,height:1800});
  const h=makePane({width:1000,height:500,messages:[msg],scrollTop:1200});
+ const duration=responseTopScrollDuration(1200-84);
  const steps=[],done=[];
  animateResponseTopScroll(h.pane,msg,{
   onStep:top=>{steps.push(top);h.pane.scrollTop=top},
@@ -360,11 +362,12 @@ test('animateResponseTopScroll eases smoothly to target, respects reduced motion
  assert.equal(h.frames.size,1);
 
  h.flushFrames(0);
- h.flushFrames(80);
- h.flushFrames(160);
- const midTop=h.pane.scrollTop;
- assert.ok(midTop<1200&&midTop>84,`expected eased intermediate position, got ${midTop}`);
- h.flushFrames(400);
+ // At t = 0.5, easeOutCubic(0.5) = 0.875 (strictly past linear midpoint 0.5 -> ~224px instead of 642px).
+ h.flushFrames(duration/2);
+ const halfTop=h.pane.scrollTop;
+ const expectedCubicHalf=Math.round(1200+(84-1200)*0.875);
+ assert.ok(Math.abs(halfTop-expectedCubicHalf)<=2,`expected cubic ease-out midpoint near ${expectedCubicHalf}, got ${halfTop}`);
+ h.flushFrames(duration+20);
  assert.equal(h.pane.scrollTop,84);
  assert.deepEqual(done,[true]);
  assert.equal(h.frames.size,0);
@@ -385,15 +388,12 @@ test('animateResponseTopScroll eases smoothly to target, respects reduced motion
  assert.equal(rm.stats().frameRequests,0);
 });
 
-test('animateResponseTopScroll cancels immediately on wheel, external scroll, or chat switch, and tracks same-ID finalization',()=>{
+test('animateResponseTopScroll cancels on wheel, touchmove, scroll keys, cancel(), external scroll, and chat switch',()=>{
  // 1. User wheel cancels mid-glide and removes all listeners.
  const msg1=makeAssistant({id:'a-w',top:100,height:1800});
  const h1=makePane({width:1000,height:500,messages:[msg1],scrollTop:1200});
  const done1=[];
- animateResponseTopScroll(h1.pane,msg1,{
-  onStep:top=>{h1.pane.scrollTop=top},
-  onDone:c=>done1.push(c),
- });
+ animateResponseTopScroll(h1.pane,msg1,{onStep:top=>{h1.pane.scrollTop=top},onDone:c=>done1.push(c)});
  h1.flushFrames(0);
  h1.flushFrames(60);
  const beforeWheel=h1.pane.scrollTop;
@@ -405,14 +405,46 @@ test('animateResponseTopScroll cancels immediately on wheel, external scroll, or
  assert.equal(h1.pane.listenerCount(),0);
  assert.equal(h1.doc.listenerCount(),0);
 
- // 2. External scrollTop jump (e.g. End & follow) aborts without overwriting user position.
+ // 2. touchmove cancels, while plain pointerdown (e.g. double-click after rail unmounts) does NOT cancel.
+ const msgTouch=makeAssistant({id:'a-tm',top:100,height:1800});
+ const hTouch=makePane({width:1000,height:500,messages:[msgTouch],scrollTop:1200});
+ const doneTouch=[];
+ animateResponseTopScroll(hTouch.pane,msgTouch,{onStep:top=>{hTouch.pane.scrollTop=top},onDone:c=>doneTouch.push(c)});
+ hTouch.flushFrames(0);
+ hTouch.pane.dispatchEvent(new Event('pointerdown'));
+ assert.equal(doneTouch.length,0,'pointerdown must not cancel glide (preserves double-click)');
+ hTouch.pane.dispatchEvent(new Event('touchmove'));
+ assert.deepEqual(doneTouch,[false]);
+
+ // 3. Scroll key cancels outside text inputs, but Space in contenteditable or Alt+ArrowDown does NOT cancel.
+ const msgKey=makeAssistant({id:'a-k',top:100,height:1800});
+ const hKey=makePane({width:1000,height:500,messages:[msgKey],scrollTop:1200});
+ const doneKey=[];
+ animateResponseTopScroll(hKey.pane,msgKey,{onStep:top=>{hKey.pane.scrollTop=top},onDone:c=>doneKey.push(c)});
+ hKey.flushFrames(0);
+ const editorKey=Object.assign(new Event('keydown'),{key:' ',altKey:false,ctrlKey:false,metaKey:false});
+ Object.defineProperty(editorKey,'target',{value:{isContentEditable:true}});
+ hKey.doc.dispatchEvent(editorKey);
+ hKey.doc.dispatchEvent(Object.assign(new Event('keydown'),{key:'ArrowDown',altKey:true,ctrlKey:false,metaKey:false}));
+ assert.equal(doneKey.length,0,'typing in text input or modified keys must not cancel glide');
+ hKey.doc.dispatchEvent(Object.assign(new Event('keydown'),{key:'ArrowDown',altKey:false,ctrlKey:false,metaKey:false}));
+ assert.deepEqual(doneKey,[false]);
+
+ // 4. Returned cancel() aborts cleanly.
+ const msgCancel=makeAssistant({id:'a-can',top:100,height:1800});
+ const hCancel=makePane({width:1000,height:500,messages:[msgCancel],scrollTop:1200});
+ const doneCancel=[];
+ const cancelFn=animateResponseTopScroll(hCancel.pane,msgCancel,{onStep:top=>{hCancel.pane.scrollTop=top},onDone:c=>doneCancel.push(c)});
+ hCancel.flushFrames(0);
+ cancelFn();
+ assert.deepEqual(doneCancel,[false]);
+ assert.equal(hCancel.frames.size,0);
+
+ // 5. External scrollTop jump (e.g. End & follow) and session switch abort without overwriting position.
  const msg2=makeAssistant({id:'a-ext',top:100,height:1800});
  const h2=makePane({width:1000,height:500,messages:[msg2],scrollTop:1200});
  const done2=[];
- animateResponseTopScroll(h2.pane,msg2,{
-  onStep:top=>{h2.pane.scrollTop=top},
-  onDone:c=>done2.push(c),
- });
+ animateResponseTopScroll(h2.pane,msg2,{onStep:top=>{h2.pane.scrollTop=top},onDone:c=>done2.push(c)});
  h2.flushFrames(0);
  h2.flushFrames(60);
  h2.pane.scrollTop=1400;
@@ -420,36 +452,57 @@ test('animateResponseTopScroll cancels immediately on wheel, external scroll, or
  assert.deepEqual(done2,[false]);
  assert.equal(h2.pane.scrollTop,1400);
 
- // 3. Session switch aborts cleanly.
  const msg3=makeAssistant({id:'a-ses',top:100,height:1800});
  const h3=makePane({width:1000,height:500,sessionId:'chat-a',messages:[msg3],scrollTop:1200});
  const done3=[];
- animateResponseTopScroll(h3.pane,msg3,{
-  onStep:top=>{h3.pane.scrollTop=top},
-  onDone:c=>done3.push(c),
- });
+ animateResponseTopScroll(h3.pane,msg3,{onStep:top=>{h3.pane.scrollTop=top},onDone:c=>done3.push(c)});
  h3.flushFrames(0);
  h3.pane.dataset.sessionId='chat-b';
  h3.flushFrames(80);
  assert.deepEqual(done3,[false]);
+});
 
- // 4. Same-ID stream finalization mid-glide seamlessly finishes at the finalized response's top.
+test('animateResponseTopScroll survives compensated reflow above target and tracks same-ID stream finalization',()=>{
+ // Compensated layout shift above the target (+180px on BOTH target top and pane.scrollTop) continues smoothly!
+ const msgReflow=makeAssistant({id:'a-reflow',top:100,height:1800});
+ const hReflow=makePane({width:1000,height:500,scrollHeight:3200,messages:[msgReflow],scrollTop:1200});
+ const doneReflow=[];
+ animateResponseTopScroll(hReflow.pane,msgReflow,{onStep:top=>{hReflow.pane.scrollTop=top},onDone:c=>doneReflow.push(c)});
+ hReflow.flushFrames(0);
+ hReflow.flushFrames(80);
+ msgReflow.top+=180;
+ msgReflow.body.top+=180;
+ hReflow.pane.scrollTop+=180;
+ hReflow.flushFrames(160);
+ assert.equal(doneReflow.length,0,'compensated reflow above anchor must not abort glide');
+ hReflow.flushFrames(400);
+ assert.deepEqual(doneReflow,[true]);
+ assert.equal(hReflow.pane.scrollTop,280-16,'must land cleanly at the shifted response top');
+
+ // Same-ID stream finalization mid-glide (even with bottom scrollHeight clamp!) fires onTargetReplaced and finishes at top.
  const streamNode=makeAssistant({streamId:'msg-live',top:100,height:1800});
- const h4=makePane({width:1000,height:500,messages:[streamNode],scrollTop:1200});
- const done4=[];
+ const h4=makePane({width:1000,height:500,scrollHeight:1900,messages:[streamNode],scrollTop:1400});
+ const done4=[],replaced=[];
  animateResponseTopScroll(h4.pane,streamNode,{
   onStep:top=>{h4.pane.scrollTop=top},
+  onTargetReplaced:(prev,next)=>replaced.push([prev,next]),
   onDone:c=>done4.push(c),
  });
+ // Simulate stream footer shrinking scrollHeight by 60px right before frame 1, clamping scrollTop from 1400 -> 1340.
+ h4.pane.scrollHeight=1840;
+ h4.pane.scrollTop=1340;
  h4.flushFrames(0);
  h4.flushFrames(80);
  streamNode.isConnected=false;
- const finalNode=makeAssistant({id:'msg-live',top:100,height:1800});
+ const finalNode=makeAssistant({id:'msg-live',top:100,height:1740});
  finalNode.pane=h4.pane;
  finalNode.body.pane=h4.pane;
  finalNode.parentElement=h4.pane;
  h4.messages.splice(0,1,finalNode);
  h4.flushFrames(400);
  assert.deepEqual(done4,[true]);
+ assert.equal(replaced.length,1);
+ assert.equal(replaced[0][0],streamNode);
+ assert.equal(replaced[0][1],finalNode);
  assert.equal(h4.pane.scrollTop,84);
 });
