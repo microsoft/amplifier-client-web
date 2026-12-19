@@ -15,7 +15,7 @@ const NAMED_ENTITIES={
 
 function decodeEntities(text){
  if(!text||!text.includes('&'))return text;
- return text.replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z][a-zA-Z0-9]+));/g,(match,dec,hex,name)=>{
+ return text.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z][a-zA-Z0-9]+));/g,(match,dec,hex,name)=>{
   if(dec!==undefined){
    const code=Number.parseInt(dec,10);
    if(code>0&&code<=0x10ffff&&!(code>=0xd800&&code<=0xdfff))return String.fromCodePoint(code);
@@ -306,7 +306,7 @@ function parseHtmlTree(input){
 function escapeInlineText(text){
  return text
   .replace(/([\\`*_~\[\]<>])/g,'\\$1')
-  .replace(/&(?=(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,31});)/g,'\\&');
+  .replace(/&(?=(?:#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,31});)/g,'\\&');
 }
 
 function endsWithUnescapedBang(str){

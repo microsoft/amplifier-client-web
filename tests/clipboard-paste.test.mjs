@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {TextSelection} from 'prosemirror-state';
-import {clipboardPaste,isPlainPasteShortcut,PASTED_TEXT_THRESHOLD} from '../src/clipboard-paste.js';
+import {clipboardPaste,isPasteKeyV,isPlainPasteShortcut,PASTED_TEXT_THRESHOLD} from '../src/clipboard-paste.js';
 import {MAX_CLIPBOARD_HTML_NODES} from '../src/html-to-markdown.js';
 import {parseComposer,composerState,pasteMarkdown,pastePlainText,isPlainPasteSelection,composerMarkdown} from '../src/markdown-composer.js';
 
@@ -124,14 +124,44 @@ test('pasteMarkdown integrates converted Teams HTML cleanly into an active compo
  assert.equal(composerMarkdown(state.doc),'> Quoted *summary*\n\n```ts\nconst ok: boolean = true;\n```');
 });
 
-test('isPlainPasteShortcut matches Ctrl/Cmd+Shift+V (including non-Latin KeyV) and never hijacks Shift+Insert',()=>{
+test('isPlainPasteShortcut and isPasteKeyV only use KeyV fallback for non-ASCII layouts and never hijack Shift+Insert or Dvorak/Workman',()=>{
+ assert.equal(isPasteKeyV({key:'v',code:'Period'}),true);
+ assert.equal(isPasteKeyV({key:'м',code:'KeyV'}),true);
+ assert.equal(isPasteKeyV({key:'М',code:'KeyV'}),true);
+ assert.equal(isPasteKeyV({key:'c',code:'KeyV'}),false);
+ assert.equal(isPasteKeyV({key:'k',code:'KeyV'}),false);
  assert.equal(isPlainPasteShortcut({ctrlKey:true,shiftKey:true,code:'KeyV',key:'V'}),true);
  assert.equal(isPlainPasteShortcut({metaKey:true,shiftKey:true,code:'KeyV',key:'v'}),true);
  assert.equal(isPlainPasteShortcut({metaKey:true,altKey:true,shiftKey:true,code:'KeyV',key:'√'}),true);
  assert.equal(isPlainPasteShortcut({ctrlKey:true,shiftKey:true,code:'KeyV',key:'М'}),true);
+ assert.equal(isPlainPasteShortcut({ctrlKey:true,shiftKey:true,code:'KeyV',key:'c'}),false);
+ assert.equal(isPlainPasteShortcut({ctrlKey:true,shiftKey:true,code:'KeyV',key:'k'}),false);
  assert.equal(isPlainPasteShortcut({shiftKey:true,code:'Insert',key:'Insert'}),false);
  assert.equal(isPlainPasteShortcut({ctrlKey:true,shiftKey:false,code:'KeyV',key:'v'}),false);
  assert.equal(isPlainPasteShortcut({ctrlKey:true,altKey:true,shiftKey:true,code:'KeyV',key:'V'}),false);
+});
+
+test('ProseMirror internal data-pm-slice clipboard payloads skip HTML conversion and round-trip Markdown text/plain',()=>{
+ const plain=[
+  '* [x] Checked task',
+  '',
+  '```ts',
+  'const ok = true;',
+  '```',
+  '',
+  '| Metric | Value |',
+  '| :---: | ---: |',
+  '| Score | 99 |',
+ ].join('\n')+'\n';
+ const html='<ul data-pm-slice="1 1 []"><li data-task="true"><p>Checked task</p></li></ul><pre><code>const ok = true;</code></pre><table class="a-composer-table"><tbody><tr><th style="text-align:center">Metric</th><th style="text-align:right">Value</th></tr><tr><td style="text-align:center">Score</td><td style="text-align:right">99</td></tr></tbody></table>';
+ const result=clipboardPaste(clipboard(plain,[],html));
+ assert.equal(result.handled,false);
+ assert.equal(result.text,plain);
+
+ let state=composerState('');
+ const view={get state(){return state;},dispatch(tr){state=state.apply(tr);}};
+ pasteMarkdown(view,result.text);
+ assert.equal(composerMarkdown(state.doc),plain);
 });
 
 test('truncated >4k-node HTML falls back cleanly to complete text/plain with zero data loss',()=>{

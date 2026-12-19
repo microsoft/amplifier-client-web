@@ -166,9 +166,10 @@ test('escapes CommonMark entity references and ! immediately before links proper
  assert.ok(!inlineKinds.some(item=>item.type==='image'),'must not turn !<a href> into a Markdown image');
  assert.ok(inlineKinds.some(item=>item.text==='here'&&item.link));
 
- const entityHtml='<p>Use &amp;amp;, &amp;nbsp;, and &amp;#123; literally; R&amp;D stays clean</p>';
+ const entityHtml='<p>Use &amp;amp;, &amp;nbsp;, &amp;#123;, &amp;#x41;, and &amp;#X41; literally; R&amp;D stays clean</p>';
  const entityMd=htmlToMarkdown(entityHtml);
- assert.equal(entityMd,'Use \\&amp;, \\&nbsp;, and \\&#123; literally; R&D stays clean');
+ assert.equal(entityMd,'Use \\&amp;, \\&nbsp;, \\&#123;, \\&#x41;, and \\&#X41; literally; R&D stays clean');
+ assert.equal(htmlToMarkdown('<p>&#X41;&#x42;</p>'),'AB');
 });
 
 test('ignoreImageAlt suppresses <img alt> text when requested',()=>{

@@ -1,4 +1,5 @@
 import {viewStorage} from './view-storage.js';
+import {isPasteKeyV} from './clipboard-paste.js';
 
 const POSITION_STORAGE_KEY='amplifier.composerPosition.v1';
 const NON_TEXT_INPUT_TYPES=new Set(['button','submit','reset','checkbox','radio','file','image','color','range']);
@@ -55,9 +56,7 @@ function hasNoFocusTarget(active,doc){
 }
 
 function isPasteKey(event){
- const key=typeof event.key==='string'?event.key.toLowerCase():'';
- const isV=event.code==='KeyV'||key==='v';
- if(isV&&((event.metaKey&&!event.ctrlKey&&(!event.altKey||event.shiftKey))||(event.ctrlKey&&!event.metaKey&&!event.altKey)))return true;
+ if(isPasteKeyV(event)&&((event.metaKey&&!event.ctrlKey&&(!event.altKey||event.shiftKey))||(event.ctrlKey&&!event.metaKey&&!event.altKey)))return true;
  if(event.key==='Insert'&&event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey)return true;
  return false;
 }

@@ -282,6 +282,26 @@ try{
    assert.equal(snapFiles.length,1);
    assert.equal(snapFiles[0].name,'snap.png');
    cases.push(`${colorScheme}: Attached image paste with empty text/plain omits <img alt> text.`);
+
+   // 11. ProseMirror internal data-pm-slice payload round-trips Markdown text/plain (task list, fence lang, aligned table)
+   await page.evaluate(()=>window.composerPasteProbe.reset());
+   await editor.click();
+   const pmPlain=[
+    '* [x] Ship PR #284',
+    '',
+    '```ts',
+    'export const ok = true;',
+    '```',
+    '',
+    '| Metric | Value |',
+    '| :---: | ---: |',
+    '| Pass | 100 |',
+   ].join('\n')+'\n';
+   const pmHtml='<ul data-pm-slice="1 1 []"><li data-task="true"><p>Ship PR #284</p></li></ul><pre><code>export const ok = true;</code></pre><table class="a-composer-table"><tbody><tr><th style="text-align:center">Metric</th><th style="text-align:right">Value</th></tr><tr><td style="text-align:center">Pass</td><td style="text-align:right">100</td></tr></tbody></table>';
+   await dispatchSyntheticPaste(editor,{html:pmHtml,plain:pmPlain});
+   await expect(editor.locator('li[data-task="true"]')).toHaveText('Ship PR #284');
+   assert.equal(await page.evaluate(()=>window.composerPasteProbe.markdown()),pmPlain);
+   cases.push(`${colorScheme}: ProseMirror internal data-pm-slice round-trips task checkboxes, fence language, and table alignment via text/plain.`);
   }finally{
    await context.close();
   }
