@@ -28,6 +28,14 @@
 /* Work summaries stay secondary without dimming expanded details or errors. */
 #amp-one.a-chat-shell .a-execution-turn{border-bottom-color:color-mix(in srgb,var(--a-line) 55%,transparent)}
 #amp-one.a-chat-shell .a-execution-turn-line>.a-execution-label{color:var(--a-muted);font-weight:400}
+
+/* A collapsed interim group is one muted line, not a card reserving prose height. */
+#amp-one .a-interim-collapsed{min-width:0}
+#amp-one .a-interim-summary{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:6px 0;border:0;background:none;text-align:left;justify-content:flex-start;font-size:var(--a-text-sm,13px);color:var(--a-muted);cursor:pointer}
+#amp-one .a-interim-summary:hover .a-interim-summary-label{color:var(--a-ink)}
+#amp-one .a-interim-summary>svg{height:13px;width:13px;flex-shrink:0}
+#amp-one .a-interim-summary-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;color:var(--a-muted)}
+#amp-one.a-chat-shell .a-interim-collapsed{margin:0 auto;width:100%;max-width:880px}
 #amp-one.a-chat-shell .a-live-activity strong{color:var(--a-muted);font-weight:400}
 
 /* Match the accent badges in light and dark skins, for all primary actions. */

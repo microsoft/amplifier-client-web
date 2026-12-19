@@ -140,7 +140,10 @@ function Fixture(){
  }else if(kind==='dependency.interim'){
   const data={sessionId,detailsDeferred:variant==='earlier-updates',turns:[{id:'f-turn',status:variant==='working-update'?'running':'completed',startedAt:1,...(variant==='working-update'?{}:{endedAt:2}),...(variant==='earlier-updates'?{detailRevision:1}:{})}],nodes:[]};
   const row={id:'interim:f-generation',interim:true,items:[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]};
-  body=<WorkTimeline row={row} items={[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/>;
+  // The compact one-line receipt owns completed collapsed groups; the expanded
+  // work card is the deliberate reader choice and keeps the bordered body.
+  if(variant==='compact')body=<div id="amp-one" className="a-chat-shell" style={{padding:12,maxWidth:900,margin:'auto'}}><WorkTimeline row={row} items={row.items} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/></div>
+  else body=<WorkTimeline row={row} items={[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/>;
  }else if(kind==='detail.payload'){
   const text=variant==='lines-28'?Array.from({length:28},(_,i)=>'Synthetic line '+(i+1)).join('\n'):variant==='characters-4200'?'Ω'.repeat(4200):JSON.stringify({synthetic:'Ω',nested:{value:23}});
   const node={phase:'completed',tool:'apply_patch',input:{patch:'*** Begin Patch\n*** Update File: /synthetic/f.txt\n@@\n-before Ω\n+after Ω\n*** End Patch'},output:{success:true}};

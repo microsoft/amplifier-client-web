@@ -157,14 +157,56 @@ add('dependency.wait',['empty','partial','abandoned','completed','working','wron
  if(variant==='partial'){await native(summary('Waiting'));await expect(root()).toContainText('More references are not shown')}
  await native(button('Synthetic helper Ω'));assert.deepEqual((await effects('session.select')).at(-1).args,{id:'f-dependency'});assert.equal((await effects()).filter(row=>row.action.includes('resume')).length,0);
 });
-add('dependency.interim',['hidden-interim','earlier-updates','completed-update','working-update'],async variant=>{
- const node=root().locator('.a-work-group>.a-execution-turn-line');await native(node);await expect(root()).toContainText('Earlier synthetic interim Ω');
+add('dependency.interim',['hidden-interim','earlier-updates','completed-update','working-update','compact','compact-spacing'],async variant=>{
+ if(variant==='compact'||variant==='compact-spacing'){
+  // A completed collapsed group is one compact receipt line, not a prose card.
+  const receipt=page.locator('.a-interim-collapsed');
+  await expect(receipt).toHaveCount(1);
+  await expect(receipt.locator('button.a-interim-summary')).toHaveAttribute('aria-expanded','false');
+  // The receipt is one muted work line with the update count; the folded
+  // prose itself reserves no collapsed height.
+  await expect(receipt).toContainText('1 update');
+  await expect(receipt).not.toContainText('Earlier synthetic interim');
+  await expect(page.locator('.a-execution-turn')).toHaveCount(0);
+  if(variant==='compact-spacing'){
+   const box=await receipt.boundingBox();
+   assert.ok(box&&box.height<=44,`Collapsed interim receipt reserves ${box?.height}px; expected one compact line`);
+   const styles=await receipt.locator('button.a-interim-summary').evaluate(node=>{const value=getComputedStyle(node);return {padding:parseFloat(value.paddingTop)+parseFloat(value.paddingBottom),border:parseFloat(value.borderTopWidth)}});
+   assert.ok(styles.padding<=16,`Summary vertical padding totals ${styles.padding}px`);
+   assert.equal(styles.border,0,'Summary must not draw a card border');
+  }
+  const summary=receipt.locator('button.a-interim-summary');
+  await native(summary);await expect(root()).toContainText('Earlier synthetic interim Ω');
+  await expect(root().locator('.a-work-group').first()).toBeVisible();
+  await expect(receipt).toHaveCount(0);
+  const open=root().locator('.a-work-group>.a-execution-turn-line').first();await expect(open).toHaveAttribute('aria-expanded','true');
+  await native(open);
+  // Collapsing replaces the work card with the receipt, so the header no
+  // longer exists to retain focus; the receipt itself must take its place.
+  await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);
+  await expect(page.locator('.a-interim-collapsed')).toHaveCount(1);
+  return {status:'PASS',note:'Compact receipt expands to the full work card and collapses back.'};
+ }
+ // Completed collapsed groups render the compact receipt; the full work card
+ // header appears only after the reader expands it. Running groups keep the
+ // live card header without folding.
+ const receipt=page.locator('.a-interim-collapsed');
+ if(variant==='working-update'){
+  const node=root().locator('.a-work-group>.a-execution-turn-line');await native(node);await expect(root()).toContainText('Earlier synthetic interim Ω');
+  await native(node);
+  await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(node).toBeFocused();
+  return;
+ }
+ await expect(receipt).toHaveCount(1);
+ const summary=receipt.locator('button.a-interim-summary');
+ await native(summary);await expect(root()).toContainText('Earlier synthetic interim Ω');
  if(variant==='earlier-updates'){
   await expect(root().locator('[data-node-id="f-current-step"]')).toBeVisible();await native(button('Load earlier steps'));await expect(root().locator('[data-node-id="f-old-step"]')).toBeVisible();
   assert.ok((await evidence()).reads.some(row=>row.query?.before==='f-before-step'));
  }
+ const node=root().locator('.a-work-group>.a-execution-turn-line').first();
  await native(node);
- await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(node).toBeFocused();
+ await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(receipt).toHaveCount(1);
 });
 add('detail.payload',['raw-JSON','patch-diff','lines-28','characters-4200','copy-denied'],async variant=>{
  if(variant==='copy-denied')await page.evaluate(()=>{window.fDenyClipboard=true});
@@ -216,7 +258,11 @@ add('peer.subagents',['empty','pending','51-two-pages','filter-Unicode','missing
 });
 try{
  vite=await finiteServer({port:43911});
- browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']});
+ // Sandboxed hosts pin the system browser with hardened single-process flags;
+ // other machines fall back to the Playwright-managed chromium, unmodified.
+ const fArgs=['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage'];
+ const fPath=process.env.F_CHROMIUM||(process.env.F_SANDBOXED===true?'/usr/bin/chromium':null);
+ browser=await chromium.launch({headless:true,...(fPath?{executablePath:fPath,args:fArgs}:{})});
  page=await browser.newPage({viewport:{width:Number(process.env.F_WIDTH||390),height:1100},reducedMotion:'reduce',acceptDownloads:true});page.setDefaultTimeout(4500);page.on('pageerror',error=>report.pageErrors.push(error.message));
  await page.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url()),allowed=url.origin==='http://127.0.0.1:43911'&&!url.pathname.startsWith('/api/');

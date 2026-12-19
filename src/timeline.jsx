@@ -13,7 +13,7 @@ import './execution-content.css';
 import {UsageDetails} from './usage-details.jsx';
 import {DelegateStreamMessage,DelegateStreamStatus,DelegateStreamSources} from './delegate-stream.jsx';
 import {useToolDetail,ToolDetailStatus} from './tool-detail.jsx';
-import {interimOpen} from './interim-replies.js';
+import {interimOpen,interimCompact} from './interim-replies.js';
 import {MetricSummary as Usage} from './execution-observability.jsx';
 import {selectedMetrics,metricsVisible} from './execution-observability.js';
 import {useStepInspection} from './step-inspector.jsx';
@@ -133,6 +133,13 @@ export function WorkTimeline({items,data,state,act,row,renderMessage}){
   act('view.update',{patch:{executionExpanded:[...next]}});
  };
  const workTotals=open&&!partial&&show&&fields.length>0&&summary.usage.calls>0?<UsageDetails usage={summary.usage} scope="turn" record={{phase:summary.phase,elapsedSeconds:summary.elapsedSeconds,calls:summary.usage.calls}} label="Work usage" costLabel="Work cost (USD)"/>:null;
+ // A completed collapsed interim group renders as one compact line; the full
+ // bordered card only appears when the reader opens it.
+ if(row?.interim&&!open&&interimCompact(data,items))return <div className="a-interim-collapsed" data-interim-group={row.id}>
+  <button type="button" className="a-interim-summary" data-action="view.update" data-view-label={`${reportLabel}${updates>0?` \u00b7 ${updates} ${updates===1?'update':'updates'}`:''} \u00b7 expand work details`} aria-expanded={false} onClick={toggle}>
+   <ChevronRight className="a-execution-chevron"/><span className="a-interim-summary-label">{label}{updates>0&&` \u00b7 ${updates} ${updates===1?'update':'updates'}`}</span>{!partial&&!row?.groupedLocal&&<Usage usage={summary.usage} scope="turn" pending={summary.running}/>}<Status status={summary.phase}/>
+  </button>
+ </div>;
  return <section className="a-execution-turn a-execution-content a-work-group" data-part="execution-group" data-local-activity={row?.groupedLocal||undefined} data-group-id={row?.voiceWork?firstTurn||row.id:undefined} data-voice-work-group={row?.voiceWork||undefined} data-work-input-id={row?.voiceInputIds?.length===1?row.voiceInputIds[0]:undefined} data-interim-group={row?.interim?row.id:undefined} aria-label="Work between messages">
   <button id={bodyId+'-summary'} type="button" className="a-execution-line a-execution-turn-line" data-action="view.update" data-view-label={`${reportLabel}${updates>0?` · ${updates} ${updates===1?'update':'updates'}`:''} · expand work details`} aria-expanded={open} aria-controls={bodyId} onClick={toggle}>
    <ChevronRight className={`a-execution-chevron ${open?'open':''}`}/><span className="a-execution-label">{label}{updates>0&&` · ${updates} ${updates===1?'update':'updates'}`}</span>{row?.groupedLocal&&!partial&&show&&fields.includes('elapsedSeconds')&&summary.elapsed&&<span className="a-activity-duration">{summary.elapsed}</span>}{!partial&&!row?.groupedLocal&&<Usage usage={summary.usage} scope="turn" pending={summary.running}/>}<Status status={summary.phase}/>
