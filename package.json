@@ -32,7 +32,8 @@
     "test:artifact-assets": "node --test tests/artifact/*.test.mjs",
     "test:computers-browser": "node tests/computers-browser.mjs",
     "test:response-top-rail-browser": "node tests/response-top-rail-browser.mjs",
-    "test:inline-mermaid-browser": "node tests/inline-mermaid-browser.mjs"
+    "test:inline-mermaid-browser": "node tests/inline-mermaid-browser.mjs",
+    "test:clipboard-paste-browser": "node tests/composer-clipboard-paste-browser.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

@@ -442,6 +442,11 @@
       "id": "inline-mermaid",
       "command": ["node", "tests/inline-mermaid-browser.mjs"],
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/inline-mermaid"}
+    },
+    {
+      "id": "composer-clipboard-paste",
+      "command": ["node", "tests/composer-clipboard-paste-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/composer-clipboard-paste"}
     }
   ]
 }

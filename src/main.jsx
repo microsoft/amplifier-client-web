@@ -17,6 +17,7 @@ import {workProjectionReceipt} from './work-projection-receipt.js';
 import {conversationHistoryPending} from './history-window.js';
 import {ChatPages,chatPageTitles} from './chat-pages';
 import {MarkdownComposer,SuggestionPendingIndicator} from './markdown-composer.jsx';
+import {isPlainPasteShortcut} from './clipboard-paste';
 import {useTranscriptSuggestion} from './use-transcript-suggestion.jsx';
 import {settingsPatch,settingsOpenPatch} from './settings-navigation.js';
 import {UpdateActionContext,useUpdateAction} from './update-restart.jsx';
@@ -243,6 +244,10 @@ function App(){
    const action=composerFocusAction(event,{editor:composerRef.current,active,...composerFocusContext.current,allowTabStart:true});
    if(!action)return;
    if(action==='tab'){event.preventDefault();focusComposerEditor();return;}
+   if(action==='paste'){
+    if(focusComposerEditor())composerControl.current?.armPlainPaste?.(isPlainPasteShortcut(event));
+    return;
+   }
    focusComposerEditor();
   };
   const onPaste=event=>{

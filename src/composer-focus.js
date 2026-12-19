@@ -56,7 +56,8 @@ function hasNoFocusTarget(active,doc){
 
 function isPasteKey(event){
  const key=typeof event.key==='string'?event.key.toLowerCase():'';
- if(key==='v'&&!event.altKey&&((event.metaKey&&!event.ctrlKey)||(event.ctrlKey&&!event.metaKey)))return true;
+ const isV=event.code==='KeyV'||key==='v';
+ if(isV&&((event.metaKey&&!event.ctrlKey&&(!event.altKey||event.shiftKey))||(event.ctrlKey&&!event.metaKey&&!event.altKey)))return true;
  if(event.key==='Insert'&&event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey)return true;
  return false;
 }
