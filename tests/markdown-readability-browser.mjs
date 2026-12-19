@@ -308,9 +308,9 @@ try{
   await show('singleCol',{direction:'ltr',scale:1,scheme:'dark',scope:'messages-pane'});
   await expect(frame).not.toHaveAttribute('data-sticky-header','true');
 
-  // 5) Horizontal sticky-first: scrollWidth is invariant before/after scrollStart (no 1px border jump)
-  //    AND focusing a col-2 link obscured behind pinned col 1 clears col 1, AND focusing the modal scroll
-  //    region while scrolled does not jump scrollTop.
+  // 5) Horizontal sticky-first: scrollWidth is invariant before/after scrollStart (inset box-shadow, no border shift),
+  //    header + body col-2 links clear pinned col 1 in LTR, RTL, and Expand modal, AND sweeping viewport width
+  //    across the 30% sticky-first eligibility boundary settles without oscillation.
   await page.setViewportSize({width:700,height:640});
   await show('wideWithLinks',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
   await expect(frame).toHaveAttribute('data-sticky-first','true');
@@ -318,16 +318,71 @@ try{
   await page.locator('.a-table-scroll').evaluate(el=>{el.scrollLeft=120});
   await expect(frame).toHaveAttribute('data-scroll-start','true');
   const widthAfterScroll=await page.locator('.a-table-scroll').evaluate(el=>el.scrollWidth);
-  assert.equal(widthAfterScroll,widthBeforeScroll,'scrollStart border color change must not alter table scrollWidth');
+  assert.equal(widthAfterScroll,widthBeforeScroll,'scrollStart must not alter table scrollWidth');
   const horizFocus=await page.locator('.a-table-scroll').evaluate(el=>{
-   const link=el.querySelector('tbody tr:first-child td:nth-child(2) a');
-   link.focus();
-   const lr=link.getBoundingClientRect(),first=el.querySelector('tbody tr:first-child td:first-child').getBoundingClientRect();
-   return{linkLeft:Math.round(lr.left),firstRight:Math.round(first.right)};
+   const bodyLink=el.querySelector('tbody tr:first-child td:nth-child(2) a');
+   bodyLink.focus();
+   const blr=bodyLink.getBoundingClientRect(),bFirst=el.querySelector('tbody tr:first-child td:first-child').getBoundingClientRect();
+   el.scrollLeft=140;
+   const headLink=el.querySelector('thead th:nth-child(2) a');
+   headLink.focus();
+   const hlr=headLink.getBoundingClientRect(),hFirst=el.querySelector('thead th:first-child').getBoundingClientRect();
+   return{
+    bodyLeft:Math.round(blr.left),bodyFirstRight:Math.round(bFirst.right),
+    headLeft:Math.round(hlr.left),headFirstRight:Math.round(hFirst.right),
+   };
   });
-  assert.ok(horizFocus.linkLeft>=horizFocus.firstRight-1,`col-2 focused link stays clear of pinned col 1 (${horizFocus.linkLeft} >= ${horizFocus.firstRight})`);
+  assert.ok(horizFocus.bodyLeft>=horizFocus.bodyFirstRight-1,`col-2 body link clears pinned col 1 (${horizFocus.bodyLeft} >= ${horizFocus.bodyFirstRight})`);
+  assert.ok(horizFocus.headLeft>=horizFocus.headFirstRight-1,`col-2 header link clears pinned col 1 (${horizFocus.headLeft} >= ${horizFocus.headFirstRight})`);
+
+  // RTL horizontal focus clearance in browser.
+  await show('wideWithLinks',{direction:'rtl',scale:1,scheme:'dark',scope:'chat'});
+  await expect(frame).toHaveAttribute('data-sticky-first','true');
+  const rtlFocus=await page.locator('.a-table-scroll').evaluate(el=>{
+   el.scrollLeft=-140;
+   const bodyLink=el.querySelector('tbody tr:first-child td:nth-child(2) a');
+   bodyLink.focus();
+   const blr=bodyLink.getBoundingClientRect(),bFirst=el.querySelector('tbody tr:first-child td:first-child').getBoundingClientRect();
+   return{bodyRight:Math.round(blr.right),bodyFirstLeft:Math.round(bFirst.left)};
+  });
+  assert.ok(rtlFocus.bodyRight<=rtlFocus.bodyFirstLeft+1,`RTL col-2 link clears pinned right col 1 (${rtlFocus.bodyRight} <= ${rtlFocus.bodyFirstLeft})`);
+
+  // Expand modal horizontal focus clearance + scrolled container focus (no jump).
+  await show('wideWithLinks',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
+  await page.getByRole('button',{name:'Expand table',exact:true}).click();
+  const modalScrollWide=page.getByRole('dialog').locator('.a-table-dialog-scroll');
+  await expect(modalScrollWide).toHaveAttribute('data-sticky-first','true');
+  const modalHorizFocus=await modalScrollWide.evaluate(el=>{
+   el.scrollLeft=140;
+   const headLink=el.querySelector('thead th:nth-child(2) a');
+   headLink.focus();
+   const hlr=headLink.getBoundingClientRect(),hFirst=el.querySelector('thead th:first-child').getBoundingClientRect();
+   return{headLeft:Math.round(hlr.left),headFirstRight:Math.round(hFirst.right)};
+  });
+  assert.ok(modalHorizFocus.headLeft>=modalHorizFocus.headFirstRight-1,`modal col-2 header link clears pinned col 1 (${modalHorizFocus.headLeft} >= ${modalHorizFocus.headFirstRight})`);
+  await page.keyboard.press('Escape');
+
+  // Width-boundary sweep across sticky-first eligibility threshold settles cleanly with zero oscillation.
+  await show('wideWithLinks',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
+  const col1W=await page.locator('.a-table-scroll tbody tr:first-child td:first-child').evaluate(el=>Math.round(el.getBoundingClientRect().width));
+  const boundaryWidth=Math.max(320,Math.round(col1W/0.30)+48);
+  const boundaryTrace=[];
+  for(let w=boundaryWidth-4;w<=boundaryWidth+4;w++){
+   await page.setViewportSize({width:w,height:640});
+   const samples=await page.locator('.a-table-frame').evaluate(async el=>{
+    const seen=[];
+    for(let i=0;i<3;i++){
+     await new Promise(r=>requestAnimationFrame(()=>r()));
+     seen.push(el.getAttribute('data-sticky-first')||'false');
+    }
+    return seen;
+   });
+   assert.equal(new Set(samples.slice(-2)).size,1,`sticky-first settled without oscillation at viewport width ${w}: ${samples.join(',')}`);
+   boundaryTrace.push({w,state:samples.at(-1)});
+  }
 
   // Focusing the scrolled Expand modal scroll container itself must not jump scrollTop.
+  await page.setViewportSize({width:700,height:640});
   await show('tallWide',{direction:'ltr',scale:1,scheme:'dark',scope:'chat'});
   await page.getByRole('button',{name:'Expand table',exact:true}).click();
   const modalScroll=page.getByRole('dialog').locator('.a-table-dialog-scroll');
@@ -337,7 +392,7 @@ try{
   const modalScrollAfterFocus=await modalScroll.evaluate(el=>Math.round(el.scrollTop));
   assert.equal(modalScrollAfterFocus,300,'focusing scrolled modal region must not jump scrollTop');
   await page.keyboard.press('Escape');
-  return{clipCheck,chatMid,focusGuard,scrollAfterClick,canvasMid,executionOptedOut:true,singleColExcluded:true,widthAfterScroll,horizFocus,modalScrollAfterFocus};
+  return{clipCheck,chatMid,focusGuard,scrollAfterClick,canvasMid,executionOptedOut:true,singleColExcluded:true,widthAfterScroll,horizFocus,rtlFocus,modalHorizFocus,boundaryTrace,modalScrollAfterFocus};
  });
  assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.externalRequests,[]);
 }catch(error){report.setupOrFatalFailure=error.stack;process.exitCode=1}

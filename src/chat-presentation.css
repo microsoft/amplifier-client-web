@@ -120,11 +120,12 @@
 #amp-one .a-table-frame[data-scroll-start="true"]:not([data-sticky-first="true"])>.a-table-scroll-shell::before,
 #amp-one .a-table-frame[data-scroll-end="true"]>.a-table-scroll-shell::after{opacity:1}
 #amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll{scroll-padding-inline-start:var(--a-sticky-first-width,0px)}
-#amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll :is(th,td):first-child{position:sticky;inset-inline-start:0;z-index:1;background-color:var(--a-table-sticky-bg,var(--a-surface));border-inline-end:1px solid transparent}
+#amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll :is(th,td):first-child{position:sticky;inset-inline-start:0;z-index:1;background-color:var(--a-table-sticky-bg,var(--a-surface))}
 #amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll th:first-child{background-color:var(--a-soft);z-index:2}
-#amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll tbody :is(td,a,button,summary,[tabindex]){scroll-margin-inline-start:var(--a-sticky-first-width,0px)}
-#amp-one .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{border-inline-end-color:var(--a-line);box-shadow:4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
-#amp-one[dir="rtl"] .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{box-shadow:-4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll :is(thead,tbody) :is(th,td):not(:first-child) :is(a,button,summary,[tabindex]),
+#amp-one .a-table-frame[data-sticky-first="true"] .a-table-scroll tbody td:not(:first-child){scroll-margin-inline-start:var(--a-sticky-first-width,0px)}
+#amp-one .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{box-shadow:inset -1px 0 0 var(--a-line),4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one[dir="rtl"] .a-table-frame[data-sticky-first="true"][data-scroll-start="true"] .a-table-scroll :is(th,td):first-child{box-shadow:inset 1px 0 0 var(--a-line),-4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
 /* Inline vertical sticky headers for non-overflowing tables in opted-in vertical reading panes. */
 #amp-one .a-messages{--a-sticky-table-top:0px}
 #amp-one .a-canvas-preview{--a-sticky-table-top:-16px}
@@ -160,13 +161,14 @@
 #amp-one .a-table-dialog-scroll[data-sticky-header="true"] thead th{position:sticky;top:0;z-index:2;background-color:var(--a-soft)}
 #amp-one .a-table-dialog-scroll[data-sticky-header="true"][data-scroll-top="true"] thead th{border-bottom:1px solid var(--a-line);box-shadow:0 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
 #amp-one .a-table-dialog-scroll[data-sticky-header="true"] tbody :is(tr,a,button,summary,[tabindex]){scroll-margin-top:var(--a-sticky-header-height,0px)}
-#amp-one .a-table-dialog-scroll[data-sticky-first="true"] :is(th,td):first-child{position:sticky;inset-inline-start:0;z-index:1;background-color:var(--a-surface);border-inline-end:1px solid transparent}
+#amp-one .a-table-dialog-scroll[data-sticky-first="true"] :is(th,td):first-child{position:sticky;inset-inline-start:0;z-index:1;background-color:var(--a-surface)}
 #amp-one .a-table-dialog-scroll[data-sticky-first="true"] thead th:first-child{background-color:var(--a-soft);z-index:3}
-#amp-one .a-table-dialog-scroll[data-sticky-first="true"] tbody :is(td,a,button,summary,[tabindex]){scroll-margin-inline-start:var(--a-sticky-first-width,0px)}
-#amp-one .a-table-dialog-scroll[data-sticky-first="true"][data-scroll-start="true"] :is(th,td):first-child{border-inline-end-color:var(--a-line);box-shadow:4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
-#amp-one[dir="rtl"] .a-table-dialog-scroll[data-sticky-first="true"][data-scroll-start="true"] :is(th,td):first-child{box-shadow:-4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
-#amp-one .a-table-dialog-scroll[data-sticky-header="true"][data-scroll-top="true"][data-sticky-first="true"][data-scroll-start="true"] thead th:first-child{box-shadow:4px 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
-#amp-one[dir="rtl"] .a-table-dialog-scroll[data-sticky-header="true"][data-scroll-top="true"][data-sticky-first="true"][data-scroll-start="true"] thead th:first-child{box-shadow:-4px 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one .a-table-dialog-scroll[data-sticky-first="true"] :is(thead,tbody) :is(th,td):not(:first-child) :is(a,button,summary,[tabindex]),
+#amp-one .a-table-dialog-scroll[data-sticky-first="true"] tbody td:not(:first-child){scroll-margin-inline-start:var(--a-sticky-first-width,0px)}
+#amp-one .a-table-dialog-scroll[data-sticky-first="true"][data-scroll-start="true"] :is(th,td):first-child{box-shadow:inset -1px 0 0 var(--a-line),4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one[dir="rtl"] .a-table-dialog-scroll[data-sticky-first="true"][data-scroll-start="true"] :is(th,td):first-child{box-shadow:inset 1px 0 0 var(--a-line),-4px 0 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one .a-table-dialog-scroll[data-sticky-header="true"][data-scroll-top="true"][data-sticky-first="true"][data-scroll-start="true"] thead th:first-child{box-shadow:inset -1px 0 0 var(--a-line),4px 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
+#amp-one[dir="rtl"] .a-table-dialog-scroll[data-sticky-header="true"][data-scroll-top="true"][data-sticky-first="true"][data-scroll-start="true"] thead th:first-child{box-shadow:inset 1px 0 0 var(--a-line),-4px 4px 10px -4px color-mix(in srgb,var(--a-ink) 28%,transparent)}
 #amp-one .a-table-dialog-scroll :is(th,td) code{overflow-wrap:break-word}
 #amp-one .a-table-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:14px}
 #amp-one .a-table-card{padding:16px 18px;border:1px solid var(--a-line);border-radius:var(--a-card-radius);background:var(--a-bg)}

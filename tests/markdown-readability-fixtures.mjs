@@ -42,8 +42,8 @@ export const tableSources={
   ...Array.from({length:12},(_,r)=>`| Single column item ${r+1} |`),
  ].join('\n'),
  wideWithLinks:[
-  '| Tool |'+Array.from({length:12},(_,i)=>` Col ${i+2} `).join('|')+'|',
-  '|---|'+Array(12).fill('---').join('|')+'|',
+  '| Tool | [Col 2 Ref](#h2) |'+Array.from({length:11},(_,i)=>` Col ${i+3} `).join('|')+'|',
+  '|---|---|'+Array(11).fill('---').join('|')+'|',
   ...Array.from({length:6},(_,r)=>`| Row ${r+1} |`+Array.from({length:12},(_,c)=>c===0?` [Link_${r+1}](#r${r+1}) `:` val_${r+1}_${c+2} `).join('|')+'|'),
  ].join('\n'),
 };

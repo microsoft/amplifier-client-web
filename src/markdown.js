@@ -98,12 +98,15 @@ function stickyStyleVars(headerHeight,firstColWidth){
 
 export function ensureFocusClearOfSticky(scrollPane,tableContainer,target,{vertical=false,horizontal=false}={}){
  if(!scrollPane||!tableContainer||!target||target===scrollPane||target===tableContainer)return;
- const tbody=tableContainer.querySelector?.('tbody');
- if(!tbody||!tbody.contains?.(target))return;
  if(typeof target.matches==='function'&&target.matches(':focus')&&!target.matches(':focus-visible'))return;
+ const tbody=tableContainer.querySelector?.('tbody');
+ const thead=tableContainer.querySelector?.('thead');
+ const inBody=!!tbody?.contains?.(target);
+ const inHead=!!thead?.contains?.(target);
+ if(!inBody&&!inHead)return;
  const targetRect=target.getBoundingClientRect?.();
  if(!targetRect)return;
- if(vertical){
+ if(vertical&&inBody){
   const th=tableContainer.querySelector?.('thead th');
   const headerBottom=th?.getBoundingClientRect?.().bottom;
   if(typeof headerBottom==='number'&&targetRect.top<headerBottom){

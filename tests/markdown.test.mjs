@@ -287,14 +287,21 @@ test('findStickyHeaderPane opts in vertical reading panes and excludes cramped o
  assert.equal(findStickyHeaderPane(execTable,view),null,'execution payload disables sticky header');
 });
 
-test('ensureFocusClearOfSticky protects tbody keyboard focus vertically and horizontally (LTR + RTL) without jumping on container/pointer focus',()=>{
+test('ensureFocusClearOfSticky protects tbody + thead keyboard focus vertically and horizontally (LTR + RTL) without jumping on container/pointer focus',()=>{
  const firstCell={getBoundingClientRect:()=>({left:0,right:120}),contains:()=>false};
  const row={firstElementChild:firstCell};
  const col2Cell={parentElement:row};
+ const headFirstCell={getBoundingClientRect:()=>({left:0,right:120}),contains:()=>false};
+ const headCol2Cell={parentElement:{firstElementChild:headFirstCell}};
  const th={getBoundingClientRect:()=>({bottom:140})};
  const obscuredLink={
   closest:()=>col2Cell,
   getBoundingClientRect:()=>({top:96,left:60,right:110}),
+  matches:sel=>sel===':focus'||sel===':focus-visible',
+ };
+ const headerCol2Link={
+  closest:()=>headCol2Cell,
+  getBoundingClientRect:()=>({top:10,left:60,right:110}),
   matches:sel=>sel===':focus'||sel===':focus-visible',
  };
  const pointerLink={
@@ -308,7 +315,8 @@ test('ensureFocusClearOfSticky protects tbody keyboard focus vertically and hori
   matches:sel=>sel===':focus'||sel===':focus-visible',
  };
  const tbody={contains:node=>node===obscuredLink||node===pointerLink||node===col1Link};
- const container={querySelector:sel=>sel==='tbody'?tbody:sel==='thead th'?th:null,getBoundingClientRect:()=>({top:-500,left:0,right:800})};
+ const thead={contains:node=>node===headerCol2Link};
+ const container={querySelector:sel=>sel==='tbody'?tbody:sel==='thead'?thead:sel==='thead th'?th:null,getBoundingClientRect:()=>({top:-500,left:0,right:800})};
  const scrollPane={
   scrollTop:400,scrollLeft:200,
   ownerDocument:{defaultView:{getComputedStyle:()=>({direction:'ltr'})}},
@@ -325,6 +333,13 @@ test('ensureFocusClearOfSticky protects tbody keyboard focus vertically and hori
  ensureFocusClearOfSticky(scrollPane,container,obscuredLink,{vertical:true,horizontal:true});
  assert.equal(scrollPane.scrollTop,400-(140-96+8),'nudges scrollTop 8px below pinned header');
  assert.equal(scrollPane.scrollLeft,200-(120-60+8),'nudges scrollLeft 8px right of pinned col 1 in LTR');
+
+ // Keyboard-visible focus on a link in thead col 2+ clears pinned col 1 horizontally without changing scrollTop.
+ scrollPane.scrollTop=300;
+ scrollPane.scrollLeft=200;
+ ensureFocusClearOfSticky(scrollPane,container,headerCol2Link,{vertical:true,horizontal:true});
+ assert.equal(scrollPane.scrollTop,300,'header link focus must not nudge scrollTop');
+ assert.equal(scrollPane.scrollLeft,200-(120-60+8),'header link focus clears pinned col 1 horizontally');
 
  // Column 1 itself is not horizontally nudged.
  const leftAfter=scrollPane.scrollLeft;
