@@ -28,14 +28,18 @@
 #amp-one .a-markdown h5{font-size:1em}
 #amp-one .a-markdown h6{font-size:1em}
 
-/* Familiar outline hierarchy for nested lists without altering Markdown source. */
-#amp-one .a-markdown ol{list-style-type:decimal}
-#amp-one .a-markdown ol ol{list-style-type:lower-alpha}
-#amp-one .a-markdown ol ol ol{list-style-type:lower-roman}
-#amp-one .a-markdown ol ol ol ol{list-style-type:decimal}
-#amp-one .a-markdown ol ol ol ol ol{list-style-type:lower-alpha}
-#amp-one .a-markdown ol ol ol ol ol ol{list-style-type:lower-roman}
-#amp-one .a-markdown ul:not(.contains-task-list){list-style-type:disc}
-#amp-one .a-markdown ul ul:not(.contains-task-list){list-style-type:circle}
-#amp-one .a-markdown ul ul ul:not(.contains-task-list){list-style-type:square}
-#amp-one .a-markdown ul ul ul ul:not(.contains-task-list){list-style-type:disc}
+/* Familiar outline hierarchy for nested lists without altering Markdown source.
+   Low specificity (:where) preserves appearance overrides. */
+#amp-one .a-markdown :where(ol){list-style-type:decimal}
+#amp-one .a-markdown :where(ol ol){list-style-type:lower-alpha}
+#amp-one .a-markdown :where(ol ol ol){list-style-type:lower-roman}
+#amp-one .a-markdown :where(ol ol ol ol){list-style-type:decimal}
+#amp-one .a-markdown :where(ol ol ol ol ol){list-style-type:lower-alpha}
+#amp-one .a-markdown :where(ol ol ol ol ol ol){list-style-type:lower-roman}
+#amp-one .a-markdown :where(ul){list-style-type:disc}
+#amp-one .a-markdown :where(ul ul){list-style-type:circle}
+#amp-one .a-markdown :where(ul ul ul){list-style-type:square}
+#amp-one .a-markdown :where(ul ul ul ul){list-style-type:disc}
+#amp-one .a-markdown :where(ul ul ul ul ul){list-style-type:circle}
+#amp-one .a-markdown :where(ul ul ul ul ul ul){list-style-type:square}
+#amp-one .a-markdown :where(.task-list-item){list-style:none}

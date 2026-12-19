@@ -75,6 +75,9 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   if(selection&&toolbar.current)return observeComposerToolbar(toolbar.current,selection);
  },[selection,linkOpen,linkError]);
  useLayoutEffect(()=>{
+  if(coarsePointer&&caretList&&!selection&&!disabled&&!readOnly&&listBar.current)return observeComposerToolbar(listBar.current,caretList);
+ },[coarsePointer,caretList,selection,disabled,readOnly]);
+ useLayoutEffect(()=>{
   const request=toolbarFocusRequested.current,view=editor.current;
   if(!selection||!request)return;
   toolbarFocusRequested.current=null;
@@ -151,8 +154,13 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     }
     if(moveComposerBoundary(view,event)){event.preventDefault();return true;}
     if(event.key==='Escape'&&!view.state.selection.empty){dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);return true;}
-    if(event.altKey&&event.key==='F10'&&!view.state.selection.empty){
-     event.preventDefault();toolbarFocusRequested.current={doc:view.state.doc,from:view.state.selection.from,to:view.state.selection.to};refresh.current();return true;
+    if(event.altKey&&event.key==='F10'){
+     if(!view.state.selection.empty){
+      event.preventDefault();toolbarFocusRequested.current={doc:view.state.doc,from:view.state.selection.from,to:view.state.selection.to};refresh.current();return true;
+     }
+     if(latest.current.coarsePointer&&listBar.current){
+      event.preventDefault();listBar.current.querySelector('button:not(:disabled)')?.focus();return true;
+     }
     }
     if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'&&!view.state.selection.empty){event.preventDefault();openLink();return true;}
     // PM admits exact DOM relays after its composition guard/flush. Other Enter
@@ -272,17 +280,22 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const update=()=>{
    const {from,to,empty}=view.state.selection,key=from+':'+to;
    const focused=view.hasFocus()||toolbar.current?.contains(document.activeElement)||listBar.current?.contains(document.activeElement);
-   const list=editable()&&focused&&empty?composerListState(view.state):null;
+   const list=latest.current.coarsePointer&&editable()&&focused&&empty?composerListState(view.state):null;
+   let nextCaret=null;
+   if(list?.inList){
+    const anchor=(view.dom.closest('.a-composer')||view.dom).getBoundingClientRect();
+    nextCaret={...list,left:Math.round(Math.max(anchor.left,8)),top:Math.round(anchor.top-52),anchorTop:Math.round(anchor.top),anchorBottom:Math.round(anchor.bottom),gap:6};
+   }
    setCaretList(prev=>{
-    const next=list?.inList?list:null;
-    if(!prev&&!next)return prev;
-    if(prev&&next&&prev.inList===next.inList&&prev.canIndent===next.canIndent&&prev.canOutdent===next.canOutdent&&prev.isTask===next.isTask&&prev.checked===next.checked)return prev;
-    return next;
+    if(!prev&&!nextCaret)return prev;
+    if(prev&&nextCaret&&prev.inList===nextCaret.inList&&prev.canIndent===nextCaret.canIndent&&prev.canOutdent===nextCaret.canOutdent&&prev.isTask===nextCaret.isTask&&prev.checked===nextCaret.checked&&prev.left===nextCaret.left&&prev.anchorTop===nextCaret.anchorTop&&prev.anchorBottom===nextCaret.anchorBottom)return prev;
+    return nextCaret;
    });
    if(empty||!editable()||!focused||!composerSelectionEditable(view.state)||dismissed.current===key){toolbarFocusRequested.current=null;setSelection(null);if(empty||!focused)setLinkOpen(false);return;}
    const a=view.coordsAtPos(from),b=view.coordsAtPos(to),bounds=view.dom.getBoundingClientRect();
    if(b.bottom<bounds.top||a.top>bounds.bottom){toolbarFocusRequested.current=null;setSelection(null);return;}
-   setSelection({...composerFormat(view.state),left:Math.max(a.left,bounds.left),top:Math.max(a.top,bounds.top)-52});
+   const anchorTop=Math.max(a.top,bounds.top),anchorBottom=Math.min(b.bottom,bounds.bottom);
+   setSelection({...composerFormat(view.state),left:Math.max(a.left,bounds.left),top:anchorTop-52,anchorTop,anchorBottom,gap:8});
   };
   const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(update);};
   const cancelToolbarFocus=event=>{if(event.type==='pointerdown'||!(event.altKey&&event.key==='F10'))toolbarFocusRequested.current=null;};
@@ -343,21 +356,22 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  },[value,documentValue]);
  const dismiss=()=>{const view=editor.current;dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);view.focus();};
  const mark=name=>toggleComposerMark(editor.current,name);
- return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom,()=>editor.current?.focus())}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span>{' '}<button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} aria-keyshortcuts={coarsePointer?'Space':'Tab'} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>{coarsePointer?'Space':'Tab'}</kbd></button></div>}</div>{coarsePointer&&caretList&&!selection&&!disabled&&!readOnly&&<div ref={listBar} role="toolbar" aria-label="List controls" className="a-composer-list-bar" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();editor.current?.focus();}}}>
-  <button type="button" aria-label="Outdent list item" disabled={!caretList.canOutdent} onMouseDown={e=>e.preventDefault()} onClick={()=>outdentComposerList(editor.current)}><IndentDecrease size={18}/><span>Outdent</span></button>
-  <button type="button" aria-label="Indent list item" disabled={!caretList.canIndent} onMouseDown={e=>e.preventDefault()} onClick={()=>indentComposerList(editor.current)}><IndentIncrease size={18}/><span>Indent</span></button>
-  {caretList.isTask&&<button type="button" aria-label={caretList.checked?'Mark task incomplete':'Mark task complete'} aria-pressed={caretList.checked} onMouseDown={e=>e.preventDefault()} onClick={()=>toggleComposerTask(editor.current)}>{caretList.checked?<SquareCheck size={18}/>:<Square size={18}/>}<span>{caretList.checked?'Done':'To do'}</span></button>}
- </div>}{ghost&&<span className="a-sr-only" id={suggestionHelpId} data-private="true">{`Suggested message: ${ghost.text}. Press ${coarsePointer?'Space':'Tab'} to use.`}</span>}{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{selection&&!disabled&&!readOnly&&createPortal(
+ return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom,()=>editor.current?.focus())}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span>{' '}<button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} aria-keyshortcuts={coarsePointer?'Space':'Tab'} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>{coarsePointer?'Space':'Tab'}</kbd></button></div>}</div>{ghost&&<span className="a-sr-only" id={suggestionHelpId} data-private="true">{`Suggested message: ${ghost.text}. Press ${coarsePointer?'Space':'Tab'} to use.`}</span>}{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{coarsePointer&&caretList&&!selection&&!disabled&&!readOnly&&host.current&&createPortal(
+  <div ref={listBar} role="toolbar" aria-label="List controls" className="a-composer-list-bar" style={{left:caretList.left,top:caretList.top}} onMouseDown={e=>e.preventDefault()} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();editor.current?.focus();}}}>
+   <button type="button" aria-label="Outdent list item" disabled={!caretList.canOutdent} onClick={()=>outdentComposerList(editor.current)}><IndentDecrease size={18}/><span>Outdent</span></button>
+   <button type="button" aria-label="Indent list item" disabled={!caretList.canIndent} onClick={()=>indentComposerList(editor.current)}><IndentIncrease size={18}/><span>Indent</span></button>
+   {caretList.isTask&&<button type="button" aria-pressed={caretList.checked} onClick={()=>toggleComposerTask(editor.current)}>{caretList.checked?<SquareCheck size={18}/>:<Square size={18}/>}<span>Done</span></button>}
+  </div>,host.current.closest('#amp-one')||document.body)}{selection&&!disabled&&!readOnly&&host.current&&createPortal(
   <div className="a-composer-format" ref={toolbar} style={{left:selection.left,top:selection.top}} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dismiss();}}}>
-   <div role="toolbar" aria-label="Format selected text" className="a-composer-format-row">
-    <button type="button" aria-label="Link" disabled={!selection.available.link} title="Link (Ctrl/⌘ K)" aria-pressed={selection.link} onMouseDown={e=>e.preventDefault()} onClick={openLink}><Link size={18}/></button>
-    <button type="button" aria-label="Bold" disabled={!selection.available.strong} title="Bold (Ctrl/⌘ B)" aria-pressed={selection.bold} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strong')}><Bold size={18}/></button>
-    <button type="button" aria-label="Italic" disabled={!selection.available.em} title="Italic (Ctrl/⌘ I)" aria-pressed={selection.italic} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('em')}><Italic size={18}/></button>
-    <button type="button" aria-label="Inline code" disabled={!selection.available.code} title="Inline code" aria-pressed={selection.code} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('code')}><Code size={18}/></button>
-    <button type="button" aria-label="Strikethrough" disabled={!selection.available.strike} title="Strikethrough (Ctrl/⌘ Shift X)" aria-pressed={selection.strike} onMouseDown={e=>e.preventDefault()} onClick={()=>mark('strike')}><Strikethrough size={18}/></button>
+   <div role="toolbar" aria-label="Format selected text" className="a-composer-format-row" onMouseDown={e=>{if(!e.target.closest('select,input'))e.preventDefault();}}>
+    <button type="button" aria-label="Link" disabled={!selection.available.link} title="Link (Ctrl/⌘ K)" aria-pressed={selection.link} onClick={openLink}><Link size={18}/></button>
+    <button type="button" aria-label="Bold" disabled={!selection.available.strong} title="Bold (Ctrl/⌘ B)" aria-pressed={selection.bold} onClick={()=>mark('strong')}><Bold size={18}/></button>
+    <button type="button" aria-label="Italic" disabled={!selection.available.em} title="Italic (Ctrl/⌘ I)" aria-pressed={selection.italic} onClick={()=>mark('em')}><Italic size={18}/></button>
+    <button type="button" aria-label="Inline code" disabled={!selection.available.code} title="Inline code" aria-pressed={selection.code} onClick={()=>mark('code')}><Code size={18}/></button>
+    <button type="button" aria-label="Strikethrough" disabled={!selection.available.strike} title="Strikethrough (Ctrl/⌘ Shift X)" aria-pressed={selection.strike} onClick={()=>mark('strike')}><Strikethrough size={18}/></button>
     {selection.list?.inList&&<>
-     <button type="button" aria-label="Outdent list item" disabled={!selection.list.canOutdent} title="Outdent (Shift+Tab or Ctrl/⌘ [)" onMouseDown={e=>e.preventDefault()} onClick={()=>outdentComposerList(editor.current)}><IndentDecrease size={18}/></button>
-     <button type="button" aria-label="Indent list item" disabled={!selection.list.canIndent} title="Indent (Tab or Ctrl/⌘ ])" onMouseDown={e=>e.preventDefault()} onClick={()=>indentComposerList(editor.current)}><IndentIncrease size={18}/></button>
+     <button type="button" aria-label="Outdent list item" disabled={!selection.list.canOutdent} title="Outdent (Shift+Tab or Ctrl/⌘ [)" onClick={()=>outdentComposerList(editor.current)}><IndentDecrease size={18}/></button>
+     <button type="button" aria-label="Indent list item" disabled={!selection.list.canIndent} title="Indent (Tab or Ctrl/⌘ ])" onClick={()=>indentComposerList(editor.current)}><IndentIncrease size={18}/></button>
     </>}
     <select aria-label="Text style" value={selection.block} onChange={e=>formatComposerBlock(editor.current,e.target.value)}>
      {selection.block==='table'?<option value="table" disabled>Table</option>:<>
