@@ -15,12 +15,20 @@ export function bindWindowControlsOverlay(root){
   if(!root)return()=>{};
   const win=root.ownerDocument?.defaultView;
   const overlay=win?.navigator?.windowControlsOverlay;
-  let frame=null,disposed=false;
+  let frame=null,disposed=false,lastNativeGeometry=null;
   const reset=()=>{
     root.removeAttribute('data-window-controls-overlay');
     root.removeAttribute('data-window-controls-overlay-stacked');
     root.removeAttribute('data-window-controls-overlay-stale');
     for(const name of properties)root.style.removeProperty(name);
+  };
+  const applyGeometry=geometry=>{
+    for(const [name,value] of [['x',geometry.rect.x],['y',geometry.rect.y],['width',geometry.rect.width],['height',geometry.rect.height],
+      ['safe-top',geometry.safeTop],['right-inset',geometry.rightInset]]){
+      root.style.setProperty('--wco-'+name,value+'px');
+    }
+    root.setAttribute('data-window-controls-overlay-stacked',String(geometry.stacked));
+    root.setAttribute('data-window-controls-overlay','true');
   };
   reset();
   const update=()=>{
@@ -33,6 +41,14 @@ export function bindWindowControlsOverlay(root){
       else{if(overlay?.visible!==true||typeof overlay.getTitlebarAreaRect!=='function'){reset();return}rect=overlay.getTitlebarAreaRect()}
     }catch{reset();return}
     if(!native&&!validTitlebarRect(rect,win.innerWidth,win.innerHeight)){reset();return}
+    // Chromium can resize before the native adapter publishes its matching
+    // geometry. Retain the last measured layout during that gap; the native
+    // layout sender independently clears drag regions while geometry is stale.
+    if(native&&!native.geometryCurrent&&lastNativeGeometry){
+      applyGeometry(lastNativeGeometry);
+      root.setAttribute('data-window-controls-overlay-stale','true');
+      return;
+    }
     // A very small usable titlebar cannot hold all app controls. Keep a blank
     // native strip and place the ordinary header below it instead of clipping.
     // A nonzero y must not shrink the 48px control row below its target size.
@@ -43,11 +59,9 @@ export function bindWindowControlsOverlay(root){
       ?native.geometryCurrent?rect.y+rect.height:Math.max(48,rect.y+rect.height)
       :Math.max(48,rect.y+rect.height);
     const rightInset=Math.max(0,win.innerWidth-rect.x-rect.width);
-    for(const [name,value] of [['x',rect.x],['y',rect.y],['width',rect.width],['height',rect.height],['safe-top',safeTop],['right-inset',rightInset]]){
-      root.style.setProperty('--wco-'+name,value+'px');
-    }
-    root.setAttribute('data-window-controls-overlay-stacked',String(stacked));
-    root.setAttribute('data-window-controls-overlay','true');
+    const geometry={rect:{...rect},stacked,safeTop,rightInset};
+    applyGeometry(geometry);
+    if(native&&native.geometryCurrent)lastNativeGeometry=geometry;
     if(native&&!native.geometryCurrent)root.setAttribute('data-window-controls-overlay-stale','true');
     else root.removeAttribute('data-window-controls-overlay-stale');
   };

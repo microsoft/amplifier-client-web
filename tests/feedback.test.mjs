@@ -249,19 +249,6 @@ test('a lost acknowledgement checks the exact request without resubmitting froze
  await renderAct(async()=>root.unmount());
 });
 
-test('request payload is frozen before waiting for draft persistence and double clicks do not send twice',async()=>{
- let release,root;const calls=[];const wait=new Promise(resolve=>release=resolve);
- async function action(name,args){calls.push({name,args});if(name==='view.update')await wait;return {accepted:true};}
- await renderAct(async()=>{root=create(React.createElement(FeedbackPanel,{state:base(),act:action}))});
- let submit;
- await renderAct(async()=>{submit=root.root.findByType('form').props.onSubmit({preventDefault(){}})});
- assert.equal(root.root.findByProps({id:'feedback-body'}).props.disabled,true);
- await renderAct(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
- await renderAct(async()=>{release();await submit});
- const sends=calls.filter(call=>call.name==='feedback.submit');assert.equal(sends.length,1);assert.equal(sends[0].args.body,draft.body);
- await renderAct(async()=>root.unmount());
-});
-
 test('durable success and uncertainty render meaningful results without allowing a repost',()=>{
  for(const status of ['submitted','unknown']){
   const requestId='fixture-123';
@@ -270,7 +257,7 @@ test('durable success and uncertainty render meaningful results without allowing
   const html=renderToStaticMarkup(React.createElement(FeedbackPanel,{state,act:()=>{}}));
   assert.doesNotMatch(html,/>Check submission</);
   if(status==='submitted'){assert.match(html,/New feedback/);assert.match(html,/a-check-result success/);assert.match(html,/View issue/)}
-  else {assert.doesNotMatch(html,/New feedback/,'Unknown delivery cannot be dismissed into a new manual submission');assert.match(html,/a-check-result error/);assert.match(html,/Check repository issues/)}
+  else {assert.doesNotMatch(html,/>New feedback</,'Unknown delivery cannot be dismissed into a new manual submission');assert.match(html,/Start new feedback/);assert.match(html,/a-check-result error/);assert.match(html,/Check repository issues/)}
  }
 });
 

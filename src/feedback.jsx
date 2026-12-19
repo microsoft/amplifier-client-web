@@ -41,17 +41,70 @@ function submissionResult(response,requestId){
  const nested=outer.submission&&typeof outer.submission==='object'&&!Array.isArray(outer.submission)?outer.submission:{};
  const report=outer.report??nested.report;
  const browserHandoff=outer.browserHandoff??nested.browserHandoff??report?.browserHandoff;
- return {...outer,...nested,requestId:outer.requestId||nested.requestId||requestId,
+ return {requestId:outer.requestId||nested.requestId||requestId,
   ...(report?{report}:{}),...(browserHandoff?{browserHandoff}:{})};
+}
+function responseMessage(value,fallback){
+ const candidates=[value?.error?.message,value?.error,value?.message];
+ return candidates.find(text=>typeof text==='string'&&text.trim())||fallback;
+}
+function responseError(value,fallback){
+ const error=Error(responseMessage(value,fallback));
+ for(const key of ['accepted','status','code','unconfirmed','beforePost'])if(value?.[key]!==undefined)error[key]=value[key];
+ return error;
+}
+function definitiveRefusal(error){
+ if(error?.unconfirmed===true)return false;
+ if(error?.beforePost===true)return true;
+ return error?.accepted===false&&(error.status==null||Number.isInteger(error.status)&&error.status>=400&&error.status<500&&error.status!==408);
+}
+function missingSubmission(error){
+ return error?.status===404&&error?.unconfirmed!==true&&error?.accepted!==true;
+}
+function submissionPayload(source,state){
+ return {requestId:crypto.randomUUID(),title:source.title,body:source.body,category:source.category,includeDiagnostics:source.includeDiagnostics===true,
+  ...(source.failureContext?{failureContext:source.failureContext}:{}),
+  ...(source.includeDiagnostics===true?{deviceDiagnostics:feedbackDiagnostics(state)}:{}),
+  confirmExcerpts:source.confirmExcerpts===true,confirmedExcerpts:source.confirmedExcerpts||[],
+  ...(source.uploadDestination?{uploadDestination:source.uploadDestination,confirmedFiles:source.confirmedFiles||[]}:{}),
+  attachmentIds:(source.attachments||[]).map(row=>row.id)};
+}
+async function submitFeedbackRequest({source,state,act,save,readSubmission,allowRetry,setError,onAccepted,onDefinitiveRefusal}){
+ const existing=source.pending;
+ if(existing&&!allowRetry){
+  const status=await readSubmission(existing.requestId,'manual',{force:true});
+  if(status?.phase==='missing')setError('No submission record was found. You can retry the same request or start new feedback.');
+  else if(status?.phase!=='ready')setError('Submission status could not be checked. No new submission was sent.');
+  else setError('The report is saved, but its live submission status is not available. No new submission was sent.');
+  return;
+ }
+ const payload=existing||submissionPayload(source,state);
+ let saved=!!existing;
+ try{
+  if(!existing){await save({...source,pending:payload});saved=true}
+  const response=await act('feedback.submit',payload);
+  if(response?.accepted===false)throw responseError(response,'The submission was not accepted.');
+  if(response?.accepted===true)onAccepted?.(payload.requestId);
+  if(response?.accepted!==true){
+   const checked=await readSubmission(payload.requestId,'unknown');
+   setError(checked?.phase==='missing'?'No submission record was found. You can retry the same request or start new feedback.':'The submission was not acknowledged. Checking its status; it will not be sent again automatically.');
+  }
+ }catch(error){
+  if(!saved){setError(responseMessage(error,'The submission request could not be saved. Nothing was submitted. Reconnect and try again.'));return}
+  if(definitiveRefusal(error)){await onDefinitiveRefusal(source,error);return}
+  const checked=await readSubmission(payload.requestId,'unknown');
+  setError(checked?.phase==='missing'?'No submission record was found. You can retry the same request or start new feedback.':'The submission was not acknowledged. Checking its status; it will not be sent again automatically.');
+ }
 }
 // Only mounted/retiring editors own draft writes. A report-opening handoff waits
 // for their ordinary saves, including a final save delayed past unmount.
 const draftEditors=new Set();
 export async function openProblemReport(state,act,failureContext=null){
  const editors=[...draftEditors];
+ if(editors.some(editor=>editor.submitting?.()))throw Error('Finish checking the existing report before starting another.');
  await Promise.all(editors.map(editor=>editor.flush()));
  const draft=editors.findLast(editor=>editor.edited())?.value()||state?.view?.feedbackDraft||{};
- if(draft.pending)throw Error('Finish checking the existing report before starting another.');
+ if(draft.pending||editors.some(editor=>editor.submitting?.()))throw Error('Finish checking the existing report before starting another.');
  const response=await act('view.update',{patch:{panel:'feedback',feedbackDraft:{...draft,includeDiagnostics:false,failureContext}}});
  if(response?.accepted!==true)throw Error('Could not open the report. Nothing was submitted.');
  return response;
@@ -64,7 +117,8 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
  const current=useRef(draft),submitting=useRef(false),fileInput=useRef(null),staging=useRef(false),dirty=useRef(false),timer=useRef(null),saving=useRef(null);
  const attachmentWork=useRef(null);
  const edited=useRef(false);
- const submissionReads=useRef(new Map()),submissionSequence=useRef(0);
+ const submissionReads=useRef(new Map()),submissionVersions=useRef(new Map()),liveSubmissionState=useRef(new Map());
+ const lastReceiptId=useRef(null);
  useEffect(()=>{
   if(!open){setReadiness(null);return}
   let live=true;setReadiness({phase:'checking'});
@@ -76,7 +130,7 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
   return()=>{live=false};
  },[open]);
  useEffect(()=>{
-  const editor={flush:settleDraft,value:()=>current.current,edited:()=>edited.current};
+  const editor={flush:settleDraft,value:()=>current.current,edited:()=>edited.current,submitting:()=>submitting.current};
   draftEditors.add(editor);
   return()=>{clearTimeout(timer.current);void settleDraft().catch(()=>{}).finally(()=>draftEditors.delete(editor))};
  },[]);
@@ -92,44 +146,67 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
  const requests=state.feedback?.requests||[],pending=draft.pending;
  const stateResult=pending&&requests.find(item=>item.requestId===pending.requestId);
  const checkedSubmission=submissionCheck?.requestId===pending?.requestId?submissionCheck:null;
- const result=checkedSubmission?.record?.status?checkedSubmission.record:stateResult;
- const uncertain=!!pending&&(!result||result.status==='unknown'||!['submitted','failed','queued','sending'].includes(result.status));
+ if(stateResult&&['submitted','failed','unknown'].includes(stateResult.status))lastReceiptId.current=stateResult.requestId;
+ const result=stateResult||(!pending&&requests.find(item=>item.requestId===lastReceiptId.current))||null;
+ const missing=!!pending&&!stateResult&&checkedSubmission?.phase==='missing';
+ const uncertain=!!pending&&!missing&&(!stateResult||stateResult.status==='unknown'||!['submitted','failed','queued','sending'].includes(stateResult.status));
  const shown=pending||draft;
- useEffect(()=>{if(result&&['submitted','failed','unknown'].includes(result.status))setError('')},[result?.status]);
+ useEffect(()=>{if(stateResult&&['submitted','failed','unknown'].includes(stateResult.status))setError('')},[stateResult?.status]);
+ function invalidateSubmission(requestId){
+  if(!requestId)return;
+  submissionVersions.current.set(requestId,(submissionVersions.current.get(requestId)||0)+1);
+  for(const [key,entry] of submissionReads.current)if(entry.requestId===requestId)submissionReads.current.delete(key);
+  setSubmissionCheck(current=>current?.requestId===requestId?null:current);
+ }
  async function readSubmission(requestId,status='unknown',{force=false}={}){
   if(!requestId)return null;
-  const inFlight=[...submissionReads.current.values()].find(row=>row.requestId===requestId&&row.phase==='loading');
+  if(force)invalidateSubmission(requestId);
+  const version=submissionVersions.current.get(requestId)||0;
+  const inFlight=[...submissionReads.current.values()].find(row=>row.requestId===requestId&&row.version===version&&row.phase==='loading');
   if(inFlight)return inFlight.promise;
-  const baseKey=`${requestId}:${status}`,key=force?`${baseKey}:manual-${++submissionSequence.current}`:baseKey;
+  const key=`${requestId}:${status}:${version}`;
   const cached=submissionReads.current.get(key);
   if(cached&&!force)return cached.promise;
-  const entry={requestId,phase:'loading',promise:null};
+  const entry={requestId,version,phase:'loading',promise:null};
   entry.promise=(async()=>{
    if(alive.current)setSubmissionCheck({requestId,status,phase:'loading',record:null});
+   let outcome;
    try{
     const response=await act('feedback.submission',{requestId});
-    const value=submissionResult(response,requestId);
-    if(alive.current)setSubmissionCheck({requestId,status,phase:value?'ready':'unavailable',record:value});
-    return value;
-   }catch{
-    if(alive.current)setSubmissionCheck({requestId,status,phase:'unavailable',record:null});
-    return null;
-   }finally{entry.phase='complete'}
+    if(response?.accepted===false)outcome={requestId,status,phase:missingSubmission(response)?'missing':'unavailable',record:null};
+    else{
+     const value=submissionResult(response,requestId);
+     outcome={requestId,status,phase:value?'ready':'unavailable',record:value};
+    }
+   }catch(error){outcome={requestId,status,phase:missingSubmission(error)?'missing':'unavailable',record:null}}
+   entry.phase='complete';
+   if(alive.current&&(submissionVersions.current.get(requestId)||0)===version)setSubmissionCheck(outcome);
+   return (submissionVersions.current.get(requestId)||0)===version?outcome:{requestId,status,phase:'stale',record:null};
   })();
   submissionReads.current.set(key,entry);
   return entry.promise;
  }
  useEffect(()=>{
-  if(!open||!pending||!result||!['submitted','failed','unknown'].includes(result.status))return;
-  void readSubmission(result.requestId,result.status);
- },[open,pending?.requestId,result?.requestId,result?.status]);
+  if(!stateResult)return;
+  const signature=JSON.stringify([stateResult.status,stateResult.url,stateResult.issueUrl,stateResult.number,stateResult.issueNumber,
+   stateResult.repository,stateResult.repositoryName,stateResult.submittedAt,stateResult.message]);
+  if(liveSubmissionState.current.get(stateResult.requestId)===signature)return;
+  liveSubmissionState.current.set(stateResult.requestId,signature);
+  invalidateSubmission(stateResult.requestId);
+ },[stateResult?.requestId,stateResult?.status,stateResult?.url,stateResult?.issueUrl,stateResult?.number,stateResult?.issueNumber,
+  stateResult?.repository,stateResult?.repositoryName,stateResult?.submittedAt,stateResult?.message]);
  useEffect(()=>{
-  if(result?.status!=='submitted'||current.current.pending?.requestId!==result.requestId)return;
+  if(!open||!pending||!stateResult||!['failed','unknown'].includes(stateResult.status))return;
+  if(stateResult.report&&stateResult.browserHandoff)return;
+  void readSubmission(stateResult.requestId,stateResult.status);
+ },[open,pending?.requestId,stateResult?.requestId,stateResult?.status]);
+ useEffect(()=>{
+  if(stateResult?.status!=='submitted'||current.current.pending?.requestId!==stateResult.requestId)return;
   setRetryUpload(null);
   void save(empty()).catch(()=>setError('Feedback was sent, but the cleared draft could not be saved. Reconnect and try again.'));
- },[result?.status,result?.requestId]);
- const working=busy||['queued','sending'].includes(result?.status),done=['submitted','failed','unknown'].includes(result?.status);
- const frozen=!!pending||uploading,preview=draft.previewId,selected=(draft.attachments||[]).filter(row=>!pending||pending.attachmentIds?.includes(row.id));
+ },[stateResult?.status,stateResult?.requestId]);
+ const working=busy||['queued','sending'].includes(stateResult?.status),done=['submitted','failed','unknown'].includes(stateResult?.status);
+ const frozen=!!pending||uploading||busy,preview=draft.previewId,selected=(draft.attachments||[]).filter(row=>!pending||pending.attachmentIds?.includes(row.id));
  const issues=state.feedback?.issuesUrl||'https://github.com/microsoft/amplifier-unified/issues';
  async function flush(){
   clearTimeout(timer.current);
@@ -137,11 +214,20 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
   if(!dirty.current)return;
   const value=current.current;
   const job=act('view.update',{patch:{feedbackDraft:value}});saving.current=job;
-  try{const result=await job;if(result?.accepted!==true)throw Error('The draft could not be saved.');if(current.current===value)dirty.current=false}
+  try{const response=await job;if(response?.accepted!==true)throw responseError(response,'The draft could not be saved.');if(current.current===value)dirty.current=false}
   finally{saving.current=null}
   if(dirty.current)return flush();
  }
- function save(next){edited.current=true;current.current=next;dirty.current=true;setDraft(next);return flush()}
+ async function save(next){
+  clearTimeout(timer.current);
+  await flush();
+  const job=act('view.update',{patch:{feedbackDraft:next}});saving.current=job;
+  let response;
+  try{response=await job}
+  finally{if(saving.current===job)saving.current=null}
+  if(response?.accepted!==true)throw responseError(response,'The draft could not be saved.');
+  current.current=next;dirty.current=false;edited.current=true;setDraft(next);
+ }
  function edit(patch){edited.current=true;setError('');current.current={...current.current,...patch};dirty.current=true;setDraft(current.current);clearTimeout(timer.current);timer.current=setTimeout(()=>flush().catch(()=>setError('The draft could not be saved. Reconnect and try again.')),250)}
  function attachmentStarted(){
   let finish;attachmentWork.current=new Promise(resolve=>finish=resolve);
@@ -181,43 +267,43 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
  async function removeFile(id){if(frozen||staging.current)return;const finish=attachmentStarted();staging.current=true;setUploading(true);setError('');try{await flush();acceptDraft(await act('feedback.attachment.remove',{id}));if(preview===id)setPreview(null)}catch(error){setError(error?.message||'The attachment could not be removed.')}finally{staging.current=false;setUploading(false);finish()}}
  function paste(event){const files=Array.from(event.clipboardData?.files||[]);if(files.length){event.preventDefault();event.stopPropagation();if(!frozen)stageFiles(files)}}
  function drop(event){if(!event.dataTransfer?.types?.includes('Files'))return;event.preventDefault();event.stopPropagation();setDragging(false);if(!frozen)stageFiles(Array.from(event.dataTransfer.files||[]))}
+ async function handleDefinitiveRefusal(source,error){
+  const refusal=responseMessage(error,'The submission was refused.');
+  const {pending:_pending,...editable}=source;
+  current.current=editable;dirty.current=true;edited.current=true;setDraft(editable);
+  try{await flush();setError(refusal)}
+  catch{setError(`${refusal} The pending marker could not be cleared from saved draft state. Your draft is still editable; reconnect to save it.`)}
+ }
  async function submit(event){
   event.preventDefault();if(submitting.current||staging.current||working||done||retryUpload)return;
   submitting.current=true;setBusy(true);setError('');
-  const source=current.current;
-  if(source.pending){
-   try{
-    const status=await readSubmission(source.pending.requestId,'manual',{force:true});
-    if(!status)setError('Submission status could not be checked. No new submission was sent.');
-   }finally{submitting.current=false;setBusy(false)}
-   return;
-  }
-  // Freeze both text and identity before the first await. A lost response must
-  // never generate a second GitHub issue or submit newly edited text as a retry.
-  const payload={requestId:crypto.randomUUID(),title:source.title,body:source.body,category:source.category,includeDiagnostics:source.includeDiagnostics===true,...(source.failureContext?{failureContext:source.failureContext}:{}),...(source.includeDiagnostics===true?{deviceDiagnostics:feedbackDiagnostics(state)}:{}),confirmExcerpts:source.confirmExcerpts===true,confirmedExcerpts:source.confirmedExcerpts||[],...(source.uploadDestination?{uploadDestination:source.uploadDestination,confirmedFiles:source.confirmedFiles||[]}:{}),attachmentIds:(source.attachments||[]).map(row=>row.id)};
-  let requestSaved=false;
   try{
-   await save({...source,pending:payload});
-   requestSaved=true;
-   const response=await act('feedback.submit',payload);
-   if(response?.accepted===false){setError('The submission was not acknowledged. Checking its status; it will not be sent again automatically.');await readSubmission(payload.requestId,'unknown')}
-   else if(['submitted','failed','unknown'].includes(response?.result?.status))await readSubmission(payload.requestId,response.result.status);
-  }
-  catch{
-   if(!requestSaved)setError('The submission request could not be saved. Nothing was submitted. Reconnect and try again.');
-   else{setError('The submission was not acknowledged. Checking its status; it will not be sent again automatically.');await readSubmission(payload.requestId,'unknown')}
-  }
-  finally{submitting.current=false;setBusy(false)}
+   const source=current.current;
+   await submitFeedbackRequest({source,state,act,save,readSubmission,
+    allowRetry:!!source.pending&&missing&&!stateResult,setError,onAccepted:invalidateSubmission,onDefinitiveRefusal:handleDefinitiveRefusal});
+  }finally{submitting.current=false;setBusy(false)}
  }
- async function startNew(){if(busy||uploading||uncertain)return;setError('');setRetryUpload(null);try{await save(empty())}catch{setError('Could not start a new draft. Reconnect and try again.')}}
- const issue=issueReceipt(result),submissionForDraft=pending&&checkedSubmission?.record?.requestId===pending.requestId?checkedSubmission.record:null;
+ async function startNew(discardUnconfirmed=false){
+  if(busy||uploading||uncertain&&!discardUnconfirmed)return;
+  setError('');setRetryUpload(null);setBusy(true);
+  try{await save(empty())}catch{setError('Could not start a new draft. Reconnect and try again.')}
+  finally{setBusy(false)}
+ }
+ const issue=issueReceipt(result),attachmentsUrl=githubUrl(result?.attachmentsUrl);
+ const fetched=pending&&checkedSubmission?.record?.requestId===pending.requestId?checkedSubmission.record:null;
+ const liveReport=stateResult?.report,report=liveReport||fetched?.report;
+ const liveHandoff=stateResult?.browserHandoff,browserHandoff=liveHandoff||fetched?.browserHandoff||report?.browserHandoff;
+ const submissionForDraft=pending?{requestId:pending.requestId,...(report?{report}:{}),...(browserHandoff?{browserHandoff}:{})}:null;
+ const unavailableReadiness=readiness?.available===false&&['gh-missing','gh-unauthenticated'].includes(readiness.reason);
+ const readinessError=readiness?.available===false&&readiness.reason==='gh-error';
  return <section className={`a-feedback${dragging?' is-dragging':''}`} data-part="feedback" onPaste={paste} onDrop={drop} onDragOver={event=>{if(event.dataTransfer?.types?.includes('Files')){event.preventDefault();event.stopPropagation();if(!frozen)setDragging(true)}}} onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget))setDragging(false)}}>
-  <p>Send a bug report, idea, or question to <a href={issues} target="_blank" rel="noopener noreferrer">microsoft/amplifier-unified</a>. Direct submission uses the host’s GitHub CLI sign-in. Without it, prepare a local report below and submit through your browser.</p>
+  <p>Send a bug report, idea, or question to <a href={issues} target="_blank" rel="noopener noreferrer">microsoft/amplifier-unified</a>. Direct submission uses the host’s GitHub CLI sign-in. You can also prepare a local report below and review it in your browser.</p>
   {readiness?.phase==='checking'&&<p className="a-feedback-readiness" role="status">Checking GitHub CLI sign-in on this computer…</p>}
   {readiness?.available===true&&<p className="a-feedback-readiness" role="status">GitHub CLI is ready for direct feedback submission.</p>}
-  {readiness?.available===false&&<div className="a-feedback-readiness" role="status"><strong>Direct submission through GitHub CLI is not available on this computer.</strong>{readiness.message&&<p>{readiness.message}</p>}<p>Use the browser handoff below to review a prefilled GitHub issue before anything is posted.</p></div>}
+  {unavailableReadiness&&<div className="a-feedback-readiness" role="status"><strong>Direct submission through GitHub CLI is not available on this computer.</strong>{readiness.message&&<p>{readiness.message}</p>}<p>Use the browser handoff below to review a prefilled GitHub issue before anything is posted.</p></div>}
+  {readinessError&&<p className="a-feedback-readiness" role="status">{readiness.message||'Could not verify GitHub CLI; you can still try sending.'}</p>}
   {shown.failureContext&&<p role="status">Reporting the recorded request you selected. Optional diagnostics use that request’s saved evidence, not the latest chat failure.</p>}
-  {(result||error||checkedSubmission?.phase==='loading')&&<div className="a-feedback-result">{result&&<ResultNotice phase={result.status==='submitted'?'success':['failed','unknown'].includes(result.status)?'error':'working'} message={result.message||'Feedback submission status received.'}/>} {!result&&checkedSubmission?.phase==='loading'&&<ResultNotice phase="working" message="Checking the saved submission status…"/>}{error&&<ResultNotice phase="error" message={error}/>} {issue.url&&<a className="a-feedback-link" href={issue.url} target="_blank" rel="noopener noreferrer">View issue{issue.number?` #${issue.number}`:''}{issue.repository?` · ${issue.repository}`:''} <ExternalLink size={14}/></a>} {result?.status==='unknown'&&<><a href={issues} target="_blank" rel="noopener noreferrer">Check repository issues <ExternalLink size={14}/></a>{result.attachmentsUrl&&<a href={result.attachmentsUrl} target="_blank" rel="noopener noreferrer">Check attachment branch <ExternalLink size={14}/></a>}</>}</div>}
+  {(result||error||checkedSubmission?.phase==='loading')&&<div className="a-feedback-result">{result&&<ResultNotice phase={result.status==='submitted'?'success':['failed','unknown'].includes(result.status)?'error':'working'} message={result.message||'Feedback submission status received.'}/>} {!result&&checkedSubmission?.phase==='loading'&&<ResultNotice phase="working" message="Checking the saved submission status…"/>}{error&&<ResultNotice phase="error" message={error}/>} {issue.url&&<a className="a-feedback-link" href={issue.url} target="_blank" rel="noopener noreferrer">View issue{issue.number?` #${issue.number}`:''}{issue.repository?` · ${issue.repository}`:''} <ExternalLink size={14}/></a>} {result?.status==='unknown'&&<><a href={issues} target="_blank" rel="noopener noreferrer">Check repository issues <ExternalLink size={14}/></a>{attachmentsUrl&&<a href={attachmentsUrl} target="_blank" rel="noopener noreferrer">Check attachment branch <ExternalLink size={14}/></a>}</>}</div>}
   <form onSubmit={submit} data-action="feedback.submit">
    <label htmlFor="feedback-category">Type</label><select id="feedback-category" data-action="view.update" value={shown.category||'bug'} disabled={frozen} onChange={e=>edit({category:e.target.value})}><option value="bug">Bug report</option><option value="idea">Feature idea</option><option value="question">Question</option><option value="other">Other feedback</option></select>
    <label htmlFor="feedback-title">Title</label><input id="feedback-title" data-action="view.update" maxLength={200} required disabled={frozen} value={shown.title||''} onChange={e=>edit({title:e.target.value})} placeholder="A short description"/>
@@ -241,15 +327,16 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
    {!pending&&<FeedbackExcerpt state={state} act={act} frozen={frozen} onStage={stageExcerpt}/>}
    {selected.some(row=>row.excerpt)&&<label className="a-feedback-checkbox"><input type="checkbox" checked={shown.confirmExcerpts===true} disabled={frozen} onChange={e=>edit({confirmExcerpts:e.target.checked,confirmedExcerpts:e.target.checked?selected.filter(row=>row.excerpt).map(row=>({id:row.id,sha256:row.excerpt.sha256})):[]})}/>Include the reviewed conversation excerpts listed above when I send this feedback.</label>}
    <label className="a-feedback-checkbox"><input type="checkbox" data-action="view.update" checked={shown.includeDiagnostics===true} disabled={frozen} onChange={e=>edit({includeDiagnostics:e.target.checked})}/>Include reproduction diagnostics</label>
-   {shown.includeDiagnostics===true&&<FeedbackDiagnostics key={result?`receipt:${result.requestId}`:JSON.stringify([state.selectedSessionId,shown.failureContext])} state={state} act={act} requestId={result?.requestId} device={pending?.deviceDiagnostics} failureContext={shown.failureContext}/> }
+   {shown.includeDiagnostics===true&&<FeedbackDiagnostics key={stateResult?`receipt:${stateResult.requestId}`:JSON.stringify([state.selectedSessionId,shown.failureContext])} state={state} act={act} requestId={stateResult?.requestId} device={pending?.deviceDiagnostics} failureContext={shown.failureContext}/> }
    <p className="a-caption">Your text, selected diagnostics and the files listed above are sent when you submit. Files stay in repository history and are linked from the issue. Reviewed excerpts use the visibility shown during review; ordinary files use the destination and visibility you explicitly review; your GitHub sign-in needs repository Contents write access. Chats, paths, provider settings, and credentials are not attached automatically.</p>
    <div className="a-dialog-actions">
-    {!done&&<button type="submit" className="a-primary" data-action="feedback.submit" disabled={working||uploading||!!retryUpload||!pending&&selected.some(row=>!row.excerpt)&&(!shown.uploadDestination||JSON.stringify(shown.confirmedFiles||[])!==JSON.stringify(selected.filter(row=>!row.excerpt).map(row=>({id:row.id,sha256:row.sha256}))))||selected.some(row=>row.excerpt)&&!shown.confirmExcerpts||!shown.title?.trim()||!shown.body?.trim()}><Send/>{working?'Sending…':pending?'Check submission':'Send feedback'}</button>}
-    {(done||pending&&!busy)&&!uncertain&&<button type="button" className="a-soft" data-action="view.update" onClick={startNew}><Plus/>New feedback</button>}
+    {!done&&<button type="submit" className="a-primary" data-action="feedback.submit" disabled={working||uploading||!!retryUpload||!pending&&selected.some(row=>!row.excerpt)&&(!shown.uploadDestination||JSON.stringify(shown.confirmedFiles||[])!==JSON.stringify(selected.filter(row=>!row.excerpt).map(row=>({id:row.id,sha256:row.sha256}))))||selected.some(row=>row.excerpt)&&!shown.confirmExcerpts||!shown.title?.trim()||!shown.body?.trim()}><Send/>{working?'Sending…':pending?missing?'Retry same submission':'Check submission':'Send feedback'}</button>}
+    {(done||pending&&!busy)&&!uncertain&&<button type="button" className="a-soft" data-action="view.update" onClick={()=>startNew()}><Plus/>New feedback</button>}
+    {uncertain&&!busy&&<><p className="a-caption">Starting over discards this saved unconfirmed draft. It will not resend the earlier report.</p><button type="button" className="a-soft" data-action="view.update" onClick={()=>startNew(true)}><Plus/>Start new feedback</button></>}
    </div>
   </form>
   <LocalFeedbackReport draft={shown} state={state} act={act} working={working||uploading} uncertain={uncertain} readiness={readiness} submission={submissionForDraft} checkingSubmission={checkedSubmission?.phase==='loading'}/>
-  {!!requests.filter(item=>item.requestId!==pending?.requestId).length&&<div className="a-feedback-recent"><h3>Submissions</h3>{requests.filter(item=>item.requestId!==pending?.requestId).map(item=>{const saved=submissionCheck?.requestId===item.requestId?submissionCheck.record:null,row=saved?{...item,...saved}:item,receipt=issueReceipt(row);return <div key={item.requestId} className="a-feedback-receipt"><strong>{row.title}</strong><ResultNotice phase={row.status==='submitted'?'success':['failed','unknown'].includes(row.status)?'error':'working'} message={row.message}/>{receipt.url&&<a href={receipt.url} target="_blank" rel="noopener noreferrer">View issue{receipt.number?` #${receipt.number}`:''}{receipt.repository?` · ${receipt.repository}`:''} <ExternalLink size={14}/></a>}<FeedbackDiagnostics state={state} act={act} requestId={item.requestId}/>{row.status==='unknown'&&<a href={issues} target="_blank" rel="noopener noreferrer">Check repository issues</a>}{(state.attention?.items||[]).filter(i=>i.requestId===item.requestId&&!i.read).map(i=><button key={i.id} className="a-link" type="button" data-action="attention.read" onClick={()=>readItems(act,[i])}>Mark reviewed</button>)}</div>})}</div>}
+  {!!requests.filter(item=>item.requestId!==pending?.requestId).length&&<div className="a-feedback-recent"><h3>Submissions</h3>{requests.filter(item=>item.requestId!==pending?.requestId).map(row=>{const receipt=issueReceipt(row);return <div key={row.requestId} className="a-feedback-receipt"><strong>{row.title}</strong><ResultNotice phase={row.status==='submitted'?'success':['failed','unknown'].includes(row.status)?'error':'working'} message={row.message}/>{receipt.url&&<a href={receipt.url} target="_blank" rel="noopener noreferrer">View issue{receipt.number?` #${receipt.number}`:''}{receipt.repository?` · ${receipt.repository}`:''} <ExternalLink size={14}/></a>}<FeedbackDiagnostics state={state} act={act} requestId={row.requestId}/>{row.status==='unknown'&&<a href={issues} target="_blank" rel="noopener noreferrer">Check repository issues</a>}{(state.attention?.items||[]).filter(i=>i.requestId===row.requestId&&!i.read).map(i=><button key={i.id} className="a-link" type="button" data-action="attention.read" onClick={()=>readItems(act,[i])}>Mark reviewed</button>)}</div>})}</div>}
   <FeedbackReconcile state={state} act={act}/>
   <FeedbackFollowup state={state} act={act}/>
  </section>;
@@ -282,19 +369,20 @@ export function LocalFeedbackReport({draft,state,act,working=false,uncertain=fal
  const handoff=current?.browserHandoff,repository=repositoryName(handoff?.repository);
  const canSubmit=handoff?.canSubmit===false?false:!uncertain||handoff?.canSubmit===true;
  const handoffUrl=handoff?githubUrl(handoff.url):current&&!uncertain?'https://github.com/microsoft/amplifier-unified/issues/new':null;
+ const titlePrefilled=!!handoffUrl&&!!new URL(handoffUrl).searchParams.get('title')?.trim();
  const requiresClipboardPaste=handoff?.requiresClipboardPaste===true;
  return <section aria-label="Local feedback report"><h3>No host GitHub sign-in?</h3>
-  <p>{readiness?.available===false?'Prepare a report and open it in the browser where you are signed in.':'Prepare a report without GitHub CLI.'} Nothing is posted here. Attachments and excerpts are not included; add them separately after reviewing the destination in your browser.</p>
-  {uncertain&&<p role="alert">{canSubmit?'The host says this report can be submitted. Review the saved report and GitHub form before posting.':checkingSubmission?'Checking the earlier submission. Do not post this report again yet.':'The earlier submission is unconfirmed. Check its status before posting this report again.'}</p>}
+  <p>You can prepare a local report here without GitHub CLI. Nothing is posted here. Attachments and excerpts are not included; add them separately after reviewing the destination in your browser.</p>
+  {uncertain&&!working&&<p role="alert">{canSubmit?'The host says this report can be submitted. Review the saved report and GitHub form before posting.':checkingSubmission?'Checking the earlier submission. Do not post this report again yet.':'The earlier submission is unconfirmed. Check its status before posting this report again.'}</p>}
   {handoff?.canSubmit===false&&!uncertain&&<p role="alert">The host has not authorized another submission for this report.</p>}
   {!current&&!uncertain&&<button type="button" className="a-soft" data-action="feedback.report" disabled={busy||working||!draft?.title?.trim()||!draft?.body?.trim()} onClick={prepare}>{busy?'Preparing report…':'Prepare local report'}</button>}
   {current&&<><label>Local report preview<textarea aria-label="Local feedback report preview" readOnly rows={10} value={current.content}/></label>
    {repository&&<p className="a-caption">Repository: {repository}</p>}
    {handoff?.disclosure&&<p className="a-feedback-disclosure">{handoff.disclosure}</p>}
-   {requiresClipboardPaste&&<p className="a-feedback-handoff-note">The issue title is prefilled, but the full report is not in the link. Copy the report below, open GitHub, and paste it into the issue body.</p>}
-   {handoff?.fullBodyIncluded===true&&!requiresClipboardPaste&&<p className="a-feedback-handoff-note">The full report is included in the prefilled GitHub issue. Review it before submitting.</p>}
-   {handoff?.bodyTruncated===true&&<p className="a-feedback-handoff-note">The report in the link is shortened. Copy or download this full report so no details are lost.</p>}
-   {handoff?.redacted===true&&<p className="a-caption">Sensitive details were redacted before this report was prepared.</p>}
+   {requiresClipboardPaste&&canSubmit&&<p className="a-feedback-handoff-note">{titlePrefilled?'The issue title is prefilled, but the full report is not in the link. ':'The full report is not in the link. '}Copy the report below, open GitHub, and paste it into the issue body.</p>}
+   {handoff?.fullBodyIncluded===true&&!requiresClipboardPaste&&canSubmit&&<p className="a-feedback-handoff-note">The full report is included in the prefilled GitHub issue. Review it before submitting.</p>}
+   {handoff?.bodyTruncated===true&&canSubmit&&<p className="a-feedback-handoff-note">The report in the link is shortened. Copy or download this full report so no details are lost.</p>}
+   {handoff?.redacted===true&&<p className="a-caption">{canSubmit?'Sensitive details were omitted from the GitHub link. They remain in this local preview; review it before copying or pasting.':'Sensitive details were omitted from the GitHub link. They remain in this local preview for your review.'}</p>}
    {uncertain&&!canSubmit&&<p role="alert">Do not submit this report again until the earlier delivery is verified.</p>}
    {!handoff&&canSubmit&&<p className="a-caption">This host did not provide a prefilled link. Copy or download the report, then paste it into the GitHub issue form.</p>}
    {canSubmit&&<div className="a-dialog-actions"><button type="button" className="a-soft" onClick={async()=>{const captured=owner.current;try{await navigator.clipboard.writeText(current.content);if(alive.current&&owner.current===captured)setNotice('Report copied. Nothing was submitted.')}catch{if(alive.current&&owner.current===captured)setError('Clipboard unavailable. Select and copy the report preview.')}}}>Copy report</button>
