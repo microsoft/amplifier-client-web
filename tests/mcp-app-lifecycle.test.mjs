@@ -14,7 +14,7 @@ globalThis.window={matchMedia:()=>({matches:false,addEventListener(){},removeEve
 const server=await createServer({resolve:{alias:{'@modelcontextprotocol/ext-apps/app-bridge':fileURLToPath(new URL('./fixtures/mcp-app-bridge-stub.js',import.meta.url))}},server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {McpAppViewer}=await server.ssrLoadModule('/src/mcp-app-viewer.jsx');
 const {McpContractReview}=await server.ssrLoadModule('/src/mcp-contract-review.jsx');
-const {McpAppVisibilityProvider,MCP_VISIBILITY}=await server.ssrLoadModule('/src/mcp-app-lifecycle.jsx');
+const {McpAppVisibilityProvider,MCP_MODEL_CONTEXT,MCP_VISIBILITY}=await server.ssrLoadModule('/src/mcp-app-lifecycle.jsx');
 test.after(()=>server.close());
 const response=value=>({ok:true,status:200,text:async()=>JSON.stringify(value)});
 // All component scenarios share the new bootstrap endpoint. Their individual
@@ -385,5 +385,183 @@ test('late approval status refresh cannot mask a newer contract refusal',async()
   const reconnect=component.root.findByProps({'aria-label':'Reconnect tool view'});
   assert.equal(reconnect.props.disabled,true);
   assert.equal(reconnect.props.title,'Newer contract requires review');
+ }finally{await act(async()=>component.unmount())}
+});
+
+test('saved modelContext is passed on init, suppresses sorted-key & overlapping own-write echoes, delivers A->B->A peer reverts, clears, and handshake updates, and ignores read-only updates',async()=>{
+ const savedA={content:[{type:'text',text:'1/13 decided'}],structuredContent:{choices:{'d-3074':'yes_build'}}};
+ const ownB={content:[{type:'text',text:'hel'}],structuredContent:{note:'hel',step:1}};
+ const ownBSorted={content:[{text:'hel',type:'text'}],structuredContent:{step:1,note:'hel'}};
+ const ownC={content:[{type:'text',text:'hello'}],structuredContent:{note:'hello',step:2}};
+ const ownCSorted={content:[{text:'hello',type:'text'}],structuredContent:{step:2,note:'hello'}};
+ const pendingPosts=[];
+ let component,canvas={id:'hydrate',open:true,revision:1,mcp:{author:'agent',context:savedA,contextUpdatedAt:1}};
+ globalThis.fetch=async(path)=>{
+  if(path==='/api/actions')return new Promise(resolve=>{pendingPosts.push(resolve)});
+  return response(available);
+ };
+ const render=()=>React.createElement(McpAppViewer,{canvas,act:async()=>({})});
+ const frame={contentWindow:{}};
+ await act(async()=>{
+  component=create(render(),{createNodeMock:node=>node.type==='iframe'?frame:null});
+ });
+ try{
+  const bridge=mcpTestBridges.at(-1),initialCount=mcpTestBridges.length,initialSrc=frame.src;
+  assert.deepEqual(bridge.args[3].hostContext[MCP_MODEL_CONTEXT],savedA);
+
+  // Overlapping local writes B then C: server echoes sorted-key B while C is in flight -> MUST NOT overwrite C!
+  const beforeOwn=bridge.hostContextChanges.length;
+  let writeB,writeC;
+  await act(async()=>{writeB=bridge.onupdatemodelcontext(ownB)});
+  await act(async()=>{writeC=bridge.onupdatemodelcontext(ownC)});
+  // B settles and its sorted-key SSE arrives while C is still in flight
+  await act(async()=>{pendingPosts.shift()(response({accepted:true}));await writeB});
+  canvas={...canvas,mcp:{...canvas.mcp,context:ownBSorted,contextUpdatedAt:2}};
+  await act(async()=>component.update(render()));
+  assert.equal(bridge.hostContextChanges.length,beforeOwn,'Sorted-key SSE echo of earlier overlapping write B must not overwrite newer C');
+  // C settles and its sorted-key SSE arrives BEFORE POST resolves (frame-first ordering), then peer reverts C -> B!
+  canvas={...canvas,mcp:{...canvas.mcp,context:ownCSorted,contextUpdatedAt:3}};
+  await act(async()=>component.update(render()));
+  assert.equal(bridge.hostContextChanges.length,beforeOwn,'Frame-first sorted-key SSE echo of own write C must not notify the app');
+  await act(async()=>{pendingPosts.shift()(response({accepted:true}));await writeC});
+
+  // Peer reverts C -> B after frame-first C settled: must be delivered (queue cleared on SSE(C))!
+  canvas={...canvas,mcp:{...canvas.mcp,context:ownBSorted,contextUpdatedAt:4}};
+  await act(async()=>component.update(render()));
+  assert.deepEqual(bridge.hostContextChanges.at(-1),{[MCP_MODEL_CONTEXT]:ownBSorted});
+
+  // Peer reverts B -> A (same as initial mount value A): must still be delivered to this app!
+  canvas={...canvas,mcp:{...canvas.mcp,context:savedA,contextUpdatedAt:5,contextWriteId:'peer-revert-a'}};
+  await act(async()=>component.update(render()));
+  assert.equal(mcpTestBridges.length,initialCount);assert.equal(frame.src,initialSrc);
+  assert.deepEqual(bridge.hostContextChanges.at(-1),{[MCP_MODEL_CONTEXT]:savedA});
+
+  // Local writes are serialized in submission order: overlapping B -> C -> B
+  // dispatches one POST at a time, suppresses the coalesced final B frame, and
+  // still delivers a subsequent peer write to C.
+  const sentIds=[],sentContexts=[];
+  let activePosts=0,maxConcurrentPosts=0;
+  globalThis.fetch=async(path,opts)=>{
+   if(path==='/api/actions'){
+    sentIds.push(JSON.parse(opts.body).id);sentContexts.push(JSON.parse(opts.body).args.context);
+    activePosts+=1;maxConcurrentPosts=Math.max(maxConcurrentPosts,activePosts);
+    return new Promise(resolve=>{pendingPosts.push(res=>{activePosts-=1;resolve(res)})});
+   }
+   return response(available);
+  };
+  const beforeCoalesced=bridge.hostContextChanges.length;
+  let w1,w2,w3;
+  await act(async()=>{w1=bridge.onupdatemodelcontext(ownB)});
+  await act(async()=>{w2=bridge.onupdatemodelcontext(ownC)});
+  await act(async()=>{w3=bridge.onupdatemodelcontext(ownB)});
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal(sentIds.length,1,'Only the first serialized POST is dispatched while in flight even across a delayed response');
+  assert.equal(activePosts,1,'Queued writes never escape serialization while an earlier POST is unresolved');
+  // Resolve w1 -> the newest queued save (w3) dispatches. w2 was overtaken while it
+  // waited: every save replaces the whole context, so it is never sent and shares
+  // w3's outcome. The host is never more than one request behind the user.
+  await act(async()=>{pendingPosts.shift()(response({accepted:true}));await w1});
+  canvas={...canvas,mcp:{...canvas.mcp,context:ownBSorted,contextUpdatedAt:5.5,contextWriteId:sentIds[0]}};
+  await act(async()=>component.update(render()));
+  assert.equal(bridge.hostContextChanges.length,beforeCoalesced,'Intermediate own echo stays quiet while newer writes are queued');
+  assert.equal(sentIds.length,2,'After the first answer only the newest queued save is sent');
+  assert.equal(JSON.parse(JSON.stringify(sentContexts.at(-1))).structuredContent.note,'hel','The save that is sent carries the newest state');
+  let w2Settled=false;w2.then(()=>{w2Settled=true});
+  await act(async()=>{await Promise.resolve()});
+  assert.equal(w2Settled,false,'An overtaken save does not report success before the save that replaced it is stored');
+  await act(async()=>{pendingPosts.shift()(response({accepted:true}));await Promise.all([w2,w3])});
+  assert.equal(maxConcurrentPosts,1,'Context writes are strictly serialized per viewer');
+  assert.equal(sentIds.length,2);assert.equal(pendingPosts.length,0);
+  // The final B arrives on SSE with writeId=sentIds[1].
+  canvas={...canvas,mcp:{...canvas.mcp,context:ownBSorted,contextUpdatedAt:6,contextWriteId:sentIds[1]}};
+  await act(async()=>component.update(render()));
+  assert.equal(bridge.hostContextChanges.length,beforeCoalesced,'Coalesced own write B with matching contextWriteId is suppressed');
+  // Peer changes context to C with its own writeId -> MUST be delivered!
+  canvas={...canvas,mcp:{...canvas.mcp,context:ownCSorted,contextUpdatedAt:7,contextWriteId:'peer-c-after-coalesce'}};
+  await act(async()=>component.update(render()));
+  assert.deepEqual(bridge.hostContextChanges.at(-1),{[MCP_MODEL_CONTEXT]:ownCSorted});
+
+  // Intervening peer write while own write is in flight: peer A is delivered,
+  // then own write B commits after A -> B MUST still reach the app so the iframe
+  // converges with authoritative server state!
+  let wRace;
+  await act(async()=>{wRace=bridge.onupdatemodelcontext(ownB)});
+  canvas={...canvas,mcp:{...canvas.mcp,context:savedA,contextUpdatedAt:7.1,contextWriteId:'peer-before-own'}};
+  await act(async()=>component.update(render()));
+  assert.deepEqual(bridge.hostContextChanges.at(-1),{[MCP_MODEL_CONTEXT]:savedA});
+  canvas={...canvas,mcp:{...canvas.mcp,context:ownBSorted,contextUpdatedAt:7.2,contextWriteId:sentIds.at(-1)}};
+  await act(async()=>component.update(render()));
+  assert.deepEqual(bridge.hostContextChanges.at(-1),{[MCP_MODEL_CONTEXT]:ownBSorted},'own write applied after a delivered peer write must reach the app');
+  await act(async()=>{pendingPosts.shift()(response({accepted:true}));await wRace});
+
+  // Frames are rendered later than POST answers. Two own writes are answered in
+  // turn (A, then C); the frame for A is rendered only after C was submitted and
+  // answered, then the frame for C. Neither is news to the app: handing A back
+  // would revert what the user sees to their previous edit.
+  const lateStart=sentIds.length,beforeLate=bridge.hostContextChanges.length;
+  let wLateA,wLateC;
+  await act(async()=>{wLateA=bridge.onupdatemodelcontext(savedA)});
+  await act(async()=>{pendingPosts.shift()(response({accepted:true}));await wLateA});
+  await act(async()=>{wLateC=bridge.onupdatemodelcontext(ownC)});
+  await act(async()=>{pendingPosts.shift()(response({accepted:true}));await wLateC});
+  canvas={...canvas,mcp:{...canvas.mcp,context:savedA,contextUpdatedAt:7.3,contextWriteId:sentIds[lateStart]}};
+  await act(async()=>component.update(render()));
+  assert.equal(bridge.hostContextChanges.length,beforeLate,'late frame for an earlier own write must not be handed back to the app');
+  canvas={...canvas,mcp:{...canvas.mcp,context:ownCSorted,contextUpdatedAt:7.4,contextWriteId:sentIds[lateStart+1]}};
+  await act(async()=>component.update(render()));
+  assert.equal(bridge.hostContextChanges.length,beforeLate,'late frame for the latest own write stays quiet');
+
+  // An overtaken save shares the outcome of the save that replaced it, including a refusal.
+  let wHeld,wOvertaken,wNewest;
+  await act(async()=>{wHeld=bridge.onupdatemodelcontext(ownB)});
+  await act(async()=>{wOvertaken=bridge.onupdatemodelcontext(ownC).then(()=>'ok',error=>'failed: '+error.message)});
+  await act(async()=>{wNewest=bridge.onupdatemodelcontext(ownB).then(()=>'ok',error=>'failed: '+error.message)});
+  await act(async()=>{pendingPosts.shift()(response({accepted:true}));await wHeld});
+  await act(async()=>{pendingPosts.shift()({ok:true,status:200,text:async()=>JSON.stringify({accepted:false,error:'refused',status:409})})});
+  assert.match(await wNewest,/refused/);assert.match(await wOvertaken,/refused/);
+
+  // Remote explicit clear to {} -> propagated explicitly.
+  canvas={...canvas,mcp:{...canvas.mcp,context:{},contextUpdatedAt:8,contextWriteId:'peer-clear'}};
+  await act(async()=>component.update(render()));
+  assert.deepEqual(bridge.hostContextChanges.at(-1),{[MCP_MODEL_CONTEXT]:{}});
+
+  // Read-only view does not accept live remote updates.
+  const beforeRo=bridge.hostContextChanges.length;
+  canvas={...canvas,readOnlyVersion:true,mcp:{...canvas.mcp,context:{structuredContent:{ignored:true}},contextUpdatedAt:9,contextWriteId:'peer-ro-ignored'}};
+  await act(async()=>component.update(render()));
+  assert.equal(bridge.hostContextChanges.length,beforeRo);
+ }finally{await act(async()=>component.unmount())}
+
+ // Remote update landing during the initialization handshake is reconciled on oninitialized.
+ globalThis.fetch=async()=>response(available);
+ const origConnect=mcpTestBridges.at(-1).constructor.prototype.connect;
+ let finishInit;
+ mcpTestBridges.at(-1).constructor.prototype.connect=async function(transport){
+  this.transport=transport;
+  await this.listeners.sandboxready?.();
+  await new Promise(resolve=>{finishInit=resolve});
+  await this.oninitialized?.();
+ };
+ let handshakeCanvas={id:'handshake-sync',open:true,mcp:{author:'agent',context:savedA,contextUpdatedAt:1}};
+ const renderHandshake=()=>React.createElement(McpAppViewer,{canvas:handshakeCanvas,act:async()=>({})});
+ try{
+  await act(async()=>{component=create(renderHandshake(),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null})});
+  const bridge=mcpTestBridges.at(-1);
+  // Update arrives while iframe is still initializing
+  handshakeCanvas={...handshakeCanvas,mcp:{...handshakeCanvas.mcp,context:ownC,contextUpdatedAt:2}};
+  await act(async()=>component.update(renderHandshake()));
+  await act(async()=>{finishInit();await Promise.resolve()});
+  assert.deepEqual(bridge.hostContextChanges.at(-1),{[MCP_MODEL_CONTEXT]:ownC});
+ }finally{
+  mcpTestBridges.at(-1).constructor.prototype.connect=origConnect;
+  await act(async()=>component.unmount());
+ }
+
+ await act(async()=>{
+  component=create(React.createElement(McpAppViewer,{canvas:{id:'empty-ctx',open:true,mcp:{author:'agent',context:{}}},act:async()=>({})}),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null});
+ });
+ try{
+  const bridge=mcpTestBridges.at(-1);
+  assert.equal(MCP_MODEL_CONTEXT in bridge.args[3].hostContext,false);
  }finally{await act(async()=>component.unmount())}
 });

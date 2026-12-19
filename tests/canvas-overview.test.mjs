@@ -284,3 +284,80 @@ test('duplicate basenames with distinct long titles disambiguate tabs and compac
  assert.match(compactHtml,/aria-label="Open documents, 4 open, Quarterly Platform Architecture Summary \(Working Draft\) \(drafts\)"[^>]*data-tooltip="Quarterly Platform Architecture Summary \(Working Draft\) — drafts\/summary\.md"/);
  assert.match(compactHtml,/class="a-canvas-tab-qualifier">drafts</);
 });
+
+test('documents dialog lists both open tabs and closed saved artifacts and filters across both',()=>{
+ const mixedState={
+  ...state,
+  view:{canvasDraft:{}},
+  canvas:{open:true,id:'open-1',title:'Active triage',kind:'mcp-app'},
+  canvasArtifacts:[
+   {id:'closed-1',title:'Closed spec',kind:'markdown',tabOpen:false,sessionId:'chat-a',workspaceId:'workspace-a'},
+   {id:'open-1',title:'Active triage',kind:'mcp-app',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
+  ]
+ };
+ const html=renderToStaticMarkup(React.createElement(CanvasTabs,{state:mixedState,act:()=>{},compact:true}));
+ assert.match(html,/data-section="open"[^>]*>.*Active triage.*MCP App/s);
+ assert.match(html,/data-section="saved"[^>]*>.*Closed spec.*Closed · Reopen/s);
+ assert.match(html,/1 open · 2 saved outputs/);
+ const savedHtml=renderToStaticMarkup(React.createElement(SavedArtifacts,{state:mixedState,act:()=>{},compact:true}));
+ assert.match(savedHtml,/Active triage.*Open tab/s);
+});
+
+test('closing the last open tab when Canvas collapses closes the modal dialog and focuses #canvas-toggle regardless of frame-vs-commit order',async()=>{
+ for(const order of ['commit-then-frame','frame-then-commit','newer-input-wins']){
+  const keys=['window','document','requestAnimationFrame','ResizeObserver','IS_REACT_ACT_ENVIRONMENT'];
+  const previous=Object.fromEntries(keys.map(key=>[key,globalThis[key]]));
+  const listeners=new Map(),frames=[],calls=[],events=[];
+  let focused=null,root,pending;
+  let model={...state,canvas:{open:true,id:'only',title:'Only doc',kind:'markdown'},canvasArtifacts:[{id:'only',title:'Only doc',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'}]};
+  const toggle={id:'canvas-toggle',focus(){focused=this;events.push('focus:toggle')}};
+  const other={id:'other',focus(){focused=this;events.push('focus:other')}};
+  const dialog={open:false,showModal(){this.open=true;events.push('open')},close(){this.open=false;events.push('close')},querySelector:()=>null};
+  const trigger={focus(){focused=this;events.push('focus:trigger')},getClientRects:()=>[{}],closest:()=>null};
+  globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+  globalThis.window={addEventListener(){},removeEventListener(){}};
+  globalThis.document={get activeElement(){return focused},querySelector:sel=>sel==='#canvas-toggle'?toggle:null,addEventListener(type,fn){listeners.set(type,fn)},removeEventListener(type){listeners.delete(type)}};
+  globalThis.requestAnimationFrame=fn=>{frames.push(fn);return frames.length};
+  globalThis.ResizeObserver=class{observe(){}disconnect(){}};
+  const dispatch=(action,args)=>{calls.push({action,args});return new Promise(resolve=>{pending={resolve,action,args}})};
+  const render=()=>React.createElement(CanvasTabs,{state:model,dispatch,compact:true});
+  try{
+   await act(async()=>{root=create(render(),{createNodeMock:el=>el.type==='dialog'?dialog:el.props['aria-haspopup']==='dialog'?trigger:null})});
+   await act(async()=>{root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick()});
+   assert.equal(dialog.open,true);
+   listeners.get('pointerdown')?.();
+   await act(async()=>{root.root.findByType('dialog').findByProps({'aria-label':'Close tab Only doc'}).props.onClick()});
+   assert.deepEqual(calls,[{action:'canvas.tabClose',args:{id:'only'}}]);
+   if(order==='frame-then-commit'){
+    await act(async()=>{pending.resolve({accepted:true})});
+    await act(async()=>{while(frames.length)frames.shift()()});
+    await act(async()=>{
+     model={...model,canvas:{open:false,placeholder:true},canvasArtifacts:[{...model.canvasArtifacts[0],tabOpen:false}]};
+     root.update(render());
+    });
+    assert.equal(dialog.open,false);
+    assert.equal(focused,toggle,'frame-then-commit still focuses #canvas-toggle once collapsed state commits');
+   }else if(order==='newer-input-wins'){
+    await act(async()=>{pending.resolve({accepted:true})});
+    listeners.get('pointerdown')?.();
+    other.focus();
+    await act(async()=>{
+     model={...model,canvas:{open:false,placeholder:true},canvasArtifacts:[{...model.canvasArtifacts[0],tabOpen:false}]};
+     root.update(render());
+     while(frames.length)frames.shift()();
+    });
+    assert.equal(dialog.open,false);
+    assert.equal(focused,other,'newer user input owns focus over late collapse');
+   }else{
+    await act(async()=>{
+     model={...model,canvas:{open:false,placeholder:true},canvasArtifacts:[{...model.canvasArtifacts[0],tabOpen:false}]};
+     root.update(render());
+     pending.resolve({accepted:true});
+    });
+    assert.equal(dialog.open,false);
+    await act(async()=>{while(frames.length)frames.shift()()});
+    assert.equal(focused,toggle);
+   }
+  }finally{if(root)await act(async()=>root.unmount());for(const key of keys)if(previous[key]===undefined)delete globalThis[key];else globalThis[key]=previous[key]}
+ }
+});

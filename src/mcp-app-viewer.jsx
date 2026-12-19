@@ -7,15 +7,15 @@ import {McpOperation} from './mcp-tasks.jsx';
 import {AlertCircle,Check,Loader,RefreshCw} from 'lucide-react';
 import {request} from './api';
 import {useMcpAppTheme} from './mcp-app-theme';
-import {MCP_VISIBILITY,useMcpAppVisibility} from './mcp-app-lifecycle';
+import {MCP_MODEL_CONTEXT,MCP_VISIBILITY,useMcpAppVisibility} from './mcp-app-lifecycle';
 import {createMcpReadGate} from './mcp-app-reads';
 import {createMcpTeardown,registerMcpRetirement} from './mcp-app-teardown.js';
 import {keepMcpRequestAlive} from './mcp-app-progress.js';
 
 // The iframe can call tools only through its saved server binding. No host
 // credentials, app_control handle, or server selector crosses postMessage.
-async function command(action,args,signal){
- const accepted=await request('/api/actions',{method:'POST',body:{id:crypto.randomUUID(),action,args},signal});
+async function command(action,args,signal,id=crypto.randomUUID()){
+ const accepted=await request('/api/actions',{method:'POST',body:{id,action,args},signal});
  if(!accepted.operationId)return accepted;
  const deadline=Date.now()+310000;
  while(Date.now()<deadline){
@@ -66,7 +66,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
  const connection=useRef(null),booted=useRef(false),[recovery,setRecovery]=useState(null),[recovering,setRecovering]=useState(false);
  const renderReport=useRef(null),resetCatalog=useRef(null),refreshConnection=useRef(null),lastConnection=useRef(null);
  const reconnectRevision=useRef(0),availabilityEpoch=useRef(0);
- const retiring=useRef(null);
+ const retiring=useRef(null),lastSyncedContextJson=useRef(null),pendingOwnWrites=useRef([]),ownWriteIds=useRef([]),lastRemoteWriteId=useRef(null),contextWriteChain=useRef(Promise.resolve()),newestContextWrite=useRef(null);
  const [frameVersion,setFrameVersion]=useState(0),frameSerial=useRef(0),frameUsed=useRef(false),frameWait=useRef(null);
  const bindFrame=useCallback(node=>{
   frame.current=node;
@@ -98,6 +98,53 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
   hostContext.current=next;
   bridge.setHostContext(next);
  },[theme,visible]);
+ const normalizeContext=value=>value&&typeof value==='object'&&!Array.isArray(value)?value:{};
+ const canonicalValue=value=>Array.isArray(value)?value.map(canonicalValue):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalValue(value[key])])):value;
+ const canonicalJson=value=>JSON.stringify(canonicalValue(value));
+ const syncRemoteContext=(bridge,mcp)=>{
+  if(!bridge||current.current.readOnlyVersion)return;
+  const incoming=normalizeContext(mcp?.context);
+  const serialized=canonicalJson(incoming);
+  const writeId=typeof mcp?.contextWriteId==='string'&&mcp.contextWriteId?mcp.contextWriteId:null;
+  if(writeId){
+   const own=ownWriteIds.current.indexOf(writeId);
+   if(own!==-1){
+    // An own write stays own after its POST is answered: its frame is rendered
+    // later than the answer, often after the next own write was submitted.
+    ownWriteIds.current.splice(0,own);
+    pendingOwnWrites.current=[];
+    return;
+   }
+   if(writeId===lastRemoteWriteId.current)return;
+   lastRemoteWriteId.current=writeId;
+  }else{
+   const queue=pendingOwnWrites.current;
+   const match=queue.findIndex(entry=>entry.serialized===serialized);
+   if(match!==-1){
+    queue.splice(0,match+1);
+    return;
+   }
+   if(serialized===lastSyncedContextJson.current)return;
+  }
+  // Delivering a remote context replaces what the app displays, so any later
+  // frame carrying an earlier own write is a real state transition and must
+  // reach the app instead of being suppressed.
+  ownWriteIds.current=[];
+  pendingOwnWrites.current=[];
+  lastSyncedContextJson.current=serialized;
+  const patch={[MCP_MODEL_CONTEXT]:incoming};
+  if(typeof bridge.sendHostContextChange==='function')bridge.sendHostContextChange(patch);
+  else if(hostContext.current){
+   const next={...hostContext.current,...patch};
+   hostContext.current=next;
+   bridge.setHostContext(next);
+  }
+ };
+ useEffect(()=>{
+  const bridge=bridgeRef.current;
+  if(!bridge||!hostContext.current||!booted.current||canvas.readOnlyVersion)return;
+  syncRemoteContext(bridge,canvas.mcp);
+ },[canvas.mcp?.context,canvas.mcp?.contextUpdatedAt,canvas.mcp?.contextWriteId,canvas.readOnlyVersion]);
  useLayoutEffect(()=>{
   const controller=new AbortController();let bridge,teardown,resizeObserver,checkTimer,proxyTimer,initTimer,live=true,proxyReady=false,proxyFailed=false,initialized=false,lastReport='',availabilityRevision=0,latestAvailability;
   const clearTimers=()=>{clearTimeout(checkTimer);clearTimeout(proxyTimer);clearTimeout(initTimer);};
@@ -157,7 +204,15 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
     frameUsed.current=true;
     resizeObserver?.disconnect();
     const dimensions=()=>{const size=targetFrame?.getBoundingClientRect?.();return {width:Math.max(0,Math.round(size?.width||0)),height:Math.max(0,Math.round(size?.height||0))};};
-    hostContext.current={theme:themeRef.current,[MCP_VISIBILITY]:visibleRef.current,displayMode:'inline',availableDisplayModes:['inline'],locale:navigator.language,containerDimensions:dimensions()};
+    const savedContext=current.current.mcp?.context;
+    const hasSavedContext=savedContext&&typeof savedContext==='object'&&!Array.isArray(savedContext)&&Object.keys(savedContext).length>0;
+    pendingOwnWrites.current=[];
+    ownWriteIds.current=[];
+    contextWriteChain.current=Promise.resolve();
+    newestContextWrite.current=null;
+    lastRemoteWriteId.current=typeof current.current.mcp?.contextWriteId==='string'&&current.current.mcp.contextWriteId?current.current.mcp.contextWriteId:null;
+    lastSyncedContextJson.current=canonicalJson(hasSavedContext?savedContext:{});
+    hostContext.current={theme:themeRef.current,[MCP_VISIBILITY]:visibleRef.current,displayMode:'inline',availableDisplayModes:['inline'],locale:navigator.language,containerDimensions:dimensions(),...(hasSavedContext?{[MCP_MODEL_CONTEXT]:savedContext}:{})};
     const attemptBridge=new AppBridge(null,{name:'Amplifier Unified',version:'0.6.0'},
      {serverTools:{listChanged:true},serverResources:{listChanged:true},updateModelContext:{text:{},structuredContent:{}},sandbox:{permissions:sandbox.permissions,csp:sandbox.csp}},
      {hostContext:hostContext.current});
@@ -210,7 +265,56 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
     attemptBridge.onupdatemodelcontext=async context=>{
      requireLive();
      if(current.current.readOnlyVersion)return {};
-     await command('smartTools.context',{canvasId:canvas.id,expectedRevision:current.current.revision||1,context},controller.signal);return {};
+     const serialized=canonicalJson(normalizeContext(context));
+     const writeId=crypto.randomUUID();
+     const entry={serialized,writeId};
+     // Remember the id before anything is awaited so every later frame for this
+     // write is recognised as own, whenever it is rendered.
+     ownWriteIds.current.push(writeId);
+     if(ownWriteIds.current.length>1024)ownWriteIds.current.splice(0,ownWriteIds.current.length-1024);
+     pendingOwnWrites.current.push(entry);
+     lastSyncedContextJson.current=serialized;
+     const forget=()=>{
+      const idIdx=ownWriteIds.current.indexOf(writeId);
+      if(idIdx!==-1)ownWriteIds.current.splice(idIdx,1);
+      const queue=pendingOwnWrites.current;
+      const idx=queue.indexOf(entry);
+      if(idx!==-1)queue.splice(idx,1);
+      if(lastSyncedContextJson.current===serialized){
+       lastSyncedContextJson.current=queue.length?queue.at(-1).serialized:canonicalJson(normalizeContext(current.current.mcp?.context));
+      }
+     };
+     // One context POST at a time per viewer, in submission order, so the host
+     // can never store an older own write after a newer one.
+     const prev=contextWriteChain.current;
+     let release,settle;
+     const gate=new Promise(resolve=>{release=resolve});
+     contextWriteChain.current=gate;
+     entry.settled=new Promise(resolve=>{settle=resolve});
+     newestContextWrite.current=entry;
+     try{
+      await prev;
+      requireLive();
+      if(current.current.readOnlyVersion){forget();return {};}
+      const newest=newestContextWrite.current;
+      if(newest!==entry){
+       // Every save replaces the whole context. A save that was overtaken while
+       // it waited is not sent: the newest one carries the user's current state,
+       // so the host is never more than one request behind. It shares that
+       // save's outcome.
+       forget();release();
+       const failure=await newest.settled;
+       if(failure)throw failure;
+       return {};
+      }
+      await command('smartTools.context',{canvasId:canvas.id,expectedRevision:current.current.revision||1,context},controller.signal,writeId);
+     }catch(error){
+      forget();settle(error);
+      throw error;
+     }finally{
+      settle(null);release();
+     }
+     return {};
     };
     let resourceSent=false;
     attemptBridge.addEventListener('sandboxready',async()=>{
@@ -232,6 +336,8 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
      try{
       const next={...hostContext.current,theme:themeRef.current,[MCP_VISIBILITY]:visibleRef.current};
       hostContext.current=next;attemptBridge.setHostContext(next);
+      // Reconcile any peer model-context update or clear that arrived during handshake.
+      syncRemoteContext(attemptBridge,current.current.mcp);
       await attemptBridge.sendToolInput({arguments:current.current.mcp?.toolArguments||{}});
       if(!live)return;
       const operationId=current.current.mcp?.operationId;

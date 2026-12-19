@@ -19,11 +19,11 @@ export function CanvasReferenceLink({reference,context,children}){
   if(pending.current)return;
   if(reference.sessionId!==context.sessionId){setNotice('This artifact belongs to another chat. Open the reference from its original chat.');return}
   pending.current=true;setBusy(true);setNotice('');
-  try{await context.act('canvas.select',reference)}
+  try{await context.act('canvas.select',{...reference,liveIfLatest:true})}
   catch(error){setNotice(error.message||'This saved artifact version is unavailable.')}
   finally{pending.current=false;setBusy(false)}
  }
  return React.createElement('span',{className:'a-file-reference'},React.createElement('button',{
-  type:'button',className:'a-link',disabled:busy,'data-action':'canvas.select',title:'Open saved version '+reference.version+' in Canvas',onClick:open},children),
+  type:'button',className:'a-link',disabled:busy,'data-action':'canvas.select',title:'Open version '+reference.version+' in Canvas',onClick:open},children),
   notice&&React.createElement('span',{role:'status',className:'a-caption'},' '+notice));
 }

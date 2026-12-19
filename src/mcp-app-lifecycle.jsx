@@ -1,7 +1,8 @@
 import React,{createContext,useContext,useEffect,useState} from 'react';
 
-// Namespaced host-context extension; other MCP Apps can ignore it.
+// Namespaced host-context extensions; other MCP Apps can ignore them.
 export const MCP_VISIBILITY='com.microsoft.amplifier/visibility';
+export const MCP_MODEL_CONTEXT='com.microsoft.amplifier/modelContext';
 const VisibilityContext=createContext(true);
 export function McpAppVisibilityProvider({visible,children}){
  return <VisibilityContext.Provider value={visible}>{children}</VisibilityContext.Provider>;
