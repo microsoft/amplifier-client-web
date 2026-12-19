@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {newestMessageIds,completedTurnEnds,outboxMessagePresentation,MessageEntry,ForkTurn}=await server.ssrLoadModule('/src/message-actions.jsx');
+const {newestMessageIds,completedTurnEnds,messageChannelLabel,outboxMessagePresentation,MessageEntry,ForkTurn}=await server.ssrLoadModule('/src/message-actions.jsx');
 const {PeerPresentation}=await server.ssrLoadModule('/src/peer-message.jsx');
 const {InputStatus}=await server.ssrLoadModule('/src/input-status.jsx');
 const {observePendingMessageEdits}=await server.ssrLoadModule('/src/pending-message-edits.js');
@@ -298,4 +298,27 @@ test('bounded saved pages fork by exact message without guessing global ordinals
  assert.equal(button.props['aria-label'],'Fork conversation after this turn');button.props.onClick();
  assert.deepEqual(calls,[['session.fork',{id:'saved',afterMessageId:'user'}]]);
  for(const message of session.messages){message.displayOnly=true;assert.equal(completedTurnEnds(session).size,0);delete message.displayOnly}
+});
+
+test('default via chat channel is suppressed while non-default channel provenance labels remain intact',()=>{
+ assert.equal(messageChannelLabel({via:'chat'}),null);
+ assert.equal(messageChannelLabel({via:'Chat'}),null);
+ assert.equal(messageChannelLabel({via:' chat '}),null);
+ assert.equal(messageChannelLabel({via:'voice'}),'via voice');
+ assert.equal(messageChannelLabel({via:'schedule'}),'via schedule');
+ assert.equal(messageChannelLabel({via:'observation'}),'Background follow-up');
+ assert.equal(messageChannelLabel({via:'peer'}),'via peer');
+ assert.equal(messageChannelLabel({via:'peer'},{attribution:{label:'Teammate'}}),null);
+ const session={id:'chat',status:'idle',messages:[]};
+ const base={session,state:{view:{}},act:()=>{},working:false};
+ for(const role of ['user','assistant']){
+  const defaultChat=renderToStaticMarkup(React.createElement(MessageEntry,{...base,message:{id:`m-${role}-chat`,role,via:'chat',text:'Ordinary chat message',createdAt:1770000000}}));
+  assert.doesNotMatch(defaultChat,/a-message-channel|via chat/i);
+ }
+ const voiceHtml=renderToStaticMarkup(React.createElement(MessageEntry,{...base,message:{id:'m-voice',role:'user',via:'voice',text:'Spoken input',createdAt:1770000000}}));
+ assert.match(voiceHtml,/<span class="a-message-channel">via voice<\/span>/);
+ const scheduleHtml=renderToStaticMarkup(React.createElement(MessageEntry,{...base,message:{id:'m-sched',role:'assistant',via:'schedule',text:'Scheduled report',createdAt:1770000000}}));
+ assert.match(scheduleHtml,/<span class="a-message-channel">via schedule<\/span>/);
+ const obsHtml=renderToStaticMarkup(React.createElement(MessageEntry,{...base,message:{id:'m-obs',role:'assistant',via:'observation',text:'Follow-up detail',createdAt:1770000000}}));
+ assert.match(obsHtml,/<span class="a-message-channel">Background follow-up<\/span>/);
 });
