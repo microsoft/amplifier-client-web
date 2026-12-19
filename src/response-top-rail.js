@@ -1,0 +1,208 @@
+import {SCROLL_APPLIED_EVENT,scrollMetrics} from './chat-scroll.js';
+
+export const RESPONSE_CLIP_TRIGGER_PX=48;
+export const RESPONSE_MIN_VISIBLE_PX=64;
+export const SPINE_WIDTH_PX=24;
+export const SPINE_CARD_GAP_PX=6;
+export const SPINE_EDGE_MARGIN_PX=4;
+export const SPINE_REQUIRED_SPACE_PX=SPINE_WIDTH_PX+SPINE_CARD_GAP_PX;
+export const PILL_MAX_PANE_WIDTH_PX=600;
+const SPINE_TOP_INSET_PX=8;
+const SPINE_MIN_HEIGHT_PX=40;
+
+const ASSISTANT_SELECTOR='article.a-message.a-assistant';
+
+function isVisibleElement(node,view){
+ if(!node||node.isConnected===false)return false;
+ if(typeof node.closest==='function'&&node.closest('[hidden],[inert]'))return false;
+ const style=view?.getComputedStyle?.(node);
+ if(style&&(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'))return false;
+ return true;
+}
+
+function assistantCandidates(pane,view){
+ if(!pane||typeof pane.querySelectorAll!=='function')return [];
+ return Array.from(pane.querySelectorAll(ASSISTANT_SELECTOR)).filter(node=>{
+  if(!isVisibleElement(node,view))return false;
+  const parent=node.parentElement;
+  return !(parent&&typeof parent.closest==='function'&&parent.closest(ASSISTANT_SELECTOR));
+ });
+}
+
+function resolveCardElement(article){
+ if(typeof article?.querySelector!=='function')return article;
+ return article.querySelector(':scope > .a-message-body')||article;
+}
+
+function visibleRailClearance(viewport,viewportRect,rtl,view){
+ if(!viewport||typeof viewport.querySelector!=='function')return SPINE_EDGE_MARGIN_PX;
+ const rail=viewport.querySelector(':scope > .a-conversation-rail');
+ if(!rail||!isVisibleElement(rail,view))return SPINE_EDGE_MARGIN_PX;
+ const rect=rail.getBoundingClientRect?.();
+ if(!rect||rect.width<=0||rect.height<=0)return SPINE_EDGE_MARGIN_PX;
+ const midpoint=viewportRect.left+viewportRect.width/2;
+ const onSameSide=rtl?rect.left>=midpoint:rect.right<=midpoint;
+ if(!onSameSide)return SPINE_EDGE_MARGIN_PX;
+ const occupied=rtl?Math.max(0,viewportRect.right-rect.left):Math.max(0,rect.right-viewportRect.left);
+ return Math.max(SPINE_EDGE_MARGIN_PX,Math.ceil(occupied)+4);
+}
+
+function measureCandidate(article,ctx){
+ const articleRect=article.getBoundingClientRect?.();
+ if(!articleRect||articleRect.height<=0)return null;
+ const clippedAbove=ctx.paneRect.top-articleRect.top;
+ if(clippedAbove<=ctx.clipTrigger)return null;
+
+ const cardRect=resolveCardElement(article).getBoundingClientRect?.()||articleRect;
+ const visibleBottom=Math.min(ctx.paneRect.bottom,cardRect.bottom);
+ if(visibleBottom-ctx.paneRect.top<RESPONSE_MIN_VISIBLE_PX)return null;
+
+ const cardHeight=Math.max(1,cardRect.height);
+ const scrollableSpan=Math.max(1,cardHeight-Math.min(cardHeight,ctx.paneRect.height*0.45));
+ const progress=Math.max(0,Math.min(100,Math.round((clippedAbove/scrollableSpan)*100)));
+
+ const cardInlineStart=ctx.rtl
+  ?ctx.viewportRect.right-cardRect.right
+  :cardRect.left-ctx.viewportRect.left;
+ const availableGutter=cardInlineStart-ctx.railSafeEdge;
+ const useSpine=!ctx.coarsePointer&&ctx.paneRect.width>PILL_MAX_PANE_WIDTH_PX&&availableGutter>=SPINE_REQUIRED_SPACE_PX;
+
+ const spineTop=Math.max(SPINE_TOP_INSET_PX,Math.round(ctx.paneRect.top-ctx.viewportRect.top+SPINE_TOP_INSET_PX));
+ const spineBottom=Math.round(visibleBottom-ctx.viewportRect.top-4);
+ const spineHeight=Math.max(SPINE_MIN_HEIGHT_PX,spineBottom-spineTop);
+ const spineInlineStart=Math.max(ctx.railSafeEdge,Math.round(cardInlineStart-SPINE_WIDTH_PX-SPINE_CARD_GAP_PX));
+
+ const id=article.dataset?.messageId||article.dataset?.streamId||null;
+ const key=id||(article.dataset?.agentId?`agent:${article.dataset.agentId}`:'assistant');
+ return {
+  key,
+  id,
+  element:article,
+  mode:useSpine?'spine':'pill',
+  rtl:ctx.rtl,
+  progress,
+  clippedAbove:Math.round(clippedAbove),
+  anchorPadding:ctx.anchorPadding,
+  spineTop,
+  spineHeight,
+  spineInlineStart,
+ };
+}
+
+/**
+ * Pure geometry inspection of the active clipped assistant response inside a
+ * transcript scroll pane. Returns null when no assistant response has its top
+ * scrolled meaningfully above the viewport.
+ */
+export function measureClippedAssistantResponse(pane){
+ if(!pane||pane.isConnected===false||pane.clientHeight<=0)return null;
+ const doc=pane.ownerDocument,view=doc?.defaultView;
+ const paneRect=pane.getBoundingClientRect?.();
+ if(!paneRect||paneRect.height<=0||paneRect.width<=0)return null;
+
+ const viewport=pane.parentElement||pane;
+ const viewportRect=viewport.getBoundingClientRect?.()||paneRect;
+ const rtl=view?.getComputedStyle?.(pane)?.direction==='rtl';
+ const metrics=scrollMetrics(pane);
+ const ctx={
+  paneRect,
+  viewportRect,
+  rtl,
+  coarsePointer:!!view?.matchMedia?.('(pointer: coarse)')?.matches,
+  anchorPadding:metrics.anchorPadding,
+  clipTrigger:Math.max(RESPONSE_CLIP_TRIGGER_PX,Math.round(metrics.anchorPadding+32)),
+  railSafeEdge:visibleRailClearance(viewport,viewportRect,rtl,view),
+ };
+
+ for(const article of assistantCandidates(pane,view)){
+  const measured=measureCandidate(article,ctx);
+  if(measured)return measured;
+ }
+ return null;
+}
+
+/**
+ * Computes the exact scrollTop that aligns the top of `element` with the pane's
+ * CSS scroll-padding-top anchor offset.
+ */
+export function responseTopScrollPosition(pane,element){
+ if(!pane||!element)return 0;
+ const paneRect=pane.getBoundingClientRect?.();
+ const elRect=element.getBoundingClientRect?.();
+ if(!paneRect||!elRect)return 0;
+ const padding=scrollMetrics(pane).anchorPadding;
+ return Math.max(0,Math.round(pane.scrollTop+(elRect.top-paneRect.top)-padding));
+}
+
+/**
+ * Applies continuous spine/pill geometry CSS variables directly to a DOM node
+ * so smooth scrolling never forces React re-renders.
+ */
+export function applyResponseTopLayout(node,layout){
+ if(!node?.style||!layout)return;
+ node.style.setProperty('--a-response-progress',`${layout.progress}%`);
+ if(layout.mode==='spine'){
+  node.style.setProperty('--a-spine-top',`${layout.spineTop}px`);
+  node.style.setProperty('--a-spine-height',`${layout.spineHeight}px`);
+  node.style.setProperty('--a-spine-inline-start',`${layout.spineInlineStart}px`);
+ }
+}
+
+/**
+ * Passive, rAF-coalesced observer for the active clipped assistant response.
+ * Separates discrete state transitions (passed to `onTarget`) from continuous
+ * geometry updates (passed to `onLayout`) so scrolling never triggers unneeded
+ * React re-renders.
+ */
+export function observeResponseTopTarget(pane,{onTarget=()=>{},onLayout=()=>{}}={}){
+ const doc=pane.ownerDocument,view=doc.defaultView;
+ let disposed=false,frame=0;
+ let lastDiscrete=Symbol('unset');
+
+ const report=()=>{
+  if(disposed)return;
+  const next=measureClippedAssistantResponse(pane);
+  const discreteKey=next?`${next.key}|${next.mode}|${next.rtl}`:null;
+  if(discreteKey!==lastDiscrete){
+   lastDiscrete=discreteKey;
+   onTarget(next?{key:next.key,id:next.id,element:next.element,mode:next.mode,rtl:next.rtl}:null);
+  }
+  onLayout(next);
+ };
+
+ const flush=()=>{frame=0;report()};
+ const schedule=()=>{if(!frame&&!disposed)frame=view.requestAnimationFrame(flush)};
+ const onApplied=()=>{if(frame){view.cancelAnimationFrame(frame);frame=0}report()};
+
+ const observed=new Set();
+ const resize=new view.ResizeObserver(schedule);
+ const observeChildren=()=>{
+  for(const child of observed)if(child.parentElement!==pane){resize.unobserve(child);observed.delete(child)}
+  for(const child of pane.children)if(!observed.has(child)){resize.observe(child);observed.add(child)}
+ };
+ const mutations=new view.MutationObserver(records=>{
+  if(!records||records.some(record=>record.type==='childList'))observeChildren();
+  schedule();
+ });
+
+ resize.observe(pane);
+ if(pane.parentElement)resize.observe(pane.parentElement);
+ observeChildren();
+ mutations.observe(pane,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+
+ pane.addEventListener('scroll',schedule,{passive:true});
+ pane.addEventListener(SCROLL_APPLIED_EVENT,onApplied);
+ view.addEventListener?.('resize',schedule);
+
+ report();
+
+ return ()=>{
+  disposed=true;
+  view.cancelAnimationFrame(frame);frame=0;
+  resize.disconnect();
+  mutations.disconnect();
+  pane.removeEventListener('scroll',schedule);
+  pane.removeEventListener(SCROLL_APPLIED_EVENT,onApplied);
+  view.removeEventListener?.('resize',schedule);
+ };
+}
