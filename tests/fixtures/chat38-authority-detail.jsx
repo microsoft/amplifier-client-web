@@ -18,6 +18,10 @@ import {PeerPreviewCanvas,usePeerPreview} from '../../src/peer-preview.jsx';
 import {SubagentHistory} from '../../src/subagent-history.jsx';
 import '../../src/base.css';
 import '../../src/reference.css';
+// The compact interim receipt is styled by chat-presentation.css, which the
+// production shell loads via main.jsx. Import it here so the browser harness
+// measures the receipt with its real styles, not an unstyled button.
+import '../../src/chat-presentation.css';
 
 const params=new URLSearchParams(location.search),kind=params.get('case'),variant=params.get('variant')||'';
 const effects=[],reads=[],clipboard=[],held=[];let releaseRead,failReads=false;
@@ -141,8 +145,13 @@ function Fixture(){
   const data={sessionId,detailsDeferred:variant==='earlier-updates',turns:[{id:'f-turn',status:variant==='working-update'?'running':'completed',startedAt:1,...(variant==='working-update'?{}:{endedAt:2}),...(variant==='earlier-updates'?{detailRevision:1}:{})}],nodes:[]};
   const row={id:'interim:f-generation',interim:true,items:[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]};
   // The compact one-line receipt owns completed collapsed groups; the expanded
-  // work card is the deliberate reader choice and keeps the bordered body.
-  if(variant==='compact')body=<div id="amp-one" className="a-chat-shell" style={{padding:12,maxWidth:900,margin:'auto'}}><WorkTimeline row={row} items={row.items} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/></div>
+  // work card is the deliberate reader choice and keeps the bordered body. The
+  // compact variants render inside a real .a-messages flex list so receipt
+  // spacing and gap behaviour are measured in production layout, not in place.
+  if(variant==='compact'||variant==='compact-spacing'||variant==='compact-many'){
+   const many=variant==='compact-many',items=many?[{turnId:'f-turn'},...Array.from({length:4},(_,i)=>({message:{id:'f-interim-'+i,text:'Earlier synthetic interim '+(i+1)+' Ω'}}))]:row.items;
+   body=<div className="a-chat-shell" style={{padding:12,maxWidth:900,margin:'auto'}}><div className="a-messages"><WorkTimeline row={row} items={items} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/><p className="a-final-answer">Final synthetic answer Ω</p></div></div>;
+  }
   else body=<WorkTimeline row={row} items={[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/>;
  }else if(kind==='detail.payload'){
   const text=variant==='lines-28'?Array.from({length:28},(_,i)=>'Synthetic line '+(i+1)).join('\n'):variant==='characters-4200'?'Ω'.repeat(4200):JSON.stringify({synthetic:'Ω',nested:{value:23}});

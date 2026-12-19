@@ -157,48 +157,69 @@ add('dependency.wait',['empty','partial','abandoned','completed','working','wron
  if(variant==='partial'){await native(summary('Waiting'));await expect(root()).toContainText('More references are not shown')}
  await native(button('Synthetic helper Ω'));assert.deepEqual((await effects('session.select')).at(-1).args,{id:'f-dependency'});assert.equal((await effects()).filter(row=>row.action.includes('resume')).length,0);
 });
-add('dependency.interim',['hidden-interim','earlier-updates','completed-update','working-update','compact','compact-spacing'],async variant=>{
- if(variant==='compact'||variant==='compact-spacing'){
+add('dependency.interim',['hidden-interim','earlier-updates','completed-update','working-update','compact','compact-spacing','compact-many'],async variant=>{
+ if(variant==='compact'||variant==='compact-spacing'||variant==='compact-many'){
   // A completed collapsed group is one compact receipt line, not a prose card.
-  const receipt=page.locator('.a-interim-collapsed');
-  await expect(receipt).toHaveCount(1);
-  await expect(receipt.locator('button.a-interim-summary')).toHaveAttribute('aria-expanded','false');
+  // The receipt is the same section/button element used when expanded, so the
+  // disclosure trigger never remounts and keeps focus across both toggles.
+  // The disclosure trigger is the same button element in both states; only the
+  // compact modifiers come and go. Scope the trigger to the persistent work
+  // group so it survives the toggle, and scope the collapsed receipt by the
+  // modifier for the collapsed-only assertions below.
+  const trigger=root().locator('.a-work-group').locator('button.a-execution-turn-line');
+  const collapsedGroup=root().locator('.a-work-group.a-interim-collapsed');
+  const collapsedTrigger=root().locator('.a-work-group.a-interim-collapsed button.a-execution-turn-line.a-interim-summary');
+  await expect(collapsedGroup).toHaveCount(1);
+  await expect(collapsedTrigger).toHaveCount(1);
+  await expect(trigger).toHaveAttribute('aria-expanded','false');
+  await expect(trigger).toHaveAttribute('aria-controls',/.+/);
   // The receipt is one muted work line with the update count; the folded
   // prose itself reserves no collapsed height.
-  await expect(receipt).toContainText('1 update');
-  await expect(receipt).not.toContainText('Earlier synthetic interim');
-  await expect(page.locator('.a-execution-turn')).toHaveCount(0);
-  if(variant==='compact-spacing'){
-   const box=await receipt.boundingBox();
+  await expect(trigger).toContainText(variant==='compact-many'?'4 updates':'1 update');
+  await expect(root()).not.toContainText('Earlier synthetic interim');
+  await expect(page.locator('.a-work-group-items')).toHaveCount(0);
+  if(variant==='compact-spacing'||variant==='compact-many'){
+   const box=await collapsedTrigger.boundingBox();
    assert.ok(box&&box.height<=44,`Collapsed interim receipt reserves ${box?.height}px; expected one compact line`);
-   const styles=await receipt.locator('button.a-interim-summary').evaluate(node=>{const value=getComputedStyle(node);return {padding:parseFloat(value.paddingTop)+parseFloat(value.paddingBottom),border:parseFloat(value.borderTopWidth)}});
+   const styles=await collapsedTrigger.evaluate(node=>{const value=getComputedStyle(node);return {padding:parseFloat(value.paddingTop)+parseFloat(value.paddingBottom),border:parseFloat(value.borderTopWidth)}});
    assert.ok(styles.padding<=16,`Summary vertical padding totals ${styles.padding}px`);
    assert.equal(styles.border,0,'Summary must not draw a card border');
   }
-  const summary=receipt.locator('button.a-interim-summary');
-  await native(summary);await expect(root()).toContainText('Earlier synthetic interim Ω');
-  await expect(root().locator('.a-work-group').first()).toBeVisible();
-  await expect(receipt).toHaveCount(0);
-  const open=root().locator('.a-work-group>.a-execution-turn-line').first();await expect(open).toHaveAttribute('aria-expanded','true');
-  await native(open);
-  // Collapsing replaces the work card with the receipt, so the header no
-  // longer exists to retain focus; the receipt itself must take its place.
-  await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);
-  await expect(page.locator('.a-interim-collapsed')).toHaveCount(1);
-  return {status:'PASS',note:'Compact receipt expands to the full work card and collapses back.'};
+  if(variant==='compact-many'){
+   // The receipt sits inside a real .a-messages flex list followed by the final
+   // answer. Measure receipt-bottom to answer-top so a cumulative blank band
+   // (extra flex children, or a tall collapsed card) cannot pass unnoticed.
+   const gap=await collapsedTrigger.evaluate(receipt=>{const list=receipt.closest('.a-messages');const answer=list.querySelector('.a-final-answer');const r=receipt.getBoundingClientRect(),a=answer.getBoundingClientRect();return a.top-r.bottom});
+   assert.ok(gap<=48,`Receipt-to-answer gap is ${gap}px; expected a single flex gap, not a cumulative blank band`);
+  }
+  // Expanding opens the full work card: the compact modifiers are removed and
+  // the section is the same persistent .a-work-group, so focus stays on trigger.
+  await native(trigger);await expect(root()).toContainText('Earlier synthetic interim');
+  await expect(root().locator('.a-work-group')).toHaveCount(1);
+  await expect(collapsedGroup).toHaveCount(0);
+  await expect(trigger).toHaveAttribute('aria-expanded','true');
+  await expect(page.locator('.a-work-group-items').first()).toBeVisible();
+  await expect(trigger).toBeFocused();
+  // Collapsing restores the one-line compact receipt on the same element.
+  await native(trigger);
+  await expect(root()).not.toContainText('Earlier synthetic interim');
+  await expect(collapsedGroup).toHaveCount(1);
+  await expect(collapsedTrigger).toHaveCount(1);
+  await expect(trigger).toHaveAttribute('aria-expanded','false');
+  await expect(trigger).toBeFocused();
+  return {status:'PASS',note:'Compact receipt expands to the full work card and collapses back, keeping focus.'};
  }
  // Completed collapsed groups render the compact receipt; the full work card
  // header appears only after the reader expands it. Running groups keep the
  // live card header without folding.
- const receipt=page.locator('.a-interim-collapsed');
+ const summary=root().locator('.a-work-group.a-interim-collapsed button.a-execution-turn-line.a-interim-summary');
  if(variant==='working-update'){
   const node=root().locator('.a-work-group>.a-execution-turn-line');await native(node);await expect(root()).toContainText('Earlier synthetic interim Ω');
   await native(node);
   await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(node).toBeFocused();
   return;
  }
- await expect(receipt).toHaveCount(1);
- const summary=receipt.locator('button.a-interim-summary');
+ await expect(summary).toHaveCount(1);
  await native(summary);await expect(root()).toContainText('Earlier synthetic interim Ω');
  if(variant==='earlier-updates'){
   await expect(root().locator('[data-node-id="f-current-step"]')).toBeVisible();await native(button('Load earlier steps'));await expect(root().locator('[data-node-id="f-old-step"]')).toBeVisible();
@@ -206,7 +227,8 @@ add('dependency.interim',['hidden-interim','earlier-updates','completed-update',
  }
  const node=root().locator('.a-work-group>.a-execution-turn-line').first();
  await native(node);
- await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(receipt).toHaveCount(1);
+ await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(summary).toHaveCount(1);
+ await expect(node).toBeFocused();
 });
 add('detail.payload',['raw-JSON','patch-diff','lines-28','characters-4200','copy-denied'],async variant=>{
  if(variant==='copy-denied')await page.evaluate(()=>{window.fDenyClipboard=true});
