@@ -216,12 +216,25 @@ test('respects visible ConversationRail clearance and 5px edge margin for focus 
  const cramped=makePane({width:1112,height:600,railRect:{left:4,right:52,top:16,bottom:400,width:48,height:384},messages:[crampedMsg],scrollTop:400});
  assert.equal(measureClippedAssistantResponse(cramped.pane)?.mode,'pill');
 
- // Without ConversationRail, 35px gutter places spine at 5px (>= SPINE_EDGE_MARGIN_PX) for unclipped focus ring.
- const edgeMsg=makeAssistant({id:'a-edge',top:0,height:1400,left:35,width:900});
+ // Without ConversationRail, 31px gutter places spine at 5px (>= SPINE_EDGE_MARGIN_PX) for unclipped focus ring.
+ const edgeMsg=makeAssistant({id:'a-edge',top:0,height:1400,left:31,width:900});
  const edgePane=makePane({width:970,height:500,messages:[edgeMsg],scrollTop:400});
  const edgeTarget=measureClippedAssistantResponse(edgePane.pane);
  assert.equal(edgeTarget?.mode,'spine');
  assert.equal(edgeTarget?.spineInlineStart,SPINE_EDGE_MARGIN_PX);
+
+ // Pill clears a pinned sticky table header at the top of .a-messages.
+ const pinnedHead={isConnected:true,closest:()=>null,getBoundingClientRect:()=>({top:0,bottom:38,height:38,width:500})};
+ const pillMsg=makeAssistant({id:'a-pin',top:0,height:1400,left:20,width:500});
+ const pinnedPane=makePane({width:540,height:500,messages:[pillMsg],scrollTop:400});
+ pinnedPane.pane.dataset={stickyHeaderPinned:'true'};
+ pinnedPane.pane.querySelector=sel=>sel.includes('data-sticky-pinned="true"')?pinnedHead:null;
+ const pinnedTarget=measureClippedAssistantResponse(pinnedPane.pane);
+ assert.equal(pinnedTarget?.mode,'pill');
+ assert.equal(pinnedTarget?.pillTop,46);
+ const pillStyle=new Map();
+ applyResponseTopLayout({style:{setProperty:(k,v)=>pillStyle.set(k,v)}},pinnedTarget);
+ assert.equal(pillStyle.get('--a-pill-top'),'46px');
 });
 
 test('positions spine on inline-start (right) edge in RTL without false collision with left ConversationRail',()=>{

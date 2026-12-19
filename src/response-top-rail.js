@@ -2,15 +2,17 @@ import {SCROLL_APPLIED_EVENT,scrollMetrics} from './chat-scroll.js';
 
 export const RESPONSE_CLIP_TRIGGER_PX=48;
 export const RESPONSE_MIN_VISIBLE_PX=64;
-export const SPINE_WIDTH_PX=24;
-export const SPINE_CARD_GAP_PX=6;
+export const SPINE_WIDTH_PX=22;
+export const SPINE_CARD_GAP_PX=4;
 export const SPINE_EDGE_MARGIN_PX=5;
 export const SPINE_REQUIRED_SPACE_PX=SPINE_WIDTH_PX+SPINE_CARD_GAP_PX;
 export const PILL_MAX_PANE_WIDTH_PX=600;
 const SPINE_TOP_INSET_PX=8;
+const PILL_TOP_INSET_PX=10;
 
 const ASSISTANT_SELECTOR='article.a-message.a-assistant';
 const WIDE_TABLE_SELECTOR='.a-table-frame[data-wide="true"]';
+const PINNED_TABLE_THEAD_SELECTOR='.a-table-frame[data-sticky-header="true"][data-sticky-pinned="true"] thead';
 
 function isVisibleElement(node,view){
  if(!node||node.isConnected===false)return false;
@@ -56,6 +58,15 @@ function visibleRailClearance(viewport,viewportRect,rtl,view){
  return Math.max(SPINE_EDGE_MARGIN_PX,Math.ceil(occupied)+4);
 }
 
+function pinnedHeaderBottomOffset(pane,viewportRect,paneRect,view){
+ if(pane.dataset?.stickyHeaderPinned!=='true'||typeof pane.querySelector!=='function')return 0;
+ const thead=pane.querySelector(PINNED_TABLE_THEAD_SELECTOR);
+ if(!thead||!isVisibleElement(thead,view))return 0;
+ const rect=thead.getBoundingClientRect?.();
+ if(!rect||rect.height<=0||rect.bottom<=paneRect.top)return 0;
+ return Math.max(0,Math.ceil(rect.bottom-viewportRect.top));
+}
+
 function measureCandidate(article,ctx){
  const articleRect=article.getBoundingClientRect?.();
  if(!articleRect||articleRect.height<=0)return null;
@@ -82,6 +93,9 @@ function measureCandidate(article,ctx){
  const spineBottom=Math.round(visibleBottom-ctx.viewportRect.top-4);
  const spineHeight=Math.max(0,spineBottom-spineTop);
  const spineInlineStart=Math.max(ctx.railSafeEdge,Math.round(cardInlineStart-SPINE_WIDTH_PX-SPINE_CARD_GAP_PX));
+ const pillTop=ctx.pinnedHeaderBottom>0
+  ?Math.max(PILL_TOP_INSET_PX,ctx.pinnedHeaderBottom+8)
+  :PILL_TOP_INSET_PX;
 
  const id=article.dataset?.messageId||article.dataset?.streamId||null;
  const key=id||(article.dataset?.agentId?`agent:${article.dataset.agentId}`:'assistant');
@@ -97,6 +111,7 @@ function measureCandidate(article,ctx){
   spineTop,
   spineHeight,
   spineInlineStart,
+  pillTop,
  };
 }
 
@@ -124,6 +139,7 @@ export function measureClippedAssistantResponse(pane){
   anchorPadding:metrics.anchorPadding,
   clipTrigger:Math.max(RESPONSE_CLIP_TRIGGER_PX,Math.round(metrics.anchorPadding+32)),
   railSafeEdge:visibleRailClearance(viewport,viewportRect,rtl,view),
+  pinnedHeaderBottom:pinnedHeaderBottomOffset(pane,viewportRect,paneRect,view),
  };
 
  for(const article of pane.querySelectorAll(ASSISTANT_SELECTOR)){
@@ -157,6 +173,8 @@ export function applyResponseTopLayout(node,layout){
   node.style.setProperty('--a-spine-top',`${layout.spineTop}px`);
   node.style.setProperty('--a-spine-height',`${layout.spineHeight}px`);
   node.style.setProperty('--a-spine-inline-start',`${layout.spineInlineStart}px`);
+ }else{
+  node.style.setProperty('--a-pill-top',`${layout.pillTop}px`);
  }
 }
 
@@ -200,7 +218,7 @@ export function observeResponseTopTarget(pane,{onTarget=()=>{},onLayout=()=>{}}=
  resize.observe(pane);
  if(pane.parentElement)resize.observe(pane.parentElement);
  observeChildren();
- mutations.observe(pane,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden']});
+ mutations.observe(pane,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','data-wide','data-sticky-pinned','data-sticky-header-pinned']});
 
  pane.addEventListener('scroll',schedule,{passive:true});
  pane.addEventListener(SCROLL_APPLIED_EVENT,onApplied);

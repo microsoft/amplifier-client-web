@@ -51,7 +51,7 @@ const longChat={
  historyManaged:false,historyLoaded:true,draft:'',
  messages:[
   {id:'u-1',role:'user',text:'First short question',createdAt:1000},
-  {id:'a-1',role:'assistant',text:'Short reply that fits easily on screen. '.repeat(4),createdAt:1001},
+  {id:'a-1',role:'assistant',text:Array.from({length:6},(_,i)=>`Short reply paragraph ${i+1} that still fits easily on one screen.`).join('\n\n'),createdAt:1001},
   {id:'u-2',role:'user',text:'Give me the full audit report',createdAt:1002},
   {id:'a-2',role:'assistant',text:makeLongMarkdown('audit',14),createdAt:1003},
  ],
@@ -210,37 +210,49 @@ try{
  await page.locator('.a-response-spine-track').click();
  await expect(rail).toHaveCount(0);
 
- // 3. Short response scrolled partway off-screen in a scrollable multi-turn chat stays hidden!
+ // 3. Short response (~220px, fits on screen) scrolled partway off-screen with >64px still visible stays hidden!
  await pane.evaluate(el=>{
   const a=el.querySelector('article[data-message-id="a-1"]');
-  el.scrollTop=a.offsetTop+60;
+  el.scrollTop=a.offsetTop+70;
   el.dispatchEvent(new Event('scroll'));
  });
  await expect.poll(()=>pane.evaluate(el=>{
   const p=el.getBoundingClientRect(),a=el.querySelector('article[data-message-id="a-1"]').getBoundingClientRect();
-  return p.top-a.top>48&&a.bottom-p.top>20;
+  return p.top-a.top>48&&a.bottom-p.top>80&&a.height<p.height-16;
  })).toBe(true);
  await expect(rail).toHaveCount(0);
 
- // 4. Wide breakout table (7 columns): spine NEVER overlaps the table (either clears it or falls back to pill).
+ // 4. Wide breakout table (7 columns): once data-wide settles, spine NEVER overlaps the table
+ //    (either clears it or falls back to pill), and in pill mode with a pinned sticky table header
+ //    the pill shifts below the pinned header row instead of hiding column labels.
  state={...state,revision:state.revision+1,selectedSessionId:'chat-table'};
  await page.evaluate(s=>window.emitState(s),snapshot());
  await expect(pane).toHaveAttribute('data-session-id','chat-table');
- await expect(rail).toBeVisible();
- const tableCheck=await page.evaluate(()=>{
+ await expect(page.locator('article[data-message-id="wta-1"] .a-table-frame[data-wide="true"]')).toHaveCount(1);
+ await expect.poll(()=>page.evaluate(()=>{
   const r=document.querySelector('[data-part="response-top-rail"]');
-  const mode=r.dataset.mode;
-  const rRect=r.getBoundingClientRect();
-  const table=document.querySelector('article[data-message-id="wta-1"] .a-table-frame[data-wide="true"]');
-  const tRect=table?.getBoundingClientRect()||null;
-  return {mode,rRect,tRect};
+  const t=document.querySelector('article[data-message-id="wta-1"] .a-table-frame[data-wide="true"]');
+  if(!r||!t)return 'unsettled';
+  return r.dataset.mode==='pill'||r.getBoundingClientRect().right<=t.getBoundingClientRect().left?'clear':'overlap';
+ })).toBe('clear');
+
+ // Scroll into the middle of the wide table at 1180px so the table header pins and the rail uses pill mode -> pill clears pinned thead!
+ await page.setViewportSize({width:1180,height:820});
+ await pane.evaluate(el=>{
+  const table=el.querySelector('article[data-message-id="wta-1"] .a-table-frame');
+  const pRect=el.getBoundingClientRect(),tRect=table.getBoundingClientRect();
+  el.scrollTop=el.scrollTop+(tRect.top-pRect.top)+140;
+  el.dispatchEvent(new Event('scroll'));
  });
- assert.ok(tableCheck.tRect,'fixture should render a wide breakout table');
- if(tableCheck.mode==='spine'){
-  assert.ok(tableCheck.rRect.right<=tableCheck.tRect.left,`spine (${tableCheck.rRect.right}) must not overlap wide table (${tableCheck.tRect.left})`);
- }else{
-  assert.equal(tableCheck.mode,'pill');
- }
+ await expect.poll(()=>page.evaluate(()=>{
+  const r=document.querySelector('[data-part="response-top-rail"]');
+  const btn=document.querySelector('[data-part="response-top-button"]');
+  const thead=document.querySelector('article[data-message-id="wta-1"] .a-table-frame[data-sticky-header="true"][data-sticky-pinned="true"] thead');
+  if(!r||!btn||!thead)return 'waiting';
+  if(r.dataset.mode!=='pill')return 'spine-clear';
+  return btn.getBoundingClientRect().top>=thead.getBoundingClientRect().bottom?'pill-below-header':'pill-overlap';
+ })).toMatch(/^(pill-below-header|spine-clear)$/);
+ await page.setViewportSize({width:1440,height:820});
 
  // 5. Keyboard navigation: Alt+ArrowUp, composer guard, modal guard, Enter focus handoff, next Tab, blur cleanup.
  state={...state,revision:state.revision+1,selectedSessionId:'chat-long'};
