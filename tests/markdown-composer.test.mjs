@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {composerSchema,composerState,composerMarkdown,parseComposer,composerNewline,composerClipboard,composerEnter,composerDocument,composerSendDocument,insertQuote,changeQuote,toggleComposerMark,emptyComposerCode} from '../src/markdown-composer.js';
+import {composerSchema,composerState,composerMarkdown,parseComposer,composerNewline,composerClipboard,composerEnter,composerDocument,composerSendDocument,insertQuote,changeQuote,toggleComposerMark,emptyComposerCode,composerFormat,composerListState,indentComposerList,outdentComposerList,toggleComposerTask} from '../src/markdown-composer.js';
 import {undo,redo,closeHistory} from 'prosemirror-history';
 import {undoInputRule} from 'prosemirror-inputrules';
 import {sinkListItem} from 'prosemirror-schema-list';
@@ -446,4 +446,167 @@ test('quoted struck commentary retains exact split whitespace through reload',()
  const before=view.state.doc,document=composerDocument(before);
  view.state=composerState(composerMarkdown(before),document);
  assert.ok(view.state.doc.eq(before),'split commentary whitespace and marks must not be discarded');
+});
+
+test('1) ordered-list input rule creates flat lists, bounds digits, escapes literal markers, and supports undo',()=>{
+ const ordered=editor();
+ type(ordered,'1) Live');
+ composerEnter(ordered,{continueWriting:true});
+ type(ordered,'2) Contextual');
+ composerEnter(ordered,{continueWriting:true});
+ type(ordered,'3) Third');
+ assert.equal(composerMarkdown(ordered.state.doc),'1. Live\n2. Contextual\n3. Third');
+ assert.equal(ordered.state.doc.firstChild.type.name,'ordered_list');
+ assert.equal(ordered.state.doc.firstChild.childCount,3);
+ for(let i=0;i<3;i++)assert.equal(ordered.state.doc.firstChild.child(i).firstChild.type.name,'paragraph');
+
+ const custom=editor();
+ type(custom,'5) Alpha');
+ composerEnter(custom,{continueWriting:true});
+ type(custom,'6) Beta');
+ assert.equal(composerMarkdown(custom.state.doc),'5. Alpha\n6. Beta');
+ assert.equal(custom.state.doc.firstChild.attrs.order,5);
+
+ // Non-matching prefix stays literal AND round-trips without turning into a nested list.
+ const nonMatching=editor();
+ type(nonMatching,'1) Live');
+ composerEnter(nonMatching,{continueWriting:true});
+ type(nonMatching,'2026) Year');
+ assert.equal(nonMatching.state.doc.firstChild.child(1).textContent,'2026) Year');
+ assert.equal(nonMatching.state.doc.firstChild.child(1).firstChild.type.name,'paragraph');
+ const nonMatchingMd=composerMarkdown(nonMatching.state.doc);
+ assert.equal(nonMatchingMd,'1. Live\n2. 2026\\) Year');
+ assert.ok(parseComposer(nonMatchingMd).eq(nonMatching.state.doc),'non-matching ) prefix must round-trip literally');
+
+ // Undoing an absorbed 2) marker restores literal text AND round-trips without nesting.
+ const undoable=editor();
+ type(undoable,'1) Live');
+ composerEnter(undoable,{continueWriting:true});
+ type(undoable,'2) ');
+ assert.equal(undoable.state.doc.firstChild.child(1).textContent,'');
+ assert.equal(undoInputRule(undoable.state,undoable.dispatch),true);
+ type(undoable,'Hello');
+ assert.equal(undoable.state.doc.firstChild.child(1).textContent,'2) Hello');
+ const undoableMd=composerMarkdown(undoable.state.doc);
+ assert.equal(undoableMd,'1. Live\n2. 2\\) Hello');
+ assert.ok(parseComposer(undoableMd).eq(undoable.state.doc),'restored ) marker inside list item must round-trip literally');
+
+ // Undoing top-level 1) restores literal text AND round-trips as a paragraph, not a list.
+ const topUndo=editor();
+ type(topUndo,'1) ');
+ assert.equal(undoInputRule(topUndo.state,topUndo.dispatch),true);
+ type(topUndo,'literal');
+ const topMd=composerMarkdown(topUndo.state.doc);
+ assert.equal(topMd,'1\\) literal');
+ const topReparsed=parseComposer(topMd);
+ assert.equal(topReparsed.firstChild.type.name,'paragraph');
+ assert.ok(topReparsed.eq(topUndo.state.doc));
+
+ // CommonMark bounds ordered-list markers to 1-9 digits; longer numbers remain literal without float corruption.
+ const nine=editor();
+ type(nine,'123456789) Nine');
+ assert.equal(nine.state.doc.firstChild.type.name,'ordered_list');
+ assert.equal(nine.state.doc.firstChild.attrs.order,123456789);
+ const ten=editor();
+ type(ten,'1234567890) Ten');
+ assert.equal(ten.state.doc.firstChild.type.name,'paragraph');
+ assert.equal(composerMarkdown(ten.state.doc),'1234567890) Ten');
+ const huge=editor();
+ type(huge,'9007199254740993) Big');
+ assert.equal(huge.state.doc.firstChild.type.name,'paragraph');
+ assert.equal(composerMarkdown(huge.state.doc),'9007199254740993) Big');
+ assert.ok(parseComposer(composerMarkdown(huge.state.doc)).eq(huge.state.doc));
+
+ const parsed=parseComposer('1) First\n2) Second');
+ assert.equal(parsed.firstChild.type.name,'ordered_list');
+ assert.equal(parsed.firstChild.childCount,2);
+});
+
+test('list state, indent/outdent/task commands, and Mod-]/Mod-[ keymap behave accurately',()=>{
+ const isMac=typeof navigator!=='undefined'&&/Mac|iP(hone|[oa]d)/.test(navigator.platform);
+ const pressMod=(target,key)=>target.state.plugins.some(plugin=>plugin.props.handleKeyDown?.(target,{key,ctrlKey:!isMac,metaKey:isMac,shiftKey:false,altKey:false,preventDefault(){}}));
+
+ const view={state:composerState('plain paragraph'),composing:false,focus(){}};
+ view.dispatch=tr=>{view.state=view.state.apply(tr)};
+ assert.deepEqual(composerListState(view.state),{inList:false,canIndent:false,canOutdent:false,isTask:false,checked:false});
+ assert.deepEqual(composerFormat(view.state).list,{inList:false,canIndent:false,canOutdent:false,isTask:false,checked:false});
+ assert.equal(indentComposerList(view),false);
+ assert.equal(outdentComposerList(view),false);
+ assert.equal(toggleComposerTask(view),false);
+
+ // Mod-] and Mod-[ outside a list return false so browser navigation is not consumed.
+ assert.equal(pressMod(view,']'),false);
+ assert.equal(pressMod(view,'['),false);
+
+ // List with two items: item 1 can outdent only; item 2 can indent and outdent.
+ view.state=composerState('1. First\n2. Second');
+ view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,3)));
+ assert.deepEqual(composerListState(view.state),{inList:true,canIndent:false,canOutdent:true,isTask:false,checked:false});
+ assert.equal(indentComposerList(view),false);
+ const beforeItem1=view.state.doc;
+ assert.equal(pressMod(view,']'),true);
+ assert.ok(view.state.doc.eq(beforeItem1));
+
+ // AllSelection on a list-only draft still recognizes inList and consumes Mod-[ / Mod-].
+ view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+ assert.equal(composerListState(view.state).inList,true);
+ assert.equal(pressMod(view,'['),true);
+ assert.equal(pressMod(view,']'),true);
+
+ // Place caret in item 2 ("Second")
+ view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,view.state.doc.content.size-3)));
+ assert.deepEqual(composerListState(view.state),{inList:true,canIndent:true,canOutdent:true,isTask:false,checked:false});
+ assert.equal(indentComposerList(view),true);
+ assert.equal(view.state.doc.firstChild.childCount,1,'item 2 should now be nested inside item 1');
+ assert.equal(view.state.doc.firstChild.firstChild.lastChild.type.name,'ordered_list');
+ assert.equal(undo(view.state,view.dispatch),true);
+ assert.equal(view.state.doc.firstChild.childCount,2,'single undo restores flat list');
+
+ // Rapid Mod-] followed immediately by Mod-[ produce two independent undoable history steps.
+ view.state=composerState('1. First\n2. Second');
+ view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,view.state.doc.content.size-3)));
+ assert.equal(pressMod(view,']'),true);
+ assert.equal(view.state.doc.firstChild.childCount,1);
+ assert.equal(pressMod(view,'['),true);
+ assert.equal(view.state.doc.firstChild.childCount,2);
+ assert.equal(undo(view.state,view.dispatch),true);
+ assert.equal(view.state.doc.firstChild.childCount,1,'first undo reverses outdent only');
+ assert.equal(undo(view.state,view.dispatch),true);
+ assert.equal(view.state.doc.firstChild.childCount,2,'second undo reverses indent');
+ assert.equal(redo(view.state,view.dispatch),true);
+ assert.equal(view.state.doc.firstChild.childCount,1,'first redo reapplies indent');
+ assert.equal(redo(view.state,view.dispatch),true);
+ assert.equal(view.state.doc.firstChild.childCount,2,'second redo reapplies outdent');
+
+ // Outdenting item 1 lifts it into a plain paragraph and is single-step undoable.
+ view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,3)));
+ assert.equal(outdentComposerList(view),true);
+ assert.equal(view.state.doc.firstChild.type.name,'paragraph');
+ assert.equal(undo(view.state,view.dispatch),true);
+ assert.equal(view.state.doc.firstChild.type.name,'ordered_list');
+
+ // Task list toggle flips checked state cleanly for single-item selections, refuses mixed/multi-item ranges.
+ view.state=composerState('- [ ] Ship it\n- [x] Done\n\nOutside prose');
+ view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,3)));
+ assert.deepEqual(composerListState(view.state),{inList:true,canIndent:false,canOutdent:true,isTask:true,checked:false});
+ assert.equal(toggleComposerTask(view),true);
+ assert.equal(composerListState(view.state).checked,true);
+ assert.match(composerMarkdown(view.state.doc),/\[x\] Ship it/);
+ assert.equal(undo(view.state,view.dispatch),true);
+ assert.equal(composerListState(view.state).checked,false);
+
+ // Multi-item task selection disagrees with single-item toggle: isTask must be false and toggle refused.
+ view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,3,16)));
+ const beforeMulti=view.state.doc;
+ assert.equal(composerListState(view.state).isTask,false);
+ assert.equal(toggleComposerTask(view),false);
+ assert.ok(view.state.doc.eq(beforeMulti));
+
+ // Mixed task-into-prose selection: inList and isTask both false, toggle refused.
+ view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc,3,view.state.doc.content.size-2)));
+ const beforeMixed=view.state.doc;
+ assert.equal(composerListState(view.state).inList,false);
+ assert.equal(composerListState(view.state).isTask,false);
+ assert.equal(toggleComposerTask(view),false);
+ assert.ok(view.state.doc.eq(beforeMixed));
 });

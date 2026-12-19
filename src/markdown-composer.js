@@ -65,6 +65,18 @@ export const composerParser=new MarkdownParser(composerSchema,tokenizer,{
 // CommonMark soft breaks are newlines, not collapsed spaces in a draft.
 composerParser.tokenHandlers.softbreak=state=>state.addText('\n');
 const serializer=new MarkdownSerializer({...defaultMarkdownSerializer.nodes,
+ text(state,node){
+  // prosemirror-markdown escapes start-of-line "1. " but not CommonMark "1) ".
+  if(!state.inAutolink&&!state._escParen){
+   const baseEsc=state.esc.bind(state);
+   state._escParen=true;
+   state.esc=(str,startOfLine=false)=>{
+    const escaped=baseEsc(str,startOfLine);
+    return startOfLine?escaped.replace(/^(\s*\d{1,9})\)(\s|$)/,'$1\\)$2'):escaped;
+   };
+  }
+  state.text(node.text,!state.inAutolink);
+ },
  markdown_source(state,node){state.write(node.textContent);state.closeBlock(node);},
  list_item(state,node){if(node.attrs.checked!==null)state.write(node.attrs.checked?'[x] ':'[ ] ');state.renderContent(node);},
  table(state,node){
@@ -280,7 +292,7 @@ export function composerRules(){
   },{inCodeMark:false}),
   textblockTypeInputRule(/^(#{1,6})\s$/,nodes.heading,match=>({level:match[1].length})),
   listInputRule(/^\s*([-+*])\s$/,nodes.bullet_list,{tight:true},null,match=>!/^\s/.test(match[0])),
-  listInputRule(/^(\d+)\.\s$/,nodes.ordered_list,match=>({order:+match[1],tight:true}),(match,node)=>node.childCount+node.attrs.order===+match[1],(match,list,index)=>match[1]===String((list.attrs.order??1)+index)),
+  listInputRule(/^(\d{1,9})[.)]\s$/,nodes.ordered_list,match=>({order:+match[1],tight:true}),(match,node)=>node.childCount+node.attrs.order===+match[1],(match,list,index)=>match[1]===String((list.attrs.order??1)+index)),
   wrappingInputRule(/^>\s$/,nodes.blockquote),
   new InputRule(/^ {0,3}(?:`{3,}|~{3,})([\w+-]*)[ \t]$/,(state,match)=>state.selection.$from.parent.type===nodes.paragraph?fenceTransaction(state,match[1]):null),
   new InputRule(/^\[([ xX])\] $/,(state,match,start,end)=>{
@@ -308,7 +320,75 @@ export function composerFormat(state){
  if(!$from.depth&&textblocks.length&&textblocks.every(node=>node.type===textblocks[0].type)&&['code_block','markdown_source'].includes(textblocks[0].type.name))block=textblocks[0].type.name;
  const active=name=>state.doc.rangeHasMark(from,to,composerSchema.marks[name]);
  const available=Object.fromEntries(['strong','em','link','code','strike'].map(name=>[name,composerMarkAvailable(state,name)]));
- return {block,bold:active('strong'),italic:active('em'),link:active('link'),code:active('code'),strike:active('strike'),literal,available,protected:!composerSelectionEditable(state)};
+ return {block,bold:active('strong'),italic:active('em'),link:active('link'),code:active('code'),strike:active('strike'),literal,available,list:composerListState(state),protected:!composerSelectionEditable(state)};
+}
+
+function enclosingListItemAt($pos){
+ for(let depth=$pos.depth;depth>0;depth--){
+  const node=$pos.node(depth);
+  if(node.type===composerSchema.nodes.list_item)return {node,pos:$pos.before(depth)};
+ }
+ return null;
+}
+
+function singleSelectedListItem(state){
+ const fromItem=enclosingListItemAt(state.selection.$from);
+ if(!fromItem)return null;
+ if(state.selection.empty)return fromItem;
+ const toItem=enclosingListItemAt(state.selection.$to);
+ return toItem&&toItem.pos===fromItem.pos?fromItem:null;
+}
+
+function selectionCoversOnlyLists(state){
+ const {from,to}=state.selection;
+ if(from>=to)return false;
+ let sawBlock=false,allLists=true;
+ state.doc.nodesBetween(from,to,(node,pos,parent)=>{
+  if(parent!==state.doc)return false;
+  sawBlock=true;
+  if(node.type!==composerSchema.nodes.bullet_list&&node.type!==composerSchema.nodes.ordered_list)allLists=false;
+  return false;
+ });
+ return sawBlock&&allLists;
+}
+
+export function composerListState(state){
+ if(!composerSelectionEditable(state))return {inList:false,canIndent:false,canOutdent:false,isTask:false,checked:false};
+ const canIndent=sinkListItem(composerSchema.nodes.list_item)(state);
+ const canOutdent=liftListItem(composerSchema.nodes.list_item)(state);
+ const inList=canIndent||canOutdent||selectionCoversOnlyLists(state);
+ const item=inList?singleSelectedListItem(state):null;
+ const isTask=Boolean(item&&item.node.attrs.checked!==null);
+ return {inList,canIndent,canOutdent,isTask,checked:isTask&&item.node.attrs.checked===true};
+}
+
+function runListShortcut(command){
+ return (state,dispatch,view)=>{
+  if(!composerListState(state).inList)return false;
+  command(state,dispatch?tr=>dispatch(closeHistory(tr)):undefined,view);
+  return true;
+ };
+}
+
+export function indentComposerList(view){
+ if(!view||!composerSelectionEditable(view.state)||view.composing)return false;
+ const changed=sinkListItem(composerSchema.nodes.list_item)(view.state,tr=>view.dispatch(closeHistory(tr)),view);
+ view.focus();return changed;
+}
+
+export function outdentComposerList(view){
+ if(!view||!composerSelectionEditable(view.state)||view.composing)return false;
+ const changed=liftListItem(composerSchema.nodes.list_item)(view.state,tr=>view.dispatch(closeHistory(tr)),view);
+ view.focus();return changed;
+}
+
+export function toggleComposerTask(view){
+ if(!view||!composerSelectionEditable(view.state)||view.composing)return false;
+ if(!composerListState(view.state).inList)return false;
+ const item=singleSelectedListItem(view.state);
+ if(!item||item.node.attrs.checked===null)return false;
+ view.dispatch(closeHistory(view.state.tr.setNodeMarkup(item.pos,null,{checked:!item.node.attrs.checked})));
+ view.focus();return true;
 }
 
 export function composerMarkAvailable(state,name){
@@ -447,6 +527,8 @@ export function composerState(text,document){
    'Backspace':chainCommands(state=>besideQuote(state,-1),undoInputRule,emptyComposerCode,(state,dispatch)=>state.selection.empty&&state.selection.$from.parentOffset===0&&liftListItem(nodes.list_item)(state,dispatch)),
    'Delete':state=>besideQuote(state,1),
    'Tab':sinkListItem(nodes.list_item),'Shift-Tab':liftListItem(nodes.list_item),
+   'Mod-]':runListShortcut(sinkListItem(nodes.list_item)),
+   'Mod-[':runListShortcut(liftListItem(nodes.list_item)),
   }),keymap(baseKeymap),
  ]});
 }

@@ -13,11 +13,20 @@ export function observeComposerToolbar(element,anchor){
   if(disposed)return;
   const width=viewport?.width??win.innerWidth,height=viewport?.height??win.innerHeight;
   const left=(viewport?.offsetLeft||0)+8,top=(viewport?.offsetTop||0)+8;
+  const maxBottom=Math.max(top,top+height-16);
   element.style.maxWidth=`${Math.max(0,width-16)}px`;
   element.style.maxHeight=`${Math.max(0,height-16)}px`;
   const bounds=element.getBoundingClientRect();
   element.style.left=`${Math.max(left,Math.min(anchor.left,left+width-16-bounds.width))}px`;
-  element.style.top=`${Math.max(top,Math.min(anchor.top,top+height-16-bounds.height))}px`;
+  let targetTop;
+  if(typeof anchor.anchorTop==='number'){
+   const gap=anchor.gap??8,bottomAnchor=anchor.anchorBottom??anchor.anchorTop;
+   const above=anchor.anchorTop-bounds.height-gap,below=bottomAnchor+gap;
+   if(above>=top)targetTop=above;
+   else if(below+bounds.height<=maxBottom)targetTop=below;
+   else targetTop=(anchor.anchorTop-top)>=(maxBottom-bottomAnchor)?top:Math.max(top,maxBottom-bounds.height);
+  }else targetTop=anchor.top;
+  element.style.top=`${Math.max(top,Math.min(targetTop,Math.max(top,maxBottom-bounds.height)))}px`;
  };
  position();
  const resize=new win.ResizeObserver(position);resize.observe(element,{box:'border-box'});

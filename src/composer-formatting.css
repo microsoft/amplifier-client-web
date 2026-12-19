@@ -15,13 +15,33 @@
 #amp-one .a-composer-link label{display:grid;gap:4px}
 #amp-one .a-composer-link input{width:100%;box-sizing:border-box;font:inherit;padding:8px;border:1px solid var(--a-line,#777);border-radius:6px;color:inherit;background:var(--a-soft,#444)}
 #amp-one .a-composer-link p{font-size:13px;margin:0}
-#amp-one .a-composer-format button:disabled{opacity:.4;cursor:default}
+#amp-one .a-composer-format button:disabled{opacity:.4;cursor:default;pointer-events:none}
 #amp-one .a-composer-format{max-height:calc(100dvh - 16px);overflow:auto}
 #amp-one .a-markdown-composer .a-composer-table{border-collapse:collapse;width:100%;table-layout:fixed;margin:8px 0}
 #amp-one .a-composer-table th,#amp-one .a-composer-table td{border:1px solid var(--a-line);padding:6px;overflow-wrap:anywhere;white-space:pre-wrap}
+#amp-one .a-markdown-composer :where(ol){list-style-type:decimal}
+#amp-one .a-markdown-composer :where(ol ol){list-style-type:lower-alpha}
+#amp-one .a-markdown-composer :where(ol ol ol){list-style-type:lower-roman}
+#amp-one .a-markdown-composer :where(ol ol ol ol){list-style-type:decimal}
+#amp-one .a-markdown-composer :where(ol ol ol ol ol){list-style-type:lower-alpha}
+#amp-one .a-markdown-composer :where(ol ol ol ol ol ol){list-style-type:lower-roman}
+#amp-one .a-markdown-composer :where(ul){list-style-type:disc}
+#amp-one .a-markdown-composer :where(ul ul){list-style-type:circle}
+#amp-one .a-markdown-composer :where(ul ul ul){list-style-type:square}
+#amp-one .a-markdown-composer :where(ul ul ul ul){list-style-type:disc}
+#amp-one .a-markdown-composer :where(ul ul ul ul ul){list-style-type:circle}
+#amp-one .a-markdown-composer :where(ul ul ul ul ul ul){list-style-type:square}
 #amp-one .a-markdown-composer li[data-task]{list-style:none}
 #amp-one .a-markdown-composer li[data-task]::marker{content:''}
 #amp-one .a-markdown-composer li[data-task]::before{content:'☐';float:left;margin-left:-1.3em}
 #amp-one .a-markdown-composer li[data-task=true]::before{content:'☑'}
 #amp-one .a-markdown-composer .a-composer-markdown-source{border:1px dashed var(--a-line);white-space:pre-wrap;overflow-wrap:anywhere}
 #amp-one .a-markdown-composer .a-composer-markdown-source::before{content:'Markdown source · preserved literally';display:block;font:12px system-ui;color:var(--a-muted);margin-bottom:6px;user-select:none}
+/* Floating caret-in-list strip for touch/coarse-pointer devices where Tab is absent.
+   Portaled out of flow so mounting never shifts editor text under a double-tap or pushes Send off-screen. */
+#amp-one .a-composer-list-bar{position:fixed;z-index:999;box-sizing:border-box;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;max-width:calc(100vw - 16px);overflow-x:auto;padding:4px;border:1px solid var(--a-line,#777);border-radius:14px;background:var(--a-surface,#303030);color:var(--a-ink,#fff);box-shadow:0 6px 24px #0003;font:inherit}
+#amp-one .a-composer-list-bar button{display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;min-height:36px;padding:6px 10px;border:1px solid var(--a-line,#777);border-radius:8px;background:var(--a-soft,#555);color:inherit;font:inherit;font-size:var(--a-text-sm,13px);line-height:1;cursor:pointer}
+#amp-one .a-composer-list-bar button:hover:not(:disabled),#amp-one .a-composer-list-bar button[aria-pressed=true]{background:var(--a-tint,#555);border-color:var(--a-accent,#d9a58a)}
+#amp-one .a-composer-list-bar button:disabled{opacity:.4;cursor:default;pointer-events:none}
+#amp-one .a-composer-list-bar :focus-visible{outline:2px solid var(--a-accent,#d9a58a);outline-offset:1px}
+@media(pointer:coarse){#amp-one .a-composer-list-bar button{min-height:44px;padding:8px 10px}}
