@@ -44,7 +44,16 @@
 #amp-one .a-home-filters button{display:flex;align-items:center;gap:8px;border:1px solid transparent;background:none;color:var(--a-muted);border-radius:8px;font-size:var(--a-text-sm,13px);padding:7px 10px;min-height:38px}
 #amp-one .a-home-filters button[aria-pressed=true]{border-color:var(--a-line);background:var(--a-surface);color:var(--a-ink)}
 #amp-one .a-home-filters span{font-size:var(--a-text-xs,12px);font-variant-numeric:tabular-nums;color:var(--a-ink)}
-#amp-one .a-work-group{min-width:0;margin-bottom:28px}
+/* min-width:0 is shared by every work group. The 28px stack spacing is a home
+   affordance only: home groups sit inside .a-home-* wrappers, while transcript
+   work groups are direct children of the .a-messages flex column, which already
+   supplies the row gap. Scoping the margin here keeps it off the transcript so a
+   collapsed receipt is not double-spaced. */
+#amp-one .a-work-group{min-width:0}
+#amp-one .a-home-brief>.a-work-group,
+#amp-one .a-home-running>.a-work-group,
+#amp-one .a-home-recent>.a-work-group,
+#amp-one .a-home-filtered>.a-work-group{margin-bottom:28px}
 #amp-one .a-work-group-heading{display:flex;align-items:center;gap:10px;margin:0 0 12px;min-height:26px}
 #amp-one .a-work-group-heading h2{font-size:var(--a-text-base,14px);margin:0;font-weight:650}
 #amp-one .a-work-group-heading>span{font-size:var(--a-text-sm,13px);color:var(--a-muted)}

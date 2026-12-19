@@ -11,6 +11,7 @@ import {ConfigurationGrants} from '../../src/configuration-grants.jsx';
 import {Questions} from '../../src/questions.jsx';
 import {DependencyWaiting} from '../../src/dependency-waiting.jsx';
 import {TurnTimeline,WorkTimeline} from '../../src/timeline.jsx';
+import {ConversationWork} from '../../src/interim-replies.jsx';
 import {ExecutionBlock,ModelContent,ToolContent} from '../../src/execution-content.jsx';
 import {actionContent} from '../../src/execution-content.js';
 import {DelegateStreamMessage,DelegateStreamStatus} from '../../src/delegate-stream.jsx';
@@ -18,8 +19,24 @@ import {PeerPreviewCanvas,usePeerPreview} from '../../src/peer-preview.jsx';
 import {SubagentHistory} from '../../src/subagent-history.jsx';
 import '../../src/base.css';
 import '../../src/reference.css';
+// The compact interim receipt is styled by chat-presentation.css, which the
+// production shell loads via main.jsx. Import it here so the browser harness
+// measures the receipt with its real styles, not an unstyled button.
+import '../../src/chat-presentation.css';
+// Production injects these via <style> tags (main.jsx ~1694). Importing them
+// lets the browser harness measure the transcript inside the real flex column
+// (reference.css #amp-one.a-chat-shell .a-messages) and the real row gap
+// (main-refresh.css #amp-one.a-approachable-shell .a-messages), not a block.
+import '../../src/work-shell.css';
+import '../../src/main-refresh.css';
+// adaptive-work.css is loaded app-wide (work-landing.jsx); it owns the home
+// .a-work-group rules. Importing it keeps the harness honest about any leak
+// onto transcript work groups.
+import '../../src/adaptive-work.css';
 
 const params=new URLSearchParams(location.search),kind=params.get('case'),variant=params.get('variant')||'';
+window.addEventListener('error',event=>{(window.fErrors=window.fErrors||[]).push(String(event.message))});
+window.addEventListener('unhandledrejection',event=>{(window.fErrors=window.fErrors||[]).push('rejection: '+String(event.reason&&(event.reason.stack||event.reason.message||event.reason)))});
 const effects=[],reads=[],clipboard=[],held=[];let releaseRead,failReads=false;
 window.fEvidence={effects,reads,clipboard};
 window.fControl={release:()=>{for(const resolve of held.splice(0))resolve()},fail:value=>{failReads=value}};
@@ -46,6 +63,12 @@ function inspection(args){
 }
 const metric=(value,extra={})=>({value,knownCalls:value==null?0:2,unknownCalls:value==null?2:0,estimatedCalls:0,pendingCalls:0,status:value==null?'empty':'known',...extra});
 const metrics={grossInputTokens:metric(1000),outputTokens:metric(100),grossTotalTokens:metric(1100),cacheReadTokens:metric(300),cacheWriteTokens:metric(100),reasoningTokens:metric(20),costUsd:metric(.03),voiceSeconds:metric(2.5)};
+// Synthetic retained media (GIF) and saved artifact rows for the folded
+// interim updates. The host /api/outputs/media transport is blocked by the
+// harness route, so the fixture serves it in-page for the outputs case.
+const mediaSha='a9ea31c2a1c50a4615b79b8681a6134c624ebb61db548a328c834c0b06463e4d';
+const mediaItems=messageId=>[{id:'f-media-'+messageId,sessionId:'f-chat',messageId,version:1,sha256:mediaSha,title:'Synthetic retained GIF',filename:'synthetic.gif',media:{mimeType:'image/gif',loopCount:null}}];
+const artifactRows=[{id:'f-artifact-doc',sessionId:'f-chat',workspaceId:'f-workspace',messageId:'f-interim-0',kind:'markdown',title:'Synthetic decision document',revision:1}];
 const network=globalThis.fetch;
 globalThis.fetch=async(input,options={})=>{
  const url=new URL(typeof input==='string'?input:input.url,location.origin);
@@ -66,6 +89,19 @@ globalThis.fetch=async(input,options={})=>{
   if(variant==='read-error-passive-retry'&&reads.length===1)return Response.json({error:'Synthetic saved recording failed'},{status:503});
   const text=JSON.stringify({synthetic:'Ω',messages:[{role:'user',content:'Synthetic recorded request'}]}),offset=Number(url.searchParams.get('offset')||0);
   return Response.json({value:text.slice(offset,offset+200),total:text.length,nextOffset:null});
+ }
+ // The harness route blocks /api/ before it reaches the wire, so the outputs
+ // case serves its synthetic retained media in-page. The bytes are a PIL
+ // -generated solid white 2x2 single-frame GIF (hand-built LZW blocks were
+ // rejected by Chromium's decoder); playback status is still the real
+ // MediaFigure/GifPlayer path (terminal state asserted by the harness).
+ if(kind?.startsWith('outputs')&&url.pathname==='/api/outputs/media'){
+  const messageId=url.searchParams.get('messageId');
+  return Response.json({items:mediaItems(messageId),overflow:false,mediaRevision:1});
+ }
+ if(kind?.startsWith('outputs')&&/^\/api\/outputs\/f-media-/.test(url.pathname)){
+  const bytes=new Uint8Array([71,73,70,56,55,97,2,0,2,0,129,0,0,255,255,255,0,0,0,0,0,0,0,0,0,44,0,0,0,0,2,0,2,0,0,8,6,0,1,8,4,16,16,0,59]);
+  return new Response(bytes,{status:200,headers:{'Content-Type':'image/gif'}});
  }
  return Response.json({error:'Unlisted API refused by F fixture'},{status:403});
 };
@@ -111,12 +147,16 @@ function Fixture(){
    return {accepted:true,result:{sourceId:'peer-original',title:'Synthetic original Ω',status:'idle'}};
   }
   if(action==='session.select')return {accepted:true,result:{id:args.id}};
+  // Media playback observations and artifact preview leases are inert here:
+  // they only prove the folded-update output wrappers dispatch through the
+  // same transport as the rest of the transcript.
+  if(action==='outputs.mediaReport'||action==='canvas.views.inline'||action==='canvas.views.release')return {accepted:true,result:{synthetic:true}};
   throw Error('Unlisted inert F action: '+action);
  },[variant,grantState]);
  const toggle=id=>setExpanded(values=>{const next=new Set(values);next.has(id)?next.delete(id):next.add(id);return next});
  const session={id:sessionId,title:'Synthetic F chat',status:'working',messages:[],workers:[],ownership:phase==='owned'?{status:'owned'}:{status:'blocked',reason:phase==='failed'?'takeover-failed':'',source:location,detail:'Owned in '+location}};
  const presentation={interfaceDetail:params.get('detail')||'standard',executionVisibility:{step:true,turn:true,conversation:true},executionMetrics:kind==='usage.metrics'?(variant==='none'?[]:[variant]):Object.keys(metrics).concat(['elapsedSeconds','calls'])};
- const state={client:{hostInstanceId:'f-host'},view,settings:{},sessions:[session],workspaces:[],selectedSessionId:sessionId,canvas:{open:false},canvasWorkspace:{views:[]}};
+ const state={client:{hostInstanceId:'f-host'},view,settings:{},sessions:[session],workspaces:[],selectedSessionId:sessionId,selectedWorkspaceId:'f-workspace',canvasArtifacts:artifactRows,canvas:{open:false},canvasWorkspace:{views:[]}};
  const peer=usePeerPreview(state,dispatch);
  let body;
  // Canvas ResourceView keys its live inspector renderer by immutable resourceId.
@@ -140,7 +180,36 @@ function Fixture(){
  }else if(kind==='dependency.interim'){
   const data={sessionId,detailsDeferred:variant==='earlier-updates',turns:[{id:'f-turn',status:variant==='working-update'?'running':'completed',startedAt:1,...(variant==='working-update'?{}:{endedAt:2}),...(variant==='earlier-updates'?{detailRevision:1}:{})}],nodes:[]};
   const row={id:'interim:f-generation',interim:true,items:[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]};
-  body=<WorkTimeline row={row} items={[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/>;
+  // The compact one-line receipt owns completed collapsed groups; the expanded
+  // work card is the deliberate reader choice and keeps the bordered body. The
+  // compact variants render inside the real .a-messages flex column that the
+  // #amp-one root now provides (a-chat-shell/a-approachable-shell, as in
+  // production main.jsx), with the main-refresh.css row gap applied. A
+  // descendant shell wrapper would shadow the #amp-one selector and measure a
+  // block instead, so none is used here.
+  if(variant==='compact'||variant==='compact-spacing'||variant==='compact-many'||variant.startsWith('folding.')){
+   const many=variant==='compact-many',items=many?[{turnId:'f-turn'},...Array.from({length:4},(_,i)=>({message:{id:'f-interim-'+i,text:'Earlier synthetic interim '+(i+1)+' Ω'}}))]:row.items;
+   body=<div className="a-messages"><WorkTimeline row={row} items={items} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/><p className="a-final-answer">Final synthetic answer Ω</p></div>;
+  }
+  else body=<WorkTimeline row={row} items={[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/>;
+ }else if(kind==='outputs'||kind?.startsWith('outputs.')){
+  // Real ConversationWork with the collapsed interim receipt, so the folded
+  // updates render exactly as production folds them: one data-interim-output
+  // wrapper per settled update, each with InlineMedia + ArtifactLinks.
+  const data={sessionId,detailsDeferred:false,turns:[{id:'f-turn',status:'completed',startedAt:1,endedAt:2}],nodes:[]};
+  // Real interim responses: each settled update carries the host-qualified
+  // response envelope, so folding, the compact receipt and the retained output
+  // wrappers all follow the production path rather than a preset row.
+  const interimMessage=id=>({id,role:'assistant',source:'amplifier',generationId:'f-generation',
+   text:'Earlier synthetic interim '+id.slice(-1)+' Ω',
+   response:{version:1,status:'completed',phase:'interim',generationId:'f-generation',finalMessageIds:['f-final']}});
+  const row={id:'interim:f-generation',interim:true,items:[{turnId:'f-turn'},
+   ...['f-interim-0','f-interim-1'].map(id=>({message:interimMessage(id)}))]};
+  body=<div className="a-messages">
+   <ConversationWork row={row} data={data} state={state} act={dispatch} dispatch={dispatch}
+    session={{id:sessionId,mediaRevision:1,linkedMediaAvailable:true}} working={false}/>
+   <p className="a-final-answer">Final synthetic answer Ω</p>
+  </div>;
  }else if(kind==='detail.payload'){
   const text=variant==='lines-28'?Array.from({length:28},(_,i)=>'Synthetic line '+(i+1)).join('\n'):variant==='characters-4200'?'Ω'.repeat(4200):JSON.stringify({synthetic:'Ω',nested:{value:23}});
   const node={phase:'completed',tool:'apply_patch',input:{patch:'*** Begin Patch\n*** Update File: /synthetic/f.txt\n@@\n-before Ω\n+after Ω\n*** End Patch'},output:{success:true}};
@@ -163,7 +232,7 @@ function Fixture(){
   const index=view.subagentHistory?.index||0,filter=view.subagentHistory?.filter||'',items=variant==='empty'?[]:variant==='filter-Unicode'&&filter?[{id:'f-child-Ω',title:'Research Ω'}]:variant==='51-two-pages'?Array.from({length:index===0?50:1},(_,i)=>({id:'f-child-'+(index*50+i),title:'Research child '+(index*50+i)})):[{id:'f-child-'+index,title:'Research child '+index}];
   body=<SubagentHistory state={{...state,browserResources:['selectedContext','subagentNavigation'],view:{...view,subagentHistory:{sessionId,filter,index}},subagentNavigation:{items,total:variant==='51-two-pages'?51:items.length,unfilteredTotal:51,index:variant==='pending'?index+1:index,pages:variant==='51-two-pages'?2:1,start:index*50,end:index*50+items.length,scope:{sessionId,filter,index:variant==='pending'?index+1:index}}}} session={session} act={dispatch}/>;
  }
- return <ShellContext.Provider value={{composition:{presentation}}}><div id="amp-one" data-interface-detail={presentation.interfaceDetail} data-density="comfortable" style={{padding:12,maxWidth:900,margin:'auto'}}>
+ return <ShellContext.Provider value={{composition:{presentation}}}><div id="amp-one" className="a-chat-shell a-approachable-shell" data-work-surface="chat" data-interface-detail={presentation.interfaceDetail} data-density="comfortable" style={{padding:12,maxWidth:900,margin:'auto'}}>
   <p>Synthetic package F · no host execution</p><input aria-label="Outside private draft" defaultValue="UNSENT DRAFT Ω"/>
   <main aria-label="F consumer" style={{minHeight:1}}>{mounted&&<React.Fragment key={'mount-'+view.fixtureMount}>{body}</React.Fragment>}</main>
   <button onClick={()=>setSessionId('f-chat-new')}>Fixture: change session</button><button onClick={()=>setMounted(value=>!value)}>Fixture: mount toggle</button>

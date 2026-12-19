@@ -16,7 +16,7 @@ export function foldInterimRows(rows,data,enabled,{deferred=new Set(),revealId=n
  let group=null;
  const compatible=(items,response)=>items.every(item=>{
   const turn=turns.get(item.turnId);
-  return turn&&!isRunning(turn)&&!['failed','error','cancelled','interrupted'].includes(turn.phase||turn.status)&&
+  return turn&&!isRunning(turn)&&!['failed','error','cancelled','interrupted','stopped'].includes(turn.phase||turn.status)&&
    response.inputIds?.includes(turn.originalTurnId||turn.id);
  });
  for(const row of rows){
@@ -65,4 +65,19 @@ export function retainInterimIds(rows,previous=[]){
 
 export function groupForMessage(rows,id){
  return rows.find(row=>(row.interim||row.voiceWork)&&row.items.some(item=>item.message&&(item.message.id===id||item.message.nativeMessageId===id)));
+}
+
+// A collapsed interim group is a one-line receipt: its updates are hidden by
+// the user's preference, so their prose must not reserve layout height. Only a
+// fully settled group qualifies -- any streaming message, any referenced turn
+// that cannot be resolved, or any running/failed turn keeps the full card so a
+// live or error state is never hidden inside a collapsed receipt.
+const INTERIM_COMPACT_FAILURES=new Set(['failed','error','cancelled','interrupted','stopped']);
+export function interimCompact(data,items){
+ const turns=items.filter(item=>item.turnId).map(item=>data.turns.find(turn=>turn.id===item.turnId));
+ const messages=items.filter(item=>item.message);
+ if(messages.length===0||messages.some(item=>item.message.streaming))return false;
+ // An unresolved referenced turn means the group is not fully settled.
+ if(turns.some(turn=>!turn))return false;
+ return !turns.some(turn=>isRunning(turn)||INTERIM_COMPACT_FAILURES.has(turn.status||turn.phase));
 }

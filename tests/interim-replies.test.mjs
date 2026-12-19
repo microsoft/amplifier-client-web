@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {foldInterimRows,interimResponse,interimOpen,groupForMessage,retainInterimIds} from '../src/interim-replies.js';
+import {foldInterimRows,interimResponse,interimOpen,groupForMessage,retainInterimIds,interimCompact} from '../src/interim-replies.js';
 import {conversationWorkRows,turnPlacements,combinedWork} from '../src/timeline-data.js';
 import {withArtifactRows} from '../src/artifact-placement.js';
+import {voiceWorkRows} from '../src/voice-work-rows.js';
 
 const response={version:1,generationId:'g',status:'completed',phase:'interim',finalMessageIds:['final','final-2'],inputIds:['input'],anchorMessageId:'user'};
 const message=(id,extra={})=>({id,role:'assistant',generationId:'g',text:id,...extra});
@@ -26,6 +27,51 @@ test('completion moves updates and work into one mixed group; multipart finals a
  assert.deepEqual(folded.filter(row=>row.kind==='message').map(row=>row.id),['user','final','final-2']);
  assert.equal(folded.at(-2).items[0].turnId,'input@final-2');
  assert.equal(combinedWork(group.items.filter(i=>i.turnId).map(i=>data.turns.find(t=>t.id===i.turnId)),100).usage.totalTokens,30);
+});
+test('collapsed completed groups qualify for the one-line compact receipt; running or failing work does not',()=>{
+ const {rows,data}=fixture(),group=foldInterimRows(rows,data,true).find(row=>row.interim);
+ assert.equal(interimCompact(data,group.items),true);
+ assert.equal(interimCompact(data,[{message:{id:'x'}}]),true);
+ assert.equal(interimCompact(data,[]),false);
+ assert.equal(interimCompact(data,[{message:{id:'x',streaming:true}}]),false);
+ // Voice provenance keeps the progress message out of the plain interim fold;
+ // the interim fold then reports no group, and compact never sees live work.
+ const input='voice:call:request';
+ const voiceBackend=(id,extra={})=>({id,role:'assistant',source:'amplifier',via:'call',inputId:input,text:id,...extra});
+ const voiceTurn=(anchor,extra={})=>({id:input+'@'+anchor,originalTurnId:input,inputId:input,anchorMessageId:anchor,
+  phase:'completed',startedAt:1,endedAt:3,aggregateUsage:{calls:1,totalTokens:10},...extra});
+ // The running case exercises a live voice row; the failed case the same row
+ // with a failed voice turn. Both must stay out of the plain interim fold.
+ {
+  const turns=[voiceTurn('user'),voiceTurn('update',{phase:'running',endedAt:undefined})],data={turns,nodes:[]};
+  const live=voiceWorkRows(conversationWorkRows([{id:'user',role:'user'},voiceBackend('update')],turnPlacements([{id:'user',role:'user'},voiceBackend('update')],data)),data,null);
+  assert.equal(foldInterimRows(live,data,true).some(row=>row.interim),false,'running voice work is not interim work');
+ }
+ {
+  const turns=[voiceTurn('user'),voiceTurn('update',{phase:'failed'})],data={turns,nodes:[]};
+  const live=voiceWorkRows(conversationWorkRows([{id:'user',role:'user'},voiceBackend('update')],turnPlacements([{id:'user',role:'user'},voiceBackend('update')],data)),data,null);
+  assert.equal(foldInterimRows(live,data,true).some(row=>row.interim),false,'failed voice work is not interim work');
+ }
+});
+test('interimCompact gate rejects streaming, unresolved, running and failed groups directly',()=>{
+ const turn=(id,extra={})=>({id,phase:'completed',startedAt:1,endedAt:2,...extra});
+ const settled=[{turnId:'t1'},{message:{id:'m1'}}];
+ // A fully settled group with all referenced turns resolved and completed.
+ assert.equal(interimCompact({turns:[turn('t1')]},settled),true);
+ // Any streaming message keeps the full card.
+ assert.equal(interimCompact({turns:[turn('t1')]},[{turnId:'t1'},{message:{id:'m1',streaming:true}}]),false);
+ // An unresolved referenced turn is not fully settled.
+ assert.equal(interimCompact({turns:[]},[{turnId:'missing'},{message:{id:'m1'}}]),false);
+ // Running work is not collapsed into a receipt.
+ assert.equal(interimCompact({turns:[turn('t1',{phase:'running',endedAt:undefined})]},settled),false);
+ // Failed-family and stopped states are never collapsed.
+ for(const phase of ['failed','error','cancelled','interrupted','stopped'])
+  assert.equal(interimCompact({turns:[turn('t1',{phase})]},settled),false,phase+' is not collapsed');
+ // status takes precedence over phase, matching timeline-data ordering.
+ assert.equal(interimCompact({turns:[turn('t1',{status:'completed',phase:'failed'})]},settled),true);
+ assert.equal(interimCompact({turns:[turn('t1',{status:'stopped'})]},settled),false);
+ // No messages never qualifies.
+ assert.equal(interimCompact({turns:[turn('t1')]},[{turnId:'t1'}]),false);
 });
 test('without confirmed provenance idle and later work never qualify a message',()=>{
  for(const extra of [{},{partial:true,response},{streaming:true,response},{response:{...response,status:'failed'}},

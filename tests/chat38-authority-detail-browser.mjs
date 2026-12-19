@@ -157,14 +157,164 @@ add('dependency.wait',['empty','partial','abandoned','completed','working','wron
  if(variant==='partial'){await native(summary('Waiting'));await expect(root()).toContainText('More references are not shown')}
  await native(button('Synthetic helper Ω'));assert.deepEqual((await effects('session.select')).at(-1).args,{id:'f-dependency'});assert.equal((await effects()).filter(row=>row.action.includes('resume')).length,0);
 });
-add('dependency.interim',['hidden-interim','earlier-updates','completed-update','working-update'],async variant=>{
- const node=root().locator('.a-work-group>.a-execution-turn-line');await native(node);await expect(root()).toContainText('Earlier synthetic interim Ω');
+add('dependency.interim',['hidden-interim','earlier-updates','completed-update','working-update','compact','compact-spacing','compact-many'],async variant=>{
+ if(variant==='compact'||variant==='compact-spacing'||variant==='compact-many'){
+  // A completed collapsed group is one compact receipt line, not a prose card.
+  // The receipt is the same section/button element used when expanded, so the
+  // disclosure trigger never remounts and keeps focus across both toggles.
+  // The disclosure trigger is the same button element in both states; only the
+  // compact modifiers come and go. Scope the trigger to the persistent work
+  // group so it survives the toggle, and scope the collapsed receipt by the
+  // modifier for the collapsed-only assertions below.
+  const trigger=root().locator('.a-work-group').locator('button.a-execution-turn-line');
+  const collapsedGroup=root().locator('.a-work-group.a-interim-collapsed');
+  const collapsedTrigger=root().locator('.a-work-group.a-interim-collapsed button.a-execution-turn-line.a-interim-summary');
+  await expect(collapsedGroup).toHaveCount(1);
+  await expect(collapsedTrigger).toHaveCount(1);
+  await expect(trigger).toHaveAttribute('aria-expanded','false');
+  await expect(trigger).toHaveAttribute('aria-controls',/.+/);
+  // The receipt is one muted work line with the update count; the folded
+  // prose itself reserves no collapsed height.
+  await expect(trigger).toContainText(variant==='compact-many'?'4 updates':'1 update');
+  await expect(root()).not.toContainText('Earlier synthetic interim');
+  await expect(page.locator('.a-work-group-items')).toHaveCount(0);
+  if(variant==='compact-spacing'||variant==='compact-many'){
+   const box=await collapsedTrigger.boundingBox();
+   assert.ok(box&&box.height<=44,`Collapsed interim receipt reserves ${box?.height}px; expected one compact line`);
+   const styles=await collapsedTrigger.evaluate(node=>{const value=getComputedStyle(node);return {padding:parseFloat(value.paddingTop)+parseFloat(value.paddingBottom),border:parseFloat(value.borderTopWidth)}});
+   assert.ok(styles.padding<=16,`Summary vertical padding totals ${styles.padding}px`);
+   assert.equal(styles.border,0,'Summary must not draw a card border');
+  }
+  if(variant==='compact-many'){
+   // The receipt sits inside the real production flex column: #amp-one carries
+   // a-chat-shell/a-approachable-shell (reference.css makes .a-messages a flex
+   // column and main-refresh.css sets its 24px row gap), so the collapsed card
+   // is one flex child and the final answer is the next. Assert the computed
+   // layout directly, then measure receipt-bottom to answer-top so a cumulative
+   // blank band (extra flex children, or a tall collapsed card) cannot pass.
+   const layout=await collapsedTrigger.evaluate(receipt=>{
+    const list=receipt.closest('.a-messages');const value=getComputedStyle(list);
+    return {display:value.display,flexDirection:value.flexDirection,rowGap:parseFloat(value.rowGap)||0,children:list.children.length};
+   });
+   assert.equal(layout.display,'flex',`.a-messages must be the real flex column, got ${layout.display}`);
+   assert.equal(layout.flexDirection,'column',`.a-messages must stack vertically, got ${layout.flexDirection}`);
+   assert.ok(layout.rowGap>=18&&layout.rowGap<=32,`.a-messages row gap is ${layout.rowGap}px; expected the production 24px flex gap`);
+   const gap=await collapsedTrigger.evaluate(receipt=>{const list=receipt.closest('.a-messages');const answer=list.querySelector('.a-final-answer');const r=receipt.getBoundingClientRect(),a=answer.getBoundingClientRect();return a.top-r.bottom});
+   // One flex child (the collapsed receipt) plus one flex gap; a collapsed card
+   // that still reserved prose height or extra children would add a blank band.
+   assert.ok(gap<=48,`Receipt-to-answer gap is ${gap}px; expected one flex gap, not a cumulative blank band`);
+   assert.ok(gap>=layout.rowGap,`Receipt-to-answer gap ${gap}px is below the ${layout.rowGap}px flex gap; children are not laid out in the column`);
+  }
+  // Expanding opens the full work card: the compact modifiers are removed and
+  // the section is the same persistent .a-work-group, so focus stays on trigger.
+  await native(trigger);await expect(root()).toContainText('Earlier synthetic interim');
+  await expect(root().locator('.a-work-group')).toHaveCount(1);
+  await expect(collapsedGroup).toHaveCount(0);
+  await expect(trigger).toHaveAttribute('aria-expanded','true');
+  await expect(page.locator('.a-work-group-items').first()).toBeVisible();
+  await expect(trigger).toBeFocused();
+  // Collapsing restores the one-line compact receipt on the same element.
+  await native(trigger);
+  await expect(root()).not.toContainText('Earlier synthetic interim');
+  await expect(collapsedGroup).toHaveCount(1);
+  await expect(collapsedTrigger).toHaveCount(1);
+  await expect(trigger).toHaveAttribute('aria-expanded','false');
+  await expect(trigger).toBeFocused();
+  return {status:'PASS',note:'Compact receipt expands to the full work card and collapses back, keeping focus.'};
+ }
+ // Completed collapsed groups render the compact receipt; the full work card
+ // header appears only after the reader expands it. Running groups keep the
+ // live card header without folding.
+ const summary=root().locator('.a-work-group.a-interim-collapsed button.a-execution-turn-line.a-interim-summary');
+ if(variant==='working-update'){
+  const node=root().locator('.a-work-group>.a-execution-turn-line');await native(node);await expect(root()).toContainText('Earlier synthetic interim Ω');
+  await native(node);
+  await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(node).toBeFocused();
+  return;
+ }
+ await expect(summary).toHaveCount(1);
+ await native(summary);await expect(root()).toContainText('Earlier synthetic interim Ω');
  if(variant==='earlier-updates'){
   await expect(root().locator('[data-node-id="f-current-step"]')).toBeVisible();await native(button('Load earlier steps'));await expect(root().locator('[data-node-id="f-old-step"]')).toBeVisible();
   assert.ok((await evidence()).reads.some(row=>row.query?.before==='f-before-step'));
  }
+ const node=root().locator('.a-work-group>.a-execution-turn-line').first();
  await native(node);
- await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(node).toBeFocused();
+ await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(summary).toHaveCount(1);
+ await expect(node).toBeFocused();
+});
+add('outputs.folding',['collapsed','expanded'],async variant=>{
+ // Real ConversationWork (not a bare WorkTimeline): the collapsed receipt must
+ // keep each folded update's data-interim-output wrapper alive as its own flex
+ // child, with InlineMedia and ArtifactLinks rendering inside. Expanding opens
+ // the work card and re-homes the output wrappers inside it, exactly as
+ // production folds.
+ const outputs=root().locator('[data-interim-output]');
+ await expect(outputs).toHaveCount(2);
+ const receipt=root().locator('.a-work-group.a-interim-collapsed button.a-execution-turn-line.a-interim-summary');
+ await expect(receipt).toHaveCount(1);
+ // Each folded update keeps its own output wrapper: retained media renders
+ // through the real InlineMedia path and the saved document through ArtifactLinks.
+ // The media figure must reach a terminal, non-error state: on a host with
+ // ImageDecoder (the production surface) that is 'ready' via the real
+ // GifPlayer decode; without ImageDecoder the component's documented
+ // unsupported path renders 'error' with the download retained. A figure
+ // stuck in 'loading', or an error while a decoder exists, fails the case.
+ await expect(outputs.nth(0)).toContainText('Synthetic retained GIF');
+ const figure=outputs.nth(0).locator('figure[data-media-id="f-media-f-interim-0"]');
+ await expect(figure).toBeVisible();
+ const decoderPresent=await page.evaluate(()=>typeof globalThis.ImageDecoder!=='undefined');
+ await expect(figure).toHaveAttribute('data-media-state',decoderPresent?'ready':'error',{timeout:4500});
+ if(decoderPresent)await expect(figure.locator('figcaption')).toContainText('Synthetic retained GIF');
+ // The saved document belongs to the first folded update's output wrapper.
+ await expect(outputs.nth(0)).toContainText('Synthetic decision document');
+ await expect(outputs.nth(0).locator('[data-artifact-id="f-artifact-doc"]')).toBeVisible();
+ // The wrappers are direct children of the real .a-messages flex column: the
+ // compact receipt plus one wrapper per folded update plus the final answer.
+ const layout=await outputs.first().evaluate(node=>{
+  const list=node.closest('.a-messages'),value=getComputedStyle(list);
+  return {display:value.display,flexDirection:value.flexDirection,rowGap:parseFloat(value.rowGap)||0,children:list.children.length,parentIsList:[...list.children].includes(node)};
+ });
+ assert.equal(layout.display,'flex',`.a-messages must be the real flex column, got ${layout.display}`);
+ assert.equal(layout.flexDirection,'column',`.a-messages must stack vertically, got ${layout.flexDirection}`);
+ assert.ok(layout.rowGap>=18&&layout.rowGap<=32,`.a-messages row gap is ${layout.rowGap}px; expected the production 24px flex gap`);
+ assert.ok(layout.parentIsList,'Folded output wrappers must be direct children of .a-messages');
+ assert.equal(layout.children,4,'Expected receipt + 2 folded outputs + final answer as flex children');
+ // The receipt-to-first-output gap stays a single flex gap: no cumulative
+ // blank band between the collapsed card and the retained outputs.
+ const gap=await receipt.evaluate(node=>{const first=node.closest('.a-messages').querySelector('[data-interim-output]');return first.getBoundingClientRect().top-node.getBoundingClientRect().bottom});
+ assert.ok(gap>=layout.rowGap&&gap<=48,`Receipt-to-output gap is ${gap}px; expected one flex gap`);
+ // Media discovery flows through the real InlineMedia transport: the in-page
+ // shim answers /api/outputs/media per folded update (the harness route blocks
+ // /api/ before the wire). Playback reporting (outputs.mediaReport) goes over
+ // POST /api/actions, which this fixture's dispatch stub does not transport;
+ // the terminal media-state assertion above covers the figure lifecycle
+ // instead (ready with a decoder, documented unsupported error without).
+ await expect.poll(async()=>(await evidence()).reads.some(row=>row.path==='/api/outputs/media'),4000).toBe(true);
+ const reads=(await evidence()).reads.filter(row=>row.path==='/api/outputs/media').map(row=>row.query.messageId);
+ assert.ok(reads.includes('f-interim-0')&&reads.includes('f-interim-1'),'Both folded updates report retained media: '+JSON.stringify(reads));
+ // Expand and collapse through the work group's persistent trigger button so
+ // focus survives the toggle (same pattern as dependency.interim compact).
+ const trigger=root().locator('.a-work-group').locator('button.a-execution-turn-line');
+ await native(trigger);
+ await expect(root()).toContainText('Earlier synthetic interim');
+ await expect(root().locator('.a-work-group.a-interim-collapsed')).toHaveCount(0);
+ await expect(outputs).toHaveCount(2);
+ await expect(root().locator('.a-work-group [data-interim-output]')).toHaveCount(2);
+ // Re-homed figures keep their terminal media state through the toggle.
+ await expect(figure).toHaveAttribute('data-media-state',decoderPresent?'ready':'error',{timeout:4500});
+ if(variant==='expanded'){
+  await expect(receipt).toHaveCount(0);
+  await expect(root().locator('.a-work-group .a-execution-turn-line')).toHaveCount(1);
+  await expect(trigger).toBeFocused();
+ }else{
+  await native(trigger);
+  await expect(root()).not.toContainText('Earlier synthetic interim');
+  await expect(root().locator('.a-work-group.a-interim-collapsed')).toHaveCount(1);
+  await expect(receipt).toHaveCount(1);
+  await expect(trigger).toBeFocused();
+ }
+ return {status:'PASS',note:'ConversationWork keeps folded interim outputs mounted through expand/collapse with media and artifact wrappers.'};
 });
 add('detail.payload',['raw-JSON','patch-diff','lines-28','characters-4200','copy-denied'],async variant=>{
  if(variant==='copy-denied')await page.evaluate(()=>{window.fDenyClipboard=true});
@@ -216,7 +366,11 @@ add('peer.subagents',['empty','pending','51-two-pages','filter-Unicode','missing
 });
 try{
  vite=await finiteServer({port:43911});
- browser=await chromium.launch({headless:true,executablePath:'/usr/bin/chromium',args:['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage']});
+ // Sandboxed hosts pin the system browser with hardened single-process flags;
+ // other machines fall back to the Playwright-managed chromium, unmodified.
+ const fArgs=['--single-process','--no-zygote','--no-sandbox','--disable-dev-shm-usage'];
+ const fPath=process.env.F_CHROMIUM||((process.env.F_SANDBOXED==='true'||process.env.F_SANDBOXED==='1')?'/usr/bin/chromium':null);
+ browser=await chromium.launch({headless:true,...(fPath?{executablePath:fPath,args:fArgs}:{})});
  page=await browser.newPage({viewport:{width:Number(process.env.F_WIDTH||390),height:1100},reducedMotion:'reduce',acceptDownloads:true});page.setDefaultTimeout(4500);page.on('pageerror',error=>report.pageErrors.push(error.message));
  await page.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url()),allowed=url.origin==='http://127.0.0.1:43911'&&!url.pathname.startsWith('/api/');
@@ -235,7 +389,7 @@ try{
    const result=await spec.run(spec.variant);Object.assign(entry,result||{status:'PASS'});entry.observed=await evidence();entry.dom=(await root().innerText()).slice(0,18000);
    await expect(page.getByLabel('Outside private draft')).toHaveValue('UNSENT DRAFT Ω');
    entry.geometry=await root().evaluate(node=>({clientWidth:node.clientWidth,scrollWidth:node.scrollWidth,horizontalOverflow:node.scrollWidth>node.clientWidth+1}));
-  }catch(error){entry.status='FAIL';entry.error=error.message;entry.dom=(await page.locator('body').innerText()).slice(0,22000);entry.observed=await evidence().catch(()=>null)}
+  }catch(error){entry.status='FAIL';entry.error=error.message;entry.dom=(await page.locator('body').innerText()).slice(0,22000);entry.observed=await evidence().catch(()=>null);entry.pageErrors=await page.evaluate(()=>window.fErrors||[]).catch(()=>[])}
   await writeFile(out+'/report.json',JSON.stringify(report,null,2)+'\n');console.log(entry.status+' '+entry.id+(entry.error?' '+entry.error.split('\n')[0]:''));
  }
 }finally{
