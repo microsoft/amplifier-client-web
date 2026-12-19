@@ -139,6 +139,7 @@ export function attachClient(signal){
 // Host response time anchors live elapsed displays even when a device clock differs.
 let hostClock;
 export function hostNow(){return hostClock?hostClock.seconds+(performance.now()-hostClock.received)/1000:Date.now()/1000}
+export function resetHostClock(){hostClock=undefined}
 const actionTimings=[];
 export function recordActionTiming(action,queuedAt,startedAt){
  if(!/^[a-z][a-z0-9_.]{0,79}$/.test(action))return;

@@ -23,6 +23,14 @@ export function newestMessageIds(messages){
  return new Set(latest.values());
 }
 
+export function messageChannelLabel(message,{voiceWork=false,outbox=false,attribution=null}={}){
+ const via=typeof message?.via==='string'?message.via.trim():'';
+ if(!via||voiceWork||outbox)return null;
+ if(via.toLowerCase()==='chat')return null;
+ if(via==='peer'&&attribution)return null;
+ return via==='observation'?'Background follow-up':`via ${via}`;
+}
+
 export function outboxMessagePresentation(message){
  if(message?.role!=='assistant'||message.via!=='owner_outbox')return null;
  const labels={briefing:'Briefing',decision:'Decision',interrupt:'Notice',fyi:'Notice'};
@@ -169,6 +177,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  if(m.observation)return null;
  if(isPeerMessage(m))return <PeerMessage message={m} session={session} state={state} act={act} dispatch={dispatch} date={date} label={label} attribution={attribution} newest={newest}/>;
  const voiceWork=isVoiceWorkMessage(m);
+ const channel=messageChannelLabel(m,{voiceWork,outbox,attribution});
  const content=<>
   <div className="a-message-body" ref={messageBody}>
   {outbox&&<div className="a-outbox-message-header"><span className="a-outbox-kind" data-outbox-kind={m.outboxKind||'notice'}>{outbox.label}</span>{outbox.title&&<strong className="a-outbox-title">{outbox.title}</strong>}{outbox.untrusted&&<span className="a-outbox-untrusted">Untrusted external content</span>}</div>}
@@ -199,7 +208,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
 
    {(copied?.status==='ready'||localCopied)&&<span role="status" className="a-copy-result success">Copied Markdown</span>}
    {copied?.status==='error'&&<span role="alert" className="a-copy-result error"><AlertCircle/>{copied.message||'Could not copy'}</span>}
-   {!voiceWork&&m.via&&!outbox&&!(m.via==='peer'&&attribution)&&<span className="a-message-channel">{m.via==='observation'?'Background follow-up':`via ${m.via}`}</span>}
+   {channel&&<span className="a-message-channel">{channel}</span>}
    {!voiceWork&&date&&<time className="a-message-date" aria-label={date.full} dateTime={date.iso}>{date.text}</time>}
   </div>}
  </>;

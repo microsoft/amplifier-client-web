@@ -6,7 +6,18 @@ export function timestamp(value){
 }
 export function formatElapsed(milliseconds){
  const seconds=Math.max(0,Math.floor(milliseconds/1000));
- return seconds<60?`${seconds}s`:`${Math.floor(seconds/60)}m ${String(seconds%60).padStart(2,'0')}s`;
+ const hours=Math.floor(seconds/3600),minutes=Math.floor((seconds%3600)/60),secs=seconds%60;
+ const pad=n=>String(n).padStart(2,'0');
+ return hours>0?`${hours}:${pad(minutes)}:${pad(secs)}`:`${minutes}:${pad(secs)}`;
+}
+export function formatElapsedLabel(milliseconds){
+ const seconds=Math.max(0,Math.floor(milliseconds/1000));
+ const hours=Math.floor(seconds/3600),minutes=Math.floor((seconds%3600)/60),secs=seconds%60;
+ const parts=[];
+ if(hours)parts.push(`${hours} ${hours===1?'hour':'hours'}`);
+ if(minutes)parts.push(`${minutes} ${minutes===1?'minute':'minutes'}`);
+ if(secs||!parts.length)parts.push(`${secs} ${secs===1?'second':'seconds'}`);
+ return `Working for ${parts.join(', ')}`;
 }
 const terminalJobs={'job.returned':'completed','job.failed':'error','job.cancelled':'cancelled'};
 export function visibleWorkers(workers=[]){
@@ -56,10 +67,13 @@ export function liveActivity(session,now=Date.now()){
  else {label=session.streaming?'Writing a response…':'Composing a response…';phase='composing'}
  if(source?.phase)phase=source.phase;
  if(typeof source?.label==='string'&&source.label.trim())label=source.label;
+ const currentTurn=(session.execution?.turns||[]).find(turn=>turn.id&&turn.id===session.execution?.currentTurnId);
  const lastUser=[...(session.messages||[])].reverse().find(m=>m.role==='user');
- const startedAt=timestamp(source?.startedAt)||timestamp(lastUser?.createdAt)||Math.min(...tools.map(t=>timestamp(t.startedAt)).filter(Boolean));
- const elapsed=Number.isFinite(startedAt)?formatElapsed(now-startedAt):null;
+ const startedAt=timestamp(source?.startedAt)||timestamp(currentTurn?.startedAt)||timestamp(lastUser?.createdAt)||Math.min(...tools.map(t=>timestamp(t.startedAt)).filter(Boolean));
+ const elapsedMs=Number.isFinite(startedAt)?now-startedAt:null;
+ const elapsed=elapsedMs!==null?formatElapsed(elapsedMs):null;
+ const elapsedLabel=elapsedMs!==null?formatElapsedLabel(elapsedMs):null;
  const toolLabels=[...counts].map(([name,count])=>count>1?`${name} × ${count}`:name);
  if(!lastTool&&source?.lastEvent?.tool)lastTool=source.lastEvent.tool;
- return {phase,label,elapsed,toolLabels,workerCount:workers.length,lastTool:tools.length?null:lastTool};
+ return {phase,label,elapsed,elapsedLabel,toolLabels,workerCount:workers.length,lastTool:tools.length?null:lastTool};
 }

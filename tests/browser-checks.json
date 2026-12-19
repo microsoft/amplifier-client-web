@@ -432,6 +432,11 @@
       "id": "transcript-overflow-lifecycle",
       "command": ["node", "tests/transcript-overflow-lifecycle-browser.mjs"],
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/transcript-overflow-lifecycle"}
+    },
+    {
+      "id": "live-activity-provenance",
+      "command": ["node", "tests/live-activity-provenance-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/live-activity-provenance"}
     }
   ]
 }

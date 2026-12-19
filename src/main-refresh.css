@@ -118,7 +118,7 @@
 #amp-one.a-approachable-shell .a-live-activity>div{flex:1;min-width:0}
 #amp-one.a-approachable-shell .a-live-activity strong{display:block;overflow-wrap:anywhere}
 #amp-one.a-approachable-shell .a-live-activity .a-activity-pulse{margin-top:9px}
-#amp-one.a-approachable-shell .a-live-activity .a-activity-elapsed{padding-top:2px}
+#amp-one.a-approachable-shell .a-live-activity .a-activity-elapsed{padding-top:2px;font-size:var(--a-text-xs,12px);font-variant-numeric:tabular-nums;flex-shrink:0;white-space:nowrap;color:var(--a-muted)}
 @container conversation (max-width:520px){#amp-one.a-approachable-shell :is(.a-live-activity,.a-dependency-waiting){width:calc(100% - 28px)}}
 
 /* Transparent tracks keep scroll affordances without permanent opaque rails.
