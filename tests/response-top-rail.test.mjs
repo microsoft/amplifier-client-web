@@ -185,7 +185,7 @@ test('switches to top-center pill on narrow panes, tight gutters, or coarse poin
 });
 
 test('clears wide breakout tables by shifting spine outside table or falling back to pill',()=>{
- // Body at left=200, wide table breaks out to left=120 -> plenty of gutter (120 - 5 = 115 >= 30) -> spine at 90.
+ // Body at left=200, wide table breaks out to left=120 -> plenty of gutter (120 - 5 = 115 >= 26) -> spine at 94.
  const shiftedMsg=makeAssistant({
   id:'a-wt-ok',top:0,height:1600,left:200,width:960,
   wideTables:[{top:300,height:400,left:120,width:1120}],
@@ -223,12 +223,12 @@ test('respects visible ConversationRail clearance and 5px edge margin for focus 
  assert.equal(edgeTarget?.mode,'spine');
  assert.equal(edgeTarget?.spineInlineStart,SPINE_EDGE_MARGIN_PX);
 
- // Pill clears a pinned sticky table header at the top of .a-messages.
- const pinnedHead={isConnected:true,closest:()=>null,getBoundingClientRect:()=>({top:0,bottom:38,height:38,width:500})};
+ // Pill clears a pinned sticky table header cell (thead th) at the top of .a-messages.
+ const pinnedHeadCell={isConnected:true,closest:()=>null,getBoundingClientRect:()=>({top:0,bottom:38,height:38,width:120})};
  const pillMsg=makeAssistant({id:'a-pin',top:0,height:1400,left:20,width:500});
  const pinnedPane=makePane({width:540,height:500,messages:[pillMsg],scrollTop:400});
  pinnedPane.pane.dataset={stickyHeaderPinned:'true'};
- pinnedPane.pane.querySelector=sel=>sel.includes('data-sticky-pinned="true"')?pinnedHead:null;
+ pinnedPane.pane.querySelector=sel=>sel.includes('data-sticky-pinned="true"] thead th')?pinnedHeadCell:null;
  const pinnedTarget=measureClippedAssistantResponse(pinnedPane.pane);
  assert.equal(pinnedTarget?.mode,'pill');
  assert.equal(pinnedTarget?.pillTop,46);

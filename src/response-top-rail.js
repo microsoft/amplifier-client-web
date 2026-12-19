@@ -12,7 +12,7 @@ const PILL_TOP_INSET_PX=10;
 
 const ASSISTANT_SELECTOR='article.a-message.a-assistant';
 const WIDE_TABLE_SELECTOR='.a-table-frame[data-wide="true"]';
-const PINNED_TABLE_THEAD_SELECTOR='.a-table-frame[data-sticky-header="true"][data-sticky-pinned="true"] thead';
+const PINNED_TABLE_HEADER_CELL_SELECTOR='.a-table-frame[data-sticky-header="true"][data-sticky-pinned="true"] thead th';
 
 function isVisibleElement(node,view){
  if(!node||node.isConnected===false)return false;
@@ -60,9 +60,9 @@ function visibleRailClearance(viewport,viewportRect,rtl,view){
 
 function pinnedHeaderBottomOffset(pane,viewportRect,paneRect,view){
  if(pane.dataset?.stickyHeaderPinned!=='true'||typeof pane.querySelector!=='function')return 0;
- const thead=pane.querySelector(PINNED_TABLE_THEAD_SELECTOR);
- if(!thead||!isVisibleElement(thead,view))return 0;
- const rect=thead.getBoundingClientRect?.();
+ const cell=pane.querySelector(PINNED_TABLE_HEADER_CELL_SELECTOR);
+ if(!cell||!isVisibleElement(cell,view))return 0;
+ const rect=cell.getBoundingClientRect?.();
  if(!rect||rect.height<=0||rect.bottom<=paneRect.top)return 0;
  return Math.max(0,Math.ceil(rect.bottom-viewportRect.top));
 }

@@ -210,7 +210,7 @@ try{
  await page.locator('.a-response-spine-track').click();
  await expect(rail).toHaveCount(0);
 
- // 3. Short response (~220px, fits on screen) scrolled partway off-screen with >64px still visible stays hidden!
+ // 3. Short response (~256px, fits on screen) scrolled partway off-screen with >64px still visible stays hidden!
  await pane.evaluate(el=>{
   const a=el.querySelector('article[data-message-id="a-1"]');
   el.scrollTop=a.offsetTop+70;
@@ -220,11 +220,13 @@ try{
   const p=el.getBoundingClientRect(),a=el.querySelector('article[data-message-id="a-1"]').getBoundingClientRect();
   return p.top-a.top>48&&a.bottom-p.top>80&&a.height<p.height-16;
  })).toBe(true);
+ // Wait two animation frames so the rAF-coalesced observer settles before asserting absence.
+ await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
  await expect(rail).toHaveCount(0);
 
  // 4. Wide breakout table (7 columns): once data-wide settles, spine NEVER overlaps the table
  //    (either clears it or falls back to pill), and in pill mode with a pinned sticky table header
- //    the pill shifts below the pinned header row instead of hiding column labels.
+ //    the pill shifts below the pinned thead th cells instead of hiding column labels.
  state={...state,revision:state.revision+1,selectedSessionId:'chat-table'};
  await page.evaluate(s=>window.emitState(s),snapshot());
  await expect(pane).toHaveAttribute('data-session-id','chat-table');
@@ -236,7 +238,7 @@ try{
   return r.dataset.mode==='pill'||r.getBoundingClientRect().right<=t.getBoundingClientRect().left?'clear':'overlap';
  })).toBe('clear');
 
- // Scroll into the middle of the wide table at 1180px so the table header pins and the rail uses pill mode -> pill clears pinned thead!
+ // Scroll into the middle of the wide table at 1180px so the table header pins and the rail uses pill mode -> pill clears pinned thead th!
  await page.setViewportSize({width:1180,height:820});
  await pane.evaluate(el=>{
   const table=el.querySelector('article[data-message-id="wta-1"] .a-table-frame');
@@ -247,11 +249,11 @@ try{
  await expect.poll(()=>page.evaluate(()=>{
   const r=document.querySelector('[data-part="response-top-rail"]');
   const btn=document.querySelector('[data-part="response-top-button"]');
-  const thead=document.querySelector('article[data-message-id="wta-1"] .a-table-frame[data-sticky-header="true"][data-sticky-pinned="true"] thead');
-  if(!r||!btn||!thead)return 'waiting';
-  if(r.dataset.mode!=='pill')return 'spine-clear';
-  return btn.getBoundingClientRect().top>=thead.getBoundingClientRect().bottom?'pill-below-header':'pill-overlap';
- })).toMatch(/^(pill-below-header|spine-clear)$/);
+  const th=document.querySelector('article[data-message-id="wta-1"] .a-table-frame[data-sticky-header="true"][data-sticky-pinned="true"] thead th');
+  if(!r||!btn||!th)return 'waiting';
+  if(r.dataset.mode!=='pill')return 'not-pill';
+  return btn.getBoundingClientRect().top>=th.getBoundingClientRect().bottom?'pill-below-header':'pill-overlap';
+ })).toBe('pill-below-header');
  await page.setViewportSize({width:1440,height:820});
 
  // 5. Keyboard navigation: Alt+ArrowUp, composer guard, modal guard, Enter focus handoff, next Tab, blur cleanup.
