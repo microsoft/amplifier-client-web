@@ -73,7 +73,7 @@ function Help({state,act,open}){
 }
 function ErrorFeedback({state,act}){
  const [opened,setOpened]=useState(false);
- return <details onToggle={event=>setOpened(event.currentTarget.open)}><summary>Report this problem</summary><p>Describe what happened here. Diagnostics are optional; nothing is submitted until you choose a delivery action.</p>{opened&&<FeedbackPanel state={state} act={act}/>}</details>;
+ return <details onToggle={event=>setOpened(event.currentTarget.open)}><summary>Report this problem</summary><p>Describe what happened here. Diagnostics are optional; nothing is submitted until you choose a delivery action.</p>{opened&&<FeedbackPanel state={state} act={act} open={opened}/>}</details>;
 }
 // Keep already opened forms mounted while navigating within Chat. This preserves
 // unsaved local edits without opening or loading controls the user has not visited.

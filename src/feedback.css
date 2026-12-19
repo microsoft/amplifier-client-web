@@ -7,6 +7,9 @@
 #amp-one .a-feedback-link,#amp-one .a-feedback-recent a {display:inline-flex;align-items:center;gap:6px}
 #amp-one .a-feedback-result {margin:12px 0 18px}
 #amp-one .a-feedback-result .a-check-result {margin:0 0 8px}
+#amp-one .a-feedback-readiness {display:grid;gap:5px;margin:12px 0;padding:12px 14px;border:1px solid var(--a-line);border-left:3px solid var(--a-accent);border-radius:8px;background:var(--a-surface);color:var(--a-ink);line-height:1.5}
+#amp-one .a-feedback-readiness p {margin:0}
+#amp-one .a-feedback-disclosure,#amp-one .a-feedback-handoff-note {margin:8px 0;padding:10px 12px;border:1px solid var(--a-line);border-radius:8px;background:var(--a-surface);line-height:1.5;overflow-wrap:anywhere}
 #amp-one .a-feedback-recent {display:grid;gap:8px;margin-top:14px}
 #amp-one .a-feedback-recent h3 {margin:0}
 #amp-one .a-feedback-followup{display:grid;gap:10px;margin-top:24px;border-top:1px solid var(--a-line);padding-top:16px}

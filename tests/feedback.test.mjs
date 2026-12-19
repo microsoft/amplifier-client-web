@@ -59,7 +59,8 @@ test('historical failure context reaches preview, frozen submit and local report
  assert.deepEqual(first.failureContext,failureContext);
  assert.equal(JSON.stringify(first).includes('NEW PRIVATE ERROR'),false);
  await renderAct(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
- assert.deepEqual(calls.filter(row=>row.name==='feedback.submit')[1].args,first);
+ assert.equal(calls.filter(row=>row.name==='feedback.submit').length,1,'Status checks never resend the submission');
+ assert.ok(calls.filter(row=>row.name==='feedback.submission').every(row=>row.args.requestId===first.requestId));
  await renderAct(async()=>root.unmount());
 });
 
@@ -224,7 +225,7 @@ test('local diagnostics from a previous chat visit cannot revive after switching
  }finally{await renderAct(async()=>root?.unmount())}
 });
 
-test('a lost acknowledgement keeps the exact request and frozen text for explicit retry',async()=>{
+test('a lost acknowledgement checks the exact request without resubmitting frozen text',async()=>{
  let state=base(),root;const calls=[];
  async function action(name,args){
   calls.push({name,args:structuredClone(args)});
@@ -242,7 +243,9 @@ test('a lost acknowledgement keeps the exact request and frozen text for explici
  assert.match(JSON.stringify(root.toJSON()),/Check submission/);
  await renderAct(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
  const submissions=calls.filter(call=>call.name==='feedback.submit');
- assert.equal(submissions.length,2);assert.deepEqual(submissions[1].args,first);
+ assert.equal(submissions.length,1);
+ assert.ok(calls.filter(call=>call.name==='feedback.submission').length>=1);
+ assert.deepEqual(calls.find(call=>call.name==='feedback.submission').args,{requestId:first.requestId});
  await renderAct(async()=>root.unmount());
 });
 
@@ -265,9 +268,9 @@ test('durable success and uncertainty render meaningful results without allowing
   const state=base();state.view.feedbackDraft.pending={...draft,requestId};
   state.feedback.requests=[{requestId,status,message:status==='submitted'?'Feedback sent. Thank you.':'GitHub may have received this feedback.',...(status==='submitted'?{url:'https://github.com/microsoft/amplifier-unified/issues/42'}:{})}];
   const html=renderToStaticMarkup(React.createElement(FeedbackPanel,{state,act:()=>{}}));
-  assert.match(html,/New feedback/);assert.doesNotMatch(html,/>Check submission</);
-  if(status==='submitted'){assert.match(html,/a-check-result success/);assert.match(html,/View issue/)}
-  else {assert.match(html,/a-check-result error/);assert.match(html,/Check repository issues/)}
+  assert.doesNotMatch(html,/>Check submission</);
+  if(status==='submitted'){assert.match(html,/New feedback/);assert.match(html,/a-check-result success/);assert.match(html,/View issue/)}
+  else {assert.doesNotMatch(html,/New feedback/,'Unknown delivery cannot be dismissed into a new manual submission');assert.match(html,/a-check-result error/);assert.match(html,/Check repository issues/)}
  }
 });
 
@@ -313,7 +316,7 @@ test('every editable form control publishes shared view state, including optiona
  await renderAct(async()=>root.unmount());
 });
 
-test('selected attachment IDs are frozen through lost acknowledgement and preview is agent-visible',async()=>{
+test('selected attachment IDs are frozen through lost acknowledgement without resubmitting',async()=>{
  const file={id:'a'.repeat(32),name:'report.png',mime:'image/png',size:68,url:'/ignored'};
  let state=base(),root;state.view.feedbackDraft.attachments=[file];
  const calls=[];
@@ -333,7 +336,8 @@ test('selected attachment IDs are frozen through lost acknowledgement and previe
  assert.deepEqual(first.attachmentIds,[file.id]);
  assert.equal(root.root.findAllByProps({'aria-label':'Remove report.png'}).length,0);
  await renderAct(async()=>root.root.findByType('form').props.onSubmit({preventDefault(){}}));
- const sends=calls.filter(call=>call.name==='feedback.submit');assert.equal(sends.length,2);assert.deepEqual(sends[1].args,first);
+ const sends=calls.filter(call=>call.name==='feedback.submit');assert.equal(sends.length,1);
+ assert.deepEqual(calls.filter(call=>call.name==='feedback.submission').at(-1).args,{requestId:first.requestId});
  await renderAct(async()=>root.unmount());
 });
 

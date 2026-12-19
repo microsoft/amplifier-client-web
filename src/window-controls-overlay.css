@@ -23,11 +23,20 @@
   position:fixed!important;top:var(--wco-y)!important;left:0!important;right:auto!important;bottom:auto!important;
   width:100%!important;max-width:100%!important;min-width:0!important;
   height:calc(var(--wco-safe-top) - var(--wco-y) + var(--wco-decoration-height))!important;min-height:calc(var(--wco-safe-top) - var(--wco-y) + var(--wco-decoration-height))!important;
-  margin:0!important;padding:0 calc(100% - var(--wco-x) - var(--wco-width) + 8px) calc(var(--wco-safe-top) - var(--wco-y) - var(--wco-height) + var(--wco-decoration-height)) calc(var(--wco-x) + 8px)!important;box-sizing:border-box!important;transform:none!important;
-  align-items:center!important;
+  margin:0!important;padding:0 calc(var(--wco-right-inset) + 8px) calc(var(--wco-safe-top) - var(--wco-y) - var(--wco-height) + var(--wco-decoration-height)) calc(var(--wco-x) + 8px)!important;box-sizing:border-box!important;transform:none!important;
+  display:flex!important;align-items:center!important;justify-content:flex-start!important;
   border-bottom:0!important;
   z-index:80!important;
   -webkit-app-region:drag;
+}
+/* Keep each header group on the measured native row. Its flex children remain
+   centered even when a skin changes line-height or the window is very wide. */
+#amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header :is(.a-site-navigation,.a-work-heading,.a-work-header-actions){
+  display:flex!important;align-items:center!important;align-self:center!important;
+  height:var(--wco-height)!important;min-height:0!important;
+}
+#amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header .a-work-header-actions{
+  margin-left:auto!important;flex:none!important;
 }
 /* The header paints once across the full window; asymmetric padding above
    confines its content to native usable geometry. Bottom padding keeps the

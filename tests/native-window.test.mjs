@@ -43,6 +43,7 @@ test('stale viewport preserves native identity and clearance but disables hit te
  const dispose=bindWindowControlsOverlay(f.root);
  assert.equal(f.attrs.get('data-window-controls-overlay'),'true');
  assert.equal(f.attrs.get('data-window-controls-overlay-stale'),'true');
+ assert.equal(f.attrs.get('data-window-controls-overlay-stacked'),'true','Stale native geometry stacks below a conservative clearance instead of risking a caption collision');
  assert.equal(f.styles.get('--wco-safe-top'),'48px');
  assert.deepEqual(f.messages.at(-1).dragRegions,[]);
  f.win.innerWidth=1000;f.win.dispatchEvent(new Event('resize'));f.flush();

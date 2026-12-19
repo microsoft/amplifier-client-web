@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {bindWindowControlsOverlay,validTitlebarRect} from '../src/window-controls-overlay.js';
 
-function fixture({api=true}={}){
+function fixture({api=true,width=1000,height=800}={}){
   const overlay=new EventTarget(),win=new EventTarget(),attributes=new Map(),styles=new Map(),frames=new Map();
   let next=0,rect={x:80,y:0,width:920,height:32};
   overlay.visible=true;overlay.getTitlebarAreaRect=()=>rect;
-  Object.assign(win,{navigator:api?{windowControlsOverlay:overlay}:{},innerWidth:1000,innerHeight:800,
+  Object.assign(win,{navigator:api?{windowControlsOverlay:overlay}:{},innerWidth:width,innerHeight:height,
     requestAnimationFrame:fn=>{frames.set(++next,fn);return next},cancelAnimationFrame:id=>frames.delete(id)});
   const root={ownerDocument:{defaultView:win},style:{setProperty:(key,value)=>styles.set(key,value),removeProperty:key=>styles.delete(key)},
     setAttribute:(key,value)=>attributes.set(key,value),removeAttribute:key=>attributes.delete(key)};
@@ -19,14 +19,40 @@ test('visible valid geometry sets precise variables and supports both native-con
   const f=fixture(),dispose=bindWindowControlsOverlay(f.root);
   assert.equal(f.attributes.get('data-window-controls-overlay'),'true');
   assert.equal(f.styles.get('--wco-x'),'80px');assert.equal(f.styles.get('--wco-safe-top'),'48px');
+  assert.equal(f.styles.get('--wco-right-inset'),'0px');
   f.setRect({x:0,y:12,width:860,height:52});f.change();f.flush();
   assert.equal(f.styles.get('--wco-y'),'12px');assert.equal(f.styles.get('--wco-width'),'860px');
   assert.equal(f.styles.get('--wco-height'),'52px');assert.equal(f.styles.get('--wco-safe-top'),'64px');
+  assert.equal(f.styles.get('--wco-right-inset'),'140px');
   assert.equal(f.attributes.get('data-window-controls-overlay-stacked'),'false');
   f.setRect({x:0,y:8,width:860,height:32});f.change();f.flush();
   assert.equal(f.attributes.get('data-window-controls-overlay-stacked'),'true');
   assert.equal(f.styles.get('--wco-safe-top'),'48px');
   dispose();assert.equal(f.attributes.size,0);assert.equal(f.styles.size,0);
+});
+
+test('wide titlebars keep exact measured caption clearance and centered header groups',async()=>{
+  const f=fixture({width:3840,height:2160});
+  f.setRect({x:0,y:0,width:3760,height:48});
+  const dispose=bindWindowControlsOverlay(f.root);
+  assert.equal(f.styles.get('--wco-right-inset'),'80px','Right-side caption geometry comes from the usable title area');
+  assert.equal(f.styles.get('--wco-height'),'48px');
+  assert.equal(f.attributes.get('data-window-controls-overlay-stacked'),'false');
+  f.setRect({x:12,y:0,width:3600,height:36});f.change();f.flush();
+  assert.equal(f.styles.get('--wco-right-inset'),'228px');
+  assert.equal(f.styles.get('--wco-height'),'36px');
+  assert.equal(f.styles.get('--wco-safe-top'),'48px','Paint-band padding does not change the 36px centered control row');
+  f.win.innerWidth=1920;f.setRect({x:0,y:0,width:1800,height:24});f.change();f.flush();
+  assert.equal(f.attributes.get('data-window-controls-overlay-stacked'),'true','A 200%-scaled compact strip stacks instead of shrinking its controls');
+  assert.equal(f.styles.get('--wco-right-inset'),'120px');
+  dispose();
+
+  const css=await readFile(new URL('../src/window-controls-overlay.css',import.meta.url),'utf8');
+  const work=await readFile(new URL('../src/work-shell.css',import.meta.url),'utf8');
+  assert.ok(css.includes('padding:0 calc(var(--wco-right-inset) + 8px)'),'Caption clearance uses measured geometry plus a small visual gap');
+  assert.match(css,/display:flex!important;align-items:center!important/,'The integrated header owns its vertical alignment');
+  assert.ok(css.includes('.a-work-header :is(.a-site-navigation,.a-work-heading,.a-work-header-actions)'));
+  assert.ok(work.includes('#amp-one.a-approachable-shell .a-work-header{flex:none;display:flex;align-items:center'),'The ordinary header groups remain centered outside native overlay mode');
 });
 
 test('absent API and hidden/throwing geometry never guess overlay clearance',()=>{
