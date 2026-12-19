@@ -16,7 +16,7 @@ export function foldInterimRows(rows,data,enabled,{deferred=new Set(),revealId=n
  let group=null;
  const compatible=(items,response)=>items.every(item=>{
   const turn=turns.get(item.turnId);
-  return turn&&!isRunning(turn)&&!['failed','error','cancelled','interrupted'].includes(turn.phase||turn.status)&&
+  return turn&&!isRunning(turn)&&!['failed','error','cancelled','interrupted','stopped'].includes(turn.phase||turn.status)&&
    response.inputIds?.includes(turn.originalTurnId||turn.id);
  });
  for(const row of rows){

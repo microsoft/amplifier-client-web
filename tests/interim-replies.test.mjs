@@ -40,10 +40,17 @@ test('collapsed completed groups qualify for the one-line compact receipt; runni
  const voiceBackend=(id,extra={})=>({id,role:'assistant',source:'amplifier',via:'call',inputId:input,text:id,...extra});
  const voiceTurn=(anchor,extra={})=>({id:input+'@'+anchor,originalTurnId:input,inputId:input,anchorMessageId:anchor,
   phase:'completed',startedAt:1,endedAt:3,aggregateUsage:{calls:1,totalTokens:10},...extra});
- for(const [phase,extra] of [['running',{phase:'running',endedAt:undefined}],['failed',{phase:'failed'}]]){
-  const turns=[voiceTurn('user'),voiceTurn('update',extra)],data={turns,nodes:[]};
+ // The running case exercises a live voice row; the failed case the same row
+ // with a failed voice turn. Both must stay out of the plain interim fold.
+ {
+  const turns=[voiceTurn('user'),voiceTurn('update',{phase:'running',endedAt:undefined})],data={turns,nodes:[]};
   const live=voiceWorkRows(conversationWorkRows([{id:'user',role:'user'},voiceBackend('update')],turnPlacements([{id:'user',role:'user'},voiceBackend('update')],data)),data,null);
-  assert.equal(foldInterimRows(live,data,true).some(row=>row.interim),false,phase+' voice work is not interim work');
+  assert.equal(foldInterimRows(live,data,true).some(row=>row.interim),false,'running voice work is not interim work');
+ }
+ {
+  const turns=[voiceTurn('user'),voiceTurn('update',{phase:'failed'})],data={turns,nodes:[]};
+  const live=voiceWorkRows(conversationWorkRows([{id:'user',role:'user'},voiceBackend('update')],turnPlacements([{id:'user',role:'user'},voiceBackend('update')],data)),data,null);
+  assert.equal(foldInterimRows(live,data,true).some(row=>row.interim),false,'failed voice work is not interim work');
  }
 });
 test('interimCompact gate rejects streaming, unresolved, running and failed groups directly',()=>{

@@ -186,11 +186,24 @@ add('dependency.interim',['hidden-interim','earlier-updates','completed-update',
    assert.equal(styles.border,0,'Summary must not draw a card border');
   }
   if(variant==='compact-many'){
-   // The receipt sits inside a real .a-messages flex list followed by the final
-   // answer. Measure receipt-bottom to answer-top so a cumulative blank band
-   // (extra flex children, or a tall collapsed card) cannot pass unnoticed.
+   // The receipt sits inside the real production flex column: #amp-one carries
+   // a-chat-shell/a-approachable-shell (reference.css makes .a-messages a flex
+   // column and main-refresh.css sets its 24px row gap), so the collapsed card
+   // is one flex child and the final answer is the next. Assert the computed
+   // layout directly, then measure receipt-bottom to answer-top so a cumulative
+   // blank band (extra flex children, or a tall collapsed card) cannot pass.
+   const layout=await collapsedTrigger.evaluate(receipt=>{
+    const list=receipt.closest('.a-messages');const value=getComputedStyle(list);
+    return {display:value.display,flexDirection:value.flexDirection,rowGap:parseFloat(value.rowGap)||0,children:list.children.length};
+   });
+   assert.equal(layout.display,'flex',`.a-messages must be the real flex column, got ${layout.display}`);
+   assert.equal(layout.flexDirection,'column',`.a-messages must stack vertically, got ${layout.flexDirection}`);
+   assert.ok(layout.rowGap>=18&&layout.rowGap<=32,`.a-messages row gap is ${layout.rowGap}px; expected the production 24px flex gap`);
    const gap=await collapsedTrigger.evaluate(receipt=>{const list=receipt.closest('.a-messages');const answer=list.querySelector('.a-final-answer');const r=receipt.getBoundingClientRect(),a=answer.getBoundingClientRect();return a.top-r.bottom});
-   assert.ok(gap<=48,`Receipt-to-answer gap is ${gap}px; expected a single flex gap, not a cumulative blank band`);
+   // One flex child (the collapsed receipt) plus one flex gap; a collapsed card
+   // that still reserved prose height or extra children would add a blank band.
+   assert.ok(gap<=48,`Receipt-to-answer gap is ${gap}px; expected one flex gap, not a cumulative blank band`);
+   assert.ok(gap>=layout.rowGap,`Receipt-to-answer gap ${gap}px is below the ${layout.rowGap}px flex gap; children are not laid out in the column`);
   }
   // Expanding opens the full work card: the compact modifiers are removed and
   // the section is the same persistent .a-work-group, so focus stays on trigger.
@@ -229,6 +242,64 @@ add('dependency.interim',['hidden-interim','earlier-updates','completed-update',
  await native(node);
  await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(summary).toHaveCount(1);
  await expect(node).toBeFocused();
+});
+add('outputs.folding',['collapsed','expanded'],async variant=>{
+ // Real ConversationWork (not a bare WorkTimeline): the collapsed receipt must
+ // keep each folded update's data-interim-output wrapper alive as its own flex
+ // child, with InlineMedia and ArtifactLinks rendering inside. Expanding opens
+ // the work card; the outputs stay outside it, exactly as production folds.
+ const outputs=root().locator('[data-interim-output]');
+ await expect(outputs).toHaveCount(2);
+ const receipt=root().locator('.a-work-group.a-interim-collapsed button.a-execution-turn-line.a-interim-summary');
+ await expect(receipt).toHaveCount(1);
+ // Each folded update keeps its own output wrapper: retained media renders
+ // through the real InlineMedia path and the saved document through ArtifactLinks.
+ await expect(outputs.nth(0)).toContainText('Synthetic retained GIF');
+ await expect(outputs.nth(0).locator('figure[data-media-id="f-media-f-interim-0"]')).toBeVisible();
+ // The saved document belongs to the first folded update's output wrapper.
+ await expect(outputs.nth(0)).toContainText('Synthetic decision document');
+ await expect(outputs.nth(0).locator('[data-artifact-id="f-artifact-doc"]')).toBeVisible();
+ // The wrappers are direct children of the real .a-messages flex column: the
+ // compact receipt plus one wrapper per folded update plus the final answer.
+ const layout=await outputs.first().evaluate(node=>{
+  const list=node.closest('.a-messages'),value=getComputedStyle(list);
+  return {display:value.display,flexDirection:value.flexDirection,rowGap:parseFloat(value.rowGap)||0,children:list.children.length,parentIsList:[...list.children].includes(node)};
+ });
+ assert.equal(layout.display,'flex',`.a-messages must be the real flex column, got ${layout.display}`);
+ assert.equal(layout.flexDirection,'column',`.a-messages must stack vertically, got ${layout.flexDirection}`);
+ assert.ok(layout.rowGap>=18&&layout.rowGap<=32,`.a-messages row gap is ${layout.rowGap}px; expected the production 24px flex gap`);
+ assert.ok(layout.parentIsList,'Folded output wrappers must be direct children of .a-messages');
+ assert.equal(layout.children,4,'Expected receipt + 2 folded outputs + final answer as flex children');
+ // The receipt-to-first-output gap stays a single flex gap: no cumulative
+ // blank band between the collapsed card and the retained outputs.
+ const gap=await receipt.evaluate(node=>{const first=node.closest('.a-messages').querySelector('[data-interim-output]');return first.getBoundingClientRect().top-node.getBoundingClientRect().bottom});
+ assert.ok(gap>=layout.rowGap&&gap<=48,`Receipt-to-output gap is ${gap}px; expected one flex gap`);
+ // Playback observations flow through the real InlineMedia transport: the
+ // in-page shim answers /api/outputs/media per folded update (the harness
+ // route blocks /api/ before the wire, so effects never carry these).
+ await expect.poll(async()=>(await evidence()).reads.some(row=>row.path==='/api/outputs/media'),4000).toBe(true);
+ const reads=(await evidence()).reads.filter(row=>row.path==='/api/outputs/media').map(row=>row.query.messageId);
+ assert.ok(reads.includes('f-interim-0')&&reads.includes('f-interim-1'),'Both folded updates report retained media: '+JSON.stringify(reads));
+ // Expand and collapse through the work group's persistent trigger button so
+ // focus survives the toggle (same pattern as dependency.interim compact).
+ const trigger=root().locator('.a-work-group').locator('button.a-execution-turn-line');
+ await native(trigger);
+ await expect(root()).toContainText('Earlier synthetic interim');
+ await expect(root().locator('.a-work-group.a-interim-collapsed')).toHaveCount(0);
+ await expect(outputs).toHaveCount(2);
+ await expect(root().locator('.a-work-group [data-interim-output]')).toHaveCount(2);
+ if(variant==='expanded'){
+  await expect(receipt).toHaveCount(0);
+  await expect(root().locator('.a-work-group .a-execution-turn-line')).toHaveCount(1);
+  await expect(trigger).toBeFocused();
+ }else{
+  await native(trigger);
+  await expect(root()).not.toContainText('Earlier synthetic interim');
+  await expect(root().locator('.a-work-group.a-interim-collapsed')).toHaveCount(1);
+  await expect(receipt).toHaveCount(1);
+  await expect(trigger).toBeFocused();
+ }
+ return {status:'PASS',note:'ConversationWork keeps folded interim outputs mounted through expand/collapse with media and artifact wrappers.'};
 });
 add('detail.payload',['raw-JSON','patch-diff','lines-28','characters-4200','copy-denied'],async variant=>{
  if(variant==='copy-denied')await page.evaluate(()=>{window.fDenyClipboard=true});
@@ -303,7 +374,7 @@ try{
    const result=await spec.run(spec.variant);Object.assign(entry,result||{status:'PASS'});entry.observed=await evidence();entry.dom=(await root().innerText()).slice(0,18000);
    await expect(page.getByLabel('Outside private draft')).toHaveValue('UNSENT DRAFT Ω');
    entry.geometry=await root().evaluate(node=>({clientWidth:node.clientWidth,scrollWidth:node.scrollWidth,horizontalOverflow:node.scrollWidth>node.clientWidth+1}));
-  }catch(error){entry.status='FAIL';entry.error=error.message;entry.dom=(await page.locator('body').innerText()).slice(0,22000);entry.observed=await evidence().catch(()=>null)}
+  }catch(error){entry.status='FAIL';entry.error=error.message;entry.dom=(await page.locator('body').innerText()).slice(0,22000);entry.observed=await evidence().catch(()=>null);entry.pageErrors=await page.evaluate(()=>window.fErrors||[]).catch(()=>[])}
   await writeFile(out+'/report.json',JSON.stringify(report,null,2)+'\n');console.log(entry.status+' '+entry.id+(entry.error?' '+entry.error.split('\n')[0]:''));
  }
 }finally{
