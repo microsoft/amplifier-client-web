@@ -270,11 +270,14 @@ export function animateResponseTopScroll(pane,element,{onStep,onTargetReplaced,o
   const deltaEnd=endTop-lastEndTop;
   const maxScroll=Math.max(0,pane.scrollHeight-pane.clientHeight);
   const expectedTop=Math.min(Math.max(0,lastWrittenTop+deltaEnd),maxScroll);
-  // Compensated reflow above the reading anchor shifts pane.scrollTop and
-  // endTop equally, and bottom shrinking can clamp scrollTop to maxScroll;
-  // only genuine external scroll/navigation moves away from expectedTop.
-  if(Math.abs(pane.scrollTop-expectedTop)>2){cancel();return}
-  if(deltaEnd!==0)startTop+=deltaEnd;
+  const uncompensatedTop=Math.min(Math.max(0,lastWrittenTop),maxScroll);
+  const compensated=Math.abs(pane.scrollTop-expectedTop)<=2;
+  const uncompensated=Math.abs(pane.scrollTop-uncompensatedTop)<=2;
+  // Reflow above the reading anchor may already be compensated by chat-scroll
+  // or still queued for the next frame, and bottom shrinking can clamp to
+  // maxScroll; only genuine external scroll/navigation moves away from both.
+  if(!compensated&&!uncompensated){cancel();return}
+  if(compensated&&deltaEnd!==0)startTop+=deltaEnd;
   if(startTop>maxScroll)startTop=maxScroll;
 
   const currentTime=Number.isFinite(timestamp)?timestamp:(now()??0);

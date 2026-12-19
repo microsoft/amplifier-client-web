@@ -505,4 +505,19 @@ test('animateResponseTopScroll survives compensated reflow above target and trac
  assert.equal(replaced[0][0],streamNode);
  assert.equal(replaced[0][1],finalNode);
  assert.equal(h4.pane.scrollTop,84);
+
+ // Uncompensated reflow above the target (chat-scroll compensation queued for next frame) also continues cleanly!
+ const msgLate=makeAssistant({id:'a-late',top:100,height:1800});
+ const hLate=makePane({width:1000,height:500,scrollHeight:3200,messages:[msgLate],scrollTop:1200});
+ const doneLate=[];
+ animateResponseTopScroll(hLate.pane,msgLate,{onStep:top=>{hLate.pane.scrollTop=top},onDone:c=>doneLate.push(c)});
+ hLate.flushFrames(0);
+ hLate.flushFrames(80);
+ msgLate.top+=180;
+ msgLate.body.top+=180;
+ hLate.flushFrames(160);
+ assert.equal(doneLate.length,0,'uncompensated reflow above target must not abort glide');
+ hLate.flushFrames(400);
+ assert.deepEqual(doneLate,[true]);
+ assert.equal(hLate.pane.scrollTop,280-16,'must land cleanly at the shifted response top');
 });
