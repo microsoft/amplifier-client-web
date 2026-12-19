@@ -10,13 +10,18 @@ import '../src/compact-composer.css';
 import '../src/markdown-content.css';
 
 function Fixture(){
- const [value,setValue]=useState(''),[document,setDocument]=useState(null),[rendered,setRendered]=useState(''),editorRef=useRef(null);
- window.composerProbe={markdown:()=>value,set(next){setDocument(null);setValue(next);},render(next){setRendered(next);}};
+ const [value,setValue]=useState(''),[document,setDocument]=useState(null),[rendered,setRendered]=useState(''),[showJump,setShowJump]=useState(false),[jumpClicks,setJumpClicks]=useState(0),editorRef=useRef(null);
+ window.composerProbe={markdown:()=>value,set(next){setDocument(null);setValue(next);},render(next){setRendered(next);},setJump(next){setShowJump(!!next);},jumpClicks:()=>jumpClicks};
  return <main id="amp-one" style={{height:'100dvh',display:'flex',flexDirection:'column',minHeight:0}}>
   <section className="a-conversation" style={{flex:'1 1 auto',minHeight:0,display:'flex',flexDirection:'column'}}>
-   <div className="a-messages" style={{flex:'1 1 auto',minHeight:0,overflow:'auto',padding:'16px'}}>
-    <button type="button" id="outside-target">Outside</button>
-    <div id="markdown-probe-host"><Markdown text={rendered}/></div>
+   <div className="a-transcript-viewport" data-part="transcript-viewport" style={{position:'relative',flex:'1 1 auto',minHeight:0,display:'flex',flexDirection:'column'}}>
+    <div className="a-messages" style={{flex:'1 1 auto',minHeight:0,overflow:'auto',padding:'16px'}}>
+     <button type="button" id="outside-target">Outside</button>
+     <div id="markdown-probe-host"><Markdown text={rendered}/></div>
+    </div>
+    {showJump&&<div className="a-chat-jump" style={{position:'absolute',left:'50%',bottom:'12px',transform:'translateX(-50%)',zIndex:5}}>
+     <button type="button" className="a-soft" aria-label="End & follow" onClick={()=>setJumpClicks(n=>n+1)}>End &amp; follow</button>
+    </div>}
    </div>
    <form className="a-composer" onSubmit={e=>e.preventDefault()}>
     <div className="a-compose-surface" data-part="composer-surface" data-expanded="true">

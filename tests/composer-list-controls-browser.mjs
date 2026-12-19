@@ -167,11 +167,11 @@ try{
  await outdentBtn.click();
  await expect(editor.locator('ol ol')).toHaveCount(0);
 
- // Non-overlap geometry check at 390px, 320px, and 390px with 2x text.
+ // Non-overlap geometry check at 390px, 320px, and 390px with 2x text (both editor and toolbar).
  const stressStyle=await page.addStyleTag({content:'/* stress */'});
  for(const [width,enlarged] of [[390,false],[320,false],[390,true]]){
   await page.setViewportSize({width,height:844});
-  await stressStyle.evaluate((el,on)=>{el.textContent=on?'#amp-one [data-private="true"]{font-size:32px!important;line-height:48px!important}':''},enlarged);
+  await stressStyle.evaluate((el,on)=>{el.textContent=on?'#amp-one,#amp-one [data-private="true"]{font-size:28px!important;line-height:42px!important}':''},enlarged);
   await editor.locator('> ol > li p').nth(1).click();
   await waitSelectionText(page,'Beta');
   await page.keyboard.press('End');
@@ -269,12 +269,40 @@ try{
    await mobile.locator('#outside-target').tap();
    await expect(listBar).toHaveCount(0);
    const thirdBefore=await mEditor.locator('> ul > li p').nth(2).boundingBox();
-   await mEditor.locator('> ul > li p').nth(2).tap();
+   const tapX=thirdBefore.x+10,tapY=thirdBefore.y+thirdBefore.height/2;
+   await mobile.touchscreen.tap(tapX,tapY);
    await expect(listBar).toBeVisible();
    const thirdAfter=await mEditor.locator('> ul > li p').nth(2).boundingBox();
    assert.ok(Math.abs(thirdAfter.y-thirdBefore.y)<1,`Floating list bar must not shift text under the finger (before=${thirdBefore.y}, after=${thirdAfter.y})`);
    // Second tap at the exact same coordinates must stay in item 3 and NOT hit Outdent.
-   await mobile.touchscreen.tap(thirdBefore.x+10,thirdBefore.y+thirdBefore.height/2);
+   await mobile.touchscreen.tap(tapX,tapY);
+   await expect(mEditor.locator('> ul > li')).toHaveCount(3);
+
+   // Floating list bar must stay clear of the transcript's "End & follow" (.a-chat-jump) button at 390px and 320px.
+   await mobile.evaluate(()=>window.composerProbe.setJump(true));
+   const jumpBtn=mobile.getByRole('button',{name:'End & follow',exact:true});
+   await expect(jumpBtn).toBeVisible();
+   for(const [width,draft] of [[390,'- First\n- Second'],[320,'- [ ] First\n- [ ] Second']]){
+    await mobile.setViewportSize({width,height:844});
+    await mobile.evaluate(src=>window.composerProbe.set(src),draft);
+    await mEditor.locator('li p').nth(1).tap();
+    await expect(listBar).toBeVisible();
+    await expect.poll(()=>mobile.evaluate(()=>{
+     const bar=document.querySelector('.a-composer-list-bar')?.getBoundingClientRect();
+     const jump=document.querySelector('.a-chat-jump button')?.getBoundingClientRect();
+     if(!bar||!jump)return null;
+     const hit=document.elementFromPoint(jump.left+jump.width/2,jump.top+jump.height/2);
+     return {disjoint:bar.bottom<=jump.top+1||bar.top>=jump.bottom-1,jumpHittable:!!hit&&!!hit.closest('.a-chat-jump')};
+    })).toEqual({disjoint:true,jumpHittable:true});
+   }
+   const clicksBefore=await mobile.evaluate(()=>window.composerProbe.jumpClicks());
+   const jumpBox=await jumpBtn.boundingBox();
+   await mobile.touchscreen.tap(jumpBox.x+jumpBox.width/2,jumpBox.y+jumpBox.height/2);
+   assert.equal(await mobile.evaluate(()=>window.composerProbe.jumpClicks()),clicksBefore+1,'Tapping End & follow must activate jump button, not indent');
+   assert.equal(await mEditor.locator('ul ul').count(),0,'Tapping End & follow must not indent the list');
+   await mobile.evaluate(()=>window.composerProbe.setJump(false));
+   await mobile.setViewportSize({width:390,height:844});
+   await mobile.evaluate(()=>window.composerProbe.set('- First\n- Second\n- Third'));
    await expect(mEditor.locator('> ul > li')).toHaveCount(3);
 
    // Item 1: tapping disabled Indent must keep focus in editor and keep list bar visible!

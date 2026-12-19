@@ -284,7 +284,14 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    let nextCaret=null;
    if(list?.inList){
     const anchor=(view.dom.closest('.a-composer')||view.dom).getBoundingClientRect();
-    nextCaret={...list,left:Math.round(Math.max(anchor.left,8)),top:Math.round(anchor.top-52),anchorTop:Math.round(anchor.top),anchorBottom:Math.round(anchor.bottom),gap:6};
+    let anchorTop=anchor.top;
+    // Stay clear of the transcript's floating "End & follow" / "N questions waiting" button.
+    const jump=view.dom.closest('.a-conversation')?.querySelector('.a-chat-jump');
+    if(jump){
+     const j=jump.getBoundingClientRect();
+     if(j.width>0&&j.height>0&&j.bottom>=anchor.top-80&&j.top<anchorTop)anchorTop=j.top;
+    }
+    nextCaret={...list,left:Math.round(Math.max(anchor.left,8)),top:Math.round(anchorTop-52),anchorTop:Math.round(anchorTop),anchorBottom:Math.round(anchor.bottom),gap:6};
    }
    setCaretList(prev=>{
     if(!prev&&!nextCaret)return prev;
@@ -301,6 +308,9 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const cancelToolbarFocus=event=>{if(event.type==='pointerdown'||!(event.altKey&&event.key==='F10'))toolbarFocusRequested.current=null;};
   refresh.current=()=>{dismissed.current=null;schedule();};
   const resizeObserver=new ResizeObserver(schedule);resizeObserver.observe(view.dom);
+  const viewportNode=view.dom.closest('.a-conversation')?.querySelector('.a-transcript-viewport');
+  const viewportObserver=viewportNode?new MutationObserver(schedule):null;
+  viewportObserver?.observe(viewportNode,{childList:true});
   const onSelectionChange=()=>{if(view.hasFocus()){view.domObserver?.flush?.();savePosition(view);}};
   document.addEventListener('selectionchange',schedule);document.addEventListener('selectionchange',onSelectionChange);document.addEventListener('focusin',schedule);
   document.addEventListener('pointerdown',cancelToolbarFocus,true);document.addEventListener('keydown',cancelToolbarFocus,true);
@@ -320,7 +330,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    resizeComposer(view.dom);
   }
   const stopLayout=observeComposerLayout(view.dom);
-  return()=>{alive=false;const settling=restoreFrame.current!==null;cancelRestoreFrame();if(!settling)savePosition(view);pendingRestore.current=null;applySavedPosition.current=()=>{};latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);view.dom.removeEventListener('scroll',onScroll);view.dom.removeEventListener('wheel',userInteract);view.dom.removeEventListener('pointerdown',userInteract);view.dom.removeEventListener('keydown',userInteract);if(controlRef)controlRef.current=null;if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('selectionchange',onSelectionChange);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
+  return()=>{alive=false;const settling=restoreFrame.current!==null;cancelRestoreFrame();if(!settling)savePosition(view);pendingRestore.current=null;applySavedPosition.current=()=>{};latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);view.dom.removeEventListener('scroll',onScroll);view.dom.removeEventListener('wheel',userInteract);view.dom.removeEventListener('pointerdown',userInteract);view.dom.removeEventListener('keydown',userInteract);if(controlRef)controlRef.current=null;if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();viewportObserver?.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('selectionchange',onSelectionChange);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
  },[]);
  const ghost=suggestion&&!disabled&&!readOnly&&!composing.current&&(editor.current?suggestionEditorEmpty(editor.current.state.doc):!value)&&suggestionText(suggestion.text)?suggestion:null;
  const describedBy=ghost?[returnHelpId,suggestionHelpId].filter(Boolean).join(' '):returnHelpId;
