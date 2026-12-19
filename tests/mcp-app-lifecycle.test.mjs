@@ -565,3 +565,67 @@ test('saved modelContext is passed on init, suppresses sorted-key & overlapping 
   assert.equal(MCP_MODEL_CONTEXT in bridge.args[3].hostContext,false);
  }finally{await act(async()=>component.unmount())}
 });
+
+test('generation-only rebind uses fresh act callback for reports and current generation for delayed result fetches',async()=>{
+ const fetchedUrls=[],reportCalls=[];
+ const available={status:'ready',source:'available',message:'Tool view connected',sandbox:{ready:true},html:'<p>ok</p>',csp:{},permissions:{},candidates:[{proxyOrigin:'https://sandbox.test',proxyUrl:'https://sandbox.test/proxy#nonce=1',nonce:'1'}]};
+ let releaseInit;
+ globalThis.fetch=async path=>{
+  fetchedUrls.push(String(path));
+  if(String(path).includes('/result'))return response({result:{content:[{type:'text',text:'ok'}]}});
+  return response(available);
+ };
+ const origConnect=mcpTestBridges.at(-1).constructor.prototype.connect;
+ mcpTestBridges.at(-1).constructor.prototype.connect=async function(transport){
+  this.transport=transport;
+  await this.listeners.sandboxready?.();
+  await new Promise(resolve=>{releaseInit=resolve});
+  await this.oninitialized?.();
+ };
+ let gen=1;
+ const makeCanvas=()=>({id:'rebind-mcp',open:true,viewId:'primary',resourceId:'rebind-mcp',resourceRevision:'rev1',generation:gen,renderIdentity:'rev1:1',mcp:{author:'agent',savedResult:true}});
+ const makeAct=g=>async(action,args)=>{reportCalls.push({gen:g,action,status:args?.status,message:args?.message});return {accepted:true}};
+ let component;
+ try{
+  await act(async()=>{component=create(React.createElement(McpAppViewer,{canvas:makeCanvas(),act:makeAct(1)}),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null})});
+  // Before initialization finishes, a tab/chat rebind bumps generation 1 -> 2 while renderIdentity stays 'rev1:1'.
+  gen=2;
+  await act(async()=>component.update(React.createElement(McpAppViewer,{canvas:makeCanvas(),act:makeAct(2)})));
+  await act(async()=>{releaseInit();await Promise.resolve();await Promise.resolve()});
+  const resultUrl=fetchedUrls.find(url=>url.includes('/result'));
+  assert.ok(resultUrl&&resultUrl.includes('generation=2'),'Delayed saved-result fetch uses current generation=2: '+resultUrl);
+  assert.equal(reportCalls.at(-1).gen,2,'Render report after generation-only rebind dispatches through the fresh generation=2 act');
+  assert.equal(reportCalls.at(-1).status,'ready');
+  // Subsequent runtime error on the same mounted bridge also dispatches through generation=2 act.
+  await act(async()=>{mcpTestBridges.at(-1).onerror(Error('runtime hiccup'))});
+  assert.equal(reportCalls.at(-1).gen,2);
+  assert.equal(reportCalls.at(-1).status,'error');
+ }finally{
+  mcpTestBridges.at(-1).constructor.prototype.connect=origConnect;
+  await act(async()=>component.unmount());
+ }
+});
+
+test('unbooted MCP App whose initial load failed with 409 self-heals on resume with current generation',async()=>{
+ const fetchedUrls=[],reportCalls=[];
+ const available={status:'ready',source:'available',message:'Tool view connected',sandbox:{ready:true},html:'<p>ok</p>',csp:{},permissions:{},candidates:[{proxyOrigin:'https://sandbox.test',proxyUrl:'https://sandbox.test/proxy#nonce=1',nonce:'1'}]};
+ globalThis.fetch=async path=>{
+  const url=String(path);
+  fetchedUrls.push(url);
+  if(url.includes('generation=1'))return {ok:false,status:409,text:async()=>JSON.stringify({error:'This artifact view changed.'})};
+  return response(available);
+ };
+ const makeCanvas=generation=>({id:'self-heal-mcp',open:true,viewId:'primary',resourceId:'self-heal-mcp',resourceRevision:'rev1',generation,renderIdentity:'rev1:1',mcp:{author:'agent'}});
+ const makeAct=g=>async(action,args)=>{reportCalls.push({gen:g,action,status:args?.status});return {accepted:true}};
+ let component;
+ await act(async()=>{component=create(React.createElement(McpAppViewer,{canvas:makeCanvas(1),act:makeAct(1),active:true}),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null})});
+ try{
+  assert.equal(reportCalls.at(-1).status,'error','Initial quick-switch 409 puts unbooted viewer in error state');
+  // Park and return on generation=2 with the same renderIdentity -> must retry and boot cleanly!
+  await act(async()=>component.update(React.createElement(McpAppViewer,{canvas:makeCanvas(1),act:makeAct(1),active:false})));
+  await act(async()=>component.update(React.createElement(McpAppViewer,{canvas:makeCanvas(2),act:makeAct(2),active:true})));
+  assert.ok(fetchedUrls.some(url=>url.includes('/status')&&url.includes('generation=2')),'Resume retries /status with generation=2');
+  assert.equal(reportCalls.at(-1).gen,2);
+  assert.equal(reportCalls.at(-1).status,'ready','Self-healed MCP App boots cleanly on resume');
+ }finally{await act(async()=>component.unmount())}
+});
