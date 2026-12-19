@@ -247,15 +247,25 @@ add('outputs.folding',['collapsed','expanded'],async variant=>{
  // Real ConversationWork (not a bare WorkTimeline): the collapsed receipt must
  // keep each folded update's data-interim-output wrapper alive as its own flex
  // child, with InlineMedia and ArtifactLinks rendering inside. Expanding opens
- // the work card; the outputs stay outside it, exactly as production folds.
+ // the work card and re-homes the output wrappers inside it, exactly as
+ // production folds.
  const outputs=root().locator('[data-interim-output]');
  await expect(outputs).toHaveCount(2);
  const receipt=root().locator('.a-work-group.a-interim-collapsed button.a-execution-turn-line.a-interim-summary');
  await expect(receipt).toHaveCount(1);
  // Each folded update keeps its own output wrapper: retained media renders
  // through the real InlineMedia path and the saved document through ArtifactLinks.
+ // The media figure must reach a terminal, non-error state: on a host with
+ // ImageDecoder (the production surface) that is 'ready' via the real
+ // GifPlayer decode; without ImageDecoder the component's documented
+ // unsupported path renders 'error' with the download retained. A figure
+ // stuck in 'loading', or an error while a decoder exists, fails the case.
  await expect(outputs.nth(0)).toContainText('Synthetic retained GIF');
- await expect(outputs.nth(0).locator('figure[data-media-id="f-media-f-interim-0"]')).toBeVisible();
+ const figure=outputs.nth(0).locator('figure[data-media-id="f-media-f-interim-0"]');
+ await expect(figure).toBeVisible();
+ const decoderPresent=await page.evaluate(()=>typeof globalThis.ImageDecoder!=='undefined');
+ await expect(figure).toHaveAttribute('data-media-state',decoderPresent?'ready':'error',{timeout:4500});
+ if(decoderPresent)await expect(figure.locator('figcaption')).toContainText('Synthetic retained GIF');
  // The saved document belongs to the first folded update's output wrapper.
  await expect(outputs.nth(0)).toContainText('Synthetic decision document');
  await expect(outputs.nth(0).locator('[data-artifact-id="f-artifact-doc"]')).toBeVisible();
@@ -274,9 +284,12 @@ add('outputs.folding',['collapsed','expanded'],async variant=>{
  // blank band between the collapsed card and the retained outputs.
  const gap=await receipt.evaluate(node=>{const first=node.closest('.a-messages').querySelector('[data-interim-output]');return first.getBoundingClientRect().top-node.getBoundingClientRect().bottom});
  assert.ok(gap>=layout.rowGap&&gap<=48,`Receipt-to-output gap is ${gap}px; expected one flex gap`);
- // Playback observations flow through the real InlineMedia transport: the
- // in-page shim answers /api/outputs/media per folded update (the harness
- // route blocks /api/ before the wire, so effects never carry these).
+ // Media discovery flows through the real InlineMedia transport: the in-page
+ // shim answers /api/outputs/media per folded update (the harness route blocks
+ // /api/ before the wire). Playback reporting (outputs.mediaReport) goes over
+ // POST /api/actions, which this fixture's dispatch stub does not transport;
+ // the terminal media-state assertion above covers the figure lifecycle
+ // instead (ready with a decoder, documented unsupported error without).
  await expect.poll(async()=>(await evidence()).reads.some(row=>row.path==='/api/outputs/media'),4000).toBe(true);
  const reads=(await evidence()).reads.filter(row=>row.path==='/api/outputs/media').map(row=>row.query.messageId);
  assert.ok(reads.includes('f-interim-0')&&reads.includes('f-interim-1'),'Both folded updates report retained media: '+JSON.stringify(reads));
@@ -288,6 +301,8 @@ add('outputs.folding',['collapsed','expanded'],async variant=>{
  await expect(root().locator('.a-work-group.a-interim-collapsed')).toHaveCount(0);
  await expect(outputs).toHaveCount(2);
  await expect(root().locator('.a-work-group [data-interim-output]')).toHaveCount(2);
+ // Re-homed figures keep their terminal media state through the toggle.
+ await expect(figure).toHaveAttribute('data-media-state',decoderPresent?'ready':'error',{timeout:4500});
  if(variant==='expanded'){
   await expect(receipt).toHaveCount(0);
   await expect(root().locator('.a-work-group .a-execution-turn-line')).toHaveCount(1);

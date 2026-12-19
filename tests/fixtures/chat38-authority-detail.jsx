@@ -91,14 +91,16 @@ globalThis.fetch=async(input,options={})=>{
   return Response.json({value:text.slice(offset,offset+200),total:text.length,nextOffset:null});
  }
  // The harness route blocks /api/ before it reaches the wire, so the outputs
- // case serves its synthetic retained media in-page. The bytes are a valid
- // 1x1 GIF; playback status is still the real MediaFigure/MediaReporter path.
+ // case serves its synthetic retained media in-page. The bytes are a PIL
+ // -generated solid white 2x2 single-frame GIF (hand-built LZW blocks were
+ // rejected by Chromium's decoder); playback status is still the real
+ // MediaFigure/GifPlayer path (terminal state asserted by the harness).
  if(kind?.startsWith('outputs')&&url.pathname==='/api/outputs/media'){
   const messageId=url.searchParams.get('messageId');
   return Response.json({items:mediaItems(messageId),overflow:false,mediaRevision:1});
  }
  if(kind?.startsWith('outputs')&&/^\/api\/outputs\/f-media-/.test(url.pathname)){
-  const bytes=new Uint8Array([71,73,70,56,57,97,1,0,1,0,128,0,0,0,0,0,255,255,255,33,249,4,1,0,0,0,0,44,0,0,0,1,0,1,0,0,2,1,68,0,59]);
+  const bytes=new Uint8Array([71,73,70,56,55,97,2,0,2,0,129,0,0,255,255,255,0,0,0,0,0,0,0,0,0,44,0,0,0,0,2,0,2,0,0,8,6,0,1,8,4,16,16,0,59]);
   return new Response(bytes,{status:200,headers:{'Content-Type':'image/gif'}});
  }
  return Response.json({error:'Unlisted API refused by F fixture'},{status:403});
