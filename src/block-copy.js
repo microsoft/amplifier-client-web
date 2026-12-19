@@ -112,7 +112,7 @@ export function blockPayload(source,node,ancestors=[]){
   const fence=opening[1],last=selected.at(-1)?.body||'';
   const close=new RegExp('^ {0,3}'+fence[0]+'{'+fence.length+',}[ \\t]*$');
   const closed=selected.length>1&&close.test(last);
-  return {text:selected.slice(1,closed?-1:undefined).map(line=>line.body+line.eol).join('')};
+  return {text:selected.slice(1,closed?-1:undefined).map(line=>line.body+line.eol).join(''),closed};
  }
  const body=selected.map(line=>{const next=indent(line,4);return {body:next.removed<4&&/[^ \t]/.test(line.body)?null:next.body,eol:line.eol}});
  if(body.some(line=>line.body===null))return {unavailable:'Exact indented block source is unavailable. Select the block text to copy it.'};

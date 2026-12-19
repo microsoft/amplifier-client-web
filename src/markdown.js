@@ -12,6 +12,7 @@ import {localFilePath,LocalFileLink,remarkLocalFiles} from './local-file-links.j
 import {BlockCopy,CopyControl,copySourceBlocks} from './block-copy.js';
 import {GFM_OPTIONS,remarkSafeHtml} from './markdown-plugins.js';
 import {registerStickyTable} from './transcript-overflow.js';
+import {InlineMermaidBlock,extractMermaidCodeInfo} from './mermaid-diagram.js';
 
 function elementTag(child){
  if(!isValidElement(child))return '';
@@ -404,10 +405,21 @@ const components={
 const FileContext=createContext(null);
 const BlockContext=createContext(null);
 function CopyableMarkdownBlock({tag,node,...props}){
- const {payloads,overrides}=useContext(BlockContext);
+ const {payloads,overrides,userContent,inlineMermaid}=useContext(BlockContext);
  const payload=payloads.get(node?.position?.start?.offset)||{unavailable:'Exact block source is unavailable.'};
  if(tag==='table'&&!overrides.table){
   return React.createElement(MarkdownTable,{node,copyPayload:payload,...props});
+ }
+ if(tag==='pre'&&!overrides.pre&&inlineMermaid&&!userContent){
+  const mermaid=extractMermaidCodeInfo(props.children);
+  if(mermaid){
+   return React.createElement(InlineMermaidBlock,{
+    source:mermaid.source,
+    closed:payload.closed===true,
+    copyPayload:payload,
+    preProps:props,
+   },props.children);
+  }
  }
  const renderer=overrides[tag]||components[tag];
  const body=renderer?React.createElement(renderer,{node,...props}):React.createElement(tag,props);
@@ -421,14 +433,14 @@ function FileAnchor({node,href,children,...props}){
  if(reference)return React.createElement(CanvasReferenceLink,{key:href,reference,context},children);
  return path?React.createElement(LocalFileLink,{key:JSON.stringify([context.sessionId,context.workspace,path]),path,context},children):React.createElement(components.a,{href,...props},children);
 }
-export const Markdown=memo(function Markdown({text,className='',overrides={},writingContext,fileContext,mapSource=false,userContent=false}){
+export const Markdown=memo(function Markdown({text,className='',overrides={},writingContext,fileContext,mapSource=false,userContent=false,inlineMermaid=false}){
  const instanceId=useId().replace(/[^a-zA-Z0-9_-]/g,'');
  const canvasActions=!!(fileContext?.sessionId&&fileContext?.act),fileActions=!!(canvasActions&&fileContext.workspace);
  const original=String(text||'');
  const quoteMap={source:original,leaves:[],flow:[]};
  const render=(value,offset,copySource=value)=>{
   const payloads=new Map();
-  return React.createElement(BlockContext.Provider,{value:{payloads,overrides}},React.createElement(ReactMarkdown,{
+  return React.createElement(BlockContext.Provider,{value:{payloads,overrides,userContent,inlineMermaid}},React.createElement(ReactMarkdown,{
    remarkPlugins:[[remarkGfm,GFM_OPTIONS],...(!userContent?[remarkSafeHtml]:[]),copySourceBlocks(copySource,payloads),...(mapSource&&Number.isInteger(offset)?[sourceSpans(value,offset),quoteSourceSpans(value,offset,quoteMap)]:[]),...(fileActions?[remarkLocalFiles]:[])],
    remarkRehypeOptions:{clobberPrefix:`md-${instanceId}-`},
    skipHtml:!userContent,

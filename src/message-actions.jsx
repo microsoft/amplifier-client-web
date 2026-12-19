@@ -61,14 +61,14 @@ export function StreamingMessage({session,state,embedded=false}){
   if(!stream?.text&&!activity&&!problem)return null;
   return <article key={agent.id} className="a-message a-assistant" data-agent-id={agent.id} aria-label={`${externalAgentLabel(session,agent.id)} activity`}>
    <p className="a-message-attribution">{externalAgentLabel(session,agent.id)}</p>
-   {stream?.text&&<div className="a-message-body"><Markdown text={stream.text}/></div>}
+   {stream?.text&&<div className="a-message-body"><Markdown text={stream.text} inlineMermaid/></div>}
    {activity&&<p className="a-caption" role="status">{activity}</p>}
    {problem&&<p className="a-caption" role="alert">{problem}</p>}
   </article>;
  })}</>;
  if(!session?.streaming)return null;
  const message={id:session.streamingId||'streaming',role:'assistant',source:session.externalAgent?'external':'amplifier',inputId:session.streamingInputId,streaming:true};
- const body=<div className="a-message-body"><Markdown text={session.streaming}/></div>;
+ const body=<div className="a-message-body"><Markdown text={session.streaming} inlineMermaid/></div>;
  return isVoiceWorkMessage(message)?<VoiceWorkMessage key={session.id+':'+message.id} message={message} session={session} state={state} embedded={embedded}>{body}</VoiceWorkMessage>:
   <article className="a-message a-assistant" data-stream-id={message.id}>{session.externalAgent&&<p className="a-message-attribution">{externalAgentLabel(session,session.externalAgent.activeAgentId||session.externalAgent.id)}</p>}{body}</article>;
 }
