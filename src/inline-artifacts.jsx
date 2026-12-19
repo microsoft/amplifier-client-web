@@ -170,9 +170,8 @@ export function DocumentOutput({item,state,dispatch,messageId,questionBinding,on
   restoreFocus.current=presentation==='saved'&&card.current?.contains(document.activeElement)?{accepted:false,superseded:false}:null;
   inFlight.current=true;setBusy(true);setError('');setReset(null);
   try{
-   const latestVersion=row.app?.revision||row.revision||(row.versions?.length?row.versions[row.versions.length-1].version:1);
-   const openLiveMcp=presentation==='canvas'&&row.kind==='mcp-app'&&!row.app&&version===latestVersion;
-   const result=await dispatch('canvas.select',{id:row.id,...(openLiveMcp?{}:{version}),...(questionBinding||{messageId}),sessionId:row.sessionId,presentation,...(resetPreview?{resetPreview:true}:{})});
+   const liveIfLatest=!questionBinding&&presentation==='canvas'&&row.kind==='mcp-app'&&!row.app;
+   const result=await dispatch('canvas.select',{id:row.id,version,...(questionBinding||{messageId}),...(liveIfLatest?{liveIfLatest:true}:{}),sessionId:row.sessionId,presentation,...(resetPreview?{resetPreview:true}:{})});
    if(!result?.accepted)throw Error('The presentation was not accepted.');
    if(restoreFocus.current)restoreFocus.current.accepted=true;
   }catch(error){

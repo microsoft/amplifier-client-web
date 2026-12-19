@@ -7,19 +7,20 @@ import {createServer} from 'vite';
 
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {DocumentOutput}=await server.ssrLoadModule('/src/inline-artifacts.jsx');
+const {CanvasReferenceLink}=await server.ssrLoadModule('/src/canvas-links.js');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>server.close());
 
-test('MCP App chat cards show MCP App label and open the latest version live while older versions stay read-only',async()=>{
+test('MCP App chat cards show MCP App label and request server-authoritative liveIfLatest while preserving exact version and question bindings',async()=>{
  const original={document:globalThis.document};
  globalThis.document={addEventListener(){},removeEventListener(){},activeElement:null,body:null};
  const calls=[];
  const dispatch=async(action,args)=>{calls.push({action,args});return {accepted:true}};
  try{
-  const latestRow={id:'mcp-latest',kind:'mcp-app',sessionId:'chat-1',title:'Live Demo',revision:1,versions:[{version:1}],publications:[]};
+  const latestRow={id:'mcp-latest',kind:'mcp-app',sessionId:'chat-1',title:'Live Demo',revision:2,versions:[{version:1},{version:2}],publications:[]};
   const state={sessions:[{id:'chat-1'}],canvas:null,canvasWorkspace:{views:[],presentations:[]}};
   let root;
-  await renderAct(async()=>{root=create(React.createElement(DocumentOutput,{item:{row:latestRow,version:1},state,dispatch,messageId:'msg-1'}),{createNodeMock:()=>({closest:()=>null,contains:()=>false,focus(){}})})});
+  await renderAct(async()=>{root=create(React.createElement(DocumentOutput,{item:{row:latestRow,version:2},state,dispatch,messageId:'msg-1'}),{createNodeMock:()=>({closest:()=>null,contains:()=>false,focus(){}})})});
   const text=root.root.findAll(node=>typeof node.children?.[0]==='string').map(n=>n.children.join('')).join(' ');
   assert.match(text,/MCP App/, 'MCP App card uses human-readable MCP App label');
   assert.doesNotMatch(text,/\bmcp-app\b/,'MCP App card does not show raw kind mcp-app');
@@ -28,19 +29,35 @@ test('MCP App chat cards show MCP App label and open the latest version live whi
   assert.equal(calls.length,1);
   assert.equal(calls[0].action,'canvas.select');
   assert.equal(calls[0].args.id,'mcp-latest');
-  assert.equal('version' in calls[0].args,false,'Opening the latest MCP App version omits version so Canvas opens live view');
+  assert.equal(calls[0].args.version,2,'Card keeps exact version so server validates binding and avoids TOCTOU race');
+  assert.equal(calls[0].args.messageId,'msg-1','Card keeps publication messageId binding');
+  assert.equal(calls[0].args.liveIfLatest,true,'MCP App Canvas card requests live view only if version is still latest on server');
   await renderAct(async()=>root.unmount());
 
-  // Historical version 1 when version 2 is latest must still pass explicit version: 1 (read-only snapshot)
+  // Question-bound MCP App card on LATEST v2 must NOT set liveIfLatest (stays exact snapshot)
   calls.length=0;
-  const multiRow={id:'mcp-multi',kind:'mcp-app',sessionId:'chat-1',title:'Live Demo',revision:2,versions:[{version:1},{version:2}],publications:[]};
-  await renderAct(async()=>{root=create(React.createElement(DocumentOutput,{item:{row:multiRow,version:1},state,dispatch,messageId:'msg-1'}),{createNodeMock:()=>({closest:()=>null,contains:()=>false,focus(){}})})});
-  const openOld=root.root.find(node=>node.type==='button'&&node.props['data-action']==='canvas.select');
-  await renderAct(async()=>{await openOld.props.onClick()});
+  await renderAct(async()=>{root=create(React.createElement(DocumentOutput,{item:{row:latestRow,version:2},state,dispatch,questionBinding:{questionId:'q-1',questionContentRevision:3}}),{createNodeMock:()=>({closest:()=>null,contains:()=>false,focus(){}})})});
+  const openQ=root.root.find(node=>node.type==='button'&&node.props['data-action']==='canvas.select');
+  await renderAct(async()=>{await openQ.props.onClick()});
   assert.equal(calls.length,1);
-  assert.equal(calls[0].args.version,1,'Opening an older MCP App version retains explicit version for read-only view');
+  assert.equal(calls[0].args.version,2);
+  assert.equal(calls[0].args.questionId,'q-1');
+  assert.equal(calls[0].args.questionContentRevision,3);
+  assert.equal('liveIfLatest' in calls[0].args,false,'Question-bound cards remain pinned to exact reviewed snapshot even on latest version');
   await renderAct(async()=>root.unmount());
  }finally{globalThis.document=original.document}
+});
+
+test('CanvasReferenceLink sends exact version with server-authoritative liveIfLatest intent',async()=>{
+ const calls=[];
+ const act=async(action,args)=>{calls.push({action,args});return {accepted:true}};
+ let root;
+ await renderAct(async()=>{
+  root=create(React.createElement(CanvasReferenceLink,{reference:{id:'mcp-1',sessionId:'chat-1',version:2},context:{sessionId:'chat-1',act}},'Open'));
+ });
+ await renderAct(async()=>{await root.root.findByType('button').props.onClick()});
+ await renderAct(async()=>root.unmount());
+ assert.deepEqual(calls,[{action:'canvas.select',args:{id:'mcp-1',sessionId:'chat-1',version:2,liveIfLatest:true}}]);
 });
 
 test('Canvas MCP App CSS provides flex-gap notice spacing, full-height flex layout, and adaptive iframe background',async()=>{

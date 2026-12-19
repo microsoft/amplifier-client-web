@@ -53,8 +53,11 @@
 #amp-one .a-open-documents-dialog::backdrop{background:#0007}
 #amp-one .a-open-documents-dialog header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #amp-one .a-open-documents-dialog h2{font-size:18px;margin:0}
+#amp-one .a-open-documents-dialog .a-canvas-dialog-section{font-size:12px;font-weight:600;color:var(--a-muted);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 4px;display:flex;align-items:center;gap:6px}
+#amp-one .a-open-documents-dialog .a-canvas-dialog-section small{font-variant-numeric:tabular-nums}
 #amp-one .a-open-documents-dialog input{box-sizing:border-box;width:100%;min-height:44px;margin:12px 0}
-#amp-one .a-open-documents-dialog ul{list-style:none;padding:0;margin:0;max-height:55dvh;overflow:auto;overscroll-behavior:contain}
+#amp-one .a-open-documents-dialog .a-canvas-dialog-lists{max-height:55dvh;overflow:auto;overscroll-behavior:contain}
+#amp-one .a-open-documents-dialog ul{list-style:none;padding:0;margin:0}
 #amp-one .a-open-documents-dialog li{display:flex;align-items:center;border-bottom:1px solid var(--a-line)}
 #amp-one .a-open-documents-dialog li[aria-current=true]{background:var(--a-tint)}
 #amp-one .a-open-documents-dialog li>button:first-child{display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:left;background:transparent;color:inherit;border:0;padding:10px 6px}
