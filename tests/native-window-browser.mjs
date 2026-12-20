@@ -142,6 +142,19 @@ try{
  }
  assert.ok(focusedControls>=5);report.measurements.native.focusedControls=focusedControls;
  report.cases.push('every exposed header control retains its complete keyboard focus ring');
+ await page.setViewportSize({width:3840,height:1200});
+ await native({rect:{x:0,y:0,width:3760,height:48}});await settled();checkGeometry(await geometry());
+ const wide=await page.evaluate(()=>{
+  const box=selector=>{const rect=document.querySelector(selector).getBoundingClientRect();return {x:rect.x,y:rect.y,right:rect.right,bottom:rect.bottom,width:rect.width,height:rect.height}};
+  const root=document.querySelector('#amp-one'),header=document.querySelector('.a-work-header');
+  return {header:box('.a-work-header'),navigation:box('.a-site-navigation'),home:box('.a-work-home-nav'),title:box('.a-work-heading'),utilities:box('.a-work-header-actions'),
+   rightInset:getComputedStyle(root).getPropertyValue('--wco-right-inset').trim(),paddingRight:parseFloat(getComputedStyle(header).paddingRight)};
+ });
+ assert.equal(wide.header.height,48);assert.equal(wide.rightInset,'80px');assert.equal(wide.paddingRight,88);
+ for(const group of [wide.navigation,wide.home,wide.title,wide.utilities])assert.ok(Math.abs(group.y+group.height/2-24)<1,'Wide titlebar group must remain vertically centered: '+JSON.stringify(group));
+ assert.ok(wide.utilities.right<=3752+1,'Utility controls remain left of native caption buttons');
+ report.measurements.wideWindow=wide;report.cases.push('3840px header groups stay centered and reserve the exact Windows caption inset');
+ await page.setViewportSize({width:1280,height:800});await native();await settled();
  await native({computerName:'Spark — '+ 'a very long saved name '.repeat(5)});await expect(computer).toContainText('Spark');await expect(computer).toBeVisible();
  await expect(page.locator('#draft')).toHaveValue('Keep this unfinished draft');
  await page.evaluate(()=>document.querySelector('.a-work-header').style.backgroundColor='rgb(12, 34, 56)');

@@ -37,13 +37,17 @@ test('only a complete current top-level presentation state is accepted',()=>{
 });
 
 test('stale viewport preserves native identity and clearance but disables hit testing until geometry recovers',()=>{
- const f=fixture();f.win.innerWidth=500;
+ const f=fixture(),dispose=bindWindowControlsOverlay(f.root);
+ assert.equal(f.attrs.get('data-window-controls-overlay'),'true');
+ assert.equal(f.attrs.get('data-window-controls-overlay-stacked'),'false');
+ assert.equal(f.styles.get('--wco-width'),'920px');
+ f.win.innerWidth=500;f.win.dispatchEvent(new Event('resize'));f.flush();
  const state=nativeWindowState(f.win);assert.ok(state);assert.equal(state.geometryCurrent,false);
  assert.equal(openNativeComputers(f.win,f.button,{isTrusted:true}),false);
- const dispose=bindWindowControlsOverlay(f.root);
- assert.equal(f.attrs.get('data-window-controls-overlay'),'true');
  assert.equal(f.attrs.get('data-window-controls-overlay-stale'),'true');
+ assert.equal(f.attrs.get('data-window-controls-overlay-stacked'),'false','Stale native geometry keeps the last good layout instead of flashing the stacked fallback');
  assert.equal(f.styles.get('--wco-safe-top'),'48px');
+ assert.equal(f.styles.get('--wco-width'),'920px');
  assert.deepEqual(f.messages.at(-1).dragRegions,[]);
  f.win.innerWidth=1000;f.win.dispatchEvent(new Event('resize'));f.flush();
  assert.equal(f.attrs.get('data-window-controls-overlay-stale'),undefined);
