@@ -146,7 +146,7 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
  const requests=state.feedback?.requests||[],pending=draft.pending;
  const stateResult=pending&&requests.find(item=>item.requestId===pending.requestId);
  const checkedSubmission=submissionCheck?.requestId===pending?.requestId?submissionCheck:null;
- if(stateResult&&['submitted','failed','unknown'].includes(stateResult.status))lastReceiptId.current=stateResult.requestId;
+ if(stateResult?.status==='submitted')lastReceiptId.current=stateResult.requestId;
  const result=stateResult||(!pending&&requests.find(item=>item.requestId===lastReceiptId.current))||null;
  const missing=!!pending&&!stateResult&&checkedSubmission?.phase==='missing';
  const uncertain=!!pending&&!missing&&(!stateResult||stateResult.status==='unknown'||!['submitted','failed','queued','sending'].includes(stateResult.status));
@@ -287,7 +287,7 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
   if(busy||uploading||uncertain&&!discardUnconfirmed)return;
   lastReceiptId.current=null;
   setError('');setRetryUpload(null);setBusy(true);
-  try{await save(empty())}catch{setError('Could not start a new draft. Reconnect and try again.')}
+  try{await save(empty());lastReceiptId.current=null}catch{setError('Could not start a new draft. Reconnect and try again.')}
   finally{setBusy(false)}
  }
  const issue=issueReceipt(result),attachmentsUrl=githubUrl(result?.attachmentsUrl);

@@ -117,28 +117,41 @@ test('a 404 receipt check allows a same-ID resend and a lost retry acknowledgeme
  await renderAct(async()=>root.unmount());
 });
 
-test('unknown delivery has an explicit start-new exit that does not resend it',async()=>{
- const state=base(),requestId='unknown-discard';let root;const calls=[];
- state.view.feedbackDraft={...draft,pending:{...draft,requestId}};
- state.feedback.requests=[{requestId,status:'unknown',title:draft.title,message:'Delivery is not confirmed.'}];
- const action=async(name,args)=>{
-  calls.push({name,args});
-  if(name==='view.update'){
-   state.view={...state.view,...args.patch};
-   root.update(React.createElement(FeedbackPanel,{state,act:action}));
-  }
-  return {accepted:true};
- };
- await renderAct(async()=>{root=create(React.createElement(FeedbackPanel,{state,act:action}))});
- assert.ok(JSON.stringify(root.toJSON()).includes('Start new feedback'));
- assert.ok(JSON.stringify(root.toJSON()).includes('Starting over discards this saved unconfirmed draft'));
- const start=root.root.findAllByType('button').find(node=>node.children.join('').includes('Start new feedback'));
- assert.ok(start);
- await renderAct(async()=>start.props.onClick());
- assert.equal(state.view.feedbackDraft.pending,undefined);
- assert.equal(root.root.findByProps({id:'feedback-body'}).props.value,'');
- assert.equal(root.root.findAllByProps({className:'a-feedback-result'}).length,0,'Starting new feedback clears the previous receipt banner');
- assert.equal(calls.some(row=>row.name==='feedback.submit'),false);
- assert.equal(state.feedback.requests[0].status,'unknown','The earlier host receipt remains available in submissions');
- await renderAct(async()=>root.unmount());
-});
+for(const {status,buttonText,requestId} of [
+ {status:'unknown',buttonText:'Start new feedback',requestId:'unknown-discard'},
+ {status:'failed',buttonText:'New feedback',requestId:'failed-discard'},
+]){
+ test(`${status} delivery can start new feedback after the busy render commits`,async()=>{
+  const state=base(),calls=[];let root,releaseSave,saveStartedResolve,saveResolved=false;
+  const saveWait=new Promise(resolve=>releaseSave=resolve),saveStarted=new Promise(resolve=>saveStartedResolve=resolve);
+  state.view.feedbackDraft={...draft,pending:{...draft,requestId}};
+  state.feedback.requests=[{requestId,status,title:draft.title,message:'Delivery is not confirmed.'}];
+  const action=async(name,args)=>{
+   calls.push({name,args});
+   if(name==='view.update'){
+    saveStartedResolve();
+    await saveWait;
+    saveResolved=true;
+    state.view={...state.view,...args.patch};
+    root.update(React.createElement(FeedbackPanel,{state,act:action}));
+   }
+   return {accepted:true};
+  };
+  await renderAct(async()=>{root=create(React.createElement(FeedbackPanel,{state,act:action}))});
+  const start=root.root.findAllByType('button').find(node=>node.children.join('').includes(buttonText));
+  assert.ok(start);
+  let starting;
+  await renderAct(()=>{starting=start.props.onClick()});
+  await saveStarted;
+  assert.equal(saveResolved,false,'The deferred view update has not resolved');
+  assert.equal(root.root.findByProps({id:'feedback-body'}).props.disabled,true,'The setBusy(true) render committed before saving the blank draft');
+  assert.equal(root.root.findAllByProps({className:'a-feedback-result'}).length,1,'The previous receipt is still visible while its draft is pending');
+  await renderAct(async()=>{releaseSave();await starting});
+  assert.equal(state.view.feedbackDraft.pending,undefined);
+  assert.equal(root.root.findByProps({id:'feedback-body'}).props.value,'');
+  assert.equal(root.root.findAllByProps({className:'a-feedback-result'}).length,0,'Starting new feedback clears the previous receipt banner');
+  assert.equal(calls.some(row=>row.name==='feedback.submit'),false);
+  assert.equal(state.feedback.requests[0].status,status,'The earlier host receipt remains available in submissions');
+  await renderAct(async()=>root.unmount());
+ });
+}
