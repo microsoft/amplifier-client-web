@@ -16,14 +16,14 @@ const text=root=>JSON.stringify(root.toJSON());
 const mount=async element=>{let root;await renderAct(async()=>{root=create(element)});return root};
 const unmount=async root=>{await renderAct(async()=>root.unmount())};
 
-test('readiness runs only while feedback is open and unavailable CLI exposes a prefilled browser handoff',async()=>{
+test('readiness runs only while feedback is open and missing CLI exposes a prefilled browser handoff',async()=>{
  const opened=base();opened.view.panel='feedback';
  const closed={...opened,view:{...opened.view,panel:null}},calls=[];
  const url='https://github.com/microsoft/amplifier-unified/issues/new?title=Canvas%20bug&body=Reviewed%20report';
  const handoff={url,repository:'microsoft/amplifier-unified',fullBodyIncluded:true,bodyTruncated:false,requiresClipboardPaste:false,redacted:false,disclosure:'This report goes to the public microsoft/amplifier-unified issue tracker. Review it before submitting.'};
  const action=async(name,args)=>{
   calls.push({name,args});
-  if(name==='feedback.readiness')return {accepted:true,result:{available:false,reason:'gh-unauthenticated',message:'GitHub CLI is not signed in on this computer.'}};
+  if(name==='feedback.readiness')return {accepted:true,result:{available:false,reason:'gh-missing',message:'GitHub CLI is missing on this computer.'}};
   if(name==='feedback.report')return {accepted:true,result:{submitted:false,content:'# Prefilled report',browserHandoff:handoff}};
   return {accepted:true};
  };
@@ -33,7 +33,8 @@ test('readiness runs only while feedback is open and unavailable CLI exposes a p
  root=await mount(React.createElement(FeedbackPanel,{state:opened,act:action}));
  await renderAct(async()=>new Promise(resolve=>setTimeout(resolve,0)));
  assert.deepEqual(calls.filter(row=>row.name==='feedback.readiness'),[{name:'feedback.readiness',args:{}}]);
- assert.ok(text(root).includes('GitHub CLI is not signed in on this computer.'));
+ assert.ok(text(root).includes('Direct submission through GitHub CLI is not available on this computer.'));
+ assert.ok(text(root).includes('GitHub CLI is missing on this computer.'));
  assert.ok(text(root).includes('Prepare local report'));
  assert.equal(calls.some(row=>row.name==='feedback.submit'),false);
  await renderAct(async()=>root.root.findByProps({'data-action':'feedback.report'}).props.onClick());
@@ -43,6 +44,25 @@ test('readiness runs only while feedback is open and unavailable CLI exposes a p
  assert.ok(text(root).includes('full report is included in the prefilled GitHub issue'));
  assert.equal(calls.some(row=>row.name==='feedback.submit'),false,'Preparing and opening a report never submits it');
  await unmount(root);
+});
+
+test('unauthenticated and failed GitHub CLI checks stay informational and keep Send available',async()=>{
+ for(const [reason,message] of [
+  ['gh-unauthenticated','GitHub CLI is not signed in on this computer.'],
+  ['gh-error','Could not verify GitHub CLI; you can still try sending.']
+ ]){
+  const state=base();state.view.panel='feedback';
+  const action=async name=>name==='feedback.readiness'
+   ?{accepted:true,result:{available:false,reason,message}}
+   :{accepted:true};
+  const root=await mount(React.createElement(FeedbackPanel,{state,act:action}));
+  await renderAct(async()=>new Promise(resolve=>setTimeout(resolve,0)));
+  assert.ok(text(root).includes(message),`${reason} keeps its advisory message`);
+  assert.equal(text(root).includes('Direct submission through GitHub CLI is not available'),false,`${reason} is not a missing-CLI notice`);
+  const send=root.root.findAllByType('button').find(node=>node.props.type==='submit');
+  assert.ok(send);assert.equal(send.props.disabled,false,`${reason} must not disable direct submission`);
+  await unmount(root);
+ }
 });
 
 test('older hosts without feedback.readiness keep the local report flow without an error banner',async()=>{
@@ -118,6 +138,8 @@ test('failed and unknown submissions read the saved report; unknown canSubmit fa
   const state=base(),requestId='saved-'+status,url='https://github.com/microsoft/amplifier-unified/issues/new?title=Canvas%20bug',calls=[];
   state.view.panel='feedback';state.view.feedbackDraft={...draft,pending:{...draft,requestId}};
   state.feedback.requests=[{requestId,status,title:draft.title,message:`Submission ${status}`,
+   browserHandoff:{url:'https://github.com/microsoft/amplifier-unified/issues/new',repository:'microsoft/amplifier-unified',
+    fullBodyIncluded:false,bodyTruncated:false,requiresClipboardPaste:true,redacted:false,canSubmit:true},
    ...(status==='unknown'?{attachmentsUrl:'https://outside.example/attachment-branch'}:{})}];
   const action=async(name,args)=>{
    calls.push({name,args});
@@ -138,6 +160,8 @@ test('failed and unknown submissions read the saved report; unknown canSubmit fa
   const links=root.root.findAllByType('a');
   if(status==='failed'){
    assert.ok(links.some(node=>node.props.href===url));
+   assert.equal(links.some(node=>node.props.href==='https://github.com/microsoft/amplifier-unified/issues/new'),false,
+    'The owner-scoped prefilled URL replaces the blank shared handoff placeholder');
    assert.ok(root.root.findAllByType('button').some(node=>node.children.join('')==='Copy report'));
   }else{
    assert.equal(links.some(node=>node.props.href===url),false);
@@ -154,6 +178,29 @@ test('failed and unknown submissions read the saved report; unknown canSubmit fa
   assert.equal(calls.some(row=>row.name==='feedback.submit'),false);
   await unmount(root);
  }
+});
+
+test('live no-resubmit authority is preserved over an owner-scoped handoff that permits submission',async()=>{
+ const state=base(),requestId='live-no-resubmit',prefilledUrl='https://github.com/microsoft/amplifier-unified/issues/new?title=Canvas%20bug&body=Reviewed%20report';
+ state.view.panel='feedback';state.view.feedbackDraft={...draft,pending:{...draft,requestId}};
+ state.feedback.requests=[{requestId,status:'unknown',title:draft.title,message:'Delivery is not confirmed.',
+  browserHandoff:{url:'https://github.com/microsoft/amplifier-unified/issues/new',repository:'microsoft/amplifier-unified',
+   fullBodyIncluded:false,bodyTruncated:false,requiresClipboardPaste:true,redacted:false,canSubmit:false}}];
+ const action=async name=>{
+  if(name==='feedback.readiness')return {accepted:true,result:{available:true}};
+  if(name==='feedback.submission')return {accepted:true,result:{requestId,status:'unknown',report:{content:'# Saved report'},browserHandoff:{
+   url:prefilledUrl,repository:'microsoft/amplifier-unified',fullBodyIncluded:true,bodyTruncated:false,requiresClipboardPaste:false,
+   redacted:false,canSubmit:true
+  }}};
+  return {accepted:true};
+ };
+ const root=await mount(React.createElement(FeedbackPanel,{state,act:action}));
+ await renderAct(async()=>new Promise(resolve=>setTimeout(resolve,0)));
+ assert.ok(text(root).includes('Do not submit this report again'));
+ assert.equal(root.root.findAllByType('a').some(node=>node.props.href===prefilledUrl),false);
+ assert.equal(root.root.findAllByType('button').some(node=>['Copy report','Download report'].includes(node.children.join(''))),false,
+  'The live no-resubmit decision disables handoff actions even when the owner-scoped report permits them');
+ await unmount(root);
 });
 
 test('a known live success receipt shows its current issue link without an extra read',async()=>{

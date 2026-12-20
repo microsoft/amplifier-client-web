@@ -86,13 +86,13 @@ async function submitFeedbackRequest({source,state,act,save,readSubmission,allow
   if(response?.accepted===false)throw responseError(response,'The submission was not accepted.');
   if(response?.accepted===true)onAccepted?.(payload.requestId);
   if(response?.accepted!==true){
-   const checked=await readSubmission(payload.requestId,'unknown');
+   const checked=await readSubmission(payload.requestId,'unknown',{force:true});
    setError(checked?.phase==='missing'?'No submission record was found. You can retry the same request or start new feedback.':'The submission was not acknowledged. Checking its status; it will not be sent again automatically.');
   }
  }catch(error){
   if(!saved){setError(responseMessage(error,'The submission request could not be saved. Nothing was submitted. Reconnect and try again.'));return}
   if(definitiveRefusal(error)){await onDefinitiveRefusal(source,error);return}
-  const checked=await readSubmission(payload.requestId,'unknown');
+  const checked=await readSubmission(payload.requestId,'unknown',{force:true});
   setError(checked?.phase==='missing'?'No submission record was found. You can retry the same request or start new feedback.':'The submission was not acknowledged. Checking its status; it will not be sent again automatically.');
  }
 }
@@ -285,6 +285,7 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
  }
  async function startNew(discardUnconfirmed=false){
   if(busy||uploading||uncertain&&!discardUnconfirmed)return;
+  lastReceiptId.current=null;
   setError('');setRetryUpload(null);setBusy(true);
   try{await save(empty())}catch{setError('Could not start a new draft. Reconnect and try again.')}
   finally{setBusy(false)}
@@ -292,16 +293,19 @@ export function FeedbackPanel({state,act,open=state.view?.panel==='feedback'}){
  const issue=issueReceipt(result),attachmentsUrl=githubUrl(result?.attachmentsUrl);
  const fetched=pending&&checkedSubmission?.record?.requestId===pending.requestId?checkedSubmission.record:null;
  const liveReport=stateResult?.report,report=liveReport||fetched?.report;
- const liveHandoff=stateResult?.browserHandoff,browserHandoff=liveHandoff||fetched?.browserHandoff||report?.browserHandoff;
- const submissionForDraft=pending?{requestId:pending.requestId,...(report?{report}:{}),...(browserHandoff?{browserHandoff}:{})}:null;
- const unavailableReadiness=readiness?.available===false&&['gh-missing','gh-unauthenticated'].includes(readiness.reason);
- const readinessError=readiness?.available===false&&readiness.reason==='gh-error';
+ const liveHandoff=stateResult?.browserHandoff,fetchedHandoff=fetched?.browserHandoff,
+  browserHandoff=fetchedHandoff||report?.browserHandoff||liveHandoff;
+ const cannotSubmit=[liveHandoff,fetchedHandoff,report?.browserHandoff].some(handoff=>handoff?.canSubmit===false);
+ const submissionForDraft=pending?{requestId:pending.requestId,...(report?{report}:{}),
+  ...(browserHandoff?{browserHandoff:{...browserHandoff,...(cannotSubmit?{canSubmit:false}:{})}}:{})}:null;
+ const unavailableReadiness=readiness?.available===false&&readiness.reason==='gh-missing';
+ const readinessAdvisory=readiness?.available===false&&['gh-error','gh-unauthenticated'].includes(readiness.reason);
  return <section className={`a-feedback${dragging?' is-dragging':''}`} data-part="feedback" onPaste={paste} onDrop={drop} onDragOver={event=>{if(event.dataTransfer?.types?.includes('Files')){event.preventDefault();event.stopPropagation();if(!frozen)setDragging(true)}}} onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget))setDragging(false)}}>
   <p>Send a bug report, idea, or question to <a href={issues} target="_blank" rel="noopener noreferrer">microsoft/amplifier-unified</a>. Direct submission uses the host’s GitHub CLI sign-in. You can also prepare a local report below and review it in your browser.</p>
   {readiness?.phase==='checking'&&<p className="a-feedback-readiness" role="status">Checking GitHub CLI sign-in on this computer…</p>}
   {readiness?.available===true&&<p className="a-feedback-readiness" role="status">GitHub CLI is ready for direct feedback submission.</p>}
   {unavailableReadiness&&<div className="a-feedback-readiness" role="status"><strong>Direct submission through GitHub CLI is not available on this computer.</strong>{readiness.message&&<p>{readiness.message}</p>}<p>Use the browser handoff below to review a prefilled GitHub issue before anything is posted.</p></div>}
-  {readinessError&&<p className="a-feedback-readiness" role="status">{readiness.message||'Could not verify GitHub CLI; you can still try sending.'}</p>}
+  {readinessAdvisory&&<p className="a-feedback-readiness" role="status">{readiness.message||'Could not verify GitHub CLI; you can still try sending.'}</p>}
   {shown.failureContext&&<p role="status">Reporting the recorded request you selected. Optional diagnostics use that request’s saved evidence, not the latest chat failure.</p>}
   {(result||error||checkedSubmission?.phase==='loading')&&<div className="a-feedback-result">{result&&<ResultNotice phase={result.status==='submitted'?'success':['failed','unknown'].includes(result.status)?'error':'working'} message={result.message||'Feedback submission status received.'}/>} {!result&&checkedSubmission?.phase==='loading'&&<ResultNotice phase="working" message="Checking the saved submission status…"/>}{error&&<ResultNotice phase="error" message={error}/>} {issue.url&&<a className="a-feedback-link" href={issue.url} target="_blank" rel="noopener noreferrer">View issue{issue.number?` #${issue.number}`:''}{issue.repository?` · ${issue.repository}`:''} <ExternalLink size={14}/></a>} {result?.status==='unknown'&&<><a href={issues} target="_blank" rel="noopener noreferrer">Check repository issues <ExternalLink size={14}/></a>{attachmentsUrl&&<a href={attachmentsUrl} target="_blank" rel="noopener noreferrer">Check attachment branch <ExternalLink size={14}/></a>}</>}</div>}
   <form onSubmit={submit} data-action="feedback.submit">

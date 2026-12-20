@@ -91,14 +91,14 @@ test('a definitive host refusal clears pending, shows its error, and permits edi
  await renderAct(async()=>root.unmount());
 });
 
-test('a 404 receipt check allows a same-ID resend after a lost POST',async()=>{
- let state=base(),root,first=true;const calls=[];
+test('a 404 receipt check allows a same-ID resend and a lost retry acknowledgement forces a fresh status read',async()=>{
+ let state=base(),root;const calls=[];
  const action=async(name,args)=>{
   calls.push({name,args:structuredClone(args)});
   if(name==='view.update'){
    state={...state,view:{...state.view,...args.patch}};
    root.update(React.createElement(FeedbackPanel,{state,act:action}));
-  }else if(name==='feedback.submit'&&first){first=false;throw Object.assign(Error('POST response lost.'),{unconfirmed:true})}
+  }else if(name==='feedback.submit')throw Object.assign(Error('POST response lost.'),{unconfirmed:true})
   else if(name==='feedback.submission')throw Object.assign(Error('No submission record.'),{accepted:false,status:404});
   return {accepted:true,state};
  };
@@ -112,6 +112,8 @@ test('a 404 receipt check allows a same-ID resend after a lost POST',async()=>{
  const sends=calls.filter(row=>row.name==='feedback.submit');
  assert.equal(sends.length,2);
  assert.deepEqual(sends[1].args,firstRequest,'The retry uses the exact saved payload and request ID');
+ assert.equal(calls.filter(row=>row.name==='feedback.submission').length,2,
+  'The lost retry acknowledgement triggers a fresh read instead of reusing the cached first 404');
  await renderAct(async()=>root.unmount());
 });
 
@@ -135,6 +137,7 @@ test('unknown delivery has an explicit start-new exit that does not resend it',a
  await renderAct(async()=>start.props.onClick());
  assert.equal(state.view.feedbackDraft.pending,undefined);
  assert.equal(root.root.findByProps({id:'feedback-body'}).props.value,'');
+ assert.equal(root.root.findAllByProps({className:'a-feedback-result'}).length,0,'Starting new feedback clears the previous receipt banner');
  assert.equal(calls.some(row=>row.name==='feedback.submit'),false);
  assert.equal(state.feedback.requests[0].status,'unknown','The earlier host receipt remains available in submissions');
  await renderAct(async()=>root.unmount());

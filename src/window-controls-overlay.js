@@ -59,7 +59,7 @@ export function bindWindowControlsOverlay(root){
       ?native.geometryCurrent?rect.y+rect.height:Math.max(48,rect.y+rect.height)
       :Math.max(48,rect.y+rect.height);
     const rightInset=Math.max(0,win.innerWidth-rect.x-rect.width);
-    const geometry={rect:{...rect},stacked,safeTop,rightInset};
+    const geometry={rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},stacked,safeTop,rightInset};
     applyGeometry(geometry);
     if(native&&native.geometryCurrent)lastNativeGeometry=geometry;
     if(native&&!native.geometryCurrent)root.setAttribute('data-window-controls-overlay-stale','true');

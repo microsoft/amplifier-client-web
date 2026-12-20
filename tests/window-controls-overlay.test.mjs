@@ -31,6 +31,26 @@ test('visible valid geometry sets precise variables and supports both native-con
   dispose();assert.equal(f.attributes.size,0);assert.equal(f.styles.size,0);
 });
 
+test('prototype-backed DOMRect geometry produces finite CSS pixels and caption clearance',()=>{
+  class PrototypeRect{
+    get x(){return 76}
+    get y(){return 4}
+    get width(){return 900}
+    get height(){return 48}
+  }
+  const f=fixture(),rect=new PrototypeRect();
+  assert.deepEqual(Object.keys(rect),[],'DOMRect coordinates are prototype getters, not enumerable own properties');
+  f.setRect(rect);
+  const dispose=bindWindowControlsOverlay(f.root);
+  for(const [property,value] of [
+    ['--wco-x','76px'],['--wco-y','4px'],['--wco-width','900px'],['--wco-height','48px'],
+    ['--wco-right-inset','24px']
+  ]){
+    assert.equal(f.styles.get(property),value,`${property} is a valid pixel value`);
+  }
+  dispose();
+});
+
 test('wide titlebars keep exact measured caption clearance and centered header groups',async()=>{
   const f=fixture({width:3840,height:2160});
   f.setRect({x:0,y:0,width:3760,height:48});
