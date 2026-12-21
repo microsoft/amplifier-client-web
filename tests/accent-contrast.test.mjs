@@ -161,6 +161,99 @@ test('deriveAccessibleAccent adapts to custom theme surface palettes',()=>{
  assert.ok(contrastRatio(derived.accent,customDark.surface)>=4.5);
  assert.ok(contrastRatio(derived.accent,customDark.soft)>=4.5);
  assert.ok(contrastRatio(derived.onAccent,derived.accent)>=4.5);
+
+ // Dark custom surfaces rendered under light mode must lighten rather than darken into black.
+ const darkUnderLight=deriveAccessibleAccent('#2563eb','light',customDark);
+ assert.equal(darkUnderLight.meetsTextAA,true);
+ assert.equal(darkUnderLight.adjusted,true);
+ assert.ok(darkUnderLight.minSurfaceContrast>=WCAG_AA_TEXT_RATIO);
+ assert.ok(darkUnderLight.onAccentContrast>=WCAG_AA_TEXT_RATIO);
+ assert.ok(relativeLuminance(darkUnderLight.accent)>relativeLuminance('#2563eb'),'expected lightening on dark surfaces under light mode');
+ const [dlr,dlg,dlb]=parseCssColor(darkUnderLight.accent);
+ assert.ok(dlb>dlg&&dlb>dlr,`expected ${darkUnderLight.accent} to stay blue-dominant`);
+ // Tint weight follows sampled dark surface luminance (0.16), not mode alone.
+ const expectedDarkTint=rgbToHex([0,1,2].map(i=>Math.round(parseCssColor(customDark.surface)[i]*0.84+parseCssColor(darkUnderLight.accent)[i]*0.16)));
+ assert.equal(darkUnderLight.tint,expectedDarkTint);
+
+ // Light custom surfaces rendered under dark mode must darken rather than lighten into white.
+ const customLight={surface:'#dddddd',bg:'#dddddd',soft:'#dddddd'};
+ const lightUnderDark=deriveAccessibleAccent('#2563eb','dark',customLight);
+ assert.equal(lightUnderDark.meetsTextAA,true);
+ assert.equal(lightUnderDark.adjusted,true);
+ assert.ok(lightUnderDark.minSurfaceContrast>=WCAG_AA_TEXT_RATIO);
+ assert.ok(lightUnderDark.onAccentContrast>=WCAG_AA_TEXT_RATIO);
+ assert.ok(relativeLuminance(lightUnderDark.accent)<relativeLuminance('#2563eb'),'expected darkening on light surfaces under dark mode');
+ const [ldr,ldg,ldb]=parseCssColor(lightUnderDark.accent);
+ assert.ok(ldb>ldg&&ldb>ldr,`expected ${lightUnderDark.accent} to stay blue-dominant`);
+ // Tint weight follows sampled light surface luminance (0.10), not mode alone.
+ const expectedLightTint=rgbToHex([0,1,2].map(i=>Math.round(parseCssColor(customLight.surface)[i]*0.90+parseCssColor(lightUnderDark.accent)[i]*0.10)));
+ assert.equal(lightUnderDark.tint,expectedLightTint);
+
+ // Mid-gray surfaces (#999999) under dark mode must darken toward black rather than choosing white.
+ const midGray={surface:'#999999',bg:'#999999',soft:'#999999'};
+ const midGrayDark=deriveAccessibleAccent('#999999','dark',midGray);
+ assert.equal(midGrayDark.meetsTextAA,true);
+ assert.equal(midGrayDark.adjusted,true);
+ assert.equal(midGrayDark.onAccent,'#ffffff');
+ assert.notEqual(midGrayDark.accent,'#ffffff');
+ assert.ok(relativeLuminance(midGrayDark.accent)<relativeLuminance('#999999'));
+ assert.ok(midGrayDark.minSurfaceContrast>=WCAG_AA_TEXT_RATIO);
+
+ // When neither hue-preserving search can reach AA (e.g. #808080 where black+tint is 4.43:1),
+ // compare black vs white and pick whichever gives higher minSurfaceContrast with accurate meetsTextAA.
+ const impossibleMidLight={surface:'#808080',bg:'#808080',soft:'#808080'};
+ const fallbackBlack=deriveAccessibleAccent('#808080','dark',impossibleMidLight);
+ assert.equal(fallbackBlack.accent,'#000000');
+ assert.equal(fallbackBlack.onAccent,'#ffffff');
+ assert.equal(fallbackBlack.meetsTextAA,false);
+ assert.equal(fallbackBlack.adjusted,true);
+ assert.ok(fallbackBlack.minSurfaceContrast>evaluateAccentForMode('#ffffff','dark',impossibleMidLight).minSurfaceContrast);
+
+ // Choosing #000000 on the same unachievable #808080 surfaces leaves the color unchanged (adjusted: false).
+ const unchangedBlack=deriveAccessibleAccent('#000000','dark',impossibleMidLight);
+ assert.equal(unchangedBlack.accent,'#000000');
+ assert.equal(unchangedBlack.adjusted,false);
+ assert.equal(unchangedBlack.meetsTextAA,false);
+
+ // On darker unachievable mid-gray (#686868) under light mode, fallback chooses white over black.
+ const impossibleMidDark={surface:'#686868',bg:'#686868',soft:'#686868'};
+ const fallbackWhite=deriveAccessibleAccent('#686868','light',impossibleMidDark);
+ assert.equal(fallbackWhite.accent,'#ffffff');
+ assert.equal(fallbackWhite.onAccent,'#000000');
+ assert.equal(fallbackWhite.meetsTextAA,false);
+ assert.ok(fallbackWhite.minSurfaceContrast>evaluateAccentForMode('#000000','light',impossibleMidDark).minSurfaceContrast);
+});
+
+test('readThemeSurfaces probe opts out of forced-colors substitution when resolving light-dark tokens',()=>{
+ const probes=[];
+ const prevGetComputedStyle=globalThis.getComputedStyle;
+ const root={
+  ownerDocument:{
+   createElement(tag){
+    const el={tag,style:{cssText:''},removed:false,remove(){this.removed=true}};
+    probes.push(el);
+    return el;
+   },
+  },
+  appendChild(){},
+ };
+ globalThis.getComputedStyle=target=>{
+  if(target===root){
+   return {
+    getPropertyValue:name=>name==='--a-surface'?'light-dark(#ffffff, #101218)':name==='--a-bg'?'#090b10':'#1a1e28',
+   };
+  }
+  return {color:'rgb(16, 18, 24)'};
+ };
+ try{
+  const surfaces=readThemeSurfaces(root,'dark');
+  assert.deepEqual(surfaces,{surface:'#101218',bg:'#090b10',soft:'#1a1e28'});
+  assert.equal(probes.length,1);
+  assert.match(probes[0].style.cssText,/forced-color-adjust\s*:\s*none/i);
+  assert.equal(probes[0].removed,true);
+ }finally{
+  globalThis.getComputedStyle=prevGetComputedStyle;
+ }
 });
 
 test('accentStyleTokens returns full token set for valid accents and empty object for absent/invalid values',()=>{

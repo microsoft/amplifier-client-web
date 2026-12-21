@@ -54,7 +54,7 @@ import {AppReloadContext,AppReloadNotice,useAppReload} from './app-reload.jsx';
 import {NativeViewEntry} from './native-view-entry.jsx';
 import {hasUnsavedScheduleDrafts} from './schedules.jsx';
 import {AppearanceSettings} from './appearance-settings';
-import {accentStyleTokens,readThemeSurfaces} from './accent-contrast.js';
+import {accentStyleTokens} from './accent-contrast.js';
 import {useAppearanceEditor} from './appearance-editor';
 import {appearancePreferenceMatches,createAppearancePreferenceClient,effectivePreferenceValue,sparseExecutionVisibilityPatch} from './appearance-preferences';
 import {appearanceComposition,hasAppearanceIdentity} from './appearance-composition';
@@ -75,7 +75,7 @@ import {useConversationDetail} from './conversation-detail';
 import {trackAction,setFeedbackEventStream} from './feedback-diagnostics';
 import {ContextDegradationNotice,ConversationError} from './conversation-controls';
 import {useShell,ShellContext,ShellSlot} from './shell/runtime';
-import {useThemeScheme,useAppearanceCache,useWindowChrome,useInstanceAccent} from './theme-presentation';
+import {useThemeScheme,useThemeSurfaces,useAppearanceCache,useWindowChrome,useInstanceAccent} from './theme-presentation';
 import {ownershipState,actionErrorMessage} from './ownership.js';
 import {ArtifactLinks} from './inline-artifacts';
 import {withArtifactRows} from './artifact-placement';
@@ -1425,15 +1425,8 @@ function App(){
  const requestedScheme=presentation.scheme||'system';
  const scheme=requestedScheme==='system'?'light dark':requestedScheme||'light';
  const themeScheme=useThemeScheme(requestedScheme);
- const [themeSurfaces,setThemeSurfaces]=useState(null);
- useLayoutEffect(()=>{
-  const app=overlayRoot??root.current;
-  if(!app)return;
-  const next=readThemeSurfaces(app,themeScheme);
-  setThemeSurfaces(prev=>prev&&prev.mode===themeScheme&&prev.surface===next.surface&&prev.bg===next.bg&&prev.soft===next.soft?prev:{mode:themeScheme,...next});
- },[overlayRoot,themeScheme,activeCss,composedAppearance.id]);
- const activeThemeSurfaces=themeSurfaces?.mode===themeScheme?themeSurfaces:undefined;
- const accentTokens=presentation.accent?accentStyleTokens(presentation.accent,themeScheme,activeThemeSurfaces):{};
+ const activeThemeSurfaces=useThemeSurfaces({root,rootNode:overlayRoot,mode:themeScheme,css:activeCss,compositionId:composedAppearance.id});
+ const accentTokens=useMemo(()=>presentation.accent?accentStyleTokens(presentation.accent,themeScheme,activeThemeSurfaces):{},[presentation.accent,themeScheme,activeThemeSurfaces]);
  const appearanceCacheLocal=appearance.local||{},appearanceCacheAck=appearancePreferenceClient.current?.getSnapshot().acknowledged;
  const appearanceCacheConfirmed=['ready','stored'].includes(appearancePreferenceStatus.status)&&appearance.availability==='connected'&&
   appearanceCacheLocal.reported===true&&!appearanceCacheLocal.error&&

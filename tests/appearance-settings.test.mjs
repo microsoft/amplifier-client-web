@@ -1787,3 +1787,56 @@ test('Accent color row shows live accessible contrast preview and adapts when sw
   );
  }finally{await act(async()=>renderer.unmount())}
 });
+
+test('Accent color preview ignores mismatched themeSurfaces mode and reports honest copy when AA is unachievable',async()=>{
+ const base=accentSnapshot('shared');
+ const darkYellow={
+  ...base,
+  shared:{...base.shared,values:{...base.shared.values,scheme:'dark',accent:'#ffe600'}},
+  effective:{...base.effective,scheme:'dark',accent:'#ffe600'},
+ };
+ // Stale light-mode surfaces passed while previewing dark mode must be ignored so
+ // bright yellow is evaluated against dark surfaces (passes verbatim, unadjusted).
+ const staleLightSurfaces={mode:'light',surface:'#ffffff',bg:'#f2f4f4',soft:'#e9edee'};
+ const renderer=await renderPreferencePage({appearance:darkYellow,themeSurfaces:staleLightSurfaces});
+ try{
+  const preview=fieldRow(renderer,'accent').find(node=>node.props?.className==='a-appearance-accent-preview');
+  assert.equal(preview.props['data-accent-mode'],'dark');
+  assert.equal(preview.props['data-accent-adjusted'],'false');
+  assert.equal(preview.props['data-accent-aa'],'true');
+  assert.match(textContent(preview),/Meets AA contrast in dark mode/i);
+ }finally{await act(async()=>renderer.unmount())}
+
+ // When surfaces make AA unachievable (#808080), copy must NOT falsely claim AA readability.
+ const darkMidGray={
+  ...base,
+  shared:{...base.shared,values:{...base.shared.values,scheme:'dark',accent:'#808080'}},
+  effective:{...base.effective,scheme:'dark',accent:'#808080'},
+ };
+ const unachievableSurfaces={mode:'dark',surface:'#808080',bg:'#808080',soft:'#808080'};
+ const fallbackRenderer=await renderPreferencePage({appearance:darkMidGray,themeSurfaces:unachievableSurfaces});
+ try{
+  const preview=fieldRow(fallbackRenderer,'accent').find(node=>node.props?.className==='a-appearance-accent-preview');
+  const copy=textContent(preview);
+  assert.equal(preview.props['data-accent-aa'],'false');
+  assert.doesNotMatch(copy,/Adjusted to .* for .* readability/i);
+  assert.doesNotMatch(copy,/Meets AA contrast/i);
+  assert.match(copy,/below AA/i);
+ }finally{await act(async()=>fallbackRenderer.unmount())}
+
+ // Same unachievable surfaces with #000000 already chosen (no improvement) also reports honest below-AA copy.
+ const darkBlack={
+  ...base,
+  shared:{...base.shared,values:{...base.shared.values,scheme:'dark',accent:'#000000'}},
+  effective:{...base.effective,scheme:'dark',accent:'#000000'},
+ };
+ const unchangedRenderer=await renderPreferencePage({appearance:darkBlack,themeSurfaces:unachievableSurfaces});
+ try{
+  const preview=fieldRow(unchangedRenderer,'accent').find(node=>node.props?.className==='a-appearance-accent-preview');
+  const copy=textContent(preview);
+  assert.equal(preview.props['data-accent-adjusted'],'false');
+  assert.equal(preview.props['data-accent-aa'],'false');
+  assert.doesNotMatch(copy,/Meets AA contrast/i);
+  assert.match(copy,/Below AA contrast/i);
+ }finally{await act(async()=>unchangedRenderer.unmount())}
+});

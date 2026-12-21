@@ -14,6 +14,8 @@ export const REFERENCE_SURFACES=Object.freeze({
 export const WCAG_AA_TEXT_RATIO=4.5;
 export const WCAG_AA_UI_RATIO=3.0;
 const SEARCH_MARGIN_RATIO=4.58;
+// WCAG luminance crossover where white and black have equal contrast (~0.1791).
+const SURFACE_POLARITY_LUMINANCE=Math.sqrt(1.05*0.05)-0.05;
 
 export function parseCssColor(value){
  if(Array.isArray(value)&&value.length>=3&&value.every(n=>typeof n==='number'&&Number.isFinite(n))){
@@ -153,8 +155,13 @@ function resolveSurfacePalette(mode,surfaces){
  };
 }
 
-function deriveTintRgb(accentRgb,mode,baseSurfaceRgb){
- return mixRgb(baseSurfaceRgb,accentRgb,mode==='dark'?0.16:0.10);
+function isDarkSurface(surfaceRgb){
+ const lum=relativeLuminance(surfaceRgb);
+ return lum!==null&&lum<SURFACE_POLARITY_LUMINANCE;
+}
+
+function deriveTintRgb(accentRgb,baseSurfaceRgb){
+ return mixRgb(baseSurfaceRgb,accentRgb,isDarkSurface(baseSurfaceRgb)?0.16:0.10);
 }
 
 export function evaluateAccentForMode(accentHex,mode='light',surfaces){
@@ -162,7 +169,7 @@ export function evaluateAccentForMode(accentHex,mode='light',surfaces){
  const rgb=parseCssColor(accentHex);
  if(!rgb)return null;
  const palette=resolveSurfacePalette(normalizedMode,surfaces);
- const tintRgb=deriveTintRgb(rgb,normalizedMode,palette.surface);
+ const tintRgb=deriveTintRgb(rgb,palette.surface);
  const surfaceContrast=Math.min(...palette.list.map(bg=>contrastRatio(rgb,bg)));
  const tintContrast=contrastRatio(rgb,tintRgb);
  const minSurfaceContrast=Math.min(surfaceContrast,tintContrast);
@@ -187,8 +194,10 @@ export function evaluateAccentForMode(accentHex,mode='light',surfaces){
  *
  * Keeps the user's chosen color verbatim when it already satisfies >= 4.5:1
  * contrast against surfaces, tint backgrounds, and its auto-selected
- * `--a-on-accent` foreground. When adjustment is required, shifts lightness in
- * OKLCH toward darker (light mode) or lighter (dark mode) while preserving hue.
+ * `--a-on-accent` foreground. When adjustment is required, searches both
+ * lightness directions in OKLCH while preserving hue and selects the AA-passing
+ * candidate nearest the original lightness (keying tie-breaks and tint weight
+ * on sampled surface luminance rather than mode alone).
  */
 export function deriveAccessibleAccent(accentHex,mode='light',surfaces){
  const normalizedMode=mode==='dark'?'dark':'light';
@@ -209,12 +218,14 @@ export function deriveAccessibleAccent(accentHex,mode='light',surfaces){
  }
 
  const [L,C,h]=srgbToOklch(origRgb);
- // Preserve chroma; for dark-mode lifting of very dark saturated accents
- // (e.g. deep navy #0a1a40), modestly boost chroma so the lifted hue remains vivid.
- const effectiveC=C<0.005?0:(normalizedMode==='dark'?Math.max(C,Math.min(0.18,C*1.15)):C);
+ const darkSurface=isDarkSurface(palette.surface);
+ // Preserve chroma when darkening; when lifting very dark saturated accents
+ // (e.g. deep navy #0a1a40), modestly boost chroma so the lifted hue stays vivid.
+ const baseC=C<0.005?0:C;
+ const liftC=C<0.005?0:Math.max(C,Math.min(0.18,C*1.15));
 
  const checkCandidate=rgb=>{
-  const tintRgb=deriveTintRgb(rgb,normalizedMode,palette.surface);
+  const tintRgb=deriveTintRgb(rgb,palette.surface);
   const surfaceContrast=Math.min(...palette.list.map(bg=>contrastRatio(rgb,bg)));
   const tintContrast=contrastRatio(rgb,tintRgb);
   const minSurfaceContrast=Math.min(surfaceContrast,tintContrast);
@@ -231,14 +242,13 @@ export function deriveAccessibleAccent(accentHex,mode='light',surfaces){
 
  // Binary-search OKLCH lightness closest to original L that meets WCAG AA (4.5:1)
  // for both accent-on-surface/tint and on-accent text on accent fill.
- let best=null;
- const searchDirection=(loStart,hiStart,preferHigh)=>{
+ const searchDirection=(loStart,hiStart,preferHigh,chroma,targetRatio)=>{
   let lo=loStart,hi=hiStart,found=null;
   for(let i=0;i<28;i++){
    const mid=(lo+hi)/2;
-   const candidate=checkCandidate(oklchToSrgbGamut([mid,effectiveC,h]));
-   if(candidate.minSurfaceContrast>=SEARCH_MARGIN_RATIO&&candidate.onAccent.ratio>=SEARCH_MARGIN_RATIO){
-    found=candidate;
+   const candidate=checkCandidate(oklchToSrgbGamut([mid,chroma,h]));
+   if(candidate.minSurfaceContrast>=targetRatio&&candidate.onAccent.ratio>=targetRatio){
+    found={...candidate,L:mid};
     if(preferHigh)lo=mid;
     else hi=mid;
    }else{
@@ -249,30 +259,38 @@ export function deriveAccessibleAccent(accentHex,mode='light',surfaces){
   return found;
  };
 
- if(normalizedMode==='light'){
-  // Light-mode failures are too light (e.g. yellow, white, cyan): darken toward 0,
-  // preferring the highest lightness that passes so we stay close to the chosen color.
-  best=searchDirection(0,L,true);
-  if(!best)best=searchDirection(0,1,true);
- }else{
-  // Dark-mode failures are too dark (e.g. deep navy, dark green, black): lighten toward 1,
-  // preferring the lowest lightness that passes so we stay close to the chosen color.
-  best=searchDirection(L,1,false);
-  if(!best)best=searchDirection(0,1,false);
- }
+ const pickClosestPassing=targetRatio=>{
+  const darker=searchDirection(0,L,true,baseC,targetRatio);
+  const lighter=searchDirection(L,1,false,liftC,targetRatio);
+  if(darker&&lighter){
+   const darkDist=L-darker.L;
+   const lightDist=lighter.L-L;
+   if(Math.abs(darkDist-lightDist)<1e-4)return darkSurface?lighter:darker;
+   return darkDist<lightDist?darker:lighter;
+  }
+  return darker||lighter;
+ };
+
+ let best=pickClosestPassing(SEARCH_MARGIN_RATIO)||pickClosestPassing(WCAG_AA_TEXT_RATIO);
 
  if(!best){
-  const fallbackRgb=normalizedMode==='dark'?WHITE:BLACK;
-  best=checkCandidate(fallbackRgb);
+  const blackCandidate=checkCandidate(BLACK);
+  const whiteCandidate=checkCandidate(WHITE);
+  if(blackCandidate.minSurfaceContrast===whiteCandidate.minSurfaceContrast){
+   best=darkSurface?whiteCandidate:blackCandidate;
+  }else{
+   best=blackCandidate.minSurfaceContrast>whiteCandidate.minSurfaceContrast?blackCandidate:whiteCandidate;
+  }
  }
 
+ const bestHex=rgbToHex(best.rgb);
  return {
   mode:normalizedMode,
   requested:rawHex,
-  accent:rgbToHex(best.rgb),
+  accent:bestHex,
   onAccent:best.onAccent.color,
   tint:rgbToHex(best.tintRgb),
-  adjusted:true,
+  adjusted:bestHex!==rawHex,
   surfaceContrast:best.surfaceContrast,
   tintContrast:best.tintContrast,
   minSurfaceContrast:best.minSurfaceContrast,
@@ -312,7 +330,8 @@ function resolveTokenColor(root,varName){
  const doc=root.ownerDocument;
  if(!doc?.createElement)return null;
  const probe=doc.createElement('span');
- probe.style.cssText=`position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;color:var(${varName})`;
+ // Read the authored token color rather than forced-colors text substitution.
+ probe.style.cssText=`position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;forced-color-adjust:none !important;color:var(${varName})`;
  root.appendChild(probe);
  try{
   return parseCssColor(getComputedStyle(probe).color);

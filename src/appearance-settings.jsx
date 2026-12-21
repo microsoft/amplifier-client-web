@@ -458,19 +458,25 @@ export function AppearanceSettings({
   <button type="button" className="a-soft a-appearance-reset" aria-label="Restore neutral appearance" aria-pressed={displayCurrentId==='reference'} disabled={controlDisabled('appearanceId')} data-appearance-neutral={true} data-action="appearance.preferences.update" onClick={()=>change('appearanceId','reference')}>Restore neutral appearance</button>
  </>;
  const activeAccentValue=valueFor('accent');
- const accentAnalysis=activeAccentValue?deriveAccessibleAccent(activeAccentValue,thumbnailMode,themeSurfaces):null;
+ const matchingThemeSurfaces=themeSurfaces?.mode===thumbnailMode?themeSurfaces:undefined;
+ const accentAnalysis=activeAccentValue?deriveAccessibleAccent(activeAccentValue,thumbnailMode,matchingThemeSurfaces):null;
+ const accentReadabilityNote=accentAnalysis
+  ?(accentAnalysis.meetsTextAA
+   ?(accentAnalysis.adjusted
+    ?`Adjusted to ${accentAnalysis.accent} for ${accentAnalysis.mode} mode readability (button ${formatContrastRatio(accentAnalysis.onAccentContrast)}, surface ${formatContrastRatio(accentAnalysis.minSurfaceContrast)}).`
+    :`Meets AA contrast in ${accentAnalysis.mode} mode (button ${formatContrastRatio(accentAnalysis.onAccentContrast)}, surface ${formatContrastRatio(accentAnalysis.minSurfaceContrast)}).`)
+   :(accentAnalysis.adjusted&&accentAnalysis.minSurfaceContrast>accentAnalysis.rawSurfaceContrast
+    ?`Closest contrast is ${accentAnalysis.accent} in ${accentAnalysis.mode} mode, still below AA on current surfaces (button ${formatContrastRatio(accentAnalysis.onAccentContrast)}, surface ${formatContrastRatio(accentAnalysis.minSurfaceContrast)}).`
+    :`Below AA contrast on current ${accentAnalysis.mode} mode surfaces (button ${formatContrastRatio(accentAnalysis.onAccentContrast)}, surface ${formatContrastRatio(accentAnalysis.minSurfaceContrast)}).`))
+  :'';
  const renderAccentControl=()=> <div className="a-appearance-accent-control">
   <div className="a-detail-choices"><input type="color" aria-label="Accent color" value={activeAccentValue??accentPickerValue()} disabled={controlDisabled('accent')} data-action="appearance.preferences.update" onChange={event=>change('accent',event.target.value)}/><button type="button" className="a-soft" disabled={controlDisabled('accent')} data-action="appearance.preferences.update" onClick={()=>change('accent',null)}>Use appearance accent</button></div>
-  {accentAnalysis&&<div className="a-appearance-accent-preview" data-accent-adjusted={accentAnalysis.adjusted?'true':'false'} data-accent-mode={accentAnalysis.mode}>
+  {accentAnalysis&&<div className="a-appearance-accent-preview" data-accent-adjusted={accentAnalysis.adjusted?'true':'false'} data-accent-aa={accentAnalysis.meetsTextAA?'true':'false'} data-accent-mode={accentAnalysis.mode}>
    <div className="a-appearance-accent-samples">
     <span className="a-appearance-accent-button" style={{backgroundColor:accentAnalysis.accent,color:accentAnalysis.onAccent}}>Primary action</span>
     <span className="a-appearance-accent-text" style={{color:accentAnalysis.accent}}>Accent text</span>
    </div>
-   <div className="a-appearance-accent-meta">
-    {accentAnalysis.adjusted
-     ?`Adjusted to ${accentAnalysis.accent} for ${accentAnalysis.mode} mode readability (button ${formatContrastRatio(accentAnalysis.onAccentContrast)}, surface ${formatContrastRatio(accentAnalysis.minSurfaceContrast)}).`
-     :`Meets AA contrast in ${accentAnalysis.mode} mode (button ${formatContrastRatio(accentAnalysis.onAccentContrast)}, surface ${formatContrastRatio(accentAnalysis.minSurfaceContrast)}).`}
-   </div>
+   <div className="a-appearance-accent-meta">{accentReadabilityNote}</div>
   </div>}
  </div>;
  const renderPreferenceGroup=group=> <section className="a-appearance-preference-group" key={group.id} aria-label={group.id==='visual-basics'?'Look and readability':undefined} aria-labelledby={group.id==='visual-basics'?undefined:`appearance-group-${group.id}`}>

@@ -22,11 +22,12 @@ const fixtureHtml=`<!doctype html>
 </html>`;
 
 const sceneSource=`
-import React,{useLayoutEffect,useRef,useState} from 'react';
+import React,{useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {AppearanceSettings} from '/src/appearance-settings.jsx';
 import {SettingsLayoutContext} from '/src/settings-layout.jsx';
-import {accentStyleTokens,readThemeSurfaces} from '/src/accent-contrast.js';
+import {accentStyleTokens} from '/src/accent-contrast.js';
+import {useThemeSurfaces} from '/src/theme-presentation.jsx';
 import '/src/base.css';
 import '/src/reference.css';
 import '/src/settings-experience.css';
@@ -46,16 +47,9 @@ function Scene(){
  const [scheme,setScheme]=useState(initialScheme);
  const [accent,setAccent]=useState(initialAccent);
  const [revision,setRevision]=useState(1);
- const [surfaces,setSurfaces]=useState(null);
 
- useLayoutEffect(()=>{
-  if(!rootRef.current)return;
-  const next=readThemeSurfaces(rootRef.current,scheme);
-  setSurfaces({mode:scheme,...next});
- },[scheme]);
-
- const activeSurfaces=surfaces?.mode===scheme?surfaces:undefined;
- const accentTokens=accent?accentStyleTokens(accent,scheme,activeSurfaces):{};
+ const activeSurfaces=useThemeSurfaces({root:rootRef,mode:scheme,css:'',compositionId:'builtin:default'});
+ const accentTokens=useMemo(()=>accent?accentStyleTokens(accent,scheme,activeSurfaces):{},[accent,scheme,activeSurfaces]);
  const values={scheme,appearanceId:'reference',...(accent?{accent}:{})};
  const appearance={
   namespace,generation,activeScope:'shared',writeScope:'shared',
@@ -154,7 +148,7 @@ try{
    const cs=getComputedStyle(root);
    const resolveVar=name=>{
     const el=document.createElement('span');
-    el.style.cssText=`position:absolute;width:0;height:0;overflow:hidden;color:var(${name})`;
+    el.style.cssText=`position:absolute;width:0;height:0;overflow:hidden;forced-color-adjust:none !important;color:var(${name})`;
     root.appendChild(el);
     try{return getComputedStyle(el).color;}finally{el.remove();}
    };
@@ -200,41 +194,37 @@ try{
   const soft=parseCssColor(m.tokens.soft);
   assert.ok(surface&&bg&&soft,`${label}: missing parsed theme surfaces`);
 
-  const ratios={};
+  const rawRatios={};
   // Filled accent controls: foreground text vs filled background
   for(const key of ['primaryBtn','sendBtn','attentionBadge','previewButton']){
    const probe=m.probes[key];
    assert.ok(probe,`${label}: missing probe ${key}`);
    const ratio=contrastRatio(probe.color,probe.backgroundColor);
-   ratios[key]=Number(ratio.toFixed(2));
+   rawRatios[key]=ratio;
    assert.ok(
     ratio>=WCAG_AA_TEXT_RATIO,
-    `${label} ${key}: text ${probe.color} on ${probe.backgroundColor} = ${ratio.toFixed(2)}:1 < ${WCAG_AA_TEXT_RATIO}:1`,
+    `${label} ${key}: text ${probe.color} on ${probe.backgroundColor} = ${ratio.toFixed(4)}:1 < ${WCAG_AA_TEXT_RATIO}:1`,
    );
    // Also verify the filled button itself has strong contrast against the surrounding surface
    const btnSurfaceRatio=contrastRatio(probe.backgroundColor,surface);
-   ratios[`${key}VsSurface`]=Number(btnSurfaceRatio.toFixed(2));
+   rawRatios[`${key}VsSurface`]=btnSurfaceRatio;
    assert.ok(
     btnSurfaceRatio>=WCAG_AA_TEXT_RATIO,
-    `${label} ${key} vs surface: ${probe.backgroundColor} on ${m.tokens.surface} = ${btnSurfaceRatio.toFixed(2)}:1 < ${WCAG_AA_TEXT_RATIO}:1`,
+    `${label} ${key} vs surface: ${probe.backgroundColor} on ${m.tokens.surface} = ${btnSurfaceRatio.toFixed(4)}:1 < ${WCAG_AA_TEXT_RATIO}:1`,
    );
   }
 
-  // Accent text on surface, bg, soft, and tint backgrounds
-  const linkSurface=contrastRatio(m.probes.accentLink.color,surface);
-  const linkBg=contrastRatio(m.probes.accentLink.color,bg);
-  const tintText=contrastRatio(m.probes.tintChip.color,m.probes.tintChip.backgroundColor);
-  const softText=contrastRatio(m.probes.softAccent.color,m.probes.softAccent.backgroundColor);
-  const previewTextRatio=contrastRatio(m.probes.previewText.color,surface);
+  // Accent text on surface, bg, soft, and tint backgrounds (assert unrounded ratios; round only for display/logging)
+  rawRatios.accentLinkVsSurface=contrastRatio(m.probes.accentLink.color,surface);
+  rawRatios.accentLinkVsBg=contrastRatio(m.probes.accentLink.color,bg);
+  rawRatios.tintChip=contrastRatio(m.probes.tintChip.color,m.probes.tintChip.backgroundColor);
+  rawRatios.softAccent=contrastRatio(m.probes.softAccent.color,m.probes.softAccent.backgroundColor);
+  rawRatios.previewTextVsSurface=contrastRatio(m.probes.previewText.color,surface);
 
-  ratios.accentLinkVsSurface=Number(linkSurface.toFixed(2));
-  ratios.accentLinkVsBg=Number(linkBg.toFixed(2));
-  ratios.tintChip=Number(tintText.toFixed(2));
-  ratios.softAccent=Number(softText.toFixed(2));
-  ratios.previewTextVsSurface=Number(previewTextRatio.toFixed(2));
-
-  for(const [metric,value] of Object.entries(ratios)){
-   assert.ok(value>=WCAG_AA_TEXT_RATIO,`${label} ${metric} = ${value}:1 < ${WCAG_AA_TEXT_RATIO}:1`);
+  const ratios={};
+  for(const [metric,value] of Object.entries(rawRatios)){
+   assert.ok(value>=WCAG_AA_TEXT_RATIO,`${label} ${metric} = ${value.toFixed(4)}:1 < ${WCAG_AA_TEXT_RATIO}:1`);
+   ratios[metric]=Number(value.toFixed(2));
   }
   return ratios;
  }
@@ -318,11 +308,15 @@ try{
     assert.equal(navyLight.tokens.accent,'#0a1a40');
     assert.equal(navyLight.tokens.onAccent,'#ffffff');
 
-    // Reset via "Use appearance accent" clears custom preview and inline accent tokens
+    // Reset via "Use appearance accent" clears custom preview and all inline accent tokens
     await page.getByRole('button',{name:'Use appearance accent',exact:true}).click();
     await expect(page.locator('.a-appearance-accent-preview')).toHaveCount(0);
-    const inlineAccent=await page.locator('#amp-one').evaluate(el=>el.style.getPropertyValue('--a-accent'));
-    assert.equal(inlineAccent,'');
+    const inlineTokens=await page.locator('#amp-one').evaluate(el=>({
+     accent:el.style.getPropertyValue('--a-accent'),
+     onAccent:el.style.getPropertyValue('--a-on-accent'),
+     tint:el.style.getPropertyValue('--a-tint'),
+    }));
+    assert.deepEqual(inlineTokens,{accent:'',onAccent:'',tint:''});
 
     observations.push({
      kind:'interactive-toggle',
@@ -331,7 +325,7 @@ try{
       {step:'yellow-dark',accent:yellowDark.tokens.accent,onAccent:yellowDark.tokens.onAccent,ratios:yellowDarkRatios},
       {step:'navy-dark',accent:navyDark.tokens.accent,onAccent:navyDark.tokens.onAccent,ratios:navyDarkRatios},
       {step:'navy-light',accent:navyLight.tokens.accent,onAccent:navyLight.tokens.onAccent,ratios:navyLightRatios},
-      {step:'reset',inlineAccent},
+      {step:'reset',inlineTokens},
      ],
     });
    }

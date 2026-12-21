@@ -341,8 +341,13 @@ test('useInstanceAccent and useWindowChrome rebind observers when rootNode is re
  });
  const renderedInstanceAccent=el=>el.accent;
  const listeners=[];
+ const mediaQueries=[];
  const mockWindow={
-  matchMedia:()=>({matches:false,addEventListener(){},removeEventListener(){}}),
+  matchMedia:query=>{
+   const entry={query,matches:false,listeners:[],addEventListener(_t,fn){this.listeners.push(fn)},removeEventListener(_t,fn){const i=this.listeners.indexOf(fn);if(i>=0)this.listeners.splice(i,1)}};
+   mediaQueries.push(entry);
+   return entry;
+  },
   addEventListener:(type,fn)=>listeners.push({type,fn}),
   removeEventListener:(type,fn)=>{const idx=listeners.findIndex(r=>r.type===type&&r.fn===fn);if(idx>=0)listeners.splice(idx,1)},
   requestAnimationFrame:cb=>{frameCb=cb;return 1},
@@ -354,10 +359,11 @@ test('useInstanceAccent and useWindowChrome rebind observers when rootNode is re
   color:'rgb(0, 0, 0)',
   getPropertyValue:()=>'',
  });
+ const readThemeSurfaces=el=>el.surfaces||{surface:'#ffffff',bg:'#f2f4f4',soft:'#e9edee'};
  const functions=runInNewContext(
-  source.replace(/^import .*$/gm,'').replaceAll('export function ','function ')+'\n({useInstanceAccent,useWindowChrome})',{
+  source.replace(/^import .*$/gm,'').replaceAll('export function ','function ')+'\n({useInstanceAccent,useThemeSurfaces,useWindowChrome})',{
    React:{},useEffect:()=>{},useLayoutEffect:mockUseLayoutEffect,useState:mockUseState,
-   renderedInstanceAccent,MutationObserver:MockMutationObserver,window:mockWindow,
+   renderedInstanceAccent,readThemeSurfaces,MutationObserver:MockMutationObserver,window:mockWindow,
    document:{querySelector:()=>null},getComputedStyle,
   });
 
@@ -402,8 +408,46 @@ test('useInstanceAccent and useWindowChrome rebind observers when rootNode is re
  cleanup?.();
  assert.equal(observers[1].disconnected,true);
 
- // 3. main.jsx passes overlayRoot as rootNode to all three theme presentation hooks.
+ // 3. useThemeSurfaces: observes root attributes, media queries, resize, and rebinds across rootNode remounts.
+ currentDeps=null;cleanup=null;stateValue=null;observers.length=0;mediaQueries.length=0;listeners.length=0;
+ const surfRootA={surfaces:{surface:'#ffffff',bg:'#f2f4f4',soft:'#e9edee'}};
+ const surfRootB={surfaces:{surface:'#101218',bg:'#090b10',soft:'#1a1e28'}};
+ const surfRef={current:surfRootA};
+ const renderSurfaces=(node,mode='light')=>{
+  functions.useThemeSurfaces({root:surfRef,rootNode:node,mode,css:'',compositionId:'reference'});
+  return functions.useThemeSurfaces({root:surfRef,rootNode:node,mode,css:'',compositionId:'reference'});
+ };
+ let sampled=renderSurfaces(surfRootA,'light');
+ assert.deepEqual({...sampled},{mode:'light',surface:'#ffffff',bg:'#f2f4f4',soft:'#e9edee'});
+ assert.equal(observers.length,1);
+ assert.equal(observers[0].targets[0],surfRootA);
+ assert.equal(mediaQueries.length,3);
+ assert.equal(listeners.some(l=>l.type==='resize'),true);
+ // Attribute change re-samples surfaces cleanly.
+ surfRootA.surfaces={surface:'#f8f9fa',bg:'#eef0f2',soft:'#e2e6ea'};
+ observers[0].cb();
+ frameCb?.();
+ sampled=renderSurfaces(surfRootA,'light');
+ assert.deepEqual({...sampled},{mode:'light',surface:'#f8f9fa',bg:'#eef0f2',soft:'#e2e6ea'});
+ // Media query change re-samples surfaces cleanly.
+ surfRootA.surfaces={surface:'#fdfdfd',bg:'#f5f5f5',soft:'#ebebeb'};
+ mediaQueries[0].listeners[0]();
+ frameCb?.();
+ sampled=renderSurfaces(surfRootA,'light');
+ assert.deepEqual({...sampled},{mode:'light',surface:'#fdfdfd',bg:'#f5f5f5',soft:'#ebebeb'});
+ // Replacing rootNode disconnects old observer and observes replacement node.
+ surfRef.current=surfRootB;
+ sampled=renderSurfaces(surfRootB,'dark');
+ assert.equal(observers[0].disconnected,true,'old surface observer disconnects on replacement');
+ assert.equal(observers[1].targets[0],surfRootB,'new surface observer binds to replacement rootNode');
+ assert.deepEqual({...sampled},{mode:'dark',surface:'#101218',bg:'#090b10',soft:'#1a1e28'});
+ cleanup?.();
+ assert.equal(observers[1].disconnected,true);
+
+ // 4. main.jsx passes overlayRoot as rootNode to all theme presentation hooks and memoizes accentTokens.
  const main=readFileSync(new URL('../src/main.jsx',import.meta.url),'utf8');
+ assert.match(main,/useThemeSurfaces\(\{root,rootNode:overlayRoot,/);
+ assert.match(main,/useMemo\(\(\)=>presentation\.accent\?accentStyleTokens\(presentation\.accent,themeScheme,activeThemeSurfaces\):\{\},\[presentation\.accent,themeScheme,activeThemeSurfaces\]\)/);
  assert.match(main,/useWindowChrome\(\{root,rootNode:overlayRoot,/);
  assert.match(main,/useAppearanceCache\(\{root,shell,namespace:appearance\.namespace,[\s\S]*?rootNode:overlayRoot\}\);/);
  assert.match(main,/useInstanceAccent\(\{root,rootNode:overlayRoot,/);
