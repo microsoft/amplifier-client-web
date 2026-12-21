@@ -444,6 +444,11 @@
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/inline-mermaid"}
     },
     {
+      "id": "dot-diagram",
+      "command": ["node", "tests/dot-diagram-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/dot-diagram"}
+    },
+    {
       "id": "composer-clipboard-paste",
       "command": ["node", "tests/composer-clipboard-paste-browser.mjs"],
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/composer-clipboard-paste"}
