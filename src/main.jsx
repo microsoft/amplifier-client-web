@@ -54,6 +54,7 @@ import {AppReloadContext,AppReloadNotice,useAppReload} from './app-reload.jsx';
 import {NativeViewEntry} from './native-view-entry.jsx';
 import {hasUnsavedScheduleDrafts} from './schedules.jsx';
 import {AppearanceSettings} from './appearance-settings';
+import {accentStyleTokens,readThemeSurfaces} from './accent-contrast.js';
 import {useAppearanceEditor} from './appearance-editor';
 import {appearancePreferenceMatches,createAppearancePreferenceClient,effectivePreferenceValue,sparseExecutionVisibilityPatch} from './appearance-preferences';
 import {appearanceComposition,hasAppearanceIdentity} from './appearance-composition';
@@ -1424,6 +1425,15 @@ function App(){
  const requestedScheme=presentation.scheme||'system';
  const scheme=requestedScheme==='system'?'light dark':requestedScheme||'light';
  const themeScheme=useThemeScheme(requestedScheme);
+ const [themeSurfaces,setThemeSurfaces]=useState(null);
+ useLayoutEffect(()=>{
+  const app=overlayRoot??root.current;
+  if(!app)return;
+  const next=readThemeSurfaces(app,themeScheme);
+  setThemeSurfaces(prev=>prev&&prev.mode===themeScheme&&prev.surface===next.surface&&prev.bg===next.bg&&prev.soft===next.soft?prev:{mode:themeScheme,...next});
+ },[overlayRoot,themeScheme,activeCss,composedAppearance.id]);
+ const activeThemeSurfaces=themeSurfaces?.mode===themeScheme?themeSurfaces:undefined;
+ const accentTokens=presentation.accent?accentStyleTokens(presentation.accent,themeScheme,activeThemeSurfaces):{};
  const appearanceCacheLocal=appearance.local||{},appearanceCacheAck=appearancePreferenceClient.current?.getSnapshot().acknowledged;
  const appearanceCacheConfirmed=['ready','stored'].includes(appearancePreferenceStatus.status)&&appearance.availability==='connected'&&
   appearanceCacheLocal.reported===true&&!appearanceCacheLocal.error&&
@@ -1434,7 +1444,7 @@ function App(){
  useAppearanceCache({root,shell,namespace:appearance.namespace,scheme:requestedScheme,mode:themeScheme,preview,compositionId:composedAppearance.id,
   activeScope:appearance.activeScope,storageVersion:appearanceCacheLocal.storageVersion,confirmed:appearanceCacheConfirmed,
   invalidate:!!appearanceCacheLocal.error||!!state&&(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed'),rootNode:overlayRoot});
- const instanceAccent=useInstanceAccent({root,rootNode:overlayRoot,ready:shell.ready&&!!state&&hasAppearanceIdentity(state.appearance)&&state.appearance.availability!=='failed',namespace:hasAppearanceIdentity(state?.appearance)?state.appearance.namespace:undefined,confirmed:appearanceCacheConfirmed,preview:preview||!!shell.data?.preview,css:activeCss,scheme:themeScheme,accent:presentation.accent,compositionId:composedAppearance.id});
+ const instanceAccent=useInstanceAccent({root,rootNode:overlayRoot,ready:shell.ready&&!!state&&hasAppearanceIdentity(state.appearance)&&state.appearance.availability!=='failed',namespace:hasAppearanceIdentity(state?.appearance)?state.appearance.namespace:undefined,confirmed:appearanceCacheConfirmed,preview:preview||!!shell.data?.preview,css:activeCss,scheme:themeScheme,accent:accentTokens['--a-accent']||presentation.accent,compositionId:composedAppearance.id});
  useLayoutEffect(()=>{updateInstanceHead(state?.instanceBranding,document,instanceAccent.committed)},[state?.instanceBranding?.name,state?.instanceBranding?.revision,state?.instanceBranding?.colorMode,state?.instanceBranding?.customIcon,instanceAccent.committed]);
  useLayoutEffect(()=>bindWindowControlsOverlay(overlayRoot),[overlayRoot]);
  const newChatPending=!session&&outbox.entries.some(row=>!row.closed&&outboxMatches(row,outboxSource)&&row.sessionId===null&&['sending','unknown'].includes(row.status));
@@ -1491,7 +1501,7 @@ function App(){
  };
  const suggestionOwner=suggestionScope(state);
  const helpersSupported=useMemo(()=>suggestionOwner&&suggestionOwner===hostCatalog?.scope?chatHelpersSupported(state,hostCatalog.rows):chatHelpersSupported(state),[hostCatalog,suggestionOwner,state]);
- const settingsSurface=<SettingsExperience chatHelpersSupported={helpersSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><LayoutSettings/></>}/>;
+ const settingsSurface=<SettingsExperience chatHelpersSupported={helpersSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} themeSurfaces={activeThemeSurfaces} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><LayoutSettings/></>}/>;
  const browsing=workSurface(state)!=='chat';
  const beginAnswerFocus=(form,args,scope)=>{
   const pane=messagesPane.current,origin=document.activeElement,section=form?.closest('[data-part="questions"]');
@@ -1696,7 +1706,7 @@ function App(){
  ]);
  if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><WorkspaceEntry authenticationRequired={authenticationRequired} error={error||shell.error} retry={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}><AppReloadNotice/></WorkspaceEntry></AppReloadContext.Provider>;
  if(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed')return <div className="boot" role="alert"><h1>Appearance unavailable</h1><p>{state.appearance?.error||'Appearance preferences could not be loaded. Your saved data was not replaced.'}</p><button type="button" onClick={()=>setBootAttempt(value=>value+1)}>Retry connection</button></div>;
- return <UpdateActionContext.Provider value={updateAction}><ComputersProvider state={state} session={session} act={dispatch} integrated={typeof window!=='undefined'&&!!nativeSettingsAdapter(window)} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={setRoot} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...(presentation.accent?{'--a-accent':presentation.accent}:{})}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
+ return <UpdateActionContext.Provider value={updateAction}><ComputersProvider state={state} session={session} act={dispatch} integrated={typeof window!=='undefined'&&!!nativeSettingsAdapter(window)} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={setRoot} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...accentTokens}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
   {activeCss&&<style>{activeCss}</style>}<ButtonTooltips rootRef={root}/>
   <style>{responsiveNavigation}</style><style>{workShellCss}</style><style>{windowControlsOverlayCss}</style><style>{chatPresentationCss}</style><style>{mainRefreshCss}</style><style>{canvasExperienceCss}</style><style>{compactComposerCss}</style>
   <div className="a-window-chrome-blend" aria-hidden="true"/>

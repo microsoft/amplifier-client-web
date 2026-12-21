@@ -9,6 +9,7 @@ import {appearanceCatalogFor} from './appearance-catalog';
 import {useThemeScheme} from './theme-presentation';
 import {AppearanceThumbnail} from './appearance-thumbnail';
 import {appearancePreferenceMatches,effectivePreferenceValue,reconcileAppearancePreferenceFeedback,reconcileAppearancePreferenceValues,sparseExecutionVisibilityPatch} from './appearance-preferences';
+import {deriveAccessibleAccent,formatContrastRatio} from './accent-contrast.js';
 import './appearance-settings.css';
 
 const METRIC_CHOICES=[
@@ -75,7 +76,7 @@ function PreferenceRow({field,scope,label,help,feedback,onRetry,children}){
 }
 
 export function AppearanceSettings({
- state,appearance=state.appearance||{},act,editor:editorState,previewOwner:clientPreviewOwner,preferenceStatus,
+ state,appearance=state.appearance||{},act,editor:editorState,previewOwner:clientPreviewOwner,preferenceStatus,themeSurfaces,
  onPreferenceChange=()=>{},onPreferenceSelect=()=>{},
 }){
  const {active,compact}=useContext(SettingsLayoutContext);
@@ -456,6 +457,22 @@ export function AppearanceSettings({
   </div>
   <button type="button" className="a-soft a-appearance-reset" aria-label="Restore neutral appearance" aria-pressed={displayCurrentId==='reference'} disabled={controlDisabled('appearanceId')} data-appearance-neutral={true} data-action="appearance.preferences.update" onClick={()=>change('appearanceId','reference')}>Restore neutral appearance</button>
  </>;
+ const activeAccentValue=valueFor('accent');
+ const accentAnalysis=activeAccentValue?deriveAccessibleAccent(activeAccentValue,thumbnailMode,themeSurfaces):null;
+ const renderAccentControl=()=> <div className="a-appearance-accent-control">
+  <div className="a-detail-choices"><input type="color" aria-label="Accent color" value={activeAccentValue??accentPickerValue()} disabled={controlDisabled('accent')} data-action="appearance.preferences.update" onChange={event=>change('accent',event.target.value)}/><button type="button" className="a-soft" disabled={controlDisabled('accent')} data-action="appearance.preferences.update" onClick={()=>change('accent',null)}>Use appearance accent</button></div>
+  {accentAnalysis&&<div className="a-appearance-accent-preview" data-accent-adjusted={accentAnalysis.adjusted?'true':'false'} data-accent-mode={accentAnalysis.mode}>
+   <div className="a-appearance-accent-samples">
+    <span className="a-appearance-accent-button" style={{backgroundColor:accentAnalysis.accent,color:accentAnalysis.onAccent}}>Primary action</span>
+    <span className="a-appearance-accent-text" style={{color:accentAnalysis.accent}}>Accent text</span>
+   </div>
+   <div className="a-appearance-accent-meta">
+    {accentAnalysis.adjusted
+     ?`Adjusted to ${accentAnalysis.accent} for ${accentAnalysis.mode} mode readability (button ${formatContrastRatio(accentAnalysis.onAccentContrast)}, surface ${formatContrastRatio(accentAnalysis.minSurfaceContrast)}).`
+     :`Meets AA contrast in ${accentAnalysis.mode} mode (button ${formatContrastRatio(accentAnalysis.onAccentContrast)}, surface ${formatContrastRatio(accentAnalysis.minSurfaceContrast)}).`}
+   </div>
+  </div>}
+ </div>;
  const renderPreferenceGroup=group=> <section className="a-appearance-preference-group" key={group.id} aria-label={group.id==='visual-basics'?'Look and readability':undefined} aria-labelledby={group.id==='visual-basics'?undefined:`appearance-group-${group.id}`}>
   {group.id!=='visual-basics'&&<h2 id={`appearance-group-${group.id}`}>{group.title}</h2>}
   {group.id==='visual-basics'&&<>
@@ -464,7 +481,7 @@ export function AppearanceSettings({
    {row('density','Density',null,<select aria-label="Density" value={valueFor('density')} disabled={controlDisabled('density')} data-action="appearance.preferences.update" onChange={event=>change('density',event.target.value)}><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select>)}
    {row('interfaceDetail','Interface detail','Choose how much extra information to show. Essential actions stay available.',<select aria-label="Interface detail" value={valueFor('interfaceDetail')} disabled={controlDisabled('interfaceDetail')} data-action="appearance.preferences.update" onChange={event=>change('interfaceDetail',event.target.value)}><option value="minimal">Focused</option><option value="standard">Balanced</option><option value="detailed">Detailed</option></select>)}
    {row('decorations','Background decorations',null,<label className="a-appearance-toggle"><input type="checkbox" checked={valueFor('decorations')!==false} disabled={controlDisabled('decorations')} data-action="appearance.preferences.update" onChange={event=>change('decorations',event.target.checked)}/>Show background decorations</label>)}
-   {row('accent','Accent color','An optional override until you choose a different appearance.',<div className="a-detail-choices"><input type="color" aria-label="Accent color" value={valueFor('accent')??accentPickerValue()} disabled={controlDisabled('accent')} data-action="appearance.preferences.update" onChange={event=>change('accent',event.target.value)}/><button type="button" className="a-soft" disabled={controlDisabled('accent')} data-action="appearance.preferences.update" onClick={()=>change('accent',null)}>Use appearance accent</button></div>)}
+   {row('accent','Accent color','An optional override until you choose a different appearance.',renderAccentControl())}
   </>}
   {group.id==='layout-presentation'&&<>
    {row('layout','Layout',null,<select aria-label="Layout" value={valueFor('layout')} disabled={controlDisabled('layout')} data-action="appearance.preferences.update" onChange={event=>change('layout',event.target.value)}><option value="balanced">Canvas on the right</option><option value="conversation">More room for conversation</option><option value="work">Canvas on the left</option></select>)}
