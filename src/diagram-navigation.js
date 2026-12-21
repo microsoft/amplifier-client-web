@@ -23,13 +23,44 @@ export function computeFitScale(natural,stageSize){
  return Math.min(stageSize.width/natural.width,stageSize.height/natural.height);
 }
 
-// Scale pan coordinates cleanly when the stage resizes so the viewed center stays framed.
-export function scalePanForResize(value,fromSize,toSize){
+// Reconcile zoom and pan cleanly when the diagram's actual fitScale changes
+// across a stage/viewport resize so the viewed center point stays fixed and
+// zoom stays within the new adaptive ceiling.
+// A point at natural offset `n` from diagram center sits at screen offset:
+//   screen = pan + n * fit * zoom
+// Holding the viewed center (`screen = 0 => n = -pan / (fit * zoom)`) fixed
+// across `prevFit -> nextFit` and `prevZoom -> nextZoom` gives:
+//   nextPan = pan * (nextFit / prevFit) * (nextZoom / prevZoom)
+// When fitScale is unchanged (e.g. width-only resize of a height-bound graph),
+// pan is left untouched.
+export function reconcileViewForFitChange(value,prevFit,nextFit,nextMaxZoom=BASE_MAX_ZOOM){
+ const clampedMax=Math.max(BASE_MAX_ZOOM,Number.isFinite(nextMaxZoom)&&nextMaxZoom>0?nextMaxZoom:BASE_MAX_ZOOM);
+ const prevZoom=Number.isFinite(value?.zoom)&&value.zoom>0?value.zoom:1;
+ const nextZoom=clamp(prevZoom,MIN_ZOOM,clampedMax);
+ const panX=Number.isFinite(value?.panX)?value.panX:0;
+ const panY=Number.isFinite(value?.panY)?value.panY:0;
+ const fitRatio=prevFit>0&&nextFit>0&&Number.isFinite(prevFit)&&Number.isFinite(nextFit)?nextFit/prevFit:1;
+ const zoomRatio=nextZoom/prevZoom;
+ const scale=fitRatio*zoomRatio;
+ if(Math.abs(nextZoom-prevZoom)<1e-9&&Math.abs(scale-1)<1e-9)return value;
+ return {
+  zoom:nextZoom,
+  panX:clamp(panX*scale,-PAN_LIMIT,PAN_LIMIT),
+  panY:clamp(panY*scale,-PAN_LIMIT,PAN_LIMIT),
+ };
+}
+
+// Convenience wrapper computing actual fit scales from natural and stage sizes.
+export function scalePanForResize(value,fromSize,toSize,natural=null){
  if(!fromSize||!toSize||!(fromSize.width>0&&fromSize.height>0)||!(toSize.width>0&&toSize.height>0))return value;
+ if(natural&&natural.width>0&&natural.height>0){
+  const prevFit=computeFitScale(natural,fromSize);
+  const nextFit=computeFitScale(natural,toSize);
+  return reconcileViewForFitChange(value,prevFit,nextFit,computeMaxZoom(nextFit));
+ }
  const ratioX=toSize.width/fromSize.width;
  const ratioY=toSize.height/fromSize.height;
  if(Math.abs(ratioX-1)<1e-6&&Math.abs(ratioY-1)<1e-6)return value;
- // Fit scale changes uniformly with the bounding dimension ratio; preserve proportional offset.
  const uniform=Math.min(ratioX,ratioY);
  return {
   zoom:value.zoom,
@@ -87,16 +118,19 @@ export function diagramTransform(value){
 // Gestures mutate the diagram element's transform directly on animation frames
 // without React re-renders during drag/wheel, then sync React state and persist
 // once when the gesture completes (or on unmount if a wheel save is pending).
-// Pass maxZoom=null while diagram dimensions are not yet measured so restored
-// zooms > BASE_MAX_ZOOM are preserved until the adaptive ceiling is known.
-export function useDiagramNavigation(view,save,enabled,{maxZoom=null}={}){
- const effectiveMaxZoom=maxZoom==null?MAX_ZOOM_CEILING:Math.max(BASE_MAX_ZOOM,Number.isFinite(maxZoom)&&maxZoom>0?maxZoom:BASE_MAX_ZOOM);
+// Pass `natural` ({width, height}) so fitScale and adaptive maxZoom are derived
+// directly from the measured stage size without extra render cycles or stale
+// resize clobbering.
+export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=null}={}){
+ const [stage,setStage]=useState(null);
+ const [size,setSize]=useState({width:0,height:0});
+ const fit=computeFitScale(natural,size);
+ const resolvedMaxZoom=maxZoom!=null?maxZoom:fit?computeMaxZoom(fit):null;
+ const effectiveMaxZoom=resolvedMaxZoom==null?MAX_ZOOM_CEILING:Math.max(BASE_MAX_ZOOM,Number.isFinite(resolvedMaxZoom)&&resolvedMaxZoom>0?resolvedMaxZoom:BASE_MAX_ZOOM);
  const maxZoomRef=useRef(effectiveMaxZoom);
  maxZoomRef.current=effectiveMaxZoom;
 
  const [value,setValue]=useState(()=>normalizeDiagramView(view,effectiveMaxZoom));
- const [stage,setStage]=useState(null);
- const [size,setSize]=useState({width:0,height:0});
  const [error,setError]=useState('');
 
  const targetRef=useRef(null);
@@ -108,7 +142,7 @@ export function useDiagramNavigation(view,save,enabled,{maxZoom=null}={}){
  const sequence=useRef(0);
  const saving=useRef(false);
  const alive=useRef(true);
- const lastStageSize=useRef(null);
+ const lastFit=useRef(null);
  const saveRef=useRef(save);
  saveRef.current=save;
 
@@ -155,6 +189,8 @@ export function useDiagramNavigation(view,save,enabled,{maxZoom=null}={}){
 
  // Keep local value synchronized with external view prop updates (e.g. initial load
  // or host-restored state), without overwriting in-progress gestures or saves.
+ // Deliberately does NOT depend on effectiveMaxZoom so stage resizes reconcile
+ // through the dedicated fitScale effect below instead of reverting to stale props.
  useEffect(()=>{
   if(!drag.current&&!wheelTimer.current&&!saving.current){
    const next=normalizeDiagramView(view,maxZoomRef.current);
@@ -162,7 +198,32 @@ export function useDiagramNavigation(view,save,enabled,{maxZoom=null}={}){
    applyDom(next);
    setValue(next);
   }
- },[view.zoom,view.panX,view.panY,effectiveMaxZoom]);
+ },[view.zoom,view.panX,view.panY]);
+
+ // Reconcile zoom & pan when fitScale changes (initial measurement or container resize).
+ // Keeps DOM transform, React state, and persisted host view synchronized, and leaves
+ // pan completely untouched when a non-limiting-axis resize does not change fitScale.
+ useEffect(()=>{
+  if(!enabled)return;
+  if(!(fit>0)){
+   lastFit.current=null;
+   return;
+  }
+  const prevFit=lastFit.current;
+  lastFit.current=fit;
+  if(drag.current)return;
+  const before=current.current;
+  const next=prevFit===null
+   ?normalizeDiagramView(before,effectiveMaxZoom)
+   :reconcileViewForFitChange(before,prevFit,fit,effectiveMaxZoom);
+  const changed=
+   Math.abs(next.zoom-before.zoom)>1e-9||
+   Math.abs(next.panX-before.panX)>1e-9||
+   Math.abs(next.panY-before.panY)>1e-9;
+  if(!changed)return;
+  commitState(next);
+  if(!wheelTimer.current)persist(next);
+ },[fit,effectiveMaxZoom,enabled]);
 
  // On unmount, cancel pending animation frames and flush any debounced wheel save
  // so the user's latest zoom/pan state is never silently lost on pane transitions.
@@ -182,21 +243,13 @@ export function useDiagramNavigation(view,save,enabled,{maxZoom=null}={}){
   };
  },[]);
 
+ // Pure ResizeObserver measurement — updates stage dimensions only; all view
+ // reconciliation runs in the fitScale effect above with clean state ownership.
  useEffect(()=>{
   if(!stage||!enabled)return;
   const measure=()=>{
    const nextSize={width:Math.max(1,stage.clientWidth-STAGE_PADDING),height:Math.max(1,stage.clientHeight-STAGE_PADDING)};
-   setSize(prev=>{
-    if(prev.width===nextSize.width&&prev.height===nextSize.height)return prev;
-    if(lastStageSize.current&&(current.current.panX!==0||current.current.panY!==0)&&!drag.current){
-     const scaled=scalePanForResize(current.current,lastStageSize.current,nextSize);
-     current.current=scaled;
-     applyDom(scaled);
-     setValue(scaled);
-    }
-    lastStageSize.current=nextSize;
-    return nextSize;
-   });
+   setSize(prev=>prev.width===nextSize.width&&prev.height===nextSize.height?prev:nextSize);
   };
   measure();
   const observer=new ResizeObserver(measure);
@@ -279,7 +332,7 @@ export function useDiagramNavigation(view,save,enabled,{maxZoom=null}={}){
    if(pendingWheel){clearTimeout(wheelTimer.current);wheelTimer.current=null}
    drag.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY,value:current.current,pendingWheel};
    if(stage)stage.setAttribute('data-dragging','true');
-   event.currentTarget.setPointerCapture(event.pointerId);
+   try{event.currentTarget.setPointerCapture?.(event.pointerId)}catch{}
   },
   onPointerMove:move,
   onPointerUp:finishDrag,
@@ -306,6 +359,7 @@ export function useDiagramNavigation(view,save,enabled,{maxZoom=null}={}){
  return {
   value,
   size,
+  fitScale:fit,
   error,
   maxZoom:effectiveMaxZoom,
   ref:stageRef,

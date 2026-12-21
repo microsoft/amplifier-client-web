@@ -364,24 +364,122 @@ try{
  assert.ok(flushedView.zoom>savedBeforeRebind.zoom,'Pending wheel zoom must flush on unmount rather than being dropped');
  assert.equal(remountedView.view.zoom,flushedView.zoom,'Remounted diagram must restore flushed zoom');
 
- // Resize pane and confirm zoom is preserved and diagram remains visible inside stage
- await page.evaluate(()=>window.dotFixture.setState({width:760,height:540}));
- await page.waitForTimeout(120);
- const afterResize=await page.evaluate(()=>{
-  const img=document.querySelector('.a-diagram-stage img');
+ // Helper reading the exact rendered transform, stage geometry, natural center under viewport center, and host view
+ const readNavSnapshot=()=>page.evaluate(()=>{
+  const stage=document.querySelector('.a-diagram-stage');
+  const img=stage.querySelector('img');
+  const stageRect=stage.getBoundingClientRect();
+  const imgRect=img.getBoundingClientRect();
+  const view=window.dotFixture.getState().canvas.view;
+  const styleTransform=img.style.transform;
+  const parsed=/translate3d\(([-\d.e]+)px,\s*([-\d.e]+)px,\s*0(?:px)?\)\s*scale\(([-\d.e]+)\)/.exec(styleTransform)||[];
+  const domPanX=Number(parsed[1]);
+  const domPanY=Number(parsed[2]);
+  const domZoom=Number(parsed[3]);
+  // Natural diagram coordinate currently at the center of the stage content box:
+  const stageCenterX=stageRect.left+stage.clientLeft+stage.clientWidth/2;
+  const stageCenterY=stageRect.top+stage.clientTop+stage.clientHeight/2;
+  const naturalCenterX=((stageCenterX-imgRect.left)/imgRect.width)*img.naturalWidth;
+  const naturalCenterY=((stageCenterY-imgRect.top)/imgRect.height)*img.naturalHeight;
   return {
+   stageW:stage.clientWidth,
+   stageH:stage.clientHeight,
+   imgBaseW:parseFloat(img.style.width),
+   imgBaseH:parseFloat(img.style.height),
    visible:getComputedStyle(img).visibility==='visible',
-   zoom:window.dotFixture.getState().canvas.view.zoom,
+   domZoom,
+   domPanX,
+   domPanY,
+   view:{zoom:view.zoom,panX:view.panX,panY:view.panY},
    percentText:document.querySelector('.a-diagram-toolbar span')?.textContent,
+   naturalCenterX,
+   naturalCenterY,
   };
  });
- record('resize-preserves-zoom',afterResize);
- assert.equal(afterResize.visible,true,'Diagram must remain visible after pane resize');
- assert.equal(afterResize.zoom,flushedView.zoom,'Zoom level must persist across pane resize');
+
+ // 5b. Real horizontal & vertical resize invariance + DOM/canvas.view synchronization (Light mode)
+ // Width-only resize of this height-bound tall DOT graph MUST NOT alter fitScale or shift pan.
+ const beforeWOnly=await readNavSnapshot();
+ await page.evaluate(()=>window.dotFixture.setState({width:760,height:680}));
+ await page.waitForTimeout(140);
+ const afterWOnly=await readNavSnapshot();
+ record('resize-width-only-light',{beforeWOnly,afterWOnly});
+ assert.ok(afterWOnly.stageW<beforeWOnly.stageW-100,`Expected real stage width shrink (${beforeWOnly.stageW} -> ${afterWOnly.stageW})`);
+ assert.equal(afterWOnly.stageH,beforeWOnly.stageH,'Width-only resize must not change stage height');
+ assert.ok(Math.abs(afterWOnly.imgBaseH-beforeWOnly.imgBaseH)<0.5,'Height-bound fit image height must remain unchanged on width-only resize');
+ assert.ok(Math.abs(afterWOnly.domPanX-beforeWOnly.domPanX)<1e-3,'Width-only resize must not drift DOM panX');
+ assert.ok(Math.abs(afterWOnly.domPanY-beforeWOnly.domPanY)<1e-3,'Width-only resize must not drift DOM panY');
+ assert.ok(Math.abs(afterWOnly.view.panX-afterWOnly.domPanX)<1e-3,'DOM and canvas.view panX must stay synchronized');
+ assert.ok(Math.abs(afterWOnly.view.panY-afterWOnly.domPanY)<1e-3,'DOM and canvas.view panY must stay synchronized');
+
+ // Vertical shrink (real stage height reduction): pan scales by nextFit/prevFit, viewed natural center stays fixed,
+ // and DOM transform + canvas.view stay synchronized (no clobbering back to stale pan).
+ await page.evaluate(()=>window.dotFixture.setState({width:760,height:520}));
+ await page.waitForTimeout(160);
+ const afterHShrink=await readNavSnapshot();
+ const expectedRatio=afterHShrink.imgBaseH/afterWOnly.imgBaseH;
+ record('resize-height-shrink-light',{afterWOnly,afterHShrink,expectedRatio});
+ assert.equal(afterHShrink.visible,true,'Diagram must remain visible after height shrink');
+ assert.ok(afterHShrink.stageH<afterWOnly.stageH-100,`Expected real stage height shrink (${afterWOnly.stageH} -> ${afterHShrink.stageH})`);
+ assert.ok(Math.abs(afterHShrink.domPanX-afterWOnly.domPanX*expectedRatio)<1.5,'Height shrink must scale DOM panX by fit ratio without reverting');
+ assert.ok(Math.abs(afterHShrink.domPanY-afterWOnly.domPanY*expectedRatio)<1.5,'Height shrink must scale DOM panY by fit ratio without reverting');
+ assert.ok(Math.abs(afterHShrink.view.panX-afterHShrink.domPanX)<1e-2,'Height shrink must persist scaled panX to canvas.view');
+ assert.ok(Math.abs(afterHShrink.view.panY-afterHShrink.domPanY)<1e-2,'Height shrink must persist scaled panY to canvas.view');
+ assert.ok(Math.abs(afterHShrink.naturalCenterX-afterWOnly.naturalCenterX)<3,'Viewed natural center X must stay stable across vertical shrink');
+ assert.ok(Math.abs(afterHShrink.naturalCenterY-afterWOnly.naturalCenterY)<3,'Viewed natural center Y must stay stable across vertical shrink');
+
+ // Viewport grow from short pane at high adaptive zoom -> zoom clamps to new lower maxZoom
+ // AND DOM scale, toolbar percent, and canvas.view.zoom remain fully synchronized.
+ await page.evaluate(()=>window.dotFixture.setCanvas(prev=>({
+  view:{...prev.view,zoom:16,panX:120,panY:-90},
+ })));
+ await page.waitForTimeout(100);
+ const highZoomShort=await readNavSnapshot();
+ await page.evaluate(()=>window.dotFixture.setState({width:920,height:740}));
+ await page.waitForTimeout(160);
+ const afterGrowHighZoom=await readNavSnapshot();
+ record('resize-grow-clamps-sync',{highZoomShort,afterGrowHighZoom});
+ assert.ok(afterGrowHighZoom.stageH>highZoomShort.stageH+150,`Expected real stage height grow (${highZoomShort.stageH} -> ${afterGrowHighZoom.stageH})`);
+ assert.ok(afterGrowHighZoom.domZoom<highZoomShort.domZoom,'Growing stage lowers adaptive maxZoom and clamps high zoom');
+ assert.ok(Math.abs(afterGrowHighZoom.view.zoom-afterGrowHighZoom.domZoom)<1e-3,'canvas.view.zoom must stay synchronized with clamped DOM zoom');
+ assert.ok(Math.abs(afterGrowHighZoom.view.panX-afterGrowHighZoom.domPanX)<1e-2,'canvas.view.panX must stay synchronized with DOM panX');
+ assert.ok(Math.abs(afterGrowHighZoom.view.panY-afterGrowHighZoom.domPanY)<1e-2,'canvas.view.panY must stay synchronized with DOM panY');
+ assert.equal(afterGrowHighZoom.percentText,`${Math.round(afterGrowHighZoom.domZoom*100)}%`,'Toolbar percent must match clamped zoom');
+ assert.ok(Math.abs(afterGrowHighZoom.naturalCenterX-highZoomShort.naturalCenterX)<3,'Viewed natural center X must stay stable when clamp triggers on grow');
+ assert.ok(Math.abs(afterGrowHighZoom.naturalCenterY-highZoomShort.naturalCenterY)<3,'Viewed natural center Y must stay stable when clamp triggers on grow');
 
  // Restore container size
  await page.evaluate(()=>window.dotFixture.setState({width:920,height:680}));
  await page.waitForTimeout(100);
+
+ // 5c. Real browser viewport resize sequence (1100x900 -> 700x500 -> 1100x900)
+ await page.setViewportSize({width:1100,height:900});
+ await page.evaluate(()=>window.dotFixture.setState({width:920,height:860}));
+ await page.waitForTimeout(120);
+ await page.evaluate(()=>window.dotFixture.setCanvas(prev=>({view:{...prev.view,zoom:4.6,panX:200,panY:-150}})));
+ await page.waitForTimeout(100);
+ const beforeVpShrink=await readNavSnapshot();
+ await page.setViewportSize({width:700,height:500});
+ await page.evaluate(()=>window.dotFixture.setState({width:680,height:480}));
+ await page.waitForTimeout(160);
+ const afterVpShrink=await readNavSnapshot();
+ await page.setViewportSize({width:1100,height:900});
+ await page.evaluate(()=>window.dotFixture.setState({width:920,height:860}));
+ await page.waitForTimeout(160);
+ const afterVpRestore=await readNavSnapshot();
+ record('viewport-resize-roundtrip',{beforeVpShrink,afterVpShrink,afterVpRestore});
+ assert.ok(afterVpShrink.stageH<beforeVpShrink.stageH-200,'Viewport shrink must reduce stage height substantially');
+ assert.ok(Math.abs(afterVpShrink.view.panX-afterVpShrink.domPanX)<1e-2,'Viewport shrink keeps panX synced');
+ assert.ok(Math.abs(afterVpShrink.view.panY-afterVpShrink.domPanY)<1e-2,'Viewport shrink keeps panY synced');
+ assert.ok(Math.abs(afterVpShrink.naturalCenterX-beforeVpShrink.naturalCenterX)<3,'Viewport shrink preserves natural center X');
+ assert.ok(Math.abs(afterVpShrink.naturalCenterY-beforeVpShrink.naturalCenterY)<3,'Viewport shrink preserves natural center Y');
+ assert.ok(Math.abs(afterVpRestore.domPanX-beforeVpShrink.domPanX)<1.5,'Viewport restore round-trips panX without drift');
+ assert.ok(Math.abs(afterVpRestore.domPanY-beforeVpShrink.domPanY)<1.5,'Viewport restore round-trips panY without drift');
+
+ // Reset viewport & fixture size back to 1024x760 / 920x680
+ await page.setViewportSize({width:1024,height:760});
+ await page.evaluate(()=>window.dotFixture.setState({width:920,height:680}));
+ await page.waitForTimeout(120);
 
  // 6. Keyboard navigation & focus outline check (arrows, +, -, 0)
  const stage=page.locator('.a-diagram-stage');
@@ -428,14 +526,31 @@ try{
  assert.equal(afterEngine.panX,0,'Switching layout engine should reset panX');
  assert.equal(afterEngine.panY,0,'Switching layout engine should reset panY');
 
- // 8. Dark theme readability check (Canvas stage keeps crisp light paper surface & readable diagram)
+ // 8. Dark theme readability, resize, and state persistence check
  await page.locator('select[aria-label="Graph layout"]').selectOption('dot');
- await page.evaluate(()=>window.dotFixture.setState({scheme:'dark'}));
+ await page.evaluate(()=>window.dotFixture.setState({scheme:'dark',width:920,height:680}));
  await page.waitForFunction(()=>{
   const img=document.querySelector('.a-diagram-stage img');
   return Boolean(img&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible');
  },{timeout:20000});
  await page.waitForTimeout(100);
+ // Zoom to 1:1 and drag in dark mode, then resize vertically and toggle generation to prove dark-mode resize + persistence
+ await page.locator('button[aria-label="Actual size (100%)"]').click();
+ await page.waitForTimeout(80);
+ const darkStageBox=await page.locator('.a-diagram-stage').boundingBox();
+ await page.mouse.move(darkStageBox.x+darkStageBox.width/2,darkStageBox.y+darkStageBox.height/2);
+ await page.mouse.down();
+ await page.mouse.move(darkStageBox.x+darkStageBox.width/2+90,darkStageBox.y+darkStageBox.height/2-70,{steps:6});
+ await page.mouse.up();
+ await page.waitForTimeout(80);
+ const darkBeforeResize=await readNavSnapshot();
+ await page.evaluate(()=>window.dotFixture.setState({width:760,height:520}));
+ await page.waitForTimeout(160);
+ const darkAfterResize=await readNavSnapshot();
+ // Generation rebind in dark mode preserves view
+ await page.evaluate(()=>window.dotFixture.setCanvas(prev=>({generation:(prev.generation||1)+1})));
+ await page.waitForTimeout(80);
+ const darkAfterRebind=await readNavSnapshot();
  const darkCheck=await page.evaluate(()=>{
   const rootEl=document.getElementById('amp-one');
   const stageEl=document.querySelector('.a-diagram-stage');
@@ -446,9 +561,64 @@ try{
   };
  });
  await maybeShot(page,'dot-large-dark-theme.png');
- record('dark-theme-check',darkCheck);
+ record('dark-theme-resize-and-persistence',{darkCheck,darkBeforeResize,darkAfterResize,darkAfterRebind});
  assert.equal(darkCheck.scheme,'dark');
  assert.equal(darkCheck.stageColorScheme,'light','Canvas diagram stage must preserve light color-scheme for contrast');
+ assert.ok(darkAfterResize.stageH<darkBeforeResize.stageH-100,'Dark mode resize must actually shrink stage height');
+ assert.ok(Math.abs(darkAfterResize.view.panX-darkAfterResize.domPanX)<1e-2,'Dark mode resize must keep panX synced');
+ assert.ok(Math.abs(darkAfterResize.view.panY-darkAfterResize.domPanY)<1e-2,'Dark mode resize must keep panY synced');
+ assert.ok(Math.abs(darkAfterResize.naturalCenterX-darkBeforeResize.naturalCenterX)<3,'Dark mode resize must keep natural center X stable');
+ assert.ok(Math.abs(darkAfterResize.naturalCenterY-darkBeforeResize.naturalCenterY)<3,'Dark mode resize must keep natural center Y stable');
+ assert.equal(darkAfterRebind.view.zoom,darkAfterResize.view.zoom,'Dark mode generation rebind must preserve zoom');
+ assert.equal(darkAfterRebind.view.panX,darkAfterResize.view.panX,'Dark mode generation rebind must preserve panX');
+ assert.equal(darkAfterRebind.view.panY,darkAfterResize.view.panY,'Dark mode generation rebind must preserve panY');
+
+ // Restore container dimensions before negative-control and small-graph checks
+ await page.evaluate(()=>window.dotFixture.setState({scheme:'light',width:920,height:680}));
+ await page.waitForTimeout(100);
+
+ // 8b. Negative controls: synthetic non-active pointerId setPointerCapture, rejected canvas.view save, invalid persisted view
+ await page.evaluate(()=>{
+  const stageEl=document.querySelector('.a-diagram-stage');
+  stageEl.dispatchEvent(new PointerEvent('pointerdown',{pointerId:77,button:0,clientX:200,clientY:200,bubbles:true}));
+  stageEl.dispatchEvent(new PointerEvent('pointerup',{pointerId:77,button:0,clientX:210,clientY:210,bubbles:true}));
+ });
+ await page.waitForTimeout(80);
+ // Reset to Fit so Zoom in is guaranteed to change zoom and invoke canvas.view
+ await page.locator('button',{hasText:'Fit'}).click();
+ await page.waitForTimeout(80);
+
+ // Rejected canvas.view save surfaces concise error status without corrupting state, and clears on next successful action
+ await page.evaluate(()=>window.dotFixture.rejectNextViewSave());
+ await page.locator('button[aria-label="Zoom in"]').click();
+ await page.waitForTimeout(100);
+ const rejectedSaveState=await page.evaluate(()=>({
+  statusTexts:[...document.querySelectorAll('.a-diagram p[role="status"]')].map(el=>el.textContent),
+  percentText:document.querySelector('.a-diagram-toolbar span')?.textContent,
+ }));
+ await page.locator('button',{hasText:'Fit'}).click();
+ await page.waitForTimeout(80);
+ const recoveredSaveState=await page.evaluate(()=>({
+  statusTexts:[...document.querySelectorAll('.a-diagram p[role="status"]')].map(el=>el.textContent),
+  view:window.dotFixture.getState().canvas.view,
+ }));
+ record('negative-control-rejected-save',{rejectedSaveState,recoveredSaveState});
+ assert.ok(rejectedSaveState.statusTexts.some(t=>/Could not save the diagram view/i.test(t)),'Rejected canvas.view save must surface concise status feedback');
+ assert.equal(rejectedSaveState.percentText,'120%','Local navigation state should remain responsive even when host save rejects');
+ assert.equal(recoveredSaveState.statusTexts.length,0,'Subsequent successful view control must clear prior save error');
+ assert.deepEqual({zoom:recoveredSaveState.view.zoom,panX:recoveredSaveState.view.panX,panY:recoveredSaveState.view.panY},{zoom:1,panX:0,panY:0});
+
+ // Invalid / out-of-bounds persisted view fails closed safely
+ await page.evaluate(()=>window.dotFixture.setCanvas(prev=>({
+  view:{...prev.view,zoom:-5,panX:999999,panY:NaN},
+ })));
+ await page.waitForTimeout(80);
+ const invalidViewState=await readNavSnapshot();
+ record('negative-control-invalid-view',invalidViewState);
+ assert.equal(invalidViewState.domZoom,1,'Invalid negative zoom must clamp/fallback to 1');
+ assert.equal(invalidViewState.domPanX,10000,'Out-of-bounds panX must clamp to 10000');
+ assert.equal(invalidViewState.domPanY,0,'NaN panY must fallback to 0');
+ assert.equal(invalidViewState.percentText,'100%');
 
  // 9. Small DOT graph sanity check (fits cleanly, does not show unnecessary 1:1 button when fit >= 1)
  await page.evaluate(content=>{

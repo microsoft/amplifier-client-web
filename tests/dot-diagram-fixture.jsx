@@ -28,10 +28,15 @@ function DotDiagramFixture(){
   canvas:initialCanvas,
  });
  const calls=window.__dotFixtureCalls||(window.__dotFixtureCalls=[]);
+ const rejectRef=React.useRef(false);
 
  const act=useCallback((name,args)=>{
   calls.push({name,args:JSON.parse(JSON.stringify(args||{}))});
   if(name==='canvas.view'){
+   if(rejectRef.current){
+    rejectRef.current=false;
+    return Promise.reject(new Error('Simulated save failure'));
+   }
    setState(prev=>({
     ...prev,
     canvas:{...prev.canvas,view:{...(prev.canvas.view||{}),...(args?.patch||{})}},
@@ -61,6 +66,7 @@ function DotDiagramFixture(){
    ...prev,
    canvas:{...prev.canvas,...(typeof patch==='function'?patch(prev.canvas):patch)},
   })),
+  rejectNextViewSave:()=>{rejectRef.current=true},
   getState:()=>state,
   calls,
   clearCalls:()=>{calls.length=0},
@@ -70,6 +76,7 @@ function DotDiagramFixture(){
   <div id="amp-one" data-theme-scheme={state.scheme} style={{
    width:state.width+'px',
    height:state.height+'px',
+   minHeight:0,
    display:'flex',
    flexDirection:'column',
    background:state.scheme==='dark'?'#15141c':'#f6f5f9',

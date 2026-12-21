@@ -8,7 +8,7 @@ import {Markdown} from './markdown';
 import {FormattedCopy} from './formatted-copy';
 import {BlockCopy,CopyControl} from './block-copy.js';
 import {MediaFigure,validateMediaMetadata} from './inline-media';
-import {computeFitScale,computeMaxZoom,diagramTransform,useDiagramNavigation} from './diagram-navigation';
+import {diagramTransform,useDiagramNavigation} from './diagram-navigation';
 import {SavedFileDownload} from './artifact-file-details';
 import {mermaidSvgDataUri,renderMermaidSvg} from './mermaid-diagram.js';
 
@@ -58,15 +58,9 @@ export function Diagram({kind,source,canvas,act,part='preview',embedded=false,so
 }
 function DiagramView({kind,source,canvas,act,part,embedded,sourceLine,unreported}){
  const id=useId().replace(/[^a-zA-Z0-9]/g,''),report=useReport(canvas,act,part),[result,setResult]=useState({}),[natural,setNatural]=useState(null);
- const [stageSize,setStageSize]=useState({width:0,height:0});
  const reportRef=useRef(report);reportRef.current=report;
  const view=canvas.view||{};
- const fit=computeFitScale(natural,stageSize);
- const maxZoom=fit?computeMaxZoom(fit):null;
- const navigation=useDiagramNavigation(view,patch=>viewAction(canvas,act,patch),!embedded,{maxZoom});
- useEffect(()=>{
-  setStageSize(prev=>prev.width===navigation.size.width&&prev.height===navigation.size.height?prev:navigation.size);
- },[navigation.size.width,navigation.size.height]);
+ const navigation=useDiagramNavigation(view,patch=>viewAction(canvas,act,patch),!embedded,{natural});
  const {zoom}=navigation.value;
  useEffect(()=>{
   let active=true,worker,timer;setResult({});setNatural(null);const detail=sourceLine?{sourceLine}:{};
@@ -87,7 +81,7 @@ function DiagramView({kind,source,canvas,act,part,embedded,sourceLine,unreported
  },[kind,source,view.engine,id,sourceLine]);
  const uri=useMemo(()=>result.svg?mermaidSvgDataUri(result.svg):null,[result.svg]);
  const set=patch=>viewAction(canvas,act,patch),selected=result.nodes?.find(n=>n.name===view.node);
- const effectiveFit=computeFitScale(natural,navigation.size);
+ const effectiveFit=navigation.fitScale;
  const naturalZoom=effectiveFit&&effectiveFit<1?1/effectiveFit:null;
  return <div className={`a-diagram ${embedded?'embedded':''}`}>
   {!embedded&&<div className="a-canvas-toolbar a-diagram-toolbar" role="group" aria-label="Diagram view">

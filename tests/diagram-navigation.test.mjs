@@ -5,6 +5,7 @@ import {
  computeMaxZoom,
  diagramTransform,
  normalizeDiagramView,
+ reconcileViewForFitChange,
  scalePanForResize,
  wheelDeltaPixels,
  wheelZoomFactor,
@@ -91,7 +92,48 @@ test('wheelDeltaPixels and wheelZoomFactor normalize pixel/line/page modes and p
  assert.ok(pinch>regular);
 });
 
-test('scalePanForResize scales pan offsets proportionally without losing zoom',()=>{
+test('reconcileViewForFitChange preserves viewed center across limiting-axis resizes and leaves non-limiting-axis resizes untouched',()=>{
+ // Height-constrained tall DOT graph (1000 x 3000) in stage 800x480 -> width-only shrink to 640x480
+ // fitScale = 480/3000 = 0.16 before AND after -> pan must remain untouched (no spurious drift)
+ const tall={width:1000,height:3000};
+ const before={zoom:6,panX:200,panY:-150};
+ const widthOnly=scalePanForResize(before,{width:800,height:480},{width:640,height:480},tall);
+ assert.deepEqual(widthOnly,before);
+
+ // Height shrink 640x480 -> 640x384 changes fitScale from 0.16 to 0.128 (ratio 0.8)
+ // Viewed natural center n = -pan / (fit * zoom) must stay invariant:
+ const prevFit=computeFitScale(tall,{width:640,height:480});
+ const nextFit=computeFitScale(tall,{width:640,height:384});
+ const heightShrink=reconcileViewForFitChange(before,prevFit,nextFit,computeMaxZoom(nextFit));
+ assert.equal(heightShrink.zoom,before.zoom);
+ const centerBeforeX=-before.panX/(prevFit*before.zoom);
+ const centerBeforeY=-before.panY/(prevFit*before.zoom);
+ const centerAfterX=-heightShrink.panX/(nextFit*heightShrink.zoom);
+ const centerAfterY=-heightShrink.panY/(nextFit*heightShrink.zoom);
+ assert.ok(Math.abs(centerAfterX-centerBeforeX)<1e-9);
+ assert.ok(Math.abs(centerAfterY-centerBeforeY)<1e-9);
+
+ // Viewport grow while at high adaptive zoom clamps zoom to new lower maxZoom AND keeps viewed center invariant
+ const shortFit=393/2667;
+ const tallFit=613/2667;
+ const shortMax=computeMaxZoom(shortFit); // ~13.57
+ const tallMax=computeMaxZoom(tallFit);   // ~8.70
+ const highZoom={zoom:shortMax,panX:180,panY:-120};
+ const grown=reconcileViewForFitChange(highZoom,shortFit,tallFit,tallMax);
+ assert.ok(Math.abs(grown.zoom-tallMax)<1e-9,'Zoom must clamp to the new lower adaptive maxZoom');
+ const grownCenterX=-grown.panX/(tallFit*grown.zoom);
+ const grownCenterY=-grown.panY/(tallFit*grown.zoom);
+ assert.ok(Math.abs(grownCenterX-(-highZoom.panX/(shortFit*highZoom.zoom)))<1e-9);
+ assert.ok(Math.abs(grownCenterY-(-highZoom.panY/(shortFit*highZoom.zoom)))<1e-9);
+});
+
+test('normalizeDiagramView fails closed on negative, NaN, and out-of-bounds persisted views',()=>{
+ assert.deepEqual(normalizeDiagramView({zoom:-5,panX:999999,panY:-999999},10),{zoom:1,panX:10000,panY:-10000});
+ assert.deepEqual(normalizeDiagramView({zoom:0.01,panX:NaN,panY:undefined},10),{zoom:0.2,panX:0,panY:0});
+ assert.deepEqual(normalizeDiagramView(null,10),{zoom:1,panX:0,panY:0});
+});
+
+test('scalePanForResize scales pan offsets proportionally without losing zoom when natural is omitted',()=>{
  const view={zoom:2.5,panX:100,panY:-200};
  const scaled=scalePanForResize(view,{width:800,height:600},{width:400,height:300});
  assert.deepEqual(scaled,{zoom:2.5,panX:50,panY:-100});
