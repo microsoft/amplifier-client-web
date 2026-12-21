@@ -72,6 +72,12 @@
 /* The picker shares a wrapping row with Reset; it is no longer a direct child
    of the control. Keep its native swatch and hit area from flex-shrinking. */
 #amp-one .a-appearance-settings .a-appearance-control input[type=color]{flex:0 0 48px;width:48px;inline-size:48px;min-width:48px;min-inline-size:48px;height:48px;padding:3px;border:1px solid var(--a-line);border-radius:var(--a-control-radius);background:var(--a-surface)}
+#amp-one .a-appearance-accent-control{display:grid;gap:10px;width:100%;min-width:0}
+#amp-one .a-appearance-accent-preview{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--a-line);border-radius:10px;background:var(--a-surface)}
+#amp-one .a-appearance-accent-samples{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#amp-one .a-appearance-accent-button{display:inline-flex;align-items:center;padding:5px 10px;border-radius:7px;font-size:12px;font-weight:600;line-height:1.2}
+#amp-one .a-appearance-accent-text{font-size:12px;font-weight:600;line-height:1.4}
+#amp-one .a-appearance-accent-meta{font-size:12px;line-height:1.5;color:var(--a-muted)}
 #amp-one .a-appearance-settings .a-appearance-toggle,#amp-one .a-appearance-settings .a-detail-choices>label{display:flex;align-items:center;gap:8px;padding:0;border:0;border-radius:0;margin:0;background:transparent;font-size:13px;font-weight:400;line-height:1.4;cursor:pointer}
 #amp-one .a-appearance-settings .a-detail-choices{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;min-width:0}
 #amp-one .a-appearance-settings .a-appearance-toggle>input[type=checkbox],#amp-one .a-appearance-settings .a-detail-choices input[type=checkbox]{appearance:auto;width:16px;height:16px;flex:0 0 16px;margin:0;accent-color:var(--a-accent)}

@@ -1,11 +1,52 @@
 import React,{useEffect,useLayoutEffect,useState} from 'react';
 import {renderedInstanceAccent} from './instance-branding.js';
+import {readThemeSurfaces} from './accent-contrast.js';
 import './theme-presentation.css';
+
+function observePresentationChanges(app,sync){
+ let frame=null,active=true;
+ const run=()=>{if(active)sync()};
+ run();
+ if(typeof MutationObserver!=='function'||typeof window==='undefined')return()=>{active=false};
+ const schedule=()=>{if(frame===null)frame=window.requestAnimationFrame(()=>{frame=null;run()})};
+ const observer=new MutationObserver(schedule);
+ // Appearance CSS can target any root attribute, including work surface and
+ // detail state. Observe only the root (not its frequently changing subtree);
+ // the temporary color probe and icon/head updates cannot trigger this observer.
+ observer.observe(app,{attributes:true});
+ const media=typeof window.matchMedia==='function'
+  ?['(prefers-color-scheme: dark)','(forced-colors: active)','(prefers-contrast: more)'].map(query=>window.matchMedia(query))
+  :[];
+ for(const query of media)query.addEventListener('change',schedule);
+ window.addEventListener('resize',schedule);
+ return()=>{
+  active=false;
+  observer.disconnect();
+  for(const query of media)query.removeEventListener('change',schedule);
+  window.removeEventListener('resize',schedule);
+  if(frame!==null)window.cancelAnimationFrame(frame);
+ };
+}
 
 export function useThemeScheme(requested){
  const [dark,setDark]=useState(()=>typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme: dark)').matches);
  useEffect(()=>{const query=matchMedia('(prefers-color-scheme: dark)'),changed=()=>setDark(query.matches);changed();query.addEventListener('change',changed);return()=>query.removeEventListener('change',changed)},[]);
  return requested==='dark'||(requested==='system'&&dark)?'dark':'light';
+}
+
+// Sample the active theme's base surface tokens from the mounted root and
+// re-sample whenever root attributes, styles, media queries, or viewport change.
+export function useThemeSurfaces({root,rootNode,mode,css,compositionId}){
+ const [surfaces,setSurfaces]=useState(null);
+ useLayoutEffect(()=>{
+  const app=rootNode??root?.current;
+  if(!app)return;
+  return observePresentationChanges(app,()=>{
+   const next=readThemeSurfaces(app,mode);
+   setSurfaces(prev=>prev&&prev.mode===mode&&prev.surface===next.surface&&prev.bg===next.bg&&prev.soft===next.soft?prev:{mode,...next});
+  });
+ },[root,rootNode,mode,css,compositionId]);
+ return surfaces?.mode===mode?surfaces:undefined;
 }
 
 // Preview CSS is visible in this document, but must not replace the last
@@ -20,9 +61,7 @@ export function useInstanceAccent({root,rootNode,ready,namespace,confirmed,previ
    if(namespace)setColors(previous=>previous.namespace===namespace?previous:{namespace,rendered:null,committed:null});
    return;
   }
-  let frame=null,active=true;
-  const sync=()=>{
-   if(!active)return;
+  return observePresentationChanges(app,()=>{
    const rendered=renderedInstanceAccent(app);
    setColors(previous=>{
     // A mounted root can render Reference without an appearance identity or
@@ -33,18 +72,7 @@ export function useInstanceAccent({root,rootNode,ready,namespace,confirmed,previ
     if(previous.namespace===owner&&previous.rendered===rendered&&previous.committed===committed)return previous;
     return {namespace:owner,rendered,committed};
    });
-  };
-  const schedule=()=>{if(frame===null)frame=window.requestAnimationFrame(()=>{frame=null;sync()})};
-  sync();
-  const observer=new MutationObserver(schedule);
-  // Appearance CSS can target any root attribute, including work surface and
-  // detail state. Observe only the root (not its frequently changing subtree);
-  // the temporary color probe and icon/head updates cannot trigger this observer.
-  observer.observe(app,{attributes:true});
-  const media=['(prefers-color-scheme: dark)','(forced-colors: active)','(prefers-contrast: more)'].map(query=>window.matchMedia(query));
-  for(const query of media)query.addEventListener('change',schedule);
-  window.addEventListener('resize',schedule);
-  return()=>{active=false;observer.disconnect();for(const query of media)query.removeEventListener('change',schedule);window.removeEventListener('resize',schedule);if(frame!==null)window.cancelAnimationFrame(frame)};
+  });
  },[root,rootNode,ready,namespace,confirmed,preview,css,scheme,accent,compositionId]);
  // An unavailable appearance is not an instruction to replace confirmed
  // install metadata. A known new namespace must not reuse the old color.

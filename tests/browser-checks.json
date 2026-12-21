@@ -447,6 +447,11 @@
       "id": "composer-clipboard-paste",
       "command": ["node", "tests/composer-clipboard-paste-browser.mjs"],
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/composer-clipboard-paste"}
+    },
+    {
+      "id": "accent-contrast",
+      "command": ["node", "tests/accent-contrast-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/accent-contrast"}
     }
   ]
 }
