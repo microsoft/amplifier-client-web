@@ -1,7 +1,7 @@
 import {conversationHistoryPending} from './history-window.js';
 import {configurationHeld} from './configuration-recovery';
 import {ownershipState} from './ownership.js';
-import {modelCatalogFor} from './model-catalog.js';
+import {modelCatalogFor,requestEfforts} from './model-catalog.js';
 import {useOutsideDismiss} from './use-outside-dismiss';
 import React,{useEffect,useState,useRef,useId} from 'react';
 import {X,Paperclip,Download,RefreshCw} from 'lucide-react';
@@ -86,10 +86,6 @@ function configuredEffort(row,model){
  const field=providerFields(row,{model,default_model:model}).find(field=>field.id==='reasoning_effort');
  return row?.effort||row?.config?.reasoning_effort||row?.info?.defaults?.reasoning_effort||field?.default||'';
 }
-function requestEfforts(metadata,row,model){
- const choices=metadata?.modelListInfo?.request_reasoning_efforts?.[model]??row?.modelListInfo?.request_reasoning_efforts?.[model];
- return Array.isArray(choices)?choices:null;
-}
 export function nextMessageBlocked(session,working=false){
  // Saving future intent neither interrupts nor reconfigures active work.
  // Actual unresolved mutations and remote ownership still need resolution.
@@ -160,9 +156,9 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
  const explicitlySelected=isDraft?setup.selection:session?.pendingModelSelection||(!pendingBundle?.resetModel&&(session?.selection||
   (catalogIsCurrent&&(catalog.selection||(catalog.pinned&&catalog.effective)))||(!pendingBundle&&session?.runtimeReport?.selection)));
  const explicitEffort=explicitlySelected?.instance===provider&&explicitlySelected?.model===model?explicitlySelected.effort||'':'';
- const effectiveProvider=providers.find(row=>row.id===provider),effectiveMetadata=state.modelCatalogs?.[effectiveProvider?.sharedCatalogKey]?.metadata;
+ const effectiveProvider=providers.find(row=>row.id===provider),effectiveEntry=modelCatalogFor(state,effectiveProvider),effectiveMetadata=effectiveEntry?.metadata;
  const reportedEffort=effective.effort||configuredEffort(effectiveProvider,model)||configuredEffort(effectiveMetadata,model);
- const effectiveChoices=requestEfforts(effectiveMetadata,effectiveProvider,model);
+ const effectiveChoices=requestEfforts(effectiveMetadata,effectiveProvider,model,effectiveEntry?.models);
  const effectiveEffort=explicitEffort||(!effectiveChoices||effectiveChoices.includes(reportedEffort)?reportedEffort:'');
  const options=providerOptions(providers);
  const providerLabel=options.find(row=>row.id===provider)?.label||provider;
@@ -204,7 +200,7 @@ export function ModelControl({state,session,act,working,embedded=false,compact=f
   (!entry||(['unloaded','working','queued'].includes(entry.phase)&&!entry.models?.length));
  const missingConnection=!rosterPending&&!!draft.instance&&!selected;
  const metadata=entry?.metadata||selected||{};
- const exactChoices=requestEfforts(metadata,selected,draft.model);
+ const exactChoices=requestEfforts(metadata,selected,draft.model,entry?.models);
  const choices=exactChoices??(providerFields(metadata,{model:draft.model,default_model:draft.model}).find(field=>field.id==='reasoning_effort')?.choices||[]).map(row=>typeof row==='object'?row.value:row);
  const inheritedEffort=configuredEffort(selected,draft.model)||configuredEffort(metadata,draft.model)||(draft.instance===provider&&draft.model===model?reportedEffort:'');
  const effort=draft.effort||(!exactChoices||exactChoices.includes(inheritedEffort)?inheritedEffort:'');

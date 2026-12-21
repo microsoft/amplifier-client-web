@@ -1285,3 +1285,26 @@ test('inline model refresh icon scopes draft chats and stays hidden when connect
   assert.equal(root.root.findAllByProps({'aria-label':'Refresh models'}).length,0);
  }finally{await renderAct(async()=>root?.unmount())}
 });
+
+test('effort picker falls back to catalog model defaults.supported_reasoning_efforts for dynamically discovered models',async()=>{
+ const calls=[],model='claude-opus-6-0',selection={instance:'anth',model};
+ const row={id:'anth',sharedCatalogKey:'anth-key',configSchema:{fields:[{id:'reasoning_effort',choices:['low','high']}]}};
+ const state={view:{composerModel:{open:true,sessionId:'chat',...selection}},
+  runtimeControl:{chat:{'configuration.catalog':{configurationRevision:0,providers:[row],effective:selection}}},
+  modelCatalogs:{'anth-key':{phase:'ready',
+   models:[{id:model,display_name:'Claude Opus 6.0',defaults:{supported_reasoning_efforts:['low','medium','high','xhigh','max']}}],
+   metadata:{modelListInfo:{request_reasoning_efforts:{'claude-sonnet-5-6':['low','medium','high','xhigh','max']}},
+    configSchema:{fields:[{id:'reasoning_effort',choices:['low','high']}]}}}}};
+ let root;
+ try{
+  await renderAct(async()=>root=create(React.createElement(ModelControl,{state,session:{id:'chat'},act:record(calls)})));
+  const slider=()=>field(root,'chat-effort');
+  assert.equal(slider().props.min,-1,'supports Provider default notch');
+  assert.equal(slider().props.max,4,'uses all 5 model-advertised efforts');
+  assert.equal(slider().props.value,-1);
+  assert.equal(slider().props['aria-valuetext'],'Provider default');
+  await renderAct(async()=>slider().props.onChange({currentTarget:{value:'3'}}));
+  await renderAct(async()=>slider().props.onKeyUp());
+  assert.deepEqual(calls.filter(c=>c.name==='conversation.configure').map(c=>c.args.selection),[{...selection,effort:'xhigh'}]);
+ }finally{await renderAct(async()=>root?.unmount())}
+});

@@ -6,7 +6,7 @@ import {ModelSelect} from './model-select';
 import {useComposerPopover} from './composer-popover';
 import {useOutsideDismiss} from './use-outside-dismiss';
 import {providerOptions} from './provider-options';
-import {modelCatalogFor} from './model-catalog.js';
+import {modelCatalogFor,requestEfforts} from './model-catalog.js';
 import {providerFields} from './setup-data.js';
 
 const MAX_PROMPT_BYTES=4000;
@@ -72,7 +72,7 @@ function readChatHelpers(scope,act,revision,force=false){
 
 function effortChoicesFor(entry,provider,model){
  if(!model)return [];
- const exact=entry?.metadata?.modelListInfo?.request_reasoning_efforts?.[model]??provider?.modelListInfo?.request_reasoning_efforts?.[model];
+ const exact=requestEfforts(entry?.metadata,provider,model,entry?.models);
  if(Array.isArray(exact))return exact;
  return (providerFields(entry?.metadata||provider,{model,default_model:model}).find(field=>field.id==='reasoning_effort')?.choices||[])
   .map(row=>typeof row==='object'?row.value:row);

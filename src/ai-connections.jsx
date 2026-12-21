@@ -10,7 +10,7 @@ import {SettingsActions,SettingsLayoutContext} from './settings-layout';
 import {useSettingsDraft,useGuardedSettingsDraft} from './settings-drafts';
 import {ResultNotice} from './settings-ui';
 import {ModelSelect,ModelOriginNotice} from './model-select';
-import {modelCatalogFor} from './model-catalog.js';
+import {modelCatalogFor,requestEfforts} from './model-catalog.js';
 import {modelOptions,providerFields} from './setup-data';
 import {ConfigurationDiagnostics} from './registry';
 import {AIConnectionDetail,ConnectionPreference} from './ai-connection-detail';
@@ -136,8 +136,10 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
   }
  },[step,d.saved,login?.status,login?.loginId,busy,layout.active]);
  const catalog=modelCatalogFor(state,selected),models=modelOptions(catalog?.models||[]);
- const effortField=providerFields(catalog?.metadata||selected,{model:d.model,default_model:d.model}).find(field=>field.id==='reasoning_effort');
- const effortChoices=(effortField?.choices||[]).map(value=>typeof value==='object'?value.value:value);
+ const draftModel=d.model?.trim()||'';
+ const effortField=providerFields(catalog?.metadata||selected,{model:draftModel,default_model:draftModel}).find(field=>field.id==='reasoning_effort');
+ const exactEffortChoices=requestEfforts(catalog?.metadata,selected,draftModel,catalog?.models);
+ const effortChoices=exactEffortChoices??(effortField?.choices||[]).map(value=>typeof value==='object'?value.value:value);
  const defaultEffort=selected?.config?.reasoning_effort??'';
  const saveDefaultEffort=effort=>{
   const model=d.model?.trim()||'',savedModel=selected?.config?.default_model||selected?.config?.model||'';
@@ -224,7 +226,7 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
      {catalog?.phase==='error'&&<ResultNotice phase="error" message={catalog.error||'Could not refresh the model list. Saved choices are kept.'}/>}
      <button className="a-link" data-action="providers.models" disabled={busy||modelBusy} onClick={()=>run('providers.models',{id:d.id,refresh:true})}><RefreshCw/>Refresh models</button>
      {effortChoices.length>0&&<><label htmlFor={configId('ai-default-effort')}>Default reasoning effort</label><select id={configId('ai-default-effort')} disabled={busy||!d.model?.trim()} value={defaultEffort} data-action="providers.finishSetup" onChange={event=>saveDefaultEffort(event.target.value||null)}>
-      <option value="">Use provider default{effortField.default!=null?` (${effortField.default})`:''}</option>
+      <option value="">Use provider default{effortField?.default!=null?` (${effortField.default})`:''}</option>
       {defaultEffort&&!effortChoices.includes(defaultEffort)&&<option value={defaultEffort}>{defaultEffort} (saved)</option>}
       {effortChoices.map(value=><option key={value} value={value}>{value==='none'?'none — explicit effort choice':value}</option>)}
      </select><p className="a-caption">New conversations inherit this setting. “Use provider default” is not the explicit effort “none”; a chat can choose its own effort.</p></>}

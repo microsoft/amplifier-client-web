@@ -199,3 +199,15 @@ test('Helper model popover portals inside the modal dialog and stacks above Sett
  const popoverSrc=readFileSync(new URL('../src/composer-popover.js',import.meta.url),'utf8');
  assert.match(popoverSrc,/closest\(['"]\.a-overlay > \[role="dialog"\]['"]\)/);
 });
+
+test('Helper reasoning effort falls back to catalog model defaults.supported_reasoning_efforts',async()=>{
+ const state=makeState({mode:'custom',provider:'sol',model:'future-model',resolved:{provider:'sol',providerDisplayName:'OpenAI API',model:'future-model',effort:null,basis:'custom',configured:true}});
+ state.modelCatalogs['sol-key']={phase:'ready',supported:true,provenance:'provider-api',
+  models:[{id:'future-model',display_name:'Future Model',defaults:{supported_reasoning_efforts:['low','medium','xhigh']}}],
+  metadata:{modelListInfo:{request_reasoning_efforts:{'gpt-6-luna':['low','high']}},configSchema:{fields:[]}}};
+ const h=await mountSettings(state);
+ try{
+  const effortSelect=h.root.root.find(node=>node.type==='select'&&node.props['aria-label']==='Helper reasoning effort');
+  assert.deepEqual(effortSelect.findAllByType('option').map(o=>o.props.value),['','low','medium','xhigh']);
+ }finally{await h.close();}
+});
