@@ -25,6 +25,7 @@ function DotDiagramFixture(){
   width:920,
   height:680,
   mounted:true,
+  hidden:false,
   canvas:initialCanvas,
  });
  const calls=window.__dotFixtureCalls||(window.__dotFixtureCalls=[]);
@@ -82,7 +83,7 @@ function DotDiagramFixture(){
    background:state.scheme==='dark'?'#15141c':'#f6f5f9',
    color:state.scheme==='dark'?'#f3f2f8':'#1d1b29',
   }}>
-   <div style={{flex:1,minHeight:0,display:'flex',flexDirection:'column'}}>
+   <div style={{flex:1,minHeight:0,display:state.hidden?'none':'flex',flexDirection:'column'}}>
     {state.mounted
      ?<CanvasViewer canvas={state.canvas} act={act}/>
      :<div data-unmounted="true">Unmounted</div>}

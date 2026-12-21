@@ -8,7 +8,7 @@ import {Markdown} from './markdown';
 import {FormattedCopy} from './formatted-copy';
 import {BlockCopy,CopyControl} from './block-copy.js';
 import {MediaFigure,validateMediaMetadata} from './inline-media';
-import {diagramTransform,useDiagramNavigation} from './diagram-navigation';
+import {computeNaturalZoom,diagramTransform,useDiagramNavigation} from './diagram-navigation';
 import {SavedFileDownload} from './artifact-file-details';
 import {mermaidSvgDataUri,renderMermaidSvg} from './mermaid-diagram.js';
 
@@ -59,13 +59,27 @@ export function Diagram({kind,source,canvas,act,part='preview',embedded=false,so
 function DiagramView({kind,source,canvas,act,part,embedded,sourceLine,unreported}){
  const id=useId().replace(/[^a-zA-Z0-9]/g,''),report=useReport(canvas,act,part),[result,setResult]=useState({}),[natural,setNatural]=useState(null);
  const reportRef=useRef(report);reportRef.current=report;
+ const reportKey=`${canvas.viewId??''}:${canvas.generation??''}`;
+ const reportKeyRef=useRef(reportKey);reportKeyRef.current=reportKey;
+ const lastReportRef=useRef(null);
+ const reportedKeyRef=useRef(reportKey);
  const view=canvas.view||{};
  const navigation=useDiagramNavigation(view,patch=>viewAction(canvas,act,patch),!embedded,{natural});
  const {zoom}=navigation.value;
  useEffect(()=>{
   let active=true,worker,timer;setResult({});setNatural(null);const detail=sourceLine?{sourceLine}:{};
+  lastReportRef.current=null;
+  reportedKeyRef.current=reportKeyRef.current;
   reportRef.current('pending','',detail);
-  const complete=value=>{if(!active)return;clearTimeout(timer);worker?.terminate();setResult(value);reportRef.current(value.error?'error':'ready',value.error||'Diagram rendered',detail)};
+  const complete=value=>{
+   if(!active)return;
+   clearTimeout(timer);worker?.terminate();
+   setResult(value);
+   const status=value.error?'error':'ready',message=value.error||'Diagram rendered';
+   lastReportRef.current={status,message,detail};
+   reportedKeyRef.current=reportKeyRef.current;
+   reportRef.current(status,message,detail);
+  };
   if(source.length>50000){complete({error:'Diagrams must be 50,000 characters or smaller.'});return}
   if(kind==='dot'){
    worker=new Worker(new URL('./graphviz.worker.js',import.meta.url),{type:'module'});
@@ -79,17 +93,26 @@ function DiagramView({kind,source,canvas,act,part,embedded,sourceLine,unreported
   }
   return()=>{active=false;clearTimeout(timer);worker?.terminate()};
  },[kind,source,view.engine,id,sourceLine]);
+ // Re-send the last settled render/error status when generation advances on a
+ // retained view (mirroring HtmlPreview) so host quality feedback stays accurate
+ // while live zoom/pan state is preserved.
+ useEffect(()=>{
+  const last=lastReportRef.current;
+  if(!last||reportedKeyRef.current===reportKey)return;
+  reportedKeyRef.current=reportKey;
+  reportRef.current(last.status,last.message,last.detail);
+ },[reportKey]);
  const uri=useMemo(()=>result.svg?mermaidSvgDataUri(result.svg):null,[result.svg]);
  const set=patch=>viewAction(canvas,act,patch),selected=result.nodes?.find(n=>n.name===view.node);
  const effectiveFit=navigation.fitScale;
- const naturalZoom=effectiveFit&&effectiveFit<1?1/effectiveFit:null;
+ const naturalZoom=computeNaturalZoom(effectiveFit,navigation.maxZoom);
  return <div className={`a-diagram ${embedded?'embedded':''}`}>
   {!embedded&&<div className="a-canvas-toolbar a-diagram-toolbar" role="group" aria-label="Diagram view">
-   <button type="button" className="a-icon" aria-label="Zoom out" data-action="canvas.view" onClick={()=>navigation.zoom(1/1.2)}><ZoomOut/></button><span ref={navigation.zoomTextRef}>{Math.round(zoom*100)}%</span>
+   <button type="button" className="a-icon" aria-label="Zoom out" data-action="canvas.view" onClick={()=>navigation.zoom(1/1.2)}><ZoomOut/></button><span ref={navigation.zoomTextRef}>{`${Math.round(zoom*100)}%`}</span>
    <button type="button" className="a-icon" aria-label="Zoom in" data-action="canvas.view" onClick={()=>navigation.zoom(1.2)}><ZoomIn/></button>
    <button type="button" className="a-soft" data-action="canvas.view" onClick={navigation.fit}><Maximize/>Fit</button>
-   {naturalZoom&&<button type="button" className="a-soft" aria-label="Actual size (100%)" data-action="canvas.view" onClick={()=>navigation.zoomTo(naturalZoom)}>1:1</button>}
-   {kind==='dot'&&<select aria-label="Graph layout" data-action="canvas.view" value={view.engine||'dot'} onChange={e=>set({engine:e.target.value,node:'',zoom:1,panX:0,panY:0})}>{[['dot','Flow'],['neato','Network'],['fdp','Spread'],['sfdp','Large network'],['circo','Circular'],['twopi','Radial']].map(([engine,label])=><option key={engine} value={engine}>{label}</option>)}</select>}
+   {naturalZoom&&<button type="button" className="a-soft" aria-label="1:1 actual size" data-action="canvas.view" onClick={()=>navigation.zoomTo(naturalZoom)}>1:1</button>}
+   {kind==='dot'&&<select aria-label="Graph layout" data-action="canvas.view" value={view.engine||'dot'} onChange={e=>navigation.reset({engine:e.target.value,node:''})}>{[['dot','Flow'],['neato','Network'],['fdp','Spread'],['sfdp','Large network'],['circo','Circular'],['twopi','Radial']].map(([engine,label])=><option key={engine} value={engine}>{label}</option>)}</select>}
    <span className="a-diagram-hint">Drag to pan · Scroll to zoom</span>
   </div>}
   {result.error?<div className="a-canvas-result error" role="alert"><AlertCircle/><span>{sourceLine?`Diagram at source line ${sourceLine}: `:''}{unreported?'This local preview could not be rendered. Its result is not included in saved artifact feedback.':'Preview could not be rendered. See the saved artifact feedback.'}</span></div>:uri?<div ref={navigation.ref} className="a-diagram-stage" tabIndex={0} aria-label={embedded?'Diagram. Scroll to explore; arrow keys scroll.':'Diagram. Drag to pan; scroll to zoom. Arrow keys move; plus and minus zoom; zero fits.'} {...navigation.events}><img ref={embedded?undefined:navigation.contentRef} alt={canvas.title||'Diagram'} draggable="false" src={uri} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} style={embedded?undefined:{width:effectiveFit?natural.width*effectiveFit:undefined,height:effectiveFit?natural.height*effectiveFit:undefined,visibility:effectiveFit?'visible':'hidden',transform:diagramTransform(navigation.value)}}/></div>:<p role="status">Drawing diagram…</p>}

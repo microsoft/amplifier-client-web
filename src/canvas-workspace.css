@@ -61,11 +61,12 @@
 #amp-one .a-diagram{min-width:0}
 #amp-one .a-canvas-preview:has(>.a-diagram:not(.embedded)){display:flex;flex-direction:column;overflow:hidden;padding:8px 10px}
 #amp-one .a-diagram:not(.embedded){display:flex;flex-direction:column;flex:1;min-height:0}
-#amp-one .a-diagram-stage{display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;cursor:grab;border-radius:var(--a-control-radius);margin:6px 0 0;color-scheme:light;background:Canvas}
+#amp-one .a-diagram-stage{display:flex;align-items:center;justify-content:center;overflow:hidden;touch-action:none;cursor:grab;border-radius:var(--a-control-radius);margin:10px 0;color-scheme:light;background:Canvas}
 #amp-one .a-diagram-stage img{max-width:100%;max-height:100%;object-fit:contain;transform-origin:center;user-select:none}
-#amp-one .a-diagram:not(.embedded)>.a-diagram-stage{flex:1;min-height:80px;height:auto;max-height:none;border:1px solid var(--a-line)}
-#amp-one .a-diagram:not(.embedded)>.a-diagram-stage:active,#amp-one .a-diagram:not(.embedded)>.a-diagram-stage[data-dragging=true]{cursor:grabbing}
-#amp-one .a-diagram:not(.embedded)>.a-diagram-stage img{flex:none;max-width:none;max-height:none;will-change:transform}
+#amp-one .a-diagram:not(.embedded)>.a-diagram-stage{flex:1;min-height:80px;height:auto;max-height:none;margin:6px 0 0;border:1px solid var(--a-line)}
+#amp-one .a-diagram:not(.embedded)>.a-diagram-stage:active,#amp-one .a-diagram:not(.embedded)>.a-diagram-stage[data-dragging="true"]{cursor:grabbing}
+#amp-one .a-diagram:not(.embedded)>.a-diagram-stage img{flex:none;max-width:none;max-height:none}
+#amp-one .a-diagram:not(.embedded)>.a-diagram-stage[data-dragging="true"] img{will-change:transform}
 #amp-one .a-diagram:not(.embedded)>.a-node-inspector{flex:none;max-height:25%;overflow:auto}
 #amp-one .a-diagram-toolbar{flex:none;gap:6px;border:1px solid var(--a-line);border-radius:var(--a-control-radius);background:var(--a-soft);padding:6px;flex-wrap:wrap}
 #amp-one .a-diagram-toolbar>span:first-of-type{min-width:40px;text-align:center;font-variant-numeric:tabular-nums}

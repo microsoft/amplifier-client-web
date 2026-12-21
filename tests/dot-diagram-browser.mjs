@@ -162,7 +162,8 @@ try{
   const stageRect=stage.getBoundingClientRect();
   const imgRect=img.getBoundingClientRect();
   const toolbar=document.querySelector('.a-diagram-toolbar');
-  const oneToOne=toolbar.querySelector('button[aria-label="Actual size (100%)"]');
+  const oneToOne=toolbar.querySelector('button[aria-label="1:1 actual size"]');
+  const zoomSpan=toolbar.querySelector('span');
   return {
    naturalWidth:img.naturalWidth,
    naturalHeight:img.naturalHeight,
@@ -173,8 +174,11 @@ try{
    fitsHorizontally:imgRect.left>=stageRect.left-1&&imgRect.right<=stageRect.right+1,
    fitsVertically:imgRect.top>=stageRect.top-1&&imgRect.bottom<=stageRect.bottom+1,
    fitScale:imgRect.height/img.naturalHeight,
-   percentText:toolbar.querySelector('span')?.textContent,
+   percentText:zoomSpan?.textContent,
+   percentChildNodes:zoomSpan?.childNodes.length,
    has1to1Button:Boolean(oneToOne),
+   oneToOneLabel:oneToOne?.getAttribute('aria-label')||'',
+   imgWillChangeAtRest:getComputedStyle(img).willChange,
    bg:getComputedStyle(stage).backgroundColor,
   };
  });
@@ -186,10 +190,14 @@ try{
  assert.equal(initial.fitsHorizontally,true,'Initial fit must fit horizontally within stage');
  assert.equal(initial.fitsVertically,true,'Initial fit must fit vertically within stage');
  assert.equal(initial.percentText,'100%','Initial fit zoom label should show 100%');
+ assert.equal(initial.percentChildNodes,1,'Zoom percentage span must have a single text node child');
  assert.equal(initial.has1to1Button,true,'Large downscaled diagram should expose 1:1 actual-size button');
+ assert.ok(initial.oneToOneLabel.includes('1:1'),'1:1 button aria-label must include visible "1:1" label');
+ assert.ok(!initial.oneToOneLabel.includes('100%'),'1:1 button aria-label must not conflict with "100%"');
+ assert.equal(initial.imgWillChangeAtRest,'auto','will-change: transform must not be active at rest');
 
  // 2. Adaptive maxZoom: 1:1 actual size button AND zooming in reaches >= 100% natural scale
- await page.locator('button[aria-label="Actual size (100%)"]').click();
+ await page.locator('button[aria-label="1:1 actual size"]').click();
  await page.waitForTimeout(80);
  const actualSize=await page.evaluate(()=>{
   const img=document.querySelector('.a-diagram-stage img');
@@ -294,9 +302,10 @@ try{
  for(let s=1;s<=steps;s++){
   await page.mouse.move(dragStartX+(dragDeltaX*s)/steps,dragStartY+(dragDeltaY*s)/steps);
  }
- // Verify data-dragging attribute is active during drag and zero canvas.view calls fired mid-drag
+ // Verify data-dragging attribute is active during drag, will-change: transform applies only during drag, and zero canvas.view calls fired mid-drag
  const midDrag=await page.evaluate(()=>({
   draggingAttr:document.querySelector('.a-diagram-stage')?.getAttribute('data-dragging'),
+  imgWillChangeDuringDrag:getComputedStyle(document.querySelector('.a-diagram-stage img')).willChange,
   viewCallsDuringDrag:window.dotFixture.calls.filter(c=>c.name==='canvas.view').length,
  }));
  await page.mouse.up();
@@ -308,6 +317,7 @@ try{
   view:window.dotFixture.getState().canvas.view,
   viewCallsAfterDrag:window.dotFixture.calls.filter(c=>c.name==='canvas.view').length,
   draggingAttr:document.querySelector('.a-diagram-stage')?.getAttribute('data-dragging'),
+  imgWillChangeAfterDrag:getComputedStyle(document.querySelector('.a-diagram-stage img')).willChange,
  }));
  const movedX=afterDragRect.x-beforeDragRect.x;
  const movedY=afterDragRect.y-beforeDragRect.y;
@@ -320,13 +330,16 @@ try{
  });
 
  assert.equal(midDrag.draggingAttr,'true','Stage must set data-dragging="true" during pointer drag');
+ assert.equal(midDrag.imgWillChangeDuringDrag,'transform','will-change: transform must apply while data-dragging="true"');
  assert.equal(midDrag.viewCallsDuringDrag,0,'No canvas.view persistence calls should fire mid-drag');
  assert.equal(afterDragState.viewCallsAfterDrag,1,'Exactly one canvas.view persistence call should fire on pointerup');
  assert.equal(afterDragState.draggingAttr,null,'data-dragging attribute must clear after pointerup');
+ assert.equal(afterDragState.imgWillChangeAfterDrag,'auto','will-change must return to auto after drag completes');
  assert.ok(Math.abs(movedX-dragDeltaX)<=2,`Dragged X delta (${movedX}) must track cursor 1:1 (${dragDeltaX})`);
  assert.ok(Math.abs(movedY-dragDeltaY)<=2,`Dragged Y delta (${movedY}) must track cursor 1:1 (${dragDeltaY})`);
 
- // 5. View-state persistence across generation-only rebind (tab/pane transition), pending wheel unmount flush, and resize
+ // 5. View-state persistence AND settled status replay across generation-only rebind (tab/pane transition)
+ await page.evaluate(()=>window.dotFixture.clearCalls());
  const savedBeforeRebind=await page.evaluate(()=>({...window.dotFixture.getState().canvas.view}));
  // Simulate generation increment on the same artifact revision (pane/tab rebind)
  await page.evaluate(()=>{
@@ -336,11 +349,15 @@ try{
  const afterRebind=await page.evaluate(()=>({
   view:window.dotFixture.getState().canvas.view,
   transform:document.querySelector('.a-diagram-stage img')?.style.transform,
+  reports:window.dotFixture.calls.filter(c=>c.name==='canvas.report').map(c=>c.args),
  }));
  record('generation-rebind-persistence',{savedBeforeRebind,afterRebind});
  assert.equal(afterRebind.view.zoom,savedBeforeRebind.zoom,'Zoom must survive generation-only rebind');
  assert.equal(afterRebind.view.panX,savedBeforeRebind.panX,'panX must survive generation-only rebind');
  assert.equal(afterRebind.view.panY,savedBeforeRebind.panY,'panY must survive generation-only rebind');
+ assert.equal(afterRebind.reports.length,1,'Generation advance must replay settled render status');
+ assert.equal(afterRebind.reports[0].status,'ready','Generation advance must replay ready status');
+ assert.equal(afterRebind.reports[0].message,'Diagram rendered');
 
  // Unmount while a wheel save is still pending (within 180ms debounce) -> must flush to host view!
  await page.mouse.move(cursorClientX,cursorClientY);
@@ -397,11 +414,11 @@ try{
   };
  });
 
- // 5b. Real horizontal & vertical resize invariance + DOM/canvas.view synchronization (Light mode)
+ // 5b. Real horizontal & vertical resize invariance, debounced persistence, hidden 0x0 stage, and resize-during-drag reconciliation (Light mode)
  // Width-only resize of this height-bound tall DOT graph MUST NOT alter fitScale or shift pan.
  const beforeWOnly=await readNavSnapshot();
  await page.evaluate(()=>window.dotFixture.setState({width:760,height:680}));
- await page.waitForTimeout(140);
+ await page.waitForTimeout(260);
  const afterWOnly=await readNavSnapshot();
  record('resize-width-only-light',{beforeWOnly,afterWOnly});
  assert.ok(afterWOnly.stageW<beforeWOnly.stageW-100,`Expected real stage width shrink (${beforeWOnly.stageW} -> ${afterWOnly.stageW})`);
@@ -412,13 +429,35 @@ try{
  assert.ok(Math.abs(afterWOnly.view.panX-afterWOnly.domPanX)<1e-3,'DOM and canvas.view panX must stay synchronized');
  assert.ok(Math.abs(afterWOnly.view.panY-afterWOnly.domPanY)<1e-3,'DOM and canvas.view panY must stay synchronized');
 
- // Vertical shrink (real stage height reduction): pan scales by nextFit/prevFit, viewed natural center stays fixed,
- // and DOM transform + canvas.view stay synchronized (no clobbering back to stale pan).
- await page.evaluate(()=>window.dotFixture.setState({width:760,height:520}));
- await page.waitForTimeout(160);
+ // Hidden display:none stage (0x0) must preserve pan with zero writes
+ await page.evaluate(()=>window.dotFixture.clearCalls());
+ await page.evaluate(()=>window.dotFixture.setState({hidden:true}));
+ await page.waitForTimeout(260);
+ await page.evaluate(()=>window.dotFixture.setState({hidden:false}));
+ await page.waitForTimeout(100);
+ const afterHidden=await readNavSnapshot();
+ const hiddenViewCalls=await page.evaluate(()=>window.dotFixture.calls.filter(c=>c.name==='canvas.view').length);
+ record('hidden-stage-zero-size-preserves-pan',{beforeHidden:afterWOnly.view,afterHidden:afterHidden.view,hiddenViewCalls});
+ assert.equal(hiddenViewCalls,0,'Hiding stage (display:none / 0x0) must emit zero canvas.view writes');
+ assert.ok(Math.abs(afterHidden.domPanX-afterWOnly.domPanX)<1e-3,'Hiding stage must preserve DOM panX');
+ assert.ok(Math.abs(afterHidden.domPanY-afterWOnly.domPanY)<1e-3,'Hiding stage must preserve DOM panY');
+ assert.ok(Math.abs(afterHidden.view.panX-afterWOnly.view.panX)<1e-3,'Hiding stage must preserve persisted panX');
+ assert.ok(Math.abs(afterHidden.view.panY-afterWOnly.view.panY)<1e-3,'Hiding stage must preserve persisted panY');
+
+ // Vertical shrink via rapid splitter steps: pan scales immediately, and persistence coalesces into 1 debounced write
+ await page.evaluate(()=>window.dotFixture.clearCalls());
+ for(const nextH of [640,600,560,520]){
+  await page.evaluate(h=>window.dotFixture.setState({width:760,height:h}),nextH);
+  await page.waitForTimeout(15);
+ }
+ const midResizeViewCalls=await page.evaluate(()=>window.dotFixture.calls.filter(c=>c.name==='canvas.view').length);
+ await page.waitForTimeout(260);
  const afterHShrink=await readNavSnapshot();
+ const postResizeViewCalls=await page.evaluate(()=>window.dotFixture.calls.filter(c=>c.name==='canvas.view').length);
  const expectedRatio=afterHShrink.imgBaseH/afterWOnly.imgBaseH;
- record('resize-height-shrink-light',{afterWOnly,afterHShrink,expectedRatio});
+ record('resize-height-shrink-light',{afterWOnly,afterHShrink,expectedRatio,midResizeViewCalls,postResizeViewCalls});
+ assert.equal(midResizeViewCalls,0,'Rapid consecutive resizes must debounce instead of posting per frame');
+ assert.equal(postResizeViewCalls,1,'Rapid consecutive resizes must coalesce into exactly one canvas.view write');
  assert.equal(afterHShrink.visible,true,'Diagram must remain visible after height shrink');
  assert.ok(afterHShrink.stageH<afterWOnly.stageH-100,`Expected real stage height shrink (${afterWOnly.stageH} -> ${afterHShrink.stageH})`);
  assert.ok(Math.abs(afterHShrink.domPanX-afterWOnly.domPanX*expectedRatio)<1.5,'Height shrink must scale DOM panX by fit ratio without reverting');
@@ -436,7 +475,7 @@ try{
  await page.waitForTimeout(100);
  const highZoomShort=await readNavSnapshot();
  await page.evaluate(()=>window.dotFixture.setState({width:920,height:740}));
- await page.waitForTimeout(160);
+ await page.waitForTimeout(260);
  const afterGrowHighZoom=await readNavSnapshot();
  record('resize-grow-clamps-sync',{highZoomShort,afterGrowHighZoom});
  assert.ok(afterGrowHighZoom.stageH>highZoomShort.stageH+150,`Expected real stage height grow (${highZoomShort.stageH} -> ${afterGrowHighZoom.stageH})`);
@@ -448,24 +487,49 @@ try{
  assert.ok(Math.abs(afterGrowHighZoom.naturalCenterX-highZoomShort.naturalCenterX)<3,'Viewed natural center X must stay stable when clamp triggers on grow');
  assert.ok(Math.abs(afterGrowHighZoom.naturalCenterY-highZoomShort.naturalCenterY)<3,'Viewed natural center Y must stay stable when clamp triggers on grow');
 
+ // Resize during active drag: shrink to short pane at high adaptive zoom, start drag, grow container mid-drag, release -> must reconcile zoom & pan cleanly!
+ await page.evaluate(()=>window.dotFixture.setState({width:760,height:520}));
+ await page.waitForTimeout(260);
+ await page.evaluate(()=>window.dotFixture.setCanvas(prev=>({
+  view:{...prev.view,zoom:16,panX:100,panY:-80},
+ })));
+ await page.waitForTimeout(100);
+ const beforeDragResize=await readNavSnapshot();
+ const dragResizeBox=await page.locator('.a-diagram-stage').boundingBox();
+ await page.mouse.move(dragResizeBox.x+dragResizeBox.width/2,dragResizeBox.y+dragResizeBox.height/2);
+ await page.mouse.down();
+ await page.mouse.move(dragResizeBox.x+dragResizeBox.width/2+30,dragResizeBox.y+dragResizeBox.height/2-20,{steps:4});
+ // Grow stage height while pointer is held down
+ await page.evaluate(()=>window.dotFixture.setState({width:920,height:740}));
+ await page.waitForTimeout(80);
+ await page.mouse.up();
+ await page.waitForTimeout(80);
+ const afterDragResize=await readNavSnapshot();
+ record('resize-during-drag-reconciliation',{beforeDragResize,afterDragResize});
+ assert.ok(afterDragResize.domZoom<beforeDragResize.domZoom,'Releasing drag after mid-drag stage grow must clamp zoom to new lower maxZoom');
+ assert.ok(Math.abs(afterDragResize.view.zoom-afterDragResize.domZoom)<1e-3,'Mid-drag resize reconciliation must sync canvas.view.zoom');
+ assert.ok(Math.abs(afterDragResize.view.panX-afterDragResize.domPanX)<1e-2,'Mid-drag resize reconciliation must sync canvas.view.panX');
+ assert.ok(Math.abs(afterDragResize.view.panY-afterDragResize.domPanY)<1e-2,'Mid-drag resize reconciliation must sync canvas.view.panY');
+ assert.equal(afterDragResize.percentText,`${Math.round(afterDragResize.domZoom*100)}%`);
+
  // Restore container size
  await page.evaluate(()=>window.dotFixture.setState({width:920,height:680}));
- await page.waitForTimeout(100);
+ await page.waitForTimeout(260);
 
  // 5c. Real browser viewport resize sequence (1100x900 -> 700x500 -> 1100x900)
  await page.setViewportSize({width:1100,height:900});
  await page.evaluate(()=>window.dotFixture.setState({width:920,height:860}));
- await page.waitForTimeout(120);
+ await page.waitForTimeout(260);
  await page.evaluate(()=>window.dotFixture.setCanvas(prev=>({view:{...prev.view,zoom:4.6,panX:200,panY:-150}})));
  await page.waitForTimeout(100);
  const beforeVpShrink=await readNavSnapshot();
  await page.setViewportSize({width:700,height:500});
  await page.evaluate(()=>window.dotFixture.setState({width:680,height:480}));
- await page.waitForTimeout(160);
+ await page.waitForTimeout(260);
  const afterVpShrink=await readNavSnapshot();
  await page.setViewportSize({width:1100,height:900});
  await page.evaluate(()=>window.dotFixture.setState({width:920,height:860}));
- await page.waitForTimeout(160);
+ await page.waitForTimeout(260);
  const afterVpRestore=await readNavSnapshot();
  record('viewport-resize-roundtrip',{beforeVpShrink,afterVpShrink,afterVpRestore});
  assert.ok(afterVpShrink.stageH<beforeVpShrink.stageH-200,'Viewport shrink must reduce stage height substantially');
@@ -479,7 +543,7 @@ try{
  // Reset viewport & fixture size back to 1024x760 / 920x680
  await page.setViewportSize({width:1024,height:760});
  await page.evaluate(()=>window.dotFixture.setState({width:920,height:680}));
- await page.waitForTimeout(120);
+ await page.waitForTimeout(260);
 
  // 6. Keyboard navigation & focus outline check (arrows, +, -, 0)
  const stage=page.locator('.a-diagram-stage');
@@ -512,19 +576,33 @@ try{
  assert.equal(afterKeys.focused,true,'Stage must retain keyboard focus');
  assert.equal(afterKeys.insideParent,true,'Stage focus ring bounds must sit cleanly inside its container');
 
- // 7. Layout engine switch resets view cleanly and re-renders
+ // 7. Wheel-to-engine-switch cancellation: even when host already holds 1/0/0,
+ // switching layout engine inside the 180ms wheel debounce cancels the timer and resets local view cleanly.
+ await page.locator('button',{hasText:'Fit'}).click();
+ await page.waitForTimeout(60);
+ await page.evaluate(()=>window.dotFixture.clearCalls());
+ const wheelBox=await page.locator('.a-diagram-stage').boundingBox();
+ await page.mouse.move(Math.round(wheelBox.x+wheelBox.width*0.6),Math.round(wheelBox.y+wheelBox.height*0.4));
+ await page.mouse.wheel(0,-240);
+ await page.waitForTimeout(25); // well inside 180ms debounce while host still holds 1/0/0
  await page.locator('select[aria-label="Graph layout"]').selectOption('neato');
  await page.waitForFunction(()=>{
   const img=document.querySelector('.a-diagram-stage img');
   return Boolean(img&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible');
  },{timeout:20000});
- await page.waitForTimeout(100);
- const afterEngine=await page.evaluate(()=>({...window.dotFixture.getState().canvas.view}));
- record('layout-engine-switch',afterEngine);
- assert.equal(afterEngine.engine,'neato');
- assert.equal(afterEngine.zoom,1,'Switching layout engine should reset zoom to fit');
- assert.equal(afterEngine.panX,0,'Switching layout engine should reset panX');
- assert.equal(afterEngine.panY,0,'Switching layout engine should reset panY');
+ await page.waitForTimeout(260); // wait past cancelled 180ms wheel debounce
+ const afterEngine=await page.evaluate(()=>({
+  view:{...window.dotFixture.getState().canvas.view},
+  percentText:document.querySelector('.a-diagram-toolbar span')?.textContent,
+  viewCalls:window.dotFixture.calls.filter(c=>c.name==='canvas.view').map(c=>c.args.patch),
+ }));
+ record('layout-engine-switch-cancels-pending-wheel',afterEngine);
+ assert.equal(afterEngine.view.engine,'neato');
+ assert.equal(afterEngine.view.zoom,1,'Switching layout engine must cancel pending wheel and reset zoom to fit');
+ assert.equal(afterEngine.view.panX,0,'Switching layout engine must reset panX');
+ assert.equal(afterEngine.view.panY,0,'Switching layout engine must reset panY');
+ assert.equal(afterEngine.percentText,'100%','Toolbar zoom label must reset to 100% even when host already held 1/0/0');
+ assert.equal(afterEngine.viewCalls.length,1,'Cancelled wheel timer must never emit a trailing canvas.view write');
 
  // 8. Dark theme readability, resize, and state persistence check
  await page.locator('select[aria-label="Graph layout"]').selectOption('dot');
@@ -535,7 +613,7 @@ try{
  },{timeout:20000});
  await page.waitForTimeout(100);
  // Zoom to 1:1 and drag in dark mode, then resize vertically and toggle generation to prove dark-mode resize + persistence
- await page.locator('button[aria-label="Actual size (100%)"]').click();
+ await page.locator('button[aria-label="1:1 actual size"]').click();
  await page.waitForTimeout(80);
  const darkStageBox=await page.locator('.a-diagram-stage').boundingBox();
  await page.mouse.move(darkStageBox.x+darkStageBox.width/2,darkStageBox.y+darkStageBox.height/2);
@@ -545,7 +623,7 @@ try{
  await page.waitForTimeout(80);
  const darkBeforeResize=await readNavSnapshot();
  await page.evaluate(()=>window.dotFixture.setState({width:760,height:520}));
- await page.waitForTimeout(160);
+ await page.waitForTimeout(260);
  const darkAfterResize=await readNavSnapshot();
  // Generation rebind in dark mode preserves view
  await page.evaluate(()=>window.dotFixture.setCanvas(prev=>({generation:(prev.generation||1)+1})));
@@ -575,15 +653,73 @@ try{
 
  // Restore container dimensions before negative-control and small-graph checks
  await page.evaluate(()=>window.dotFixture.setState({scheme:'light',width:920,height:680}));
- await page.waitForTimeout(100);
+ await page.waitForTimeout(260);
 
- // 8b. Negative controls: synthetic non-active pointerId setPointerCapture, rejected canvas.view save, invalid persisted view
- await page.evaluate(()=>{
+ // 8b. Negative controls: failed setPointerCapture outside-stage release, pointercancel, buttons===0 stuck-drag guard,
+ // rejected canvas.view save, invalid persisted view
+ await page.locator('button',{hasText:'Fit'}).click();
+ await page.waitForTimeout(80);
+
+ // Failed setPointerCapture (synthetic non-active pointerId throws DOMException) + outside-stage window pointerup
+ const failedCaptureReleaseDrag=await page.evaluate(()=>{
   const stageEl=document.querySelector('.a-diagram-stage');
-  stageEl.dispatchEvent(new PointerEvent('pointerdown',{pointerId:77,button:0,clientX:200,clientY:200,bubbles:true}));
-  stageEl.dispatchEvent(new PointerEvent('pointerup',{pointerId:77,button:0,clientX:210,clientY:210,bubbles:true}));
+  stageEl.dispatchEvent(new PointerEvent('pointerdown',{pointerId:77,button:0,buttons:1,clientX:200,clientY:200,bubbles:true}));
+  const draggingBefore=stageEl.getAttribute('data-dragging');
+  // Release on window outside the stage
+  window.dispatchEvent(new PointerEvent('pointerup',{pointerId:77,button:0,buttons:0,clientX:255,clientY:230,bubbles:true}));
+  return {draggingBefore,draggingAfter:stageEl.getAttribute('data-dragging')};
  });
  await page.waitForTimeout(80);
+ const failedCaptureRelease={
+  ...failedCaptureReleaseDrag,
+  view:await page.evaluate(()=>({...window.dotFixture.getState().canvas.view})),
+ };
+ record('failed-capture-outside-window-release',failedCaptureRelease);
+ assert.equal(failedCaptureRelease.draggingBefore,'true');
+ assert.equal(failedCaptureRelease.draggingAfter,null,'Outside-stage window pointerup must end drag cleanly when setPointerCapture fails');
+ assert.equal(failedCaptureRelease.view.panX,55);
+ assert.equal(failedCaptureRelease.view.panY,30);
+
+ // pointercancel restores start pan and clears data-dragging
+ const cancelBefore=await page.evaluate(()=>({...window.dotFixture.getState().canvas.view}));
+ const cancelDraggingAfter=await page.evaluate(()=>{
+  const stageEl=document.querySelector('.a-diagram-stage');
+  stageEl.dispatchEvent(new PointerEvent('pointerdown',{pointerId:78,button:0,buttons:1,clientX:200,clientY:200,bubbles:true}));
+  stageEl.dispatchEvent(new PointerEvent('pointermove',{pointerId:78,buttons:1,clientX:320,clientY:310,bubbles:true}));
+  stageEl.dispatchEvent(new PointerEvent('pointercancel',{pointerId:78,bubbles:true}));
+  return stageEl.getAttribute('data-dragging');
+ });
+ await page.waitForTimeout(60);
+ const cancelCheck={
+  before:cancelBefore,
+  draggingAfter:cancelDraggingAfter,
+  after:await page.evaluate(()=>({...window.dotFixture.getState().canvas.view})),
+ };
+ record('pointercancel-restores-pan',cancelCheck);
+ assert.equal(cancelCheck.draggingAfter,null,'pointercancel must clear data-dragging');
+ assert.equal(cancelCheck.after.panX,cancelCheck.before.panX,'pointercancel must restore original panX');
+ assert.equal(cancelCheck.after.panY,cancelCheck.before.panY,'pointercancel must restore original panY');
+
+ // Stuck drag guard: pointermove with buttons===0 ends drag at last dragged position without jumping
+ const stuckBefore=await page.evaluate(()=>({...window.dotFixture.getState().canvas.view}));
+ const stuckDraggingAfter=await page.evaluate(()=>{
+  const stageEl=document.querySelector('.a-diagram-stage');
+  stageEl.dispatchEvent(new PointerEvent('pointerdown',{pointerId:79,button:0,buttons:1,clientX:200,clientY:200,bubbles:true}));
+  stageEl.dispatchEvent(new PointerEvent('pointermove',{pointerId:79,buttons:1,clientX:240,clientY:220,bubbles:true}));
+  stageEl.dispatchEvent(new PointerEvent('pointermove',{pointerId:79,buttons:0,clientX:480,clientY:460,bubbles:true}));
+  return stageEl.getAttribute('data-dragging');
+ });
+ await page.waitForTimeout(60);
+ const stuckDragCheck={
+  before:stuckBefore,
+  draggingAfter:stuckDraggingAfter,
+  after:await page.evaluate(()=>({...window.dotFixture.getState().canvas.view})),
+ };
+ record('stuck-drag-buttons-zero-guard',stuckDragCheck);
+ assert.equal(stuckDragCheck.draggingAfter,null,'pointermove with buttons===0 must clear data-dragging');
+ assert.equal(stuckDragCheck.after.panX,stuckDragCheck.before.panX+40,'Stuck drag must commit last dragged panX without jumping to hover offset');
+ assert.equal(stuckDragCheck.after.panY,stuckDragCheck.before.panY+20,'Stuck drag must commit last dragged panY without jumping to hover offset');
+
  // Reset to Fit so Zoom in is guaranteed to change zoom and invoke canvas.view
  await page.locator('button',{hasText:'Fit'}).click();
  await page.waitForTimeout(80);
@@ -641,13 +777,85 @@ try{
    imgWidth:Math.round(imgRect.width),
    imgHeight:Math.round(imgRect.height),
    fits:imgRect.width<=stageRect.width+1&&imgRect.height<=stageRect.height+1,
-   has1to1Button:Boolean(document.querySelector('button[aria-label="Actual size (100%)"]')),
+   has1to1Button:Boolean(document.querySelector('button[aria-label="1:1 actual size"]')),
   };
  });
  await maybeShot(page,'dot-small-fit-light.png');
  record('small-dot-check',smallCheck);
  assert.equal(smallCheck.fits,true,'Small DOT graph must fit inside stage');
  assert.equal(smallCheck.has1to1Button,false,'Small graph already at >= 100% natural scale should not show 1:1 button');
+
+ // 10. Unreachable 1:1 hidden when fit < 1/64 (e.g. >5500px tall chain in ~82px stage -> 1/fit > 64)
+ const ULTRA_TALL_DOT=`digraph UltraTall {\n  rankdir=TB;\n  ${Array.from({length:95},(_,i)=>`n${i} -> n${i+1};`).join('\n  ')}\n}`;
+ await page.evaluate(content=>{
+  window.dotFixture.setState({scheme:'light',width:920,height:240});
+  window.dotFixture.setCanvas({id:'dot-ultra-tall',kind:'dot',content,title:'Ultra Tall Chain',view:{}});
+ },ULTRA_TALL_DOT);
+ await page.waitForFunction(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  return Boolean(img&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible');
+ },{timeout:20000});
+ await page.waitForTimeout(100);
+ const ultraTallCheck=await page.evaluate(()=>{
+  const stage=document.querySelector('.a-diagram-stage');
+  const img=stage.querySelector('img');
+  const fit=Math.min((stage.clientWidth-8)/img.naturalWidth,(stage.clientHeight-8)/img.naturalHeight);
+  return {
+   naturalHeight:img.naturalHeight,
+   stageHeight:stage.clientHeight,
+   fit,
+   requiredZoomFor1to1:1/fit,
+   has1to1Button:Boolean(document.querySelector('button[aria-label="1:1 actual size"]')),
+  };
+ });
+ record('unreachable-1to1-hidden',ultraTallCheck);
+ assert.ok(ultraTallCheck.requiredZoomFor1to1>64,`Expected ultra-tall test graph to require >64x zoom for 1:1, got ${ultraTallCheck.requiredZoomFor1to1}`);
+ assert.equal(ultraTallCheck.has1to1Button,false,'1:1 button must be hidden when 1/fit exceeds maxZoom (64)');
+
+ // 11. Embedded Markdown diagram preserves bottom margin (10px)
+ await page.evaluate(dot=>{
+  window.dotFixture.setState({scheme:'light',width:920,height:680});
+  window.dotFixture.setCanvas({
+   id:'md-embedded-dot',
+   kind:'markdown',
+   content:`# Embedded\n\n\`\`\`dot\n${dot}\n\`\`\`\n\nParagraph below diagram.`,
+   title:'Markdown with DOT',
+   view:{},
+  });
+ },SMALL_DOT);
+ await page.waitForFunction(()=>{
+  const img=document.querySelector('.a-diagram.embedded .a-diagram-stage img');
+  return Boolean(img&&img.complete&&img.naturalWidth>0);
+ },{timeout:20000});
+ await page.waitForTimeout(80);
+ const embeddedMargin=await page.evaluate(()=>{
+  const stage=document.querySelector('.a-diagram.embedded .a-diagram-stage');
+  const style=getComputedStyle(stage);
+  return {marginTop:style.marginTop,marginBottom:style.marginBottom};
+ });
+ record('embedded-markdown-diagram-margin',embeddedMargin);
+ assert.equal(embeddedMargin.marginBottom,'10px','Embedded Markdown diagram must preserve 10px bottom margin');
+
+ // 12. Generation advance replays error status on errored diagram
+ await page.evaluate(()=>{
+  window.dotFixture.clearCalls();
+  window.dotFixture.setCanvas({
+   id:'dot-too-large',
+   kind:'dot',
+   generation:1,
+   content:'digraph {'+'a->b;'.repeat(11000)+'}',
+   title:'Oversized DOT',
+   view:{},
+  });
+ });
+ await page.waitForTimeout(80);
+ await page.evaluate(()=>window.dotFixture.clearCalls());
+ await page.evaluate(()=>window.dotFixture.setCanvas(prev=>({generation:(prev.generation||1)+1})));
+ await page.waitForTimeout(80);
+ const errorReplayReports=await page.evaluate(()=>window.dotFixture.calls.filter(c=>c.name==='canvas.report').map(c=>c.args));
+ record('generation-advance-error-replay',{errorReplayReports});
+ assert.equal(errorReplayReports.length,1,'Generation advance on errored diagram must replay error status');
+ assert.equal(errorReplayReports[0].status,'error');
 
  assert.deepEqual(pageErrors,[],`Unexpected page errors: ${pageErrors.join('; ')}`);
  assert.deepEqual(consoleErrors,[],`Unexpected console errors: ${consoleErrors.join('; ')}`);

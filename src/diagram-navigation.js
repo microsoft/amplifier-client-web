@@ -6,9 +6,14 @@ const TARGET_NATURAL_MAX_SCALE=2;
 const MAX_ZOOM_CEILING=64;
 const PAN_LIMIT=10000;
 const WHEEL_DEBOUNCE_MS=180;
+const RESIZE_DEBOUNCE_MS=180;
 const STAGE_PADDING=8;
 
 const clamp=(value,low,high)=>Math.max(low,Math.min(high,value));
+const viewsDiffer=(a,b)=>
+ Math.abs(a.zoom-b.zoom)>1e-9||
+ Math.abs(a.panX-b.panX)>1e-9||
+ Math.abs(a.panY-b.panY)>1e-9;
 
 // Compute maximum zoom relative to fit scale so large graphs can always reach
 // >= 100% natural scale (up to TARGET_NATURAL_MAX_SCALE natural, bounded).
@@ -21,6 +26,15 @@ export function computeMaxZoom(fitScale){
 export function computeFitScale(natural,stageSize){
  if(!natural||!(natural.width>0&&natural.height>0)||!stageSize||!(stageSize.width>0&&stageSize.height>0))return null;
  return Math.min(stageSize.width/natural.width,stageSize.height/natural.height);
+}
+
+// Compute the zoom multiplier needed to show the diagram at 1:1 natural scale
+// when it is downscaled (fitScale < 1) and 1:1 is reachable within maxZoom.
+export function computeNaturalZoom(fitScale,maxZoom=computeMaxZoom(fitScale)){
+ if(!(fitScale>0&&fitScale<1&&Number.isFinite(fitScale)))return null;
+ const target=1/fitScale;
+ const ceiling=Math.max(BASE_MAX_ZOOM,Number.isFinite(maxZoom)&&maxZoom>0?maxZoom:BASE_MAX_ZOOM);
+ return target<=ceiling?target:null;
 }
 
 // Reconcile zoom and pan cleanly when the diagram's actual fitScale changes
@@ -121,23 +135,27 @@ export function diagramTransform(value){
 // Pass `natural` ({width, height}) so fitScale and adaptive maxZoom are derived
 // directly from the measured stage size without extra render cycles or stale
 // resize clobbering.
-export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=null}={}){
+export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=null}={}) {
  const [stage,setStage]=useState(null);
  const [size,setSize]=useState({width:0,height:0});
  const fit=computeFitScale(natural,size);
  const resolvedMaxZoom=maxZoom!=null?maxZoom:fit?computeMaxZoom(fit):null;
  const effectiveMaxZoom=resolvedMaxZoom==null?MAX_ZOOM_CEILING:Math.max(BASE_MAX_ZOOM,Number.isFinite(resolvedMaxZoom)&&resolvedMaxZoom>0?resolvedMaxZoom:BASE_MAX_ZOOM);
+ const fitRef=useRef(fit);
+ fitRef.current=fit;
  const maxZoomRef=useRef(effectiveMaxZoom);
  maxZoomRef.current=effectiveMaxZoom;
 
  const [value,setValue]=useState(()=>normalizeDiagramView(view,effectiveMaxZoom));
  const [error,setError]=useState('');
 
+ const stageNodeRef=useRef(null);
  const targetRef=useRef(null);
  const zoomTextRef=useRef(null);
  const current=useRef(value);
  const drag=useRef(null);
  const wheelTimer=useRef(null);
+ const resizeTimer=useRef(null);
  const frame=useRef(null);
  const sequence=useRef(0);
  const saving=useRef(false);
@@ -187,46 +205,56 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
   }
  };
 
- // Keep local value synchronized with external view prop updates (e.g. initial load
- // or host-restored state), without overwriting in-progress gestures or saves.
- // Deliberately does NOT depend on effectiveMaxZoom so stage resizes reconcile
- // through the dedicated fitScale effect below instead of reverting to stale props.
- useEffect(()=>{
-  if(!drag.current&&!wheelTimer.current&&!saving.current){
-   const next=normalizeDiagramView(view,maxZoomRef.current);
-   current.current=next;
-   applyDom(next);
-   setValue(next);
-  }
- },[view.zoom,view.panX,view.panY]);
+ const clearTimers=()=>{
+  if(wheelTimer.current!==null){clearTimeout(wheelTimer.current);wheelTimer.current=null;}
+  if(resizeTimer.current!==null){clearTimeout(resizeTimer.current);resizeTimer.current=null;}
+ };
 
- // Reconcile zoom & pan when fitScale changes (initial measurement or container resize).
- // Keeps DOM transform, React state, and persisted host view synchronized, and leaves
- // pan completely untouched when a non-limiting-axis resize does not change fitScale.
- useEffect(()=>{
-  if(!enabled)return;
-  if(!(fit>0)){
+ const scheduleResizePersist=()=>{
+  if(wheelTimer.current!==null)return;
+  if(resizeTimer.current!==null)clearTimeout(resizeTimer.current);
+  resizeTimer.current=setTimeout(()=>{
+   resizeTimer.current=null;
+   persist(current.current);
+  },RESIZE_DEBOUNCE_MS);
+ };
+
+ const reconcileForCurrentFit=base=>{
+  const nextFit=fitRef.current;
+  const nextMax=maxZoomRef.current;
+  if(!(nextFit>0)){
    lastFit.current=null;
-   return;
+   return normalizeDiagramView(base,nextMax);
   }
   const prevFit=lastFit.current;
-  lastFit.current=fit;
-  if(drag.current)return;
-  const before=current.current;
-  const next=prevFit===null
-   ?normalizeDiagramView(before,effectiveMaxZoom)
-   :reconcileViewForFitChange(before,prevFit,fit,effectiveMaxZoom);
-  const changed=
-   Math.abs(next.zoom-before.zoom)>1e-9||
-   Math.abs(next.panX-before.panX)>1e-9||
-   Math.abs(next.panY-before.panY)>1e-9;
-  if(!changed)return;
-  commitState(next);
-  if(!wheelTimer.current)persist(next);
- },[fit,effectiveMaxZoom,enabled]);
+  lastFit.current=nextFit;
+  return prevFit===null
+   ?normalizeDiagramView(base,nextMax)
+   :reconcileViewForFitChange(base,prevFit,nextFit,nextMax);
+ };
 
- // On unmount, cancel pending animation frames and flush any debounced wheel save
- // so the user's latest zoom/pan state is never silently lost on pane transitions.
+ const clearActiveDrag=()=>{
+  const active=drag.current;
+  if(!active)return null;
+  drag.current=null;
+  active.cleanupWindow?.();
+  active.stageEl?.removeAttribute?.('data-dragging');
+  try{active.stageEl?.releasePointerCapture?.(active.pointerId)}catch{}
+  return active;
+ };
+
+ const cancelGestures=()=>{
+  clearTimers();
+  clearActiveDrag();
+  if(frame.current!==null){
+   cancelAnimationFrame(frame.current);
+   frame.current=null;
+  }
+ };
+
+ // On unmount, cancel pending animation frames and flush any debounced wheel/resize
+ // save or active drag/pendingWheel view so state is never silently dropped.
+ // Declared before stage-scoped effects so alive.current flips false first.
  useEffect(()=>{
   alive.current=true;
   return()=>{
@@ -235,20 +263,61 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
     cancelAnimationFrame(frame.current);
     frame.current=null;
    }
-   if(wheelTimer.current!==null){
-    clearTimeout(wheelTimer.current);
-    wheelTimer.current=null;
+   const hadTimer=wheelTimer.current!==null||resizeTimer.current!==null;
+   clearTimers();
+   const active=clearActiveDrag();
+   if(active){
+    const finalValue=reconcileForCurrentFit(current.current);
+    if(hadTimer||active.pendingPersist||viewsDiffer(finalValue,active.value)){
+     try{Promise.resolve(saveRef.current(finalValue)).catch(()=>{})}catch{}
+    }
+   }else if(hadTimer){
     try{Promise.resolve(saveRef.current(current.current)).catch(()=>{})}catch{}
    }
   };
  },[]);
 
- // Pure ResizeObserver measurement — updates stage dimensions only; all view
- // reconciliation runs in the fitScale effect above with clean state ownership.
+ // Keep local value synchronized with external view prop updates (e.g. initial load
+ // or host-restored state), without overwriting in-progress gestures or saves.
+ // Deliberately does NOT depend on effectiveMaxZoom so stage resizes reconcile
+ // through the dedicated fitScale effect below instead of reverting to stale props.
+ useEffect(()=>{
+  if(!drag.current&&!wheelTimer.current&&!resizeTimer.current&&!saving.current){
+   commitState(normalizeDiagramView(view,maxZoomRef.current));
+  }
+ },[view.zoom,view.panX,view.panY]);
+
+ // Reconcile zoom & pan when fitScale changes (initial measurement or container resize).
+ // Keeps DOM transform and React state synchronized immediately, debounces host
+ // persistence, leaves pan untouched on non-limiting-axis resizes, and defers
+ // lastFit advancement while a pointer drag is active so release/cancel reconciles it.
+ useEffect(()=>{
+  if(!enabled)return;
+  if(!(fit>0)){
+   if(!drag.current)lastFit.current=null;
+   return;
+  }
+  if(drag.current)return;
+  const prevFit=lastFit.current;
+  lastFit.current=fit;
+  const before=current.current;
+  const next=prevFit===null
+   ?normalizeDiagramView(before,effectiveMaxZoom)
+   :reconcileViewForFitChange(before,prevFit,fit,effectiveMaxZoom);
+  if(!viewsDiffer(next,before))return;
+  commitState(next);
+  scheduleResizePersist();
+ },[fit,effectiveMaxZoom,enabled]);
+
+ // Pure ResizeObserver measurement — updates stage dimensions only; ignores
+ // zero-size measurements (e.g. display:none when Canvas is hidden or Overview
+ // is open) so last valid stage size and pan are preserved with zero writes.
  useEffect(()=>{
   if(!stage||!enabled)return;
   const measure=()=>{
-   const nextSize={width:Math.max(1,stage.clientWidth-STAGE_PADDING),height:Math.max(1,stage.clientHeight-STAGE_PADDING)};
+   const rawW=stage.clientWidth,rawH=stage.clientHeight;
+   if(!(rawW>0&&rawH>0))return;
+   const nextSize={width:Math.max(1,rawW-STAGE_PADDING),height:Math.max(1,rawH-STAGE_PADDING)};
    setSize(prev=>prev.width===nextSize.width&&prev.height===nextSize.height?prev:nextSize);
   };
   measure();
@@ -257,11 +326,37 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
   return()=>observer.disconnect();
  },[stage,enabled]);
 
+ // Clear and flush any in-progress drag or pendingWheel state when the stage node
+ // is replaced or navigation is disabled while mounted.
+ useEffect(()=>{
+  return()=>{
+   const active=clearActiveDrag();
+   if(!active)return;
+   const finalValue=reconcileForCurrentFit(current.current);
+   const shouldFlush=active.pendingPersist||viewsDiffer(finalValue,active.value);
+   if(alive.current){
+    commitState(finalValue);
+    if(shouldFlush)persist(finalValue);
+   }else if(shouldFlush){
+    try{Promise.resolve(saveRef.current(finalValue)).catch(()=>{})}catch{}
+   }
+  };
+ },[stage,enabled]);
+
  const change=patch=>{
-  if(wheelTimer.current!==null){clearTimeout(wheelTimer.current);wheelTimer.current=null}
+  cancelGestures();
+  lastFit.current=fitRef.current>0?fitRef.current:null;
   const next=normalizeDiagramView({...current.current,...patch},maxZoomRef.current);
   commitState(next);
   persist(next);
+ };
+
+ const reset=(extraPatch=null)=>{
+  cancelGestures();
+  lastFit.current=fitRef.current>0?fitRef.current:null;
+  const next={zoom:1,panX:0,panY:0};
+  commitState(next);
+  persist(extraPatch?{...extraPatch,...next}:next);
  };
 
  const zoomAt=(targetZoom,x=0,y=0)=>zoomTowardPoint(current.current,targetZoom,x,y,maxZoomRef.current);
@@ -280,6 +375,7 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
    const pointerX=event.clientX-centerX;
    const pointerY=event.clientY-centerY;
    paintGesture(zoomAt(current.current.zoom*factor,pointerX,pointerY));
+   if(resizeTimer.current!==null){clearTimeout(resizeTimer.current);resizeTimer.current=null;}
    clearTimeout(wheelTimer.current);
    wheelTimer.current=setTimeout(()=>{
     wheelTimer.current=null;
@@ -291,9 +387,20 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
   return()=>stage.removeEventListener('wheel',wheel);
  },[stage,enabled]);
 
+ const completeDrag=(rawValue,start,alwaysPersist=false)=>{
+  clearActiveDrag();
+  const finalValue=reconcileForCurrentFit(rawValue);
+  commitState(finalValue);
+  if(alwaysPersist||start.pendingPersist||viewsDiffer(finalValue,start.value))persist(finalValue);
+ };
+
  const move=event=>{
   const start=drag.current;
   if(!start||event.pointerId!==start.pointerId)return;
+  if(event.buttons===0){
+   completeDrag(current.current,start,false);
+   return;
+  }
   paintGesture({
    ...start.value,
    panX:clamp(start.value.panX+event.clientX-start.x,-PAN_LIMIT,PAN_LIMIT),
@@ -304,35 +411,59 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
  const finishDrag=event=>{
   const start=drag.current;
   if(!start||event.pointerId!==start.pointerId)return;
-  const finalValue={
+  const rawValue={
    ...start.value,
    panX:clamp(start.value.panX+event.clientX-start.x,-PAN_LIMIT,PAN_LIMIT),
    panY:clamp(start.value.panY+event.clientY-start.y,-PAN_LIMIT,PAN_LIMIT),
   };
-  drag.current=null;
-  if(stage)stage.removeAttribute('data-dragging');
-  try{event.currentTarget.releasePointerCapture(event.pointerId)}catch{}
-  commitState(finalValue);
-  persist(finalValue);
+  completeDrag(rawValue,start,true);
  };
 
  const cancel=event=>{
   const start=drag.current;
   if(!start||event.pointerId!==start.pointerId)return;
-  drag.current=null;
-  if(stage)stage.removeAttribute('data-dragging');
-  commitState(start.value);
-  if(start.pendingWheel)persist(start.value);
+  clearActiveDrag();
+  const reconciled=reconcileForCurrentFit(start.value);
+  commitState(reconciled);
+  if(start.pendingPersist||viewsDiffer(reconciled,start.value))persist(reconciled);
  };
 
  const events=enabled?{
   onPointerDown:event=>{
    if(event.button!==0||drag.current)return;
-   const pendingWheel=wheelTimer.current!==null;
-   if(pendingWheel){clearTimeout(wheelTimer.current);wheelTimer.current=null}
-   drag.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY,value:current.current,pendingWheel};
-   if(stage)stage.setAttribute('data-dragging','true');
-   try{event.currentTarget.setPointerCapture?.(event.pointerId)}catch{}
+   const pendingPersist=wheelTimer.current!==null||resizeTimer.current!==null;
+   clearTimers();
+   const stageEl=event.currentTarget||stageNodeRef.current;
+   const dragState={
+    pointerId:event.pointerId,
+    x:event.clientX,
+    y:event.clientY,
+    value:current.current,
+    pendingPersist,
+    stageEl,
+    cleanupWindow:null,
+   };
+   drag.current=dragState;
+   stageEl?.setAttribute?.('data-dragging','true');
+   let captured=false;
+   try{
+    if(typeof stageEl?.setPointerCapture==='function'){
+     stageEl.setPointerCapture(event.pointerId);
+     captured=true;
+    }
+   }catch{
+    captured=false;
+   }
+   if(!captured&&typeof window!=='undefined'){
+    const onWindowUp=e=>finishDrag(e);
+    const onWindowCancel=e=>cancel(e);
+    window.addEventListener('pointerup',onWindowUp);
+    window.addEventListener('pointercancel',onWindowCancel);
+    dragState.cleanupWindow=()=>{
+     window.removeEventListener('pointerup',onWindowUp);
+     window.removeEventListener('pointercancel',onWindowCancel);
+    };
+   }
   },
   onPointerMove:move,
   onPointerUp:finishDrag,
@@ -345,12 +476,16 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
     change({panX:clamp(current.current.panX+moves[event.key][0],-PAN_LIMIT,PAN_LIMIT),panY:clamp(current.current.panY+moves[event.key][1],-PAN_LIMIT,PAN_LIMIT)});
    }else if(['+','=','-','0'].includes(event.key)){
     event.preventDefault();
-    change(event.key==='0'?{zoom:1,panX:0,panY:0}:zoomAt(current.current.zoom*(event.key==='-'?1/1.2:1.2)));
+    if(event.key==='0')reset();
+    else change(zoomAt(current.current.zoom*(event.key==='-'?1/1.2:1.2)));
    }
   }
  }:{};
 
- const stageRef=useCallback(node=>setStage(node),[]);
+ const stageRef=useCallback(node=>{
+  stageNodeRef.current=node;
+  setStage(node);
+ },[]);
  const contentRef=useCallback(node=>{
   targetRef.current=node;
   if(node)node.style.transform=diagramTransform(current.current);
@@ -366,7 +501,9 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
   contentRef,
   zoomTextRef,
   events,
-  fit:()=>change({zoom:1,panX:0,panY:0}),
+  fit:()=>reset(),
+  reset,
+  cancelGestures,
   zoom:factor=>change(zoomAt(current.current.zoom*factor)),
   zoomTo:targetZoom=>change(zoomAt(targetZoom)),
  };
