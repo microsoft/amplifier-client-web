@@ -8,7 +8,7 @@ import {Markdown} from './markdown';
 import {FormattedCopy} from './formatted-copy';
 import {BlockCopy,CopyControl} from './block-copy.js';
 import {MediaFigure,validateMediaMetadata} from './inline-media';
-import {useDiagramNavigation} from './diagram-navigation';
+import {computeFitScale,computeMaxZoom,diagramTransform,useDiagramNavigation} from './diagram-navigation';
 import {SavedFileDownload} from './artifact-file-details';
 import {mermaidSvgDataUri,renderMermaidSvg} from './mermaid-diagram.js';
 
@@ -52,15 +52,26 @@ export function GifCanvasViewer({canvas,act,reportStatus}){
  </div>;
 }
 export function Diagram({kind,source,canvas,act,part='preview',embedded=false,sourceLine,unreported=false}){
- return <DiagramView key={[canvas.id,canvas.selectedVersion,canvas.resourceRevision,canvas.generation,kind,part].join(':')} {...{kind,source,canvas,act,part,embedded,sourceLine,unreported}}/>;
+ // Omit canvas.generation so generation-only rebinds (pane/tab transitions on
+ // the same artifact revision) preserve live zoom/pan state without remounting.
+ return <DiagramView key={[canvas.id,canvas.selectedVersion,canvas.resourceRevision,kind,part].join(':')} {...{kind,source,canvas,act,part,embedded,sourceLine,unreported}}/>;
 }
 function DiagramView({kind,source,canvas,act,part,embedded,sourceLine,unreported}){
  const id=useId().replace(/[^a-zA-Z0-9]/g,''),report=useReport(canvas,act,part),[result,setResult]=useState({}),[natural,setNatural]=useState(null);
- const view=canvas.view||{},navigation=useDiagramNavigation(view,patch=>viewAction(canvas,act,patch),!embedded),{zoom,panX,panY}=navigation.value;
+ const [stageSize,setStageSize]=useState({width:0,height:0});
+ const reportRef=useRef(report);reportRef.current=report;
+ const view=canvas.view||{};
+ const fit=computeFitScale(natural,stageSize);
+ const maxZoom=fit?computeMaxZoom(fit):null;
+ const navigation=useDiagramNavigation(view,patch=>viewAction(canvas,act,patch),!embedded,{maxZoom});
  useEffect(()=>{
-  let active=true,worker,timer;setResult({});const detail=sourceLine?{sourceLine}:{};
-  report('pending','',detail);
-  const complete=value=>{if(!active)return;clearTimeout(timer);worker?.terminate();setResult(value);report(value.error?'error':'ready',value.error||'Diagram rendered',detail)};
+  setStageSize(prev=>prev.width===navigation.size.width&&prev.height===navigation.size.height?prev:navigation.size);
+ },[navigation.size.width,navigation.size.height]);
+ const {zoom}=navigation.value;
+ useEffect(()=>{
+  let active=true,worker,timer;setResult({});setNatural(null);const detail=sourceLine?{sourceLine}:{};
+  reportRef.current('pending','',detail);
+  const complete=value=>{if(!active)return;clearTimeout(timer);worker?.terminate();setResult(value);reportRef.current(value.error?'error':'ready',value.error||'Diagram rendered',detail)};
   if(source.length>50000){complete({error:'Diagrams must be 50,000 characters or smaller.'});return}
   if(kind==='dot'){
    worker=new Worker(new URL('./graphviz.worker.js',import.meta.url),{type:'module'});
@@ -73,19 +84,21 @@ function DiagramView({kind,source,canvas,act,part,embedded,sourceLine,unreported
    renderMermaidSvg(source,'light',`canvas${id}`).then(svg=>complete({svg})).catch(e=>complete({error:e.message||String(e)}));
   }
   return()=>{active=false;clearTimeout(timer);worker?.terminate()};
- },[kind,source,view.engine,id,report,sourceLine]);
+ },[kind,source,view.engine,id,sourceLine]);
  const uri=useMemo(()=>result.svg?mermaidSvgDataUri(result.svg):null,[result.svg]);
  const set=patch=>viewAction(canvas,act,patch),selected=result.nodes?.find(n=>n.name===view.node);
- const fit=natural&&navigation.size.width?Math.min(navigation.size.width/natural.width,navigation.size.height/natural.height):null;
+ const effectiveFit=computeFitScale(natural,navigation.size);
+ const naturalZoom=effectiveFit&&effectiveFit<1?1/effectiveFit:null;
  return <div className={`a-diagram ${embedded?'embedded':''}`}>
   {!embedded&&<div className="a-canvas-toolbar a-diagram-toolbar" role="group" aria-label="Diagram view">
-   <button type="button" className="a-icon" aria-label="Zoom out" data-action="canvas.view" onClick={()=>navigation.zoom(1/1.2)}><ZoomOut/></button><span>{Math.round(zoom*100)}%</span>
+   <button type="button" className="a-icon" aria-label="Zoom out" data-action="canvas.view" onClick={()=>navigation.zoom(1/1.2)}><ZoomOut/></button><span ref={navigation.zoomTextRef}>{Math.round(zoom*100)}%</span>
    <button type="button" className="a-icon" aria-label="Zoom in" data-action="canvas.view" onClick={()=>navigation.zoom(1.2)}><ZoomIn/></button>
    <button type="button" className="a-soft" data-action="canvas.view" onClick={navigation.fit}><Maximize/>Fit</button>
-   {kind==='dot'&&<select aria-label="Graph layout" data-action="canvas.view" value={view.engine||'dot'} onChange={e=>set({engine:e.target.value,node:''})}>{[['dot','Flow'],['neato','Network'],['fdp','Spread'],['sfdp','Large network'],['circo','Circular'],['twopi','Radial']].map(([engine,label])=><option key={engine} value={engine}>{label}</option>)}</select>}
+   {naturalZoom&&<button type="button" className="a-soft" aria-label="Actual size (100%)" data-action="canvas.view" onClick={()=>navigation.zoomTo(naturalZoom)}>1:1</button>}
+   {kind==='dot'&&<select aria-label="Graph layout" data-action="canvas.view" value={view.engine||'dot'} onChange={e=>set({engine:e.target.value,node:'',zoom:1,panX:0,panY:0})}>{[['dot','Flow'],['neato','Network'],['fdp','Spread'],['sfdp','Large network'],['circo','Circular'],['twopi','Radial']].map(([engine,label])=><option key={engine} value={engine}>{label}</option>)}</select>}
    <span className="a-diagram-hint">Drag to pan · Scroll to zoom</span>
   </div>}
-  {result.error?<div className="a-canvas-result error" role="alert"><AlertCircle/><span>{sourceLine?`Diagram at source line ${sourceLine}: `:''}{unreported?'This local preview could not be rendered. Its result is not included in saved artifact feedback.':'Preview could not be rendered. See the saved artifact feedback.'}</span></div>:uri?<div ref={navigation.ref} className="a-diagram-stage" tabIndex={0} aria-label={embedded?'Diagram. Scroll to explore; arrow keys scroll.':'Diagram. Drag to pan; scroll to zoom. Arrow keys move; plus and minus zoom; zero fits.'} {...navigation.events}><img alt={canvas.title||'Diagram'} draggable="false" src={uri} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} style={embedded?undefined:{width:fit?natural.width*fit:undefined,height:fit?natural.height*fit:undefined,visibility:fit?'visible':'hidden',transform:`translate(${panX}px,${panY}px) scale(${zoom})`}}/></div>:<p role="status">Drawing diagram…</p>}
+  {result.error?<div className="a-canvas-result error" role="alert"><AlertCircle/><span>{sourceLine?`Diagram at source line ${sourceLine}: `:''}{unreported?'This local preview could not be rendered. Its result is not included in saved artifact feedback.':'Preview could not be rendered. See the saved artifact feedback.'}</span></div>:uri?<div ref={navigation.ref} className="a-diagram-stage" tabIndex={0} aria-label={embedded?'Diagram. Scroll to explore; arrow keys scroll.':'Diagram. Drag to pan; scroll to zoom. Arrow keys move; plus and minus zoom; zero fits.'} {...navigation.events}><img ref={embedded?undefined:navigation.contentRef} alt={canvas.title||'Diagram'} draggable="false" src={uri} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} style={embedded?undefined:{width:effectiveFit?natural.width*effectiveFit:undefined,height:effectiveFit?natural.height*effectiveFit:undefined,visibility:effectiveFit?'visible':'hidden',transform:diagramTransform(navigation.value)}}/></div>:<p role="status">Drawing diagram…</p>}
   {navigation.error&&<p role="status">{navigation.error}</p>}
   {!embedded&&result.nodes?.length>0&&<details className="a-node-inspector"><summary>Node details · {result.nodes.length}</summary><label>Inspect a node<select aria-label="Inspect graph node" data-action="canvas.view" value={view.node||''} onChange={e=>set({node:e.target.value})}><option value="">Choose a node…</option>{result.nodes.map(n=><option key={n.name} value={n.name}>{n.label&&n.label!=='\\N'?n.label+' ('+n.name+')':n.name}</option>)}</select></label>{selected&&<dl>{Object.entries(selected).map(([key,value])=><React.Fragment key={key}><dt>{key}</dt><dd>{typeof value==='object'?JSON.stringify(value):String(value)}</dd></React.Fragment>)}</dl>}</details>}
  </div>;

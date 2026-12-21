@@ -1,0 +1,492 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {createServer} from 'vite';
+import {chromium} from 'playwright';
+
+const root=process.cwd();
+const outDir=process.env.AMPLIFIER_TEST_ARTIFACTS||'';
+const executablePath=process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined;
+
+// Large multi-stage branching DOT pipeline (~28 nodes, back-edges, subgraphs, edge labels)
+// so fit scale is well below 0.25 and 100% natural scale requires zoom > 4x fit.
+const LARGE_DOT=`digraph EnterprisePipeline {
+  rankdir=TB;
+  label="Multi-Stage Verification & Deployment Pipeline";
+  labelloc=t;
+
+  subgraph cluster_ingest {
+    label="1. Ingestion & Validation";
+    start [label="Trigger: PR Opened\\n(Commit SHA)"];
+    lint [label="Static Lint & Schema Check"];
+    secrets [label="Secret & License Scan"];
+    deps [label="Dependency Resolution\\n(Lockfile Audit)"];
+    merge_check [label="Gate: Pre-Build Approval"];
+    start -> lint;
+    start -> secrets;
+    start -> deps;
+    lint -> merge_check;
+    secrets -> merge_check;
+    deps -> merge_check;
+  }
+
+  subgraph cluster_build {
+    label="2. Multi-Target Build";
+    web_build [label="Build Web Client\\n(Vite + Assets)"];
+    api_build [label="Build API Server\\n(Go / Container)"];
+    worker_build [label="Build Worker Runtime\\n(Graphviz + Sandbox)"];
+    sbom [label="Generate SBOM &\\nProvenance Attestation"];
+    merge_check -> web_build;
+    merge_check -> api_build;
+    merge_check -> worker_build;
+    web_build -> sbom;
+    api_build -> sbom;
+    worker_build -> sbom;
+  }
+
+  subgraph cluster_verify {
+    label="3. Verification Matrix";
+    unit [label="Unit Tests (Node & Go)"];
+    browser_light [label="Chromium E2E (Light Theme)"];
+    browser_dark [label="Chromium E2E (Dark Theme)"];
+    perf [label="Pan/Zoom & Render Perf"];
+    a11y [label="Keyboard & Focus Audit"];
+    gate_qa [label="Gate: Qualification Matrix"];
+    sbom -> unit;
+    sbom -> browser_light;
+    sbom -> browser_dark;
+    unit -> perf;
+    browser_light -> a11y;
+    browser_dark -> a11y;
+    perf -> gate_qa;
+    a11y -> gate_qa;
+  }
+
+  subgraph cluster_release {
+    label="4. Staged Rollout & Recovery";
+    canary [label="Deploy Canary (5%)"];
+    telemetry [label="Monitor Error Budget\\n& Latency SLOs"];
+    rollback [label="Automated Rollback\\n& Incident Capture"];
+    staging_eu [label="Promote EU Region (50%)"];
+    staging_us [label="Promote US Region (50%)"];
+    prod_full [label="Global Production (100%)"];
+    archive [label="Archive Immutable Proof\\n& Notify Maintainers"];
+    gate_qa -> canary [label="pass"];
+    canary -> telemetry;
+    telemetry -> rollback [label="breach"];
+    rollback -> lint [label="fix & retry"];
+    telemetry -> staging_eu [label="healthy"];
+    telemetry -> staging_us [label="healthy"];
+    staging_eu -> prod_full;
+    staging_us -> prod_full;
+    prod_full -> archive;
+  }
+
+  // Deep tail chain to ensure tall vertical extent (>2400px natural height)
+  t1 [label="Post-Deploy Synthetic Probe 1"];
+  t2 [label="Post-Deploy Synthetic Probe 2"];
+  t3 [label="Post-Deploy Synthetic Probe 3"];
+  t4 [label="Post-Deploy Synthetic Probe 4"];
+  t5 [label="Post-Deploy Synthetic Probe 5"];
+  t6 [label="Post-Deploy Synthetic Probe 6"];
+  t7 [label="Post-Deploy Synthetic Probe 7"];
+  t8 [label="Post-Deploy Synthetic Probe 8"];
+  archive -> t1 -> t2 -> t3 -> t4 -> t5 -> t6 -> t7 -> t8;
+}`;
+
+const SMALL_DOT=`digraph SimpleFlow {
+  rankdir=LR;
+  a [label="Draft"];
+  b [label="Review"];
+  c [label="Publish"];
+  a -> b [label="submit"];
+  b -> c [label="approve"];
+}`;
+
+const records=[];
+const record=(step,data)=>{
+ records.push({step,...data});
+ console.log(JSON.stringify({step,...data}));
+};
+
+async function maybeShot(page,name){
+ if(!outDir)return null;
+ await fs.mkdir(outDir,{recursive:true});
+ const dest=path.join(outDir,name);
+ await page.screenshot({path:dest});
+ return name;
+}
+
+const server=await createServer({
+ root,
+ configFile:path.join(root,'vite.config.js'),
+ server:{host:'127.0.0.1',port:0,strictPort:false},
+ logLevel:'error',
+});
+await server.listen();
+const address=server.httpServer.address();
+const baseUrl=`http://127.0.0.1:${address.port}`;
+
+const launchOptions={headless:true,...(executablePath?{executablePath}:{})};
+const browser=await chromium.launch(launchOptions);
+const browserVersion=browser.version();
+record('browser-env',{browserVersion,launchOptions:{headless:true,executablePath:executablePath||'playwright-bundled'}});
+
+const pageErrors=[];
+const consoleErrors=[];
+
+try{
+ const context=await browser.newContext({viewport:{width:1024,height:760}});
+ const page=await context.newPage();
+ page.on('pageerror',err=>pageErrors.push(err.message));
+ page.on('console',msg=>{if(msg.type()==='error')consoleErrors.push(msg.text())});
+
+ await page.goto(`${baseUrl}/tests/dot-diagram-fixture.html`,{waitUntil:'networkidle'});
+
+ // Load large complex DOT graph
+ await page.evaluate(content=>{
+  window.dotFixture.setCanvas({content,title:'Enterprise Pipeline',view:{}});
+ },LARGE_DOT);
+
+ // Wait for Graphviz worker render + visible fit-scaled <img>
+ await page.waitForFunction(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  return Boolean(img&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible');
+ },{timeout:20000});
+ await page.waitForTimeout(100);
+
+ // 1. Initial framing & fit check
+ const initial=await page.evaluate(()=>{
+  const stage=document.querySelector('.a-diagram-stage');
+  const img=stage.querySelector('img');
+  const stageRect=stage.getBoundingClientRect();
+  const imgRect=img.getBoundingClientRect();
+  const toolbar=document.querySelector('.a-diagram-toolbar');
+  const oneToOne=toolbar.querySelector('button[aria-label="Actual size (100%)"]');
+  return {
+   naturalWidth:img.naturalWidth,
+   naturalHeight:img.naturalHeight,
+   stageWidth:Math.round(stageRect.width),
+   stageHeight:Math.round(stageRect.height),
+   imgWidth:Math.round(imgRect.width),
+   imgHeight:Math.round(imgRect.height),
+   fitsHorizontally:imgRect.left>=stageRect.left-1&&imgRect.right<=stageRect.right+1,
+   fitsVertically:imgRect.top>=stageRect.top-1&&imgRect.bottom<=stageRect.bottom+1,
+   fitScale:imgRect.height/img.naturalHeight,
+   percentText:toolbar.querySelector('span')?.textContent,
+   has1to1Button:Boolean(oneToOne),
+   bg:getComputedStyle(stage).backgroundColor,
+  };
+ });
+ await maybeShot(page,'dot-large-initial-fit-light.png');
+ record('initial-fit-large-dot',initial);
+
+ assert.ok(initial.naturalHeight>1800,`Expected tall natural DOT graph (>1800px), got ${initial.naturalHeight}`);
+ assert.ok(initial.fitScale<0.35,`Expected large DOT fitScale < 0.35, got ${initial.fitScale}`);
+ assert.equal(initial.fitsHorizontally,true,'Initial fit must fit horizontally within stage');
+ assert.equal(initial.fitsVertically,true,'Initial fit must fit vertically within stage');
+ assert.equal(initial.percentText,'100%','Initial fit zoom label should show 100%');
+ assert.equal(initial.has1to1Button,true,'Large downscaled diagram should expose 1:1 actual-size button');
+
+ // 2. Adaptive maxZoom: 1:1 actual size button AND zooming in reaches >= 100% natural scale
+ await page.locator('button[aria-label="Actual size (100%)"]').click();
+ await page.waitForTimeout(80);
+ const actualSize=await page.evaluate(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  const rect=img.getBoundingClientRect();
+  const view=window.dotFixture.getState().canvas.view;
+  return {
+   renderedWidth:Math.round(rect.width),
+   renderedHeight:Math.round(rect.height),
+   naturalWidth:img.naturalWidth,
+   naturalHeight:img.naturalHeight,
+   scaleVsNatural:rect.height/img.naturalHeight,
+   zoom:view.zoom,
+   percentText:document.querySelector('.a-diagram-toolbar span')?.textContent,
+  };
+ });
+ await maybeShot(page,'dot-large-1to1-natural.png');
+ record('adaptive-1to1-natural-scale',actualSize);
+
+ assert.ok(actualSize.scaleVsNatural>=0.98,`1:1 button must reach >= 100% natural scale, got ${actualSize.scaleVsNatural}`);
+ assert.ok(actualSize.zoom>4,`For this large DOT graph, 100% natural scale requires zoom > 4x fit, got ${actualSize.zoom}`);
+
+ // Zoom even further via Zoom in button to verify we can go past 100% natural scale (up to ~200% natural)
+ await page.locator('button[aria-label="Zoom in"]').click();
+ await page.locator('button[aria-label="Zoom in"]').click();
+ await page.waitForTimeout(80);
+ const zoomedBeyondNatural=await page.evaluate(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  const rect=img.getBoundingClientRect();
+  return {
+   scaleVsNatural:rect.height/img.naturalHeight,
+   zoom:window.dotFixture.getState().canvas.view.zoom,
+  };
+ });
+ record('zoom-beyond-natural',zoomedBeyondNatural);
+ assert.ok(zoomedBeyondNatural.scaleVsNatural>1.25,`Should zoom past 100% natural scale for crisp label reading, got ${zoomedBeyondNatural.scaleVsNatural}`);
+
+ // Reset to Fit
+ await page.locator('button',{hasText:'Fit'}).click();
+ await page.waitForTimeout(80);
+
+ // 3. Pointer-centered wheel zoom: the exact diagram coordinate under the cursor stays pinned
+ const stageBox=await page.locator('.a-diagram-stage').boundingBox();
+ // Use integer CSS pixel coordinates so Chromium mouse/wheel event.clientX/Y match exactly
+ const cursorClientX=Math.round(stageBox.x+stageBox.width*0.72);
+ const cursorClientY=Math.round(stageBox.y+stageBox.height*0.28);
+
+ const beforeWheel=await page.evaluate(({cx,cy})=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  const r=img.getBoundingClientRect();
+  return {
+   fracX:(cx-r.left)/r.width,
+   fracY:(cy-r.top)/r.height,
+   width:r.width,
+   height:r.height,
+  };
+ },{cx:cursorClientX,cy:cursorClientY});
+
+ await page.mouse.move(cursorClientX,cursorClientY);
+ for(let i=0;i<6;i++){
+  await page.mouse.wheel(0,-120);
+  await page.waitForTimeout(16);
+ }
+ // Wait for wheel debounce persistence (180ms)
+ await page.waitForTimeout(260);
+
+ const afterWheel=await page.evaluate(({cx,cy})=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  const r=img.getBoundingClientRect();
+  const view=window.dotFixture.getState().canvas.view;
+  return {
+   fracX:(cx-r.left)/r.width,
+   fracY:(cy-r.top)/r.height,
+   width:r.width,
+   height:r.height,
+   zoom:view.zoom,
+   panX:view.panX,
+   panY:view.panY,
+  };
+ },{cx:cursorClientX,cy:cursorClientY});
+ const driftPxX=Math.abs(afterWheel.fracX-beforeWheel.fracX)*afterWheel.width;
+ const driftPxY=Math.abs(afterWheel.fracY-beforeWheel.fracY)*afterWheel.height;
+ await maybeShot(page,'dot-large-wheel-zoomed.png');
+ record('pointer-centered-wheel-zoom',{beforeWheel,afterWheel,driftPxX,driftPxY});
+
+ assert.ok(afterWheel.zoom>2.5,`Wheel zoom-in should increase zoom meaningfully, got ${afterWheel.zoom}`);
+ assert.ok(driftPxX<2.5,`Pointer X anchor drifted by ${driftPxX}px (must be < 2.5px)`);
+ assert.ok(driftPxY<2.5,`Pointer Y anchor drifted by ${driftPxY}px (must be < 2.5px)`);
+
+ // 4. Drag-to-pan responsiveness: 1:1 cursor tracking, single persisted canvas.view call on release, low latency
+ await page.evaluate(()=>window.dotFixture.clearCalls());
+ const dragStartX=stageBox.x+stageBox.width*0.5;
+ const dragStartY=stageBox.y+stageBox.height*0.5;
+ const dragDeltaX=140;
+ const dragDeltaY=-95;
+
+ const beforeDragRect=await page.locator('.a-diagram-stage img').boundingBox();
+ const dragStartTime=Date.now();
+ await page.mouse.move(dragStartX,dragStartY);
+ await page.mouse.down();
+ // 12 incremental moves to simulate real interactive drag
+ const steps=12;
+ for(let s=1;s<=steps;s++){
+  await page.mouse.move(dragStartX+(dragDeltaX*s)/steps,dragStartY+(dragDeltaY*s)/steps);
+ }
+ // Verify data-dragging attribute is active during drag and zero canvas.view calls fired mid-drag
+ const midDrag=await page.evaluate(()=>({
+  draggingAttr:document.querySelector('.a-diagram-stage')?.getAttribute('data-dragging'),
+  viewCallsDuringDrag:window.dotFixture.calls.filter(c=>c.name==='canvas.view').length,
+ }));
+ await page.mouse.up();
+ const dragDurationMs=Date.now()-dragStartTime;
+ await page.waitForTimeout(50);
+
+ const afterDragRect=await page.locator('.a-diagram-stage img').boundingBox();
+ const afterDragState=await page.evaluate(()=>({
+  view:window.dotFixture.getState().canvas.view,
+  viewCallsAfterDrag:window.dotFixture.calls.filter(c=>c.name==='canvas.view').length,
+  draggingAttr:document.querySelector('.a-diagram-stage')?.getAttribute('data-dragging'),
+ }));
+ const movedX=afterDragRect.x-beforeDragRect.x;
+ const movedY=afterDragRect.y-beforeDragRect.y;
+ record('drag-pan-responsiveness',{
+  midDrag,
+  afterDragState,
+  expectedDelta:{x:dragDeltaX,y:dragDeltaY},
+  actualDelta:{x:Math.round(movedX),y:Math.round(movedY)},
+  dragDurationMs,
+ });
+
+ assert.equal(midDrag.draggingAttr,'true','Stage must set data-dragging="true" during pointer drag');
+ assert.equal(midDrag.viewCallsDuringDrag,0,'No canvas.view persistence calls should fire mid-drag');
+ assert.equal(afterDragState.viewCallsAfterDrag,1,'Exactly one canvas.view persistence call should fire on pointerup');
+ assert.equal(afterDragState.draggingAttr,null,'data-dragging attribute must clear after pointerup');
+ assert.ok(Math.abs(movedX-dragDeltaX)<=2,`Dragged X delta (${movedX}) must track cursor 1:1 (${dragDeltaX})`);
+ assert.ok(Math.abs(movedY-dragDeltaY)<=2,`Dragged Y delta (${movedY}) must track cursor 1:1 (${dragDeltaY})`);
+
+ // 5. View-state persistence across generation-only rebind (tab/pane transition), pending wheel unmount flush, and resize
+ const savedBeforeRebind=await page.evaluate(()=>({...window.dotFixture.getState().canvas.view}));
+ // Simulate generation increment on the same artifact revision (pane/tab rebind)
+ await page.evaluate(()=>{
+  window.dotFixture.setCanvas(prev=>({generation:(prev.generation||1)+1}));
+ });
+ await page.waitForTimeout(80);
+ const afterRebind=await page.evaluate(()=>({
+  view:window.dotFixture.getState().canvas.view,
+  transform:document.querySelector('.a-diagram-stage img')?.style.transform,
+ }));
+ record('generation-rebind-persistence',{savedBeforeRebind,afterRebind});
+ assert.equal(afterRebind.view.zoom,savedBeforeRebind.zoom,'Zoom must survive generation-only rebind');
+ assert.equal(afterRebind.view.panX,savedBeforeRebind.panX,'panX must survive generation-only rebind');
+ assert.equal(afterRebind.view.panY,savedBeforeRebind.panY,'panY must survive generation-only rebind');
+
+ // Unmount while a wheel save is still pending (within 180ms debounce) -> must flush to host view!
+ await page.mouse.move(cursorClientX,cursorClientY);
+ await page.mouse.wheel(0,-120);
+ await page.waitForTimeout(30); // well inside 180ms debounce window
+ await page.evaluate(()=>window.dotFixture.setState({mounted:false}));
+ await page.waitForTimeout(60);
+ const flushedView=await page.evaluate(()=>({...window.dotFixture.getState().canvas.view}));
+ // Remount and confirm persisted zoomed state comes right back
+ await page.evaluate(()=>window.dotFixture.setState({mounted:true}));
+ await page.waitForFunction(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  return Boolean(img&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible');
+ },{timeout:20000});
+ await page.waitForTimeout(80);
+ const remountedView=await page.evaluate(()=>({
+  view:window.dotFixture.getState().canvas.view,
+  percentText:document.querySelector('.a-diagram-toolbar span')?.textContent,
+ }));
+ record('unmount-wheel-flush-and-remount',{flushedView,remountedView});
+ assert.ok(flushedView.zoom>savedBeforeRebind.zoom,'Pending wheel zoom must flush on unmount rather than being dropped');
+ assert.equal(remountedView.view.zoom,flushedView.zoom,'Remounted diagram must restore flushed zoom');
+
+ // Resize pane and confirm zoom is preserved and diagram remains visible inside stage
+ await page.evaluate(()=>window.dotFixture.setState({width:760,height:540}));
+ await page.waitForTimeout(120);
+ const afterResize=await page.evaluate(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  return {
+   visible:getComputedStyle(img).visibility==='visible',
+   zoom:window.dotFixture.getState().canvas.view.zoom,
+   percentText:document.querySelector('.a-diagram-toolbar span')?.textContent,
+  };
+ });
+ record('resize-preserves-zoom',afterResize);
+ assert.equal(afterResize.visible,true,'Diagram must remain visible after pane resize');
+ assert.equal(afterResize.zoom,flushedView.zoom,'Zoom level must persist across pane resize');
+
+ // Restore container size
+ await page.evaluate(()=>window.dotFixture.setState({width:920,height:680}));
+ await page.waitForTimeout(100);
+
+ // 6. Keyboard navigation & focus outline check (arrows, +, -, 0)
+ const stage=page.locator('.a-diagram-stage');
+ await stage.focus();
+ await page.keyboard.press('0');
+ await page.waitForTimeout(60);
+ const afterZero=await page.evaluate(()=>({...window.dotFixture.getState().canvas.view}));
+ await page.keyboard.press('+');
+ await page.keyboard.press('ArrowRight');
+ await page.keyboard.press('ArrowDown');
+ await page.waitForTimeout(60);
+ const afterKeys=await page.evaluate(()=>{
+  const el=document.querySelector('.a-diagram-stage');
+  const style=getComputedStyle(el);
+  const stageRect=el.getBoundingClientRect();
+  const parentRect=el.parentElement.getBoundingClientRect();
+  return {
+   view:window.dotFixture.getState().canvas.view,
+   focused:document.activeElement===el,
+   outlineStyle:style.outlineStyle,
+   outlineWidth:style.outlineWidth,
+   insideParent:stageRect.left>=parentRect.left-1&&stageRect.right<=parentRect.right+1&&stageRect.top>=parentRect.top-1&&stageRect.bottom<=parentRect.bottom+1,
+  };
+ });
+ record('keyboard-navigation',{afterZero,afterKeys});
+ assert.deepEqual({zoom:afterZero.zoom,panX:afterZero.panX,panY:afterZero.panY},{zoom:1,panX:0,panY:0},'Key 0 must fit/reset diagram');
+ assert.ok(Math.abs(afterKeys.view.zoom-1.2)<1e-6,'Key + must zoom in by 1.2x');
+ assert.equal(afterKeys.view.panX,30,'ArrowRight must panX by +30');
+ assert.equal(afterKeys.view.panY,30,'ArrowDown must panY by +30');
+ assert.equal(afterKeys.focused,true,'Stage must retain keyboard focus');
+ assert.equal(afterKeys.insideParent,true,'Stage focus ring bounds must sit cleanly inside its container');
+
+ // 7. Layout engine switch resets view cleanly and re-renders
+ await page.locator('select[aria-label="Graph layout"]').selectOption('neato');
+ await page.waitForFunction(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  return Boolean(img&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible');
+ },{timeout:20000});
+ await page.waitForTimeout(100);
+ const afterEngine=await page.evaluate(()=>({...window.dotFixture.getState().canvas.view}));
+ record('layout-engine-switch',afterEngine);
+ assert.equal(afterEngine.engine,'neato');
+ assert.equal(afterEngine.zoom,1,'Switching layout engine should reset zoom to fit');
+ assert.equal(afterEngine.panX,0,'Switching layout engine should reset panX');
+ assert.equal(afterEngine.panY,0,'Switching layout engine should reset panY');
+
+ // 8. Dark theme readability check (Canvas stage keeps crisp light paper surface & readable diagram)
+ await page.locator('select[aria-label="Graph layout"]').selectOption('dot');
+ await page.evaluate(()=>window.dotFixture.setState({scheme:'dark'}));
+ await page.waitForFunction(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  return Boolean(img&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible');
+ },{timeout:20000});
+ await page.waitForTimeout(100);
+ const darkCheck=await page.evaluate(()=>{
+  const rootEl=document.getElementById('amp-one');
+  const stageEl=document.querySelector('.a-diagram-stage');
+  return {
+   scheme:rootEl.getAttribute('data-theme-scheme'),
+   stageColorScheme:getComputedStyle(stageEl).colorScheme,
+   stageBg:getComputedStyle(stageEl).backgroundColor,
+  };
+ });
+ await maybeShot(page,'dot-large-dark-theme.png');
+ record('dark-theme-check',darkCheck);
+ assert.equal(darkCheck.scheme,'dark');
+ assert.equal(darkCheck.stageColorScheme,'light','Canvas diagram stage must preserve light color-scheme for contrast');
+
+ // 9. Small DOT graph sanity check (fits cleanly, does not show unnecessary 1:1 button when fit >= 1)
+ await page.evaluate(content=>{
+  window.dotFixture.setState({scheme:'light'});
+  window.dotFixture.setCanvas({id:'dot-small',content,title:'Simple Flow',view:{}});
+ },SMALL_DOT);
+ await page.waitForFunction(()=>{
+  const img=document.querySelector('.a-diagram-stage img');
+  return Boolean(img&&img.complete&&img.naturalWidth>0&&getComputedStyle(img).visibility==='visible');
+ },{timeout:20000});
+ await page.waitForTimeout(80);
+ const smallCheck=await page.evaluate(()=>{
+  const stage=document.querySelector('.a-diagram-stage');
+  const img=stage.querySelector('img');
+  const stageRect=stage.getBoundingClientRect();
+  const imgRect=img.getBoundingClientRect();
+  return {
+   naturalWidth:img.naturalWidth,
+   naturalHeight:img.naturalHeight,
+   imgWidth:Math.round(imgRect.width),
+   imgHeight:Math.round(imgRect.height),
+   fits:imgRect.width<=stageRect.width+1&&imgRect.height<=stageRect.height+1,
+   has1to1Button:Boolean(document.querySelector('button[aria-label="Actual size (100%)"]')),
+  };
+ });
+ await maybeShot(page,'dot-small-fit-light.png');
+ record('small-dot-check',smallCheck);
+ assert.equal(smallCheck.fits,true,'Small DOT graph must fit inside stage');
+ assert.equal(smallCheck.has1to1Button,false,'Small graph already at >= 100% natural scale should not show 1:1 button');
+
+ assert.deepEqual(pageErrors,[],`Unexpected page errors: ${pageErrors.join('; ')}`);
+ assert.deepEqual(consoleErrors,[],`Unexpected console errors: ${consoleErrors.join('; ')}`);
+
+ if(outDir){
+  await fs.writeFile(path.join(outDir,'dot-diagram-observations.json'),JSON.stringify({records,pageErrors,consoleErrors},null,2));
+ }
+ console.log('ALL_DOT_DIAGRAM_BROWSER_CHECKS_PASSED');
+}finally{
+ await browser.close();
+ await server.close();
+}
