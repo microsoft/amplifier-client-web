@@ -436,3 +436,36 @@ test('everyday model setup retains explicit origin and error truth for empty and
   assert.equal(calls.some(([action])=>['providers.test','providers.login','providers.finishSetup'].includes(action)),false);
  }finally{await act(async()=>root?.unmount())}
 });
+
+test('default reasoning effort dropdown prefers per-model request_reasoning_efforts and model defaults over configSchema',async()=>{
+ const calls=[];let root;
+ const render=(model,catalog)=>React.createElement(AIConnections,{state:{
+  ...state({step:'model',id:'anth',module:'provider-anthropic',model,settingDefault:true}),
+  setup:{providersLoadedAt:1,providers:[{id:'anth',module:'provider-anthropic',sharedCatalogKey:'anth-key',config:{default_model:model}}]},
+  modelCatalogs:{'anth-key':catalog}},
+  act:async(...args)=>{calls.push(args);return {accepted:true,operationId:'effort-save'}},navigate:()=>{}});
+ try{
+  // 1) Exact request_reasoning_efforts wins even when configSchema has no matching reasoning_effort field.
+  await act(async()=>{root=create(render('claude-opus-5-6',{phase:'ready',models:['claude-opus-5-6','claude-haiku-3-5'],
+   metadata:{modelListInfo:{request_reasoning_efforts:{'claude-opus-5-6':['low','medium','high','xhigh','max'],'claude-haiku-3-5':[]}},
+    configSchema:{fields:[{id:'reasoning_effort',choices:['low','high'],show_when:{default_model:'contains:legacy'}}]}}}))});
+  const select=root.root.findByProps({id:'ai-default-effort'});
+  assert.deepEqual(select.findAllByType('option').map(row=>row.props.value),['','low','medium','high','xhigh','max']);
+  await act(async()=>select.props.onChange({target:{value:'xhigh'}}));
+  assert.equal(calls.at(-1)[1].effort,'xhigh');
+
+  // 2) Explicitly empty request_reasoning_efforts hides the dropdown instead of falling back to generic choices.
+  await act(async()=>root.update(render('claude-haiku-3-5',{phase:'ready',models:['claude-haiku-3-5'],
+   metadata:{modelListInfo:{request_reasoning_efforts:{'claude-haiku-3-5':[]}},
+    configSchema:{fields:[{id:'reasoning_effort',choices:['low','high']}]}}})));
+  assert.equal(root.root.findAllByProps({id:'ai-default-effort'}).length,0);
+
+  // 3) Future dynamically-discovered model falls back to modelObj.defaults.supported_reasoning_efforts.
+  await act(async()=>root.update(render('claude-opus-6-0',{phase:'ready',
+   models:[{id:'claude-opus-6-0',display_name:'Claude Opus 6.0',defaults:{supported_reasoning_efforts:['low','medium','high','max']}}],
+   metadata:{modelListInfo:{request_reasoning_efforts:{'claude-opus-5-6':['low','medium','high','xhigh','max']}},
+    configSchema:{fields:[]}}})));
+  assert.deepEqual(root.root.findByProps({id:'ai-default-effort'}).findAllByType('option').map(row=>row.props.value),
+   ['','low','medium','high','max']);
+ }finally{await act(async()=>root?.unmount())}
+});

@@ -6,6 +6,7 @@ import {createServer} from 'vite';
 const server=await createServer({configFile:false,server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ShellContext}=await server.ssrLoadModule('/src/shell/runtime.jsx');
 const {UsageDetails}=await server.ssrLoadModule('/src/usage-details.jsx');
+const {ModelContent}=await server.ssrLoadModule('/src/execution-content.jsx');
 const {MetricSummary}=await server.ssrLoadModule('/src/execution-observability.jsx');
 const {ConversationUsage}=await server.ssrLoadModule('/src/conversation-usage.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -72,4 +73,12 @@ test('voice usage remains visible and incomplete after close without a zero toke
  assert.equal(root.toJSON(),null);
  await act(async()=>root.update(wrap({executionMetrics:['voiceSeconds']},React.createElement(MetricSummary,{usage:{voiceSeconds:12.5,usageFinalized:true,usageStatus:'final'},pending:true}))));
  assert.match(text(),/voice seconds/);assert.ok(!text().includes('Live'),'ongoing backend work cannot make a finalized voice duration live');
+});
+
+test('ModelContent renders friendly label for thinking_display request metadata',async()=>{
+ const node={id:'llm-1',kind:'llm',provider:'anthropic',model:'claude-opus-5-6',phase:'completed',
+  requestInfo:{thinking_enabled:true,thinking_display:'titles',reasoning_effort:'xhigh'}};
+ await act(async()=>{root=create(wrap({},React.createElement(ModelContent,{node,error:{},now:1000})))});
+ assert.match(text(),/Thinking display/);assert.match(text(),/titles/);
+ assert.match(text(),/Reasoning effort/);assert.match(text(),/xhigh/);
 });
