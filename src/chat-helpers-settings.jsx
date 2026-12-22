@@ -6,7 +6,7 @@ import {ModelSelect} from './model-select';
 import {useComposerPopover} from './composer-popover';
 import {useOutsideDismiss} from './use-outside-dismiss';
 import {providerOptions} from './provider-options';
-import {modelCatalogFor,requestEfforts} from './model-catalog.js';
+import {modelCatalogFor,requestEfforts,formatModelChoice} from './model-catalog.js';
 import {providerFields} from './setup-data.js';
 
 const MAX_PROMPT_BYTES=4000;
@@ -165,9 +165,11 @@ export function ChatHelpersSettings({state,act}){
  const resolved=config.resolved;
  const resolvedProviderLabel=resolved?.providerDisplayName||options.find(row=>row.id===resolved?.provider)?.label||resolved?.provider||'';
  const resolvedSummary=resolved?.provider&&resolved?.model?`${resolvedProviderLabel} \u00b7 ${resolved.model}`:'';
+ const customProvider=providers.find(row=>row.id===config.provider)||null;
+ const customEntry=modelCatalogFor(state||{},customProvider);
  const customProviderLabel=options.find(row=>row.id===config.provider)?.label||config.provider||'';
  const triggerLabel=config.mode==='custom'&&config.provider&&config.model
-  ?`${customProviderLabel} \u00b7 ${config.model}`
+  ?`${customProviderLabel} \u00b7 ${formatModelChoice(config.model,customEntry,customProvider)}`
   :resolvedSummary?`Auto \u00b7 ${resolvedSummary}`:'Auto';
 
  const activeProviderId=config.mode==='custom'?config.provider:resolved?.provider;
@@ -285,6 +287,8 @@ export function ChatHelpersSettings({state,act}){
        id={id+'-model'}
        label="Helper model"
        presentation="compact"
+       includeFamilyTracks
+       provider={selectedProvider}
        value={draftModel}
        entry={selectedEntry}
        catalogKey={selectedProvider?.sharedCatalogKey}
