@@ -1,5 +1,6 @@
 import React,{useRef,useState} from 'react';
 import {useRegionActivity} from './activity-region';
+import {familyTrackOptions} from './model-catalog.js';
 import {modelOptions} from './setup-data';
 import {useListFilter} from './list-filter.jsx';
 import {ModelPricing} from './model-pricing.jsx';
@@ -12,13 +13,18 @@ export function ModelOriginNotice({entry}){
 
 // Only the host's exact connection entry supplies options. Saved/default IDs
 // are displayed separately and never promoted into discovery results.
-export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,catalogKey,pending=false,refreshing=false,models:provided,state,act,disabled=false,placeholder='Enter an exact model or deployment ID',editable=false,renderOptions,presentation='full',allowManual=true}){
+export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,catalogKey,pending=false,refreshing=false,models:provided,state,act,disabled=false,placeholder='Enter an exact model or deployment ID',editable=false,renderOptions,presentation='full',allowManual=true,includeFamilyTracks=false,provider=null}){
  const key=catalogKey??entry?.sharedCatalogKey;
  const isRefreshing=!!(refreshing||entry?.refreshing);
  const loading=pending||isRefreshing||entry?.phase==='working'||entry?.phase==='queued',region=useRef(null),edited=useRef(false),identity=useRef(key);
  const [exactScope,setExactScope]=useState(null),scope=id+':'+(key??'');
  if(identity.current!==key){edited.current=false;identity.current=key}
- const models=modelOptions(entry?.models??provided??[]);
+ const baseModels=modelOptions(entry?.models??provided??[]);
+ const preTracks=baseModels.filter(row=>row.isFamilyTrack);
+ const concreteModels=baseModels.filter(row=>!row.isFamilyTrack);
+ const extraTracks=includeFamilyTracks?familyTrackOptions(entry?{...entry,models:concreteModels}:provider?{models:concreteModels}:null,provider).filter(track=>!preTracks.some(existing=>existing.id===track.id)):[];
+ const trackModels=[...preTracks,...extraTracks];
+ const models=[...trackModels,...concreteModels];
  const manual=editable||exactScope===scope||!pending&&(entry?.supported===false||entry?.phase==='error'||(!loading&&!models.length));
  const listed=models.some(row=>row.id===value);
  const originNotice=originNotices[entry?.provenance];
@@ -29,6 +35,8 @@ export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,c
  // Compact settings hide search for small catalogs, so a retained query must
  // not silently hide their choices. Chat's Advanced wrapper keeps its own rule.
  const visibleModels=compact&&models.length<=12?models:shown;
+ const visibleTracks=trackModels.length>0?visibleModels.filter(row=>row.isFamilyTrack):[];
+ const visibleConcrete=trackModels.length>0?visibleModels.filter(row=>!row.isFamilyTrack):visibleModels;
  const showFilter=compact?models.length>12:!renderOptions||models.length>8||query;
  const input = <><label htmlFor={id}>Exact model ID</label><input id={id} aria-label={label} value={value} disabled={disabled} aria-busy={isRefreshing||undefined} data-action-pending={isRefreshing||undefined} placeholder={placeholder} data-action="view.update" onChange={e=>{edited.current=true;onChange(e.target.value)}} onBlur={e=>{if(edited.current&&e.target.value.trim()){edited.current=false;onCommit?.(e.target.value.trim())}}} onKeyDown={e=>{if(e.key==='Enter'&&e.currentTarget.value.trim()){e.preventDefault();edited.current=false;onCommit?.(e.currentTarget.value.trim())}}}/><small>Manual ID — not verified by discovery. The connection checks it when you send.</small></>;
  // Failed discovery can retain stale options. Keep the editable recovery path visible.
@@ -46,7 +54,7 @@ export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,c
   {value&&!listed&&!pending&&<small role="status">Saved selection: {value} (not in the {listName})</small>}
   {pending&&!manual&&<input id={id} aria-label={label} value={value} disabled readOnly/>}
   {models.length>0&&<>{showFilter&&filter}<select id={manual?id+'-catalog':id} aria-label={manual?'Choose '+label.toLowerCase()+' from catalog':label} value={visibleModels.some(row=>row.id===value)?value:''} disabled={disabled} aria-busy={isRefreshing||undefined} data-action-pending={isRefreshing||undefined} data-action="view.update" onChange={e=>{if(e.target.value){onChange(e.target.value);onCommit?.(e.target.value)}}}>
-   <option value="">{compact||originNotice?'Choose a model…':'Choose a discovered model…'}</option>{visibleModels.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
+   <option value="">{compact||originNotice?'Choose a model…':'Choose a discovered model…'}</option>{trackModels.length>0?<>{visibleTracks.length>0&&<optgroup label="Track latest">{visibleTracks.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</optgroup>}{visibleConcrete.length>0&&<optgroup label="Specific versions">{visibleConcrete.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</optgroup>}</>:visibleModels.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
   </select></>}
   {allowManual&&manualFallback?input:!models.length&&<small role="status">{pending?'Loading model settings…':loading?'Loading provider models…':'Choose an available model, or review Advanced settings for an unverified exact ID.'}</small>}
   {compact&&<details className="a-model-details"><summary>Model details</summary><ModelOriginNotice entry={entry}/>{value&&<ModelPricing model={models.find(row=>row.id===value)}/>}<p>{allowManual&&<button type="button" className="a-link" disabled={disabled||manual} onClick={()=>setExactScope(scope)}>Enter an exact model ID</button>}</p></details>}
