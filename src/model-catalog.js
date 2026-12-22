@@ -23,7 +23,7 @@ export function familyTrackOptions(entry,provider=null){
   if(!id||!resolved||seen.has(id)||byId.has(id))continue;
   seen.add(id);
   const target=byId.get(resolved);
-  const {id:_id,name:_name,display_name:_dn,displayName:_dN,model:_m,...inherited}=target||{};
+  const {id:_id,value:_v,name:_name,display_name:_dn,displayName:_dN,model:_m,...inherited}=target||{};
   const label=typeof item.display_name==='string'&&item.display_name.trim()?item.display_name.trim():typeof item.displayName==='string'&&item.displayName.trim()?item.displayName.trim():id;
   tracks.push({
    ...inherited,
@@ -41,9 +41,8 @@ export function formatModelChoice(modelId,entry,provider=null){
  const match=familyTrackOptions(entry,provider).find(track=>track.id===modelId);
  return match?match.name:modelId;
 }
-function resolveRequestEfforts(metadata,row,model,models,seen){
- if(typeof model!=='string'||!model||seen.has(model))return null;
- seen.add(model);
+function directRequestEfforts(metadata,row,model,models){
+ if(typeof model!=='string'||!model)return null;
  const choices=metadata?.modelListInfo?.request_reasoning_efforts?.[model]??metadata?.providerMetadata?.modelListInfo?.request_reasoning_efforts?.[model]??row?.modelListInfo?.request_reasoning_efforts?.[model];
  if(Array.isArray(choices))return choices;
  const list=Array.isArray(models)?models:Array.isArray(row?.models)?row.models:null;
@@ -55,13 +54,19 @@ function resolveRequestEfforts(metadata,row,model,models,seen){
    if(valid.length>0)return valid;
   }
  }
- const rawTracks=metadata?.modelListInfo?.family_tracks??metadata?.providerMetadata?.modelListInfo?.family_tracks??row?.modelListInfo?.family_tracks;
- if(Array.isArray(rawTracks)){
-  const track=rawTracks.find(item=>item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.id==='string'&&item.id.trim()===model&&typeof item.resolved_model==='string'&&item.resolved_model.trim());
-  if(track)return resolveRequestEfforts(metadata,row,track.resolved_model.trim(),models,seen);
- }
  return null;
 }
 export function requestEfforts(metadata,row,model,models){
- return resolveRequestEfforts(metadata,row,model,models,new Set());
+ const direct=directRequestEfforts(metadata,row,model,models);
+ if(direct!==null)return direct;
+ if(typeof model!=='string'||!model)return null;
+ const rawTracks=metadata?.modelListInfo?.family_tracks??metadata?.providerMetadata?.modelListInfo?.family_tracks??row?.modelListInfo?.family_tracks;
+ if(Array.isArray(rawTracks)){
+  const track=rawTracks.find(item=>item&&typeof item==='object'&&!Array.isArray(item)&&typeof item.id==='string'&&item.id.trim()===model&&typeof item.resolved_model==='string'&&item.resolved_model.trim());
+  if(track){
+   const resolved=track.resolved_model.trim();
+   if(resolved!==model)return directRequestEfforts(metadata,row,resolved,models);
+  }
+ }
+ return null;
 }

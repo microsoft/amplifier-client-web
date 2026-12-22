@@ -338,3 +338,36 @@ test('Composer ModelControl stays concrete without family track options while st
   assert.equal(slider.props.max,4,'resolves all 5 efforts from acme-pro-3');
  }finally{await act(async()=>root?.unmount())}
 });
+
+test('requestEfforts is strictly single-hop and familyTrackOptions strips concrete value property',()=>{
+ const twoHop={
+  modelListInfo:{
+   family_tracks:[
+    {id:'a-*',display_name:'Track A',resolved_model:'b-*',source:'live'},
+    {id:'b-*',display_name:'Track B',resolved_model:'b-1',source:'live'},
+   ],
+  },
+ };
+ const models=[{id:'b-1',value:'b-1',display_name:'B1',defaults:{supported_reasoning_efforts:['high']}}];
+ assert.deepEqual(requestEfforts(twoHop,null,'b-*',models),['high'],'single hop resolves to concrete model');
+ assert.equal(requestEfforts(twoHop,null,'a-*',models),null,'two-hop track chain does not recurse, matching host');
+
+ const tracks=familyTrackOptions({models,metadata:twoHop});
+ const bTrack=tracks.find(t=>t.id==='b-*');
+ assert.ok(bTrack);
+ assert.equal('value' in bTrack,false,'concrete value property is stripped from track option');
+});
+
+test('ModelSelect omits pre-normalized track rows when includeFamilyTracks is false',async()=>{
+ const preNormalized=[
+  {id:'acme-pro-*',name:'Latest Acme Pro (acme-pro-3)',isFamilyTrack:true,resolvedModel:'acme-pro-3'},
+  {id:'acme-pro-3',name:'Acme Pro 3'},
+ ];
+ let root;
+ try{
+  await act(async()=>{root=create(React.createElement(ModelSelect,{id:'m',value:'',models:preNormalized,includeFamilyTracks:false,state:{view:{settingsFilters:{}}},act:()=>{},onChange:()=>{}}))});
+  const select=root.root.findByType('select');
+  assert.equal(select.findAllByType('optgroup').length,0,'no optgroups when includeFamilyTracks is false');
+  assert.deepEqual(select.findAllByType('option').map(o=>o.props.value),['','acme-pro-3']);
+ }finally{await act(async()=>root?.unmount())}
+});

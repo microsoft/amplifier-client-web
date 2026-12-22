@@ -20,7 +20,7 @@ export function ModelSelect({id,label='Model',value='',onChange,onCommit,entry,c
  const [exactScope,setExactScope]=useState(null),scope=id+':'+(key??'');
  if(identity.current!==key){edited.current=false;identity.current=key}
  const baseModels=modelOptions(entry?.models??provided??[]);
- const preTracks=baseModels.filter(row=>row.isFamilyTrack);
+ const preTracks=includeFamilyTracks?baseModels.filter(row=>row.isFamilyTrack):[];
  const concreteModels=baseModels.filter(row=>!row.isFamilyTrack);
  const extraTracks=includeFamilyTracks?familyTrackOptions(entry?{...entry,models:concreteModels}:provider?{models:concreteModels}:null,provider).filter(track=>!preTracks.some(existing=>existing.id===track.id)):[];
  const trackModels=[...preTracks,...extraTracks];
