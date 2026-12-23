@@ -116,11 +116,13 @@ export function SandboxSetup({act}){
  }
  const inspection=data?.inspection,unavailable=data&&(!data.supported||!data.package?.compatible);
  const desktop=data?.selected?.kind==='windows-desktop'||inspection?.choices.some(choice=>choice.settings?.kind==='windows-desktop');
- const isReachDtu=choice=>!!(choice.reachChannel&&choice.previewChannel&&choice.networkProxy);
+ const supportsReachDtuPreset=!desktop&&Array.isArray(data?.presets)&&data.presets.includes('ubuntu-reach-dtu');
+ const isProvisionedReachDtu=item=>Boolean(item&&item.reachChannel===true&&item.previewChannel===true&&item.networkProxy===true&&item.provisioned===true);
  const continuing=!!data?.operation?.canContinue,available=inspection?.choices.some(choice=>choice.available);
- const hasReachDtu=!!inspection?.choices.some(choice=>choice.available&&isReachDtu(choice)&&choice.provisioned!==false);
- const reachPreset=!desktop&&preset==='ubuntu-reach-dtu',prepare=!desktop&&(reachPreset?!hasReachDtu:!available);
- const setupArgs={...(prepare&&reachPreset?{preset}:{}),...(folder?{stateRoot:folder}:{})};
+ const hasReachDtu=!!inspection?.choices.some(choice=>choice.available&&isProvisionedReachDtu(choice));
+ const selectedPreset=continuing?(data?.operation?.request?.preset||preset):preset;
+ const reachPreset=supportsReachDtuPreset&&selectedPreset==='ubuntu-reach-dtu',prepare=!desktop&&(reachPreset?!hasReachDtu:!available);
+ const setupArgs={...(prepare&&reachPreset?{preset:selectedPreset}:{}),...(folder?{stateRoot:folder}:{})};
  const outcome=error||(!data?'Loading Sandbox settings…':unavailable?data.reason:working?data.operation.detail:continuing?'Continue setup to check or finish the original preparation.':data.operation?.state==='outcome_unknown'?'Couldn’t confirm the check. Refresh status.':data.operation?.state==='failed'?data.operation.detail:inspection?.prepared?'Ubuntu is prepared. Choose it for future work.':inspection&&!inspection.choices.length?'Set up Sandbox to prepare Ubuntu for this computer.':data.operation?.state==='completed'?'Availability checked.':'');
  return <section className="a-testing-section" aria-label="Sandbox setup"><h4>Sandbox</h4>
   <p>Run work in an isolated computer.</p>
@@ -128,14 +130,14 @@ export function SandboxSetup({act}){
   {desktop&&<p>Windows desktops are disposable. Network access is off. Closing a desktop discards its contents; it cannot be stopped and kept for later.</p>}
   {!desktop&&!available&&<p>On Mac and Linux, setup may download Ubuntu. Your current environment stays selected until you choose another.</p>}
   {outcome&&<p role={error||unavailable||['failed','outcome_unknown'].includes(data?.operation?.state)?'alert':'status'}>{outcome}</p>}
-  {data?.supported&&data.package?.compatible&&!desktop&&<>
-   <label className="a-field">Sandbox preset<select aria-label="Sandbox preset" value={preset} disabled={blocked||continuing} onChange={event=>setPreset(event.target.value)}><option value="ubuntu-command">Ubuntu command</option><option value="ubuntu-reach-dtu">Ubuntu + browser &amp; DTU</option></select></label>
-   {reachPreset&&<p>Downloads Ubuntu and runs a one-time setup VM to install browser automation and container tools.</p>}
+  {data?.supported&&data.package?.compatible&&supportsReachDtuPreset&&<>
+   <label className="a-field">Sandbox preset<select aria-label="Sandbox preset" value={selectedPreset} disabled={blocked||continuing} onChange={event=>setPreset(event.target.value)}><option value="ubuntu-command">Ubuntu command</option><option value="ubuntu-reach-dtu">Ubuntu + browser &amp; DTU</option></select></label>
+   {prepare&&reachPreset&&<p>Downloads Ubuntu and runs a one-time setup VM to install browser automation and container tools.</p>}
   </>}
   {data?.supported&&data.package?.compatible&&<button type="button" className="a-soft" disabled={blocked||(continuing&&!data.operation.request)} onClick={()=>continuing?run('setup',{},data.operation.request):run(prepare?'setup':'check',setupArgs)}>{continuing?'Continue setup':prepare?(reachPreset?'Prepare Ubuntu + browser & DTU':'Set up Sandbox'):'Check availability'}</button>}
   {inspection&&<ul>{inspection.choices.map(choice=>{const native=choice.settings?.kind==='windows-desktop';return <li key={choice.id}><strong>{native?choice.label:choice.baselineId}</strong><p>{native?`${choice.settings.memoryMb/1024} GiB memory · No network access`:`${choice.label} · revision ${choice.baselineRevision}`}</p>
     {choice.reasons.map((reason,index)=><p key={index}>{reason}</p>)}
-    <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>{native?`Use ${choice.label}`:`Use ${choice.baselineId} · revision ${choice.baselineRevision}${isReachDtu(choice)?' · Browser & DTU':''}`}</button>
+    <button type="button" className="a-soft" disabled={blocked||!choice.available} onClick={()=>run('select',{inspectionId:data.operation.id,candidateId:choice.id})}>{native?`Use ${choice.label}`:`Use ${choice.baselineId} · revision ${choice.baselineRevision}${isProvisionedReachDtu(choice)?' · Browser & DTU':''}`}</button>
    </li>})}</ul>}
   {(data?.selected||!!inspection?.choices.length)&&<p>Applies to new environments.</p>}
   {data&&<details><summary>Advanced</summary>
@@ -143,7 +145,7 @@ export function SandboxSetup({act}){
    <p>Folder: {inspection?.stateRoot||data.selected?.stateRoot||'Sandbox’s normal location'}</p>
    {data.selected&&<p>{data.selected.network==='none'?'Network access is off.':'Internet-only networking is selected.'}</p>}
    {inspection&&<><ul>{inspection.engines.map(engine=><li key={engine.name}>{engine.name}: {engine.installed&&engine.host_compatible?'Installed for this computer':'Not available on this computer'}</li>)}</ul><ul>{inspection.choices.map(choice=><li key={choice.id}>{choice.label}{choice.settings?.kind==='windows-desktop'?'':` · revision ${choice.baselineRevision}`}</li>)}</ul><p>Guest, desktop and application readiness have not been tested.</p></>}
-   <p>Availability checks may update Sandbox’s local records but never download images. Setup uses the fixed Ubuntu image and verified preparation files; it does not install engines, change system permissions or start a guest.</p>
+   <p>Availability checks may update Sandbox’s local records but never download images. {prepare&&reachPreset?'Setup uses the fixed Ubuntu image and runs a one-time setup VM to install browser automation and container tools; it does not install engines or change system permissions.':'Setup uses the fixed Ubuntu image and verified preparation files; it does not install engines, change system permissions or start a guest.'}</p>
    {data.supported&&data.package?.compatible&&<><p>Use an existing private folder, or leave this empty for the selected folder or normal location. No files are moved.</p>
     <label className="a-field">Existing Sandbox folder<input value={folder} disabled={blocked} onChange={event=>setFolder(event.target.value)} placeholder="Use the normal Sandbox location"/></label>
     <button type="button" className="a-soft" disabled={blocked||continuing} onClick={()=>run('check',folder?{stateRoot:folder}:{})}>Check availability only</button>
