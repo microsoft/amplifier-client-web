@@ -2,7 +2,7 @@ import {RecallSettings} from './recall';
 import {MaintenanceSettings} from './maintenance';
 import {ChatFileAccess} from './chat-file-access';
 import {AccessMode} from './access-mode';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
 import {ArrowLeft,ChevronRight} from 'lucide-react';
 import {ConversationName,ConversationDetails,ConversationFailure} from './conversation-controls';
 import {ConversationUsage} from './conversation-usage.jsx';
@@ -75,6 +75,29 @@ function ErrorFeedback({state,act}){
  const [opened,setOpened]=useState(false);
  return <details onToggle={event=>setOpened(event.currentTarget.open)}><summary>Report this problem</summary><p>Describe what happened here. Diagnostics are optional; nothing is submitted until you choose a delivery action.</p>{opened&&<FeedbackPanel state={state} act={act} open={opened}/>}</details>;
 }
+function DeepWebChecks({session,act}){
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const generation=useRef(0),alive=useRef(true),inFlight=useRef(false);
+ const titleId=useId(),helpId=useId();
+ useEffect(()=>{alive.current=true;inFlight.current=false;setBusy(false);setError('');return()=>{alive.current=false;inFlight.current=false;generation.current++}},[session.id]);
+ const checked=Boolean(session.deepVerificationAuthorized);
+ const toggle=async event=>{
+  if(inFlight.current)return;
+  const current=++generation.current,authorized=typeof event?.target?.checked==='boolean'?event.target.checked:!checked;
+  inFlight.current=true;setBusy(true);setError('');
+  try{
+   const result=await act('verification.authorize',{sessionId:session.id,authorized});
+   if(!alive.current||current!==generation.current)return;
+   if(!result?.accepted)throw Error(result?.error||'Could not update deep web checks.');
+  }catch(e){if(alive.current&&current===generation.current)setError(e.message||'Could not update deep web checks.')}
+  finally{if(current===generation.current){inFlight.current=false;if(alive.current)setBusy(false)}}
+ };
+ return <section className="a-settings-section" aria-labelledby={titleId}>
+  <label className="a-inline-checkbox"><input type="checkbox" aria-label="Deep web checks" aria-describedby={helpId} checked={checked} disabled={busy} data-action="verification.authorize" onChange={toggle}/><strong id={titleId}>Deep web checks</strong></label>
+  <p id={helpId} className="a-caption">Allow Amplifier to spend extra model turns interactively checking web deliverables in this chat.</p>
+  {error&&<p role="alert">{error}</p>}
+ </section>;
+}
 // Keep already opened forms mounted while navigating within Chat. This preserves
 // unsaved local edits without opening or loading controls the user has not visited.
 export function ChatPages({page,state,session,act,dispatch=act,open,working,computerControls,questionReviewState,onRecoveryAllowance}){
@@ -105,7 +128,7 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
   {show('chat-share')&&<div hidden={page!=='chat-share'}><details open><summary>Save to a file</summary><ConversationExport session={session} state={state} act={act}/></details><details><summary>Share a copy</summary><ConversationSharing session={session} state={state} act={act}/></details></div>}
   {show('chat-help')&&<div hidden={page!=='chat-help'}><Help state={state} act={act} open={open}/></div>}
   {show('chat-memory')&&<div hidden={page!=='chat-memory'}><RecallSettings session={session} act={act}/></div>}
-  {show('chat-write-files')&&<div hidden={page!=='chat-write-files'}><AccessMode key={'access-'+session.id} session={session} act={act}/><details><summary>File restrictions when asking for permission</summary><ChatFileAccess key={session.id} state={state} session={session} act={act}/></details></div>}
+  {show('chat-write-files')&&<div hidden={page!=='chat-write-files'}><AccessMode key={'access-'+session.id} session={session} act={act}/>{session?.id&&!session?.externalAgent&&session?.draft!==true&&<DeepWebChecks key={'deep-checks-'+session.id} session={session} act={act}/>}<details><summary>File restrictions when asking for permission</summary><ChatFileAccess key={session.id} state={state} session={session} act={act}/></details></div>}
   {show('chat-files')&&<div hidden={page!=='chat-files'}><p>Shared by chats in this workspace. To change only this chat, use <button type="button" className="a-link" onClick={()=>open('chat-write-files')}>Access &amp; approvals</button>.</p><SettingsPageContext.Provider value="permissions"><MaintenanceSettings state={state} act={act} projectOnly/></SettingsPageContext.Provider></div>}
   {page==='chat-advanced'&&<nav className="a-chat-destinations" aria-label="Advanced chat options"><button type="button" onClick={()=>open('chat-memory')}>Memory &amp; past work<ChevronRight/></button><button type="button" onClick={()=>open('chat-write-files')}>Access &amp; approvals<ChevronRight/></button><button type="button" onClick={()=>open('chat-files')}>Project file access<ChevronRight/></button>{groups.map(([id,title,description])=><button type="button" key={id} onClick={()=>open(id)}><span><strong>{title}</strong><small>{description}</small></span><ChevronRight/></button>)}</nav>}
   {groups.filter(row=>runtimeSeen.current.has(row[0])).map(activeGroup=><div key={activeGroup[0]} hidden={group?.[0]!==activeGroup[0]}>{back}{page==='runtime'&&<h3>{activeGroup[1]}</h3>}<ScheduleVisibilityContext.Provider value={group?.[0]===activeGroup[0]}><RuntimeSettings state={state} session={session} act={act} scheduleAct={dispatch} group={activeGroup[3]} computerControls={computerControls} extras={<>
