@@ -1,6 +1,8 @@
 // "Create full backup" while the read that Backup and repair sends by itself
 // is still in flight. The host's page-wide phase is working for that read, and
-// a press on the button must still start the backup.
+// a press on the button must still start the backup. The button also stays
+// where it is when the read ends: the repair section, which changes height
+// then, is below it.
 // The real Settings shell and page in Chromium over an in-memory view
 // producer. No host, no file, no saved effect.
 import assert from 'node:assert/strict';
@@ -84,6 +86,9 @@ try{
    await expect.poll(()=>tab.evaluate(()=>window.phase())).toBe('working:maintenance.repairInfo');
    assert.equal(await count(tab,'maintenance.repairInfo'),1,'the page reads once');
    await expect(button).toBeEnabled();await expect(button).not.toHaveAttribute('aria-busy','true');
+   // The page slides in. Read the button's place once that has ended.
+   await tab.evaluate(()=>Promise.all(document.getAnimations().filter(animation=>animation.effect?.getComputedTiming().iterations!==Infinity).map(animation=>animation.finished)));
+   const place=await button.boundingBox();
    if(mode==='keyboard'){await button.focus();await expect(button).toBeFocused();await button.press('Enter')}
    else if(mode==='touch')await button.tap();
    else await button.click();
@@ -95,6 +100,10 @@ try{
    await expect(button).toBeEnabled();await expect(button).not.toHaveAttribute('aria-busy','true');
    await tab.evaluate(()=>window.endRead());
    await expect(checking).toHaveCount(0);await expect(surface).toContainText('Fixture computer');
+   // The repair section is taller now. A press that was on its way to the
+   // button's earlier place must still find the button there.
+   const now=await button.boundingBox();
+   assert.deepEqual(now,place,'the button stays in place when the repair information arrives: it moved '+(now.y-place.y)+' px down');
    await expect(button).toBeEnabled();
    assert.equal(await count(tab,'maintenance.backup'),1,'one press, one backup');
    assert.equal(await count(tab,'maintenance.repairInfo'),1,'the page read once');
