@@ -153,6 +153,8 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const manualCheckRef=React.useRef(null);
  const serverCheckingRef=React.useRef(false);
  serverCheckingRef.current=updates.phase==='checking'||!!updates.applicationCheckPending;
+ const localActionRef=React.useRef('');
+ localActionRef.current=localAction;
  const [confirmedCheckAt,setConfirmedCheckAt]=React.useState(null);
  const [quickDiagNotice,setQuickDiagNotice]=React.useState('');
  React.useEffect(()=>{
@@ -176,15 +178,26 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
   return()=>clearTimeout(timer);
  },[localAction]);
  React.useEffect(()=>{
-  if(confirmedCheckAt!==null&&(updates.lastCheck!==confirmedCheckAt||overview.tone!=='ready')){
+  const confirmable=overview.tone==='ready'||overview.tone==='neutral';
+  if(confirmedCheckAt!==null&&(updates.lastCheck!==confirmedCheckAt||!confirmable)){
    setConfirmedCheckAt(null);
   }
   const armed=manualCheckRef.current;
-  if(armed&&updates.lastCheck&&updates.lastCheck!==armed.lastCheck){
-   manualCheckRef.current=null;
-   if(overview.tone==='ready')setConfirmedCheckAt(updates.lastCheck);
+  if(!armed)return;
+  if(Number.isFinite(updates.lastCheck)&&updates.lastCheck>armed.lastCheck){
+   if(armed.accepted){
+    manualCheckRef.current=null;
+    if(confirmable)setConfirmedCheckAt(updates.lastCheck);
+   }else if(armed.candidateCheckAt===null){
+    armed.candidateCheckAt=updates.lastCheck;
+    armed.candidateTone=overview.tone;
+   }
+   return;
   }
- },[updates.lastCheck,overview.tone,confirmedCheckAt]);
+  if(localAction!=='check'&&!serverCheckingRef.current&&armed.accepted){
+   manualCheckRef.current=null;
+  }
+ },[updates.lastCheck,updates.phase,updates.applicationCheckPending,localAction,overview.tone,confirmedCheckAt]);
  React.useEffect(()=>{
   if(confirmedCheckAt===null)return;
   const timer=setTimeout(()=>setConfirmedCheckAt(null),60000);
@@ -199,14 +212,38 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  }
  async function triggerCheck(){
   const start=actionStart.current={phase:updates.phase,lastCheck:updates.lastCheck,lastAttempt:updates.lastAttempt,observed:false};
-  manualCheckRef.current={lastCheck:updates.lastCheck};
+  const armed=manualCheckRef.current={lastCheck:Number.isFinite(updates.lastCheck)?updates.lastCheck:0,accepted:false,candidateCheckAt:null,candidateTone:null};
   setConfirmedCheckAt(null);
+  localActionRef.current='check';
   setLocalAction('check');
   if(native&&nativeUpdates?.canCheckSilently===true&&!native.pending)void native.perform('update-check-silent');
   try{
    const receipt=await act('updates.check');
-   if(actionStart.current===start&&!receipt?.accepted){manualCheckRef.current=null;setLocalAction('')}
-  }catch(error){if(actionStart.current===start){manualCheckRef.current=null;setLocalAction('')}throw error}
+   if(actionStart.current===start){
+    if(!receipt?.accepted){
+     if(manualCheckRef.current===armed)manualCheckRef.current=null;
+     setConfirmedCheckAt(null);
+     setLocalAction('');
+    }else if(manualCheckRef.current===armed){
+     if(armed.candidateCheckAt!==null){
+      const {candidateCheckAt,candidateTone}=armed;
+      manualCheckRef.current=null;
+      if(candidateTone==='ready'||candidateTone==='neutral')setConfirmedCheckAt(candidateCheckAt);
+     }else if(localActionRef.current!=='check'&&!serverCheckingRef.current){
+      manualCheckRef.current=null;
+     }else{
+      armed.accepted=true;
+     }
+    }
+   }
+  }catch(error){
+   if(actionStart.current===start){
+    if(manualCheckRef.current===armed)manualCheckRef.current=null;
+    setConfirmedCheckAt(null);
+    setLocalAction('');
+   }
+   throw error;
+  }
  }
  async function triggerInstall(){
   const start=actionStart.current={phase:updates.phase,lastAttempt:updates.lastAttempt};
@@ -257,7 +294,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const checkLabel=updates.applicationCheckPending||localAction==='check'||nativeChecking?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':'Finishing update\u2026'):pending?'Waiting for update\u2026':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
  const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName,native?.pending||'');
  const downloadProgress=downloadProgressView(updates);
- const checkConfirmed=confirmedCheckAt!==null&&updates.lastCheck===confirmedCheckAt&&overview.tone==='ready'&&!isProcessing;
+ const checkConfirmed=confirmedCheckAt!==null&&updates.lastCheck===confirmedCheckAt&&(overview.tone==='ready'||overview.tone==='neutral')&&!isProcessing;
  const currentSummary=<div ref={statusRef} className="a-app-update a-update-hero" data-tone={heroTone} data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
    {deviceHeading&&<p className="a-update-hero-device">{deviceHeading}</p>}
    <div className="a-update-overall">{heroTone==='error'?<AlertCircle/>:heroTone==='ready'?<Check/>:heroTone==='available'?<ArrowUpCircle/>:isProcessing?<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>:<Clock3/>}<div><h4>{heroTitle}</h4><p id="update-action-status">{heroDetail}</p></div></div>

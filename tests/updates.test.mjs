@@ -1498,5 +1498,45 @@ test('manual check shows Checked just now only after a real ready completion, an
   assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
   await renderAct(async()=>{root.update(mount(ready(106)))});
   assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  // A server check that fails without advancing lastCheck disarms and does not confirm a later background check.
+  await renderAct(async()=>{await root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+  await renderAct(async()=>{root.update(mount({phase:'checking',lastCheck:106,currentStatus:hostStatus('working','Checking for updates','Checking\u2026')}))});
+  await renderAct(async()=>{root.update(mount({phase:'error',lastCheck:106,error:'Network error.',currentStatus:hostStatus('action-required','Update could not finish','Network error.','diagnostics')}))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  await renderAct(async()=>{root.update(mount(ready(107)))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  // An older timestamp never confirms as a fresh result.
+  await renderAct(async()=>{await root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+  await renderAct(async()=>{root.update(mount(ready(105)))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  // Neutral up-to-date states (e.g. custom components kept) also confirm on manual check.
+  const neutral=lastCheck=>({phase:'checked',lastCheck,currentStatus:hostStatus('unchecked','Application is up to date','Custom components are kept separately.')});
+  await renderAct(async()=>{root.update(mount(neutral(107)))});
+  await renderAct(async()=>{await root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+  await renderAct(async()=>{root.update(mount(neutral(108)))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,1);
  }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('manual check confirmation waits for receipt acceptance and clears on deferred rejection or throw',async()=>{
+ const ready=lastCheck=>({phase:'checked',lastCheck,currentStatus:hostStatus('current','You\u2019re up to date','Amplifier is ready.')});
+ for(const outcome of ['accepted','rejected','thrown']){
+  let root,resolveAct,rejectAct;
+  const act=()=>new Promise((resolve,reject)=>{resolveAct=resolve;rejectAct=reject});
+  const mount=updates=>React.createElement(UpdateSettings,{state:state(updates),act});
+  try{
+   await renderAct(async()=>{root=create(mount(ready(200)))});
+   let pending;
+   await renderAct(async()=>{pending=root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+   // Fresh ready state arrives BEFORE the action receipt resolves.
+   await renderAct(async()=>{root.update(mount(ready(201)))});
+   assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0,'Must not confirm before receipt arrives');
+   await renderAct(async()=>{
+    if(outcome==='accepted'){resolveAct({accepted:true});await pending}
+    else if(outcome==='rejected'){resolveAct({accepted:false});await pending}
+    else{rejectAct(Error('Offline'));await assert.rejects(pending,/Offline/)}
+   });
+   assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,outcome==='accepted'?1:0,outcome);
+  }finally{await renderAct(async()=>root?.unmount())}
+ }
 });
