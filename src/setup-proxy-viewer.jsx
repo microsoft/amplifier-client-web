@@ -6,7 +6,7 @@ const VALID_REDACTED_PATH=/^\/[A-Za-z0-9._~/%:+=-]*$/;
 
 export function isValidRedactedPath(value){
  return typeof value==='string'&&value.startsWith('/')&&!value.startsWith('//')
-  &&!value.includes('..')&&VALID_REDACTED_PATH.test(value);
+  &&!value.includes('..')&&!/%2e/i.test(value)&&VALID_REDACTED_PATH.test(value);
 }
 
 function safeHttpsRedirect(rawUrl){
@@ -36,25 +36,35 @@ export function SetupProxyViewer({canvas,act,dispatch}){
  const [keepingOpen,setKeepingOpen]=useState(false);
  const [ending,setEnding]=useState(false);
  const [error,setError]=useState('');
- const [notice,setNotice]=useState('');
+ const [extensionNotice,setExtensionNotice]=useState('');
+ const [endNotice,setEndNotice]=useState('');
  const [redirect,setRedirect]=useState(null);
  const mounted=useRef(true);
- const generation=useRef(0);
+ const requestGen=useRef(0);
+ const keepOpenGen=useRef(0);
+ const activeRef=useRef(false);
  const invoke=dispatch||act;
 
  const effectiveState=latchedState||hostState;
  const active=effectiveState==='active'&&!!requestId;
+ activeRef.current=active;
 
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
 
  useEffect(()=>{
-  generation.current+=1;
-  setLatchedState(null);setConfirmedExpiresAt(null);setRedirect(null);setError('');setNotice('');
+  requestGen.current+=1;
+  keepOpenGen.current+=1;
+  setLatchedState(null);setConfirmedExpiresAt(null);setRedirect(null);
+  setError('');setExtensionNotice('');setEndNotice('');
   setKeepingOpen(false);setEnding(false);
  },[requestId]);
 
  useEffect(()=>{
-  if(!active)setRedirect(null);
+  if(!active){
+   keepOpenGen.current+=1;
+   setRedirect(null);
+   setExtensionNotice('');
+  }
  },[active]);
 
  useEffect(()=>{
@@ -62,7 +72,7 @@ export function SetupProxyViewer({canvas,act,dispatch}){
   const onMessage=event=>{
    if(!frameRef.current||event.source!==frameRef.current.contentWindow)return;
    const expectedOrigin=window.location?.origin;
-   if(event.origin!=='null'&&(!expectedOrigin||event.origin!==expectedOrigin))return;
+   if(!expectedOrigin||event.origin!==expectedOrigin)return;
    const data=event.data;
    if(!data||data.type!=='setup-proxy-redirect'||data.requestId!==requestId)return;
    const safe=safeHttpsRedirect(data.url);
@@ -75,43 +85,49 @@ export function SetupProxyViewer({canvas,act,dispatch}){
 
  const keepOpen=async()=>{
   if(!active||keepingOpen||ending||!invoke)return;
-  const gen=generation.current;
-  setKeepingOpen(true);setError('');setNotice('');
+  const rGen=requestGen.current,kGen=keepOpenGen.current;
+  setKeepingOpen(true);setError('');setExtensionNotice('');
   try{
    const res=await invoke('setupProxy.keepOpen',{...(sessionId?{sessionId}:{}),requestId});
-   if(!mounted.current||generation.current!==gen)return;
+   if(!mounted.current||requestGen.current!==rGen||keepOpenGen.current!==kGen||!activeRef.current)return;
    if(res?.accepted!==true||res?.result?.state!=='active'){
     throw Error(res?.error||'Could not confirm session extension.');
    }
    const nextExp=typeof res.expiresAt==='number'&&Number.isFinite(res.expiresAt)?res.expiresAt:null;
    if(nextExp!==null)setConfirmedExpiresAt(nextExp);
    const expText=nextExp!==null?` until ${new Date(nextExp*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}`:'';
-   setNotice(`Session extended${expText}.`);
+   setExtensionNotice(`Session extended${expText}.`);
   }catch(e){
-   if(mounted.current&&generation.current===gen)setError(e.message);
+   if(mounted.current&&requestGen.current===rGen&&keepOpenGen.current===kGen&&activeRef.current)setError(e.message);
   }finally{
-   if(mounted.current&&generation.current===gen)setKeepingOpen(false);
+   if(mounted.current&&requestGen.current===rGen)setKeepingOpen(false);
   }
  };
 
  const endSetup=async()=>{
   if(!requestId||ending||!invoke)return;
-  const gen=generation.current;
-  setEnding(true);setError('');setNotice('');
+  const rGen=requestGen.current;
+  keepOpenGen.current+=1;
+  setEnding(true);setError('');setExtensionNotice('');setEndNotice('');
   try{
    const res=await invoke('setupProxy.end',{...(sessionId?{sessionId}:{}),requestId});
-   if(!mounted.current||generation.current!==gen)return;
+   if(!mounted.current||requestGen.current!==rGen)return;
    const returnedState=typeof res?.result?.state==='string'?res.result.state:'';
    if(res?.accepted!==true||!['ended','expired','unavailable','declined'].includes(returnedState)){
     throw Error(res?.error||'Could not confirm that the setup session ended.');
    }
+   keepOpenGen.current+=1;
    setLatchedState(returnedState);
    setRedirect(null);
-   setNotice('Setup session ended.');
+   setExtensionNotice('');
+   setEndNotice(returnedState==='ended'?'Setup session ended.'
+    :returnedState==='expired'?'Setup session had already expired.'
+    :returnedState==='declined'?'Setup session was declined.'
+    :'Local setup session is unavailable.');
   }catch(e){
-   if(mounted.current&&generation.current===gen)setError(e.message);
+   if(mounted.current&&requestGen.current===rGen)setError(e.message);
   }finally{
-   if(mounted.current&&generation.current===gen)setEnding(false);
+   if(mounted.current&&requestGen.current===rGen)setEnding(false);
   }
  };
 
@@ -159,12 +175,13 @@ export function SetupProxyViewer({canvas,act,dispatch}){
     :<span>A redirect to a disallowed or non-HTTPS destination was blocked.</span>}
    <button type="button" className="a-link" onClick={()=>setRedirect(null)}>Dismiss</button>
   </div>}
-  {notice&&<p role="status" style={{margin:0,padding:'8px 14px'}}>{notice}</p>}
+  {active&&extensionNotice&&<p role="status" style={{margin:0,padding:'8px 14px'}}>{extensionNotice}</p>}
+  {endNotice&&<p role="status" style={{margin:0,padding:'8px 14px'}}>{endNotice}</p>}
   {error&&<p role="alert" style={{margin:0,padding:'8px 14px'}}>{error}</p>}
   {active
    ?<iframe ref={frameRef} className="a-setup-proxy-frame" data-part="setup-proxy-frame"
      title="Local setup page — not Amplifier" src={frameUrl}
-     sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer"
+     sandbox="allow-scripts allow-forms allow-same-origin" referrerPolicy="no-referrer"
      style={{flex:1,width:'100%',minHeight:'420px',border:0,background:'#fff'}}/>
    :<div className="a-setup-proxy-ended" data-part="setup-proxy-ended" role="status" style={{padding:'20px 16px'}}>
      <p><strong>{statusHeading}</strong></p>

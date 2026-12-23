@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {isValidRedactedPath} from './setup-proxy-viewer';
 import {Check} from 'lucide-react';
 import {InteractionCard,InteractionNote} from './interaction-card.jsx';
 
@@ -257,14 +258,8 @@ function safeLoopbackDirectUrl(rawUrl,expectedHost,expectedPort,expectedScheme){
  }catch{return null}
 }
 
-const VALID_REDACTED_SETUP_PATH=/^\/[A-Za-z0-9._~/%:+=-]*$/;
-function isValidRedactedSetupPath(value){
- return typeof value==='string'&&value.startsWith('/')&&!value.startsWith('//')
-  &&!value.includes('..')&&VALID_REDACTED_SETUP_PATH.test(value);
-}
-
 function formatTtl(seconds){
- const whole=Math.floor(seconds);
+ const whole=Math.max(1,Math.floor(seconds));
  if(whole<60)return `${whole} ${whole===1?'second':'seconds'}`;
  const mins=Math.floor(whole/60),rem=whole%60;
  const minPart=`${mins} ${mins===1?'minute':'minutes'}`;
@@ -278,8 +273,8 @@ function SetupProxyApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
  const validHost=proxy?.targetHost==='127.0.0.1'||proxy?.targetHost==='::1';
  const validPort=Number.isInteger(proxy?.targetPort)&&proxy.targetPort>=1&&proxy.targetPort<=65535;
  const validScheme=proxy?.scheme==='http'||proxy?.scheme==='https';
- const validTtl=typeof proxy?.ttlSeconds==='number'&&Number.isFinite(proxy.ttlSeconds)&&proxy.ttlSeconds>0&&proxy.ttlSeconds<=7200;
- const validPath=isValidRedactedSetupPath(proxy?.initialPath);
+ const validTtl=typeof proxy?.ttlSeconds==='number'&&Number.isFinite(proxy.ttlSeconds)&&proxy.ttlSeconds>=1&&proxy.ttlSeconds<=7200;
+ const validPath=isValidRedactedPath(proxy?.initialPath);
  const valid=hasHash&&!!proxy&&validHost&&validPort&&validScheme&&validTtl&&validPath
   &&nonEmpty(proxy.label)&&nonEmpty(proxy.purpose)&&proxy.providedByAssistant===true;
  const [busy,setBusy]=useState(false),[pendingDecision,setPendingDecision]=useState(''),[submitted,setSubmitted]=useState(false),[outcome,setOutcome]=useState(''),[error,setError]=useState('');

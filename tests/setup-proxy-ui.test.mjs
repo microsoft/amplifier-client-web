@@ -110,6 +110,8 @@ test('SetupProxyApprovalCard fails closed on missing hash, non-loopback host, ma
   ['path without leading slash',makeApproval({setupProxy:{...base.setupProxy,initialPath:'setup'}})],
   ['protocol-relative path',makeApproval({setupProxy:{...base.setupProxy,initialPath:'//evil.example/setup'}})],
   ['path with traversal',makeApproval({setupProxy:{...base.setupProxy,initialPath:'/setup/../admin'}})],
+  ['path with encoded traversal',makeApproval({setupProxy:{...base.setupProxy,initialPath:'/setup/%2e%2e/admin'}})],
+  ['path with control char',makeApproval({setupProxy:{...base.setupProxy,initialPath:'/setup\x07'}})],
  ];
  for(const [label,item] of broken){
   const calls=[];let root;
@@ -151,7 +153,7 @@ test('SetupProxyViewer sets sandbox/referrerPolicy, binds keepOpen/end responses
  try{
   const iframe=root.root.findByType('iframe');
   assert.match(iframe.props.src,/\/api\/setup-proxy\/req-setup-1\/frame/);
-  assert.equal(iframe.props.sandbox,'allow-scripts allow-forms');
+  assert.equal(iframe.props.sandbox,'allow-scripts allow-forms allow-same-origin');
   assert.equal(iframe.props.referrerPolicy,'no-referrer');
 
   const keepBtn=root.root.find(el=>el.type==='button'&&el.props['data-action']==='setupProxy.keepOpen');
@@ -181,11 +183,39 @@ test('SetupProxyViewer sets sandbox/referrerPolicy, binds keepOpen/end responses
    else assert.doesNotMatch(text,/cookie jar have been destroyed/i,`state ${st} must not falsely claim destruction`);
   }
 
-  // Non-loopback host or query-bearing path never renders in banner
-  await act(async()=>{root.update(React.createElement(SetupProxyViewer,{canvas:{...activeCanvas,setupProxy:{...activeCanvas.setupProxy,requestId:'req-bad-disp',targetHost:'10.0.0.5',initialPath:'/setup?secret=1'}},dispatch:responder}))});
-  const badText=JSON.stringify(root.toJSON());
-  assert.doesNotMatch(badText,/10\.0\.0\.5/);
-  assert.doesNotMatch(badText,/secret=1/);
+  // Independently verify viewer filters invalid path even with a valid loopback host, and filters non-loopback host
+  await act(async()=>{root.update(React.createElement(SetupProxyViewer,{canvas:{...activeCanvas,setupProxy:{...activeCanvas.setupProxy,requestId:'req-bad-path',targetHost:'127.0.0.1',initialPath:'/setup?secret=1'}},dispatch:responder}))});
+  assert.doesNotMatch(JSON.stringify(root.toJSON()),/secret=1/);
+  await act(async()=>{root.update(React.createElement(SetupProxyViewer,{canvas:{...activeCanvas,setupProxy:{...activeCanvas.setupProxy,requestId:'req-bad-host',targetHost:'10.0.0.5',initialPath:'/setup'}},dispatch:responder}))});
+  assert.doesNotMatch(JSON.stringify(root.toJSON()),/10\.0\.0\.5/);
+ }finally{await act(async()=>root.unmount())}
+});
+
+test('SetupProxyViewer invalidates stale Keep open responses after End setup, expiry, or request replacement',async()=>{
+ let resolveKeep,resolveEnd;
+ const keepPromise=new Promise(r=>{resolveKeep=r});
+ const endPromise=new Promise(r=>{resolveEnd=r});
+ const activeCanvas={
+  id:'setup-proxy:req-race',kind:'setup-proxy',sessionId:'chat-1',
+  setupProxy:{requestId:'req-race',state:'active',targetHost:'127.0.0.1',targetPort:39791,scheme:'http',initialPath:'/setup',expiresAt:1800000900},
+ };
+ const responder=async(action)=>action==='setupProxy.keepOpen'?keepPromise:endPromise;
+ let root;
+ await act(async()=>{root=create(React.createElement(SetupProxyViewer,{canvas:activeCanvas,dispatch:responder}))});
+ try{
+  const keepBtn=root.root.find(el=>el.type==='button'&&el.props['data-action']==='setupProxy.keepOpen');
+  const endBtn=root.root.find(el=>el.type==='button'&&el.props['data-action']==='setupProxy.end');
+  let pKeep,pEnd;
+  await act(async()=>{pKeep=keepBtn.props.onClick()});
+  assert.equal(endBtn.props.disabled,false,'End setup remains enabled while Keep open is in flight');
+  await act(async()=>{pEnd=endBtn.props.onClick()});
+  await act(async()=>{resolveEnd({accepted:true,result:{state:'ended'}});await pEnd});
+  // Late Keep open resolves with 'active' AFTER session ended -> MUST NOT show "Session extended"!
+  await act(async()=>{resolveKeep({accepted:true,result:{state:'active'},expiresAt:1800001800});await pKeep});
+  const text=JSON.stringify(root.toJSON());
+  assert.doesNotMatch(text,/Session extended/);
+  assert.match(text,/Setup session ended/);
+  assert.equal(root.root.findAllByType('iframe').length,0);
  }finally{await act(async()=>root.unmount())}
 });
 
@@ -207,21 +237,22 @@ test('SetupProxyViewer intercepts external https redirect strictly from own fram
  let root;
  try{
   await act(async()=>{root=create(React.createElement(SetupProxyViewer,{canvas:activeCanvas,dispatch:async()=>({accepted:true})}),{createNodeMock:el=>el.type==='iframe'?{contentWindow:fakeWin}:null})});
-  // Ignore wrong source, wrong origin, wrong requestId
-  await act(async()=>listeners[0]({source:{},origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  // Ignore wrong source, opaque/wrong origin, wrong requestId
+  await act(async()=>listeners[0]({source:{},origin:'https://amplifier.test',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
   await act(async()=>listeners[0]({source:fakeWin,origin:'https://evil.example',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
-  await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'other-req',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  await act(async()=>listeners[0]({source:fakeWin,origin:'https://amplifier.test',data:{type:'setup-proxy-redirect',requestId:'other-req',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
   assert.equal(root.root.findAll(el=>el.props['data-part']==='setup-proxy-redirect').length,0);
 
-  // Accept valid https redirect from opaque-origin frame
-  await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  // Accept valid https redirect from same-origin outer frame
+  await act(async()=>listeners[0]({source:fakeWin,origin:'https://amplifier.test',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
   const link=root.root.find(el=>el.type==='a'&&el.props['data-part']==='setup-proxy-continue-link');
   assert.equal(link.props.href,'https://accounts.google.com/o/oauth2/v2/auth');
   assert.equal(link.props.rel,'noopener noreferrer');
 
   // Block javascript:, http:, and userinfo URLs — and NEVER echo untrusted data.origin text!
   for(const bad of ['javascript:alert(1)','http://example.com/setup','https://user:pass@example.com/auth']){
-   await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',origin:'Amplifier Phishing Banner',url:bad}}));
+   await act(async()=>listeners[0]({source:fakeWin,origin:'https://amplifier.test',data:{type:'setup-proxy-redirect',requestId:'req-redir',origin:'Amplifier Phishing Banner',url:bad}}));
    assert.equal(root.root.findAll(el=>el.type==='a').length,0);
    const txt=JSON.stringify(root.toJSON());
    assert.doesNotMatch(txt,/Amplifier Phishing Banner/);
@@ -229,7 +260,7 @@ test('SetupProxyViewer intercepts external https redirect strictly from own fram
   }
 
   // Re-trigger valid redirect, then transition to expired -> Continue at link MUST disappear!
-  await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  await act(async()=>listeners[0]({source:fakeWin,origin:'https://amplifier.test',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
   assert.equal(root.root.findAll(el=>el.props['data-part']==='setup-proxy-continue-link').length,1);
   await act(async()=>{root.update(React.createElement(SetupProxyViewer,{canvas:{...activeCanvas,setupProxy:{...activeCanvas.setupProxy,state:'expired'}},dispatch:async()=>({accepted:true})}))});
   assert.equal(root.root.findAll(el=>el.props['data-part']==='setup-proxy-redirect').length,0);
