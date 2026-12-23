@@ -220,12 +220,12 @@ export function ComputerDialogs(){
    <Handoff value={c.handoff} integrated={c.integrated}/>
   </>:<>
    {(c.report.devices||[]).length===0&&<p>Connect a computer to use its browser or apps.</p>}
-   {(c.report.devices||[]).map(device=><div key={device.id} className="a-computer-choice">
-    <button type="button" className="a-computer-row" disabled={!!c.pending||device.state==='offline'} onClick={()=>select(device.id)}><Monitor aria-hidden="true"/><span><strong>{device.name}</strong><small>{stateLabel(device.state)} · {accessLabel(device.accessMode)}</small></span>{c.report.selected?.deviceId===device.id&&<span className="a-caption">Selected</span>}</button>
+   {(c.report.devices||[]).map(device=>{const isSelected=c.report.selected?.deviceId===device.id&&!c.report.selected?.defaultResolved,isDefault=c.report.clientDefaultDeviceId===device.id;return <div key={device.id} className="a-computer-choice">
+    <button type="button" className="a-computer-row" disabled={!!c.pending||device.state==='offline'} onClick={()=>select(device.id)}><Monitor aria-hidden="true"/><span><strong>{device.name}</strong><small>{stateLabel(device.state)} · {accessLabel(device.accessMode)}</small></span>{(isSelected||isDefault)&&<span className="a-caption">{isSelected&&isDefault?'Selected · Default for this browser':isSelected?'Selected':'Default for this browser'}</span>}</button>
     {device.state!=='offline'&&<button type="button" className="a-link" aria-expanded={expanded===device.id} onClick={()=>setExpanded(expanded===device.id?null:device.id)}>Choose a window or tab</button>}
     {device.state!=='ready'&&<button type="button" className="a-link" disabled={!!c.pending} onClick={async()=>{c.show('connect');await c.run('connect',{deviceId:device.id})}}>{device.state==='offline'?'Connect':'Finish setup'}</button>}
     {expanded===device.id&&<Targets deviceId={device.id} onSelect={target=>select(device.id,target)}/>}
-   </div>)}
+   </div>})}
    <button type="button" className="a-soft" onClick={()=>c.show('connect')}>Connect a computer…</button>
   </>}
   {c.onShare&&c.sid&&<button type="button" className="a-link a-computer-share" onClick={()=>{c.onShare();c.close()}}>Share screen — view only</button>}
@@ -257,10 +257,13 @@ export function ComputersSettings({state,session,act,integrated=false}){
   <p>{integrated?"Let Amplifier use a computer’s browser or desktop. This does not change where your chats live.":"Choose the computers Amplifier can use."}</p>
   <button type="button" className="a-primary" onClick={()=>c.show('connect')}>{integrated?'Set up computer access…':'Connect a computer'}</button>
   {!(c.report.devices||[]).length&&<p>No computers are connected yet.</p>}
-  {(c.report.devices||[]).map(device=><div className="a-computer-setting" key={device.id}><div><h3>{device.name}</h3><p>{integrated?(device.state==='ready'?'Computer access ready':device.state==='offline'?'Computer access unavailable':'Computer access needs setup'):stateLabel(device.state)} · {accessLabel(device.accessMode)}</p>{device.state==='offline'&&<p className="a-caption">Reconnect when this computer is available.</p>}</div>
-   {device.state!=='ready'&&<button type="button" className="a-soft" disabled={!!c.pending} onClick={async()=>{c.show('connect');await c.run('connect',{deviceId:device.id})}}>{device.state==='offline'?'Connect':'Finish setup'}</button>}
-   {(!integrated||device.canManage)&&<button type="button" className="a-soft" disabled={!!c.pending||!device.canManage} onClick={()=>c.run('manage',{deviceId:device.id,section:'settings'})}>{integrated?'Manage access':'Manage in Amplifier Reach'} <ExternalLink aria-hidden="true"/></button>}
-  </div>)}
+  {(c.report.devices||[]).map(device=>{const isDefault=c.report.clientDefaultDeviceId===device.id;return <div className="a-computer-setting" key={device.id}><div><h3>{device.name}</h3><p>{integrated?(device.state==='ready'?'Computer access ready':device.state==='offline'?'Computer access unavailable':'Computer access needs setup'):stateLabel(device.state)} · {accessLabel(device.accessMode)}</p>{isDefault&&<p className="a-caption">Default for this browser</p>}{device.state==='offline'&&<p className="a-caption">Reconnect when this computer is available.</p>}</div>
+   <div className="a-computer-setting-actions">
+    <button type="button" className="a-soft" aria-pressed={isDefault} disabled={!!c.pending||(!isDefault&&device.state==='offline')} onClick={()=>c.run('setClientDefault',{deviceId:isDefault?null:device.id})}>{isDefault?'Clear browser default':'Use as default for this browser'}</button>
+    {device.state!=='ready'&&<button type="button" className="a-soft" disabled={!!c.pending} onClick={async()=>{c.show('connect');await c.run('connect',{deviceId:device.id})}}>{device.state==='offline'?'Connect':'Finish setup'}</button>}
+    {(!integrated||device.canManage)&&<button type="button" className="a-soft" disabled={!!c.pending||!device.canManage} onClick={()=>c.run('manage',{deviceId:device.id,section:'settings'})}>{integrated?'Manage access':'Manage in Amplifier Reach'} <ExternalLink aria-hidden="true"/></button>}
+   </div>
+  </div>})}
   {!c.dialog&&<Handoff value={c.handoff} integrated={integrated||c.integrated}/>}<Feedback/>
  </section>;
 }

@@ -209,10 +209,11 @@ export const settingsCatalog={
   ]},
   {id:'computers',title:'Computers & connections',pages:[
    page('computers','Computers','Computer connections through Amplifier Reach',{
-    readActions:['computers.list'],writeActions:['computers.connect','computers.select'],
-    keywords:['desktop','browser use','computer use','Reach'],
+    readActions:['computers.list'],writeActions:['computers.connect','computers.select','computers.setClientDefault'],
+    keywords:['desktop','browser use','computer use','Reach','browser default'],
     sections:[section('Computers',[
      control('Connected computers',['computer access','browser access'],['computers.list'],['computers.select']),
+     control('Default for this browser',['browser default','default computer','remote computer'],['computers.list'],['computers.setClientDefault']),
      control('Connect a computer',['Amplifier Reach','setup'],['computers.list'],['computers.connect']),
     ])],
    }),
