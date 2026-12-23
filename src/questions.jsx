@@ -7,7 +7,7 @@ import {clientResume,captureReviewMutation,assertReviewMutationCurrent,authentic
 import {QuestionCompose,useQuestionMedia,useQuestionAuthentication} from './question-compose.jsx';
 import {questionComposeScope,questionComposeKey,readQuestionDraft,readQuestionAnswer,writeQuestionDraft,questionDraftStorage,questionActionRefused,questionTextLength,QUESTION_TEXT_LIMIT} from './question-compose.js';
 import {QuestionFieldsForm,QuestionFieldsSummary} from './question-fields.jsx';
-import {initialFieldValues,parseQuestionFields,readQuestionFieldDraft,writeQuestionFieldDraft,validateFieldValues} from './question-fields.js';
+import {blankFieldValues,hasOwn,initialFieldValues,parseQuestionFields,readQuestionFieldDraft,writeQuestionFieldDraft,validateFieldValues} from './question-fields.js';
 import './interaction-card.css';
 import './questions.css';
 import {DisclosureRail} from './disclosure-rail.jsx';
@@ -52,7 +52,8 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
    request.current=saved.request;
    setLocked(true);
    if(hasFields&&saved.request.args?.values&&typeof saved.request.args.values==='object'){
-    setFieldValues({...initialFieldValues(fields),...saved.request.args.values});
+    // Overlay saved values onto blanks (never schema defaults) so cleared optional selects stay None!
+    setFieldValues({...blankFieldValues(fields),...saved.request.args.values});
    }
   }
  },[]);
@@ -75,7 +76,7 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
   if(corruptRecovery||pending.current||request.current||!live.current||!authCurrent())return;
   const next={...fieldValues,[fieldId]:value};
   setFieldValues(next);
-  setFieldErrors(current=>{if(!current[fieldId])return current;const copy={...current};delete copy[fieldId];return copy;});
+  setFieldErrors(current=>{if(!hasOwn(current,fieldId))return current;const copy={...current};delete copy[fieldId];return copy;});
   try{writeQuestionFieldDraft(storage,draftKey+':fields',next);setDraftWarning('')}
   catch{setDraftWarning('This browser could not retain the answer draft across reload. Keep this page open.')}
  };

@@ -29,8 +29,8 @@ export function QuestionFieldsForm({questionId,fields,values,errors={},locked,di
     const usePills=field.options.length<=4;
     if(usePills){
      const groupName=`q-${questionId}-radio-${field.id}`;
-     return <fieldset key={field.id} className="a-question-field a-question-field-group" data-field-id={field.id}
-      aria-invalid={fieldErr?'true':undefined} aria-describedby={describedBy}>
+     return <fieldset key={field.id} role="radiogroup" className="a-question-field a-question-field-group" data-field-id={field.id}
+      aria-required={field.required?'true':undefined} aria-invalid={fieldErr?'true':undefined} aria-describedby={describedBy}>
       <legend className="a-question-field-label">
        <span>{field.label}</span>
        {field.required&&<span className="a-question-field-required" aria-hidden="true">*</span>}

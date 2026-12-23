@@ -103,6 +103,14 @@ export function initialFieldValues(fields){
  return Object.assign({},values);
 }
 
+export function blankFieldValues(fields){
+ const values=Object.create(null);
+ for(const field of fields){
+  values[field.id]=field.type==='boolean'?false:'';
+ }
+ return Object.assign({},values);
+}
+
 /**
  * Validate structured answer values against a valid field schema.
  * When `strict: true` (used for saved-command recovery), missing required booleans

@@ -23,6 +23,7 @@ const textOf=node=>{
 const sampleFields=[
  {id:'name',label:'Assistant name',type:'text',required:true,default:'CLU',placeholder:'e.g. CLU',description:'Short display name'},
  {id:'usage',label:'Usage',type:'select',required:true,default:'personal',options:[{value:'personal',label:'Personal',description:'Non-work'},{value:'work',label:'Work'}]},
+ {id:'tier',label:'Optional tier',type:'select',required:false,default:'pro',options:[{value:'free',label:'Free'},{value:'pro',label:'Pro'}]},
  {id:'slack',label:'Connect Slack',type:'boolean',default:true,description:'Enable Slack DM chat'},
  {id:'github',label:'Connect GitHub',type:'boolean',default:false},
 ];
@@ -54,7 +55,6 @@ const makeStorage=()=>{
 test('parseQuestionFields distinguishes absent vs malformed schemas and validateFieldValues enforces strict types, Unicode code points, and required booleans',()=>{
  assert.deepEqual(parseQuestionFields(undefined),{present:false,valid:true,fields:[]});
  assert.deepEqual(parseQuestionFields(null),{present:false,valid:true,fields:[]});
- // Malformed schemas -> present:true, valid:false (never silently treated as absent!)
  for(const bad of [
   [],
   'not-array',
@@ -70,27 +70,124 @@ test('parseQuestionFields distinguishes absent vs malformed schemas and validate
  }
 
  const norm=normalizeQuestionFields(sampleFields);
- assert.deepEqual(initialFieldValues(norm),{name:'CLU',usage:'personal',slack:true,github:false});
+ assert.deepEqual(initialFieldValues(norm),{name:'CLU',usage:'personal',tier:'pro',slack:true,github:false});
 
- // 500 supplementary-plane emojis (1,000 UTF-16 code units) MUST pass; 501 MUST fail!
- const emoji500='🚀'.repeat(500);
- const emoji501='🚀'.repeat(501);
- assert.equal(validateFieldValues(norm,{name:emoji500,usage:'personal',slack:true,github:false}).ok,true);
- assert.equal(validateFieldValues(norm,{name:emoji501,usage:'personal',slack:true,github:false}).ok,false);
+ // Trimming + optional select omitted when ''
+ const trimmed=validateFieldValues(norm,{name:'  CLU  ',usage:'personal',tier:'',slack:true,github:false});
+ assert.equal(trimmed.ok,true);
+ assert.deepEqual(trimmed.values,{name:'CLU',usage:'personal',slack:true,github:false});
 
- // Required boolean missing MUST fail validation (and strict mode rejects missing boolean without synthesizing default!)
+ // 500 supplementary-plane emojis (1,000 UTF-16 code units) pass; 501 fail
+ assert.equal(validateFieldValues(norm,{name:'🚀'.repeat(500),usage:'personal',slack:true,github:false}).ok,true);
+ assert.equal(validateFieldValues(norm,{name:'🚀'.repeat(501),usage:'personal',slack:true,github:false}).ok,false);
+
+ // Required text, required select, required boolean, unknown key, invalid option
+ assert.equal(validateFieldValues(norm,{name:'   ',usage:'personal',slack:true,github:false}).ok,false);
+ assert.equal(validateFieldValues(norm,{name:'CLU',usage:'',slack:true,github:false}).ok,false);
+ assert.equal(validateFieldValues(norm,{name:'CLU',usage:'enterprise',slack:true,github:false}).ok,false);
+ assert.equal(validateFieldValues(norm,{name:'CLU',usage:'personal',slack:true,github:false,evil:'x'}).ok,false);
  const reqBool=[{id:'agree',label:'Agree',type:'boolean',required:true,default:true}];
  assert.equal(validateFieldValues(reqBool,{}).ok,false);
  assert.equal(validateFieldValues(reqBool,{agree:false}).ok,true);
- assert.equal(validateFieldValues(reqBool,{agree:true}).ok,true);
  assert.equal(validateFieldValues(norm,{name:'CLU',usage:'personal'},{strict:true}).ok,false);
-
- // Unknown key & invalid select option rejected
- assert.equal(validateFieldValues(norm,{name:'CLU',usage:'enterprise',slack:true,github:false}).ok,false);
- assert.equal(validateFieldValues(norm,{name:'CLU',usage:'personal',slack:true,github:false,evil:'x'}).ok,false);
 });
 
-test('Object.prototype field IDs (toString, constructor, hasOwnProperty), 5+ option dropdown ellipsis, and optional pill None clear work safely',async()=>{
+test('Draft round-trip, wrong-type draft corruption, and saved-command value validation work cleanly',()=>{
+ const storage=makeStorage();
+ const norm=normalizeQuestionFields(sampleFields);
+ writeQuestionFieldDraft(storage,'k:fields',{name:'Nova',usage:'work',tier:'',slack:false,github:true});
+ const loaded=readQuestionFieldDraft(storage,'k:fields',norm);
+ assert.equal(loaded.corrupt,false);
+ assert.deepEqual(loaded.values,{name:'Nova',usage:'work',tier:'',slack:false,github:true});
+
+ // Wrong value type in draft -> corrupt
+ storage.setItem('k:fields',JSON.stringify({version:1,values:{name:123}}));
+ assert.equal(readQuestionFieldDraft(storage,'k:fields',norm).corrupt,true);
+
+ // Invalid saved command values -> corrupt
+ const q=makeQuestion();
+ const scope={sessionId:'s-1',questionId:'q-intake-1'};
+ storage.setItem('k:answer',JSON.stringify({
+  id:'cmd-bad',
+  args:{sessionId:'s-1',id:'q-intake-1',expectedRevision:1,values:{name:'CLU',usage:'bogus',slack:true,github:false}},
+ }));
+ assert.equal(readQuestionAnswer(storage,'k:answer',scope,q).corrupt,true);
+});
+
+test('Happy path: edit text, select radio pill, clear optional pill to None, toggle checkbox, enforce required errors, submit trimmed values, and render answered summary',async()=>{
+ const origLocal=globalThis.localStorage,origSession=globalThis.sessionStorage;
+ globalThis.localStorage=makeStorage();
+ globalThis.sessionStorage=makeStorage();
+ try{
+  const state={client:{id:'c-1',hostInstanceId:'h-1',historyScope:'hs-1'}};
+  confirmAuthenticationBaseline(state.client,authenticationBoundary().generation);
+  const calls=[];
+  const dispatch=async(action,args,meta)=>{calls.push({action,args,meta});return {accepted:true};};
+
+  let r;
+  act(()=>{r=create(h(Questions,{session:{id:'s-1',questions:[makeQuestion()]},state,dispatch}));});
+
+  // Edit text with whitespace, switch usage pill to Work, clear optional tier pill to None, toggle GitHub checkbox
+  const textInp=r.root.find(el=>el.type==='input'&&el.props.type==='text');
+  assert.equal(textInp.props.value,'CLU');
+  act(()=>{textInp.props.onChange({target:{value:'  JARVIS  '}});});
+  const workRadio=r.root.find(el=>el.type==='input'&&el.props.type==='radio'&&el.props.value==='work');
+  act(()=>{workRadio.props.onChange();});
+  const noneRadio=r.root.find(el=>el.type==='input'&&el.props.type==='radio'&&el.props.value==='');
+  act(()=>{noneRadio.props.onChange();});
+  const checkboxes=r.root.findAll(el=>el.type==='input'&&el.props.type==='checkbox');
+  assert.equal(checkboxes.length,2);
+  act(()=>{checkboxes[1].props.onChange({target:{checked:true}});});
+
+  await act(async()=>{await r.root.findByType('form').props.onSubmit({preventDefault(){}});});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].action,'question.answer');
+  assert.deepEqual(calls[0].args,{
+   sessionId:'s-1',
+   id:'q-intake-1',
+   expectedRevision:1,
+   values:{name:'JARVIS',usage:'work',slack:true,github:true},
+  });
+
+  // Required text & select errors prevent dispatch and set aria-invalid="true"
+  const emptyQ=makeQuestion({
+   id:'q-req-err',
+   fields:[
+    {id:'name',label:'Assistant name',type:'text',required:true},
+    {id:'usage',label:'Usage',type:'select',required:true,options:[{value:'personal',label:'Personal'},{value:'work',label:'Work'}]},
+   ],
+  });
+  let rErr;
+  act(()=>{rErr=create(h(Questions,{session:{id:'s-1',questions:[emptyQ]},state,dispatch}));});
+  await act(async()=>{await rErr.root.findByType('form').props.onSubmit({preventDefault(){}});});
+  assert.equal(calls.length,1);
+  const errText=textOf(rErr.toJSON());
+  assert.match(errText,/This field is required/i);
+  assert.match(errText,/Select an option/i);
+  assert.equal(rErr.root.find(el=>el.type==='input'&&el.props.type==='text').props['aria-invalid'],'true');
+
+  // Answered summary renders exact <dl data-part="question-fields-summary"> inside .a-question-result
+  const answeredQ=makeQuestion({
+   status:'answered',
+   answer:{text:'plain fallback',values:{name:'JARVIS',usage:'work',slack:true,github:true},questionRevision:1},
+   delivery:{status:'accepted',inputId:'question:q-intake-1:answer'},
+  });
+  let rAns;
+  act(()=>{rAns=create(h(Questions,{session:{id:'s-1',questions:[answeredQ]},state,dispatch,history:true}));});
+  const dl=rAns.root.find(el=>el.type==='dl'&&el.props['data-part']==='question-fields-summary');
+  const dlText=textOf(dl);
+  assert.match(dlText,/Assistant name/);
+  assert.match(dlText,/JARVIS/);
+  assert.match(dlText,/Work/);
+  assert.match(dlText,/—/); // cleared optional tier shows em-dash
+  assert.match(dlText,/Yes/);
+ }finally{
+  globalThis.localStorage=origLocal;
+  globalThis.sessionStorage=origSession;
+ }
+});
+
+test('Object.prototype field IDs (toString, constructor, hasOwnProperty) and 5+ option dropdown ellipsis work safely',async()=>{
  const origLocal=globalThis.localStorage,origSession=globalThis.sessionStorage;
  globalThis.localStorage=makeStorage();
  globalThis.sessionStorage=makeStorage();
@@ -107,27 +204,12 @@ test('Object.prototype field IDs (toString, constructor, hasOwnProperty), 5+ opt
   const q=makeQuestion({id:'q-proto',fields:protoFields});
   let r;
   act(()=>{r=create(h(Questions,{session:{id:'s-1',questions:[q]},state,dispatch:async()=>({accepted:true})}));});
-
-  // Zero bogus alerts from Object.prototype lookups!
   assert.equal(r.root.findAll(n=>n.props?.role==='alert').length,0);
-
-  // Required 5+ option dropdown renders real ellipsis (…), NEVER literal \u2026!
-  const sel=r.root.findByType('select');
   const selText=textOf(r.toJSON());
   assert.doesNotMatch(selText,/\\u2026/);
   assert.match(selText,/Choose an option…/);
-  assert.ok(sel);
+  assert.equal(r.root.find(el=>el.type==='input'&&el.props.type==='text').props.maxLength,undefined);
 
-  // Optional pill select uses native radio inputs and includes a "None" clear option!
-  const radios=r.root.findAll(el=>el.type==='input'&&el.props.type==='radio');
-  assert.ok(radios.some(rad=>rad.props.value===''));
-  assert.ok(radios.some(rad=>rad.props.value==='a'));
-
-  // Text input does NOT set UTF-16 HTML maxLength attribute!
-  const textInp=r.root.find(el=>el.type==='input'&&el.props.type==='text');
-  assert.equal(textInp.props.maxLength,undefined);
-
-  // Saved answer with optional `toString` field omitted recovers cleanly (not corrupt!)
   const scope={sessionId:'s-1',questionId:'q-proto'};
   globalThis.sessionStorage.setItem('proto:answer',JSON.stringify({
    id:'cmd-proto-1',
@@ -142,7 +224,7 @@ test('Object.prototype field IDs (toString, constructor, hasOwnProperty), 5+ opt
  }
 });
 
-test('Lost-reply confirmation locks inputs, preserves command ID, syncs displayed values from saved command over missing/conflicting draft, and cleans :fields on close',async()=>{
+test('Lost-reply recovery locks inputs, keeps command ID, preserves cleared optional select as None across reload (missing & conflicting drafts), and cleans :fields on close',async()=>{
  const origLocal=globalThis.localStorage,origSession=globalThis.sessionStorage;
  globalThis.localStorage=makeStorage();
  globalThis.sessionStorage=makeStorage();
@@ -153,7 +235,6 @@ test('Lost-reply confirmation locks inputs, preserves command ID, syncs displaye
   const scope=questionComposeScope(state,'s-1',q,null,authenticationBoundary());
   const draftKey=questionComposeKey(scope);
 
-  // 1. Live lost reply -> locks inputs, ignores edits, Confirm saved answer resends EXACT same command ID!
   const calls=[];
   let attempt=0;
   const dispatch=async(action,args,meta)=>{
@@ -165,35 +246,44 @@ test('Lost-reply confirmation locks inputs, preserves command ID, syncs displaye
   let r;
   act(()=>{r=create(h(Questions,{session:{id:'s-1',questions:[q]},state,dispatch}));});
   act(()=>{r.root.find(el=>el.type==='input'&&el.props.type==='text').props.onChange({target:{value:'JARVIS'}});});
-  // Draft persisted to sessionStorage under :fields
+  // Clear defaulted optional select `tier` (default: 'pro') to None ('') before lost submit!
+  act(()=>{r.root.find(el=>el.type==='input'&&el.props.type==='radio'&&el.props.value==='').props.onChange();});
   assert.ok(globalThis.sessionStorage.getItem(draftKey+':fields'));
   await act(async()=>{await r.root.findByType('form').props.onSubmit({preventDefault(){}});});
   assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].args.values,{name:'JARVIS',usage:'personal',slack:true,github:false});
 
-  // Inputs are now disabled/locked, button reads "Confirm saved answer", editField is ignored!
+  // Inputs locked, editField ignored, Confirm saved answer resends exact same command ID!
   const lockedInput=r.root.find(el=>el.type==='input'&&el.props.type==='text');
   assert.equal(lockedInput.props.disabled,true);
   act(()=>{lockedInput.props.onChange({target:{value:'MUTATED'}});});
   assert.equal(r.root.find(el=>el.type==='input'&&el.props.type==='text').props.value,'JARVIS');
   const confirmBtn=r.root.find(el=>el.type==='button'&&el.props.type==='submit');
   assert.match(textOf(confirmBtn.props),/Confirm saved answer/);
-
-  // Confirm saved answer resends EXACT same command ID & values!
   await act(async()=>{await confirmBtn.props.onClick({preventDefault(){}});});
   assert.equal(calls.length,2);
   assert.equal(calls[1].meta.id,calls[0].meta.id);
   assert.deepEqual(calls[1].args,calls[0].args);
 
-  // 2. Reload recovery with conflicting/missing :fields draft MUST display the saved command's values!
-  globalThis.sessionStorage.setItem(draftKey+':fields',JSON.stringify({version:1,values:{name:'STALE_DRAFT',usage:'personal',slack:true,github:false}}));
-  let rReload;
-  act(()=>{rReload=create(h(Questions,{session:{id:'s-1',questions:[q]},state,dispatch}));});
-  assert.equal(rReload.root.find(el=>el.type==='input'&&el.props.type==='text').props.value,'JARVIS');
-  assert.equal(rReload.root.find(el=>el.type==='input'&&el.props.type==='text').props.disabled,true);
+  // Reload with MISSING :fields draft -> MUST show None checked (NOT default 'pro') and 'JARVIS'!
+  globalThis.sessionStorage.removeItem(draftKey+':fields');
+  let rMissingDraft;
+  act(()=>{rMissingDraft=create(h(Questions,{session:{id:'s-1',questions:[q]},state,dispatch}));});
+  assert.equal(rMissingDraft.root.find(el=>el.type==='input'&&el.props.type==='text').props.value,'JARVIS');
+  assert.equal(rMissingDraft.root.find(el=>el.type==='input'&&el.props.type==='radio'&&el.props.value==='').props.checked,true);
+  assert.equal(rMissingDraft.root.find(el=>el.type==='input'&&el.props.type==='radio'&&el.props.value==='pro').props.checked,false);
 
-  // 3. Answering/closing removes :fields draft cleanly!
+  // Reload with CONFLICTING :fields draft -> MUST still display saved command values (JARVIS + None)!
+  globalThis.sessionStorage.setItem(draftKey+':fields',JSON.stringify({version:1,values:{name:'STALE_DRAFT',usage:'work',tier:'pro',slack:false,github:true}}));
+  let rConflictDraft;
+  act(()=>{rConflictDraft=create(h(Questions,{session:{id:'s-1',questions:[q]},state,dispatch}));});
+  assert.equal(rConflictDraft.root.find(el=>el.type==='input'&&el.props.type==='text').props.value,'JARVIS');
+  assert.equal(rConflictDraft.root.find(el=>el.type==='input'&&el.props.type==='radio'&&el.props.value==='').props.checked,true);
+  assert.equal(rConflictDraft.root.find(el=>el.type==='input'&&el.props.type==='radio'&&el.props.value==='pro').props.checked,false);
+
+  // Closing removes :fields draft
   const closed=makeQuestion({id:'q-lost-1',status:'answered',answer:{text:'ok',values:{name:'JARVIS',usage:'personal',slack:true,github:false},questionRevision:1},delivery:{status:'accepted',inputId:'question:q-lost-1:answer'}});
-  act(()=>{rReload.update(h(Questions,{session:{id:'s-1',questions:[closed]},state,dispatch,history:true}));});
+  act(()=>{rConflictDraft.update(h(Questions,{session:{id:'s-1',questions:[closed]},state,dispatch,history:true}));});
   assert.equal(globalThis.sessionStorage.getItem(draftKey+':fields'),null);
  }finally{
   globalThis.localStorage=origLocal;
@@ -201,7 +291,7 @@ test('Lost-reply confirmation locks inputs, preserves command ID, syncs displaye
  }
 });
 
-test('Corrupt fields draft, unauthenticated card, malformed fields schema, and array answer.values fail closed safely',async()=>{
+test('Corrupt fields draft, unauthenticated isolation with seeded storage, malformed fields schema, and array answer.values fallback fail closed safely',async()=>{
  const origLocal=globalThis.localStorage,origSession=globalThis.sessionStorage;
  globalThis.localStorage=makeStorage();
  globalThis.sessionStorage=makeStorage();
@@ -223,14 +313,23 @@ test('Corrupt fields draft, unauthenticated card, malformed fields schema, and a
   assert.equal(calls.length,0);
   assert.ok(globalThis.sessionStorage.getItem(draftKey+':fields'));
 
-  // 2. Unauthenticated card reads NO draft, shows defaults while disabled!
+  // 2. Unauthenticated isolation: seed BOTH :fields and :answer under the unauthenticated key -> card MUST ignore both, show defaults, and NOT lock!
   const unauthState={client:{id:'c-1',hostInstanceId:'other-host',historyScope:'other-scope'}};
+  const unauthQ=makeQuestion({id:'q-unauth-1'});
+  const unauthScope=questionComposeScope(unauthState,'s-1',unauthQ,null,authenticationBoundary());
+  const unauthKey=questionComposeKey(unauthScope);
+  globalThis.sessionStorage.setItem(unauthKey+':fields',JSON.stringify({version:1,values:{name:'LEAKED_DRAFT',usage:'work',tier:'free',slack:false,github:true}}));
+  globalThis.sessionStorage.setItem(unauthKey+':answer',JSON.stringify({
+   id:'cmd-unauth',
+   args:{sessionId:'s-1',id:'q-unauth-1',expectedRevision:1,values:{name:'LEAKED_ANSWER',usage:'work',slack:false,github:true}},
+  }));
   let rUnauth;
-  act(()=>{rUnauth=create(h(Questions,{session:{id:'s-1',questions:[makeQuestion({id:'q-unauth-1'})]},state:unauthState,dispatch:async()=>{calls.push(1);return {accepted:true};}}));});
+  act(()=>{rUnauth=create(h(Questions,{session:{id:'s-1',questions:[unauthQ]},state:unauthState,dispatch:async()=>{calls.push(1);return {accepted:true};}}));});
   assert.equal(rUnauth.root.findByType('fieldset').props.disabled,true);
   assert.equal(rUnauth.root.find(el=>el.type==='input'&&el.props.type==='text').props.value,'CLU');
+  assert.doesNotMatch(textOf(rUnauth.toJSON()),/Confirm saved answer|LEAKED_DRAFT|LEAKED_ANSWER/);
 
-  // 3. Malformed fields schema shows truthful unavailable notice, NEVER falls back to legacy options/free text!
+  // 3. Malformed fields schema shows truthful notice, NEVER falls back to legacy options/free text!
   const malformedQ=makeQuestion({
    id:'q-malformed-1',
    options:[{id:'opt1',label:'Legacy Option Should Not Render'}],
@@ -251,7 +350,7 @@ test('Corrupt fields draft, unauthenticated card, malformed fields schema, and a
   }));
   assert.equal(readQuestionAnswer(globalThis.sessionStorage,'opt:answer',{sessionId:'s-1',questionId:'q-intake-1'},makeQuestion()).corrupt,true);
 
-  // 5. Non-object/array answer.values falls back cleanly to answer.text!
+  // 5. Array answer.values renders NO <dl> and renders FALLBACK_TEXT_SUMMARY inside .a-question-result!
   const arrAns=makeQuestion({
    id:'q-arr-1',
    status:'answered',
@@ -260,7 +359,9 @@ test('Corrupt fields draft, unauthenticated card, malformed fields schema, and a
   });
   let rArr;
   act(()=>{rArr=create(h(Questions,{session:{id:'s-1',questions:[arrAns]},state,dispatch:async()=>({accepted:true}),history:true}));});
-  assert.match(textOf(rArr.toJSON()),/FALLBACK_TEXT_SUMMARY/);
+  assert.equal(rArr.root.findAllByType('dl').length,0);
+  const resultDiv=rArr.root.find(el=>el.type==='div'&&el.props.className==='a-question-result');
+  assert.match(textOf(resultDiv),/FALLBACK_TEXT_SUMMARY/);
  }finally{
   globalThis.localStorage=origLocal;
   globalThis.sessionStorage=origSession;
