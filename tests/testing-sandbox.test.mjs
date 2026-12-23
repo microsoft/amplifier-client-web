@@ -298,3 +298,53 @@ test('a lost Windows desktop open reply retains its exact request and never repl
   assert.equal(attempts.length,2);assert.deepEqual(attempts[1],attempts[0],'explicit request inspection uses the same receipt and command identity');
  });
 });
+
+test('switching Sandbox preset to ubuntu-reach-dtu prepares browser & DTU even when Ubuntu command exists',async()=>{
+ const calls=[];
+ const dispatch=async(name,args)=>{calls.push({name,args});return accepted(checked)};
+ await mount(SandboxSetup,{act:dispatch},async root=>{
+  const select=root.root.findByProps({'aria-label':'Sandbox preset'});
+  assert.equal(select.props.value,'ubuntu-command');
+  assert.ok(button(root,'Check availability'));
+  assert.doesNotMatch(ordinaryText(root),/one-time setup VM/);
+  await act(async()=>select.props.onChange({target:{value:'ubuntu-reach-dtu'}}));
+  assert.match(ordinaryText(root),/Downloads Ubuntu and runs a one-time setup VM to install browser automation and container tools\./);
+  assert.ok(button(root,'Prepare Ubuntu + browser & DTU'));
+  await act(async()=>button(root,'Prepare Ubuntu + browser & DTU').props.onClick());
+  assert.equal(calls.at(-1).name,'testing.sandbox.setup');
+  assert.equal(calls.at(-1).args.preset,'ubuntu-reach-dtu');
+  assert.equal('stateRoot' in calls.at(-1).args,false);
+  await act(async()=>root.root.findByType('input').props.onChange({target:{value:'/private/custom-sandbox'}}));
+  await act(async()=>button(root,'Prepare Ubuntu + browser & DTU').props.onClick());
+  assert.equal(calls.at(-1).name,'testing.sandbox.setup');
+  assert.equal(calls.at(-1).args.preset,'ubuntu-reach-dtu');
+  assert.equal(calls.at(-1).args.stateRoot,'/private/custom-sandbox');
+ });
+});
+
+test('Browser & DTU choices show capability indicator and suppress redundant prepare only when provisioned',async()=>{
+ const reachChoice={...choice,id:'ubuntu-reach-dtu-r1',baselineId:'ubuntu-reach-dtu',baselineRevision:1,reachChannel:true,previewChannel:true,networkProxy:true};
+ const calls=[];
+ let current={...checked,inspection:{...checked.inspection,choices:[choice,reachChoice]}};
+ await mount(SandboxSetup,{act:async(name,args)=>{calls.push({name,args});return accepted(current)}},async root=>{
+  assert.ok(button(root,'Use ubuntu · revision 2'));
+  assert.ok(button(root,'Use ubuntu-reach-dtu · revision 1 · Browser & DTU'));
+  const select=root.root.findByProps({'aria-label':'Sandbox preset'});
+  await act(async()=>select.props.onChange({target:{value:'ubuntu-reach-dtu'}}));
+  assert.equal(button(root,'Prepare Ubuntu + browser & DTU'),undefined);
+  assert.ok(button(root,'Check availability'));
+  await act(async()=>button(root,'Check availability').props.onClick());
+  assert.equal(calls.at(-1).name,'testing.sandbox.check');
+  assert.equal('preset' in calls.at(-1).args,false);
+  current={...checked,inspection:{...checked.inspection,choices:[choice,{...reachChoice,provisioned:false}]}};
+  await act(async()=>button(root,'Refresh Sandbox status').props.onClick());
+  assert.ok(button(root,'Prepare Ubuntu + browser & DTU'));
+ });
+});
+
+test('Windows desktop hosts do not show the Linux Sandbox preset selector',async()=>{
+ await mount(SandboxSetup,{act:async()=>accepted(desktopInspection)},async root=>{
+  assert.equal(root.root.findAllByType('select').length,0);
+  assert.doesNotMatch(ordinaryText(root),/Sandbox preset|Ubuntu \+ browser & DTU/);
+ });
+});
