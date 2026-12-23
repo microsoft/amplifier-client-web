@@ -7,7 +7,7 @@ import {clientResume,captureReviewMutation,assertReviewMutationCurrent,authentic
 import {QuestionCompose,useQuestionMedia,useQuestionAuthentication} from './question-compose.jsx';
 import {questionComposeScope,questionComposeKey,readQuestionDraft,readQuestionAnswer,writeQuestionDraft,questionDraftStorage,questionActionRefused,questionTextLength,QUESTION_TEXT_LIMIT} from './question-compose.js';
 import {QuestionFieldsForm,QuestionFieldsSummary} from './question-fields.jsx';
-import {normalizeQuestionFields,readQuestionFieldDraft,writeQuestionFieldDraft,validateFieldValues} from './question-fields.js';
+import {initialFieldValues,parseQuestionFields,readQuestionFieldDraft,writeQuestionFieldDraft,validateFieldValues} from './question-fields.js';
 import './interaction-card.css';
 import './questions.css';
 import {DisclosureRail} from './disclosure-rail.jsx';
@@ -23,12 +23,12 @@ const questionLabel=q=>q.prompt.replace(/[#*_`]/g,'').slice(0,200);
 
 function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChange,history,onAnswerStart}){
  const q=question,scope=questionComposeScope(state,sessionId,q,clientResume(),authenticationBoundary()),draftKey=questionComposeKey(scope),legacyKey=undefined,storage=questionDraftStorage();
- const fields=useMemo(()=>normalizeQuestionFields(q.fields),[q.fields]);
- const hasFields=fields.length>0;
+ const fieldsInfo=useMemo(()=>parseQuestionFields(q.fields),[q.fields]);
+ const fields=fieldsInfo.fields,hasFields=fieldsInfo.present&&fieldsInfo.valid,malformedFields=fieldsInfo.present&&!fieldsInfo.valid;
  const [authentication]=useState(()=>captureReviewMutation('question.answer',state.client));
  const authCurrent=()=>{try{assertReviewMutationCurrent(authentication,state.client);return true}catch{return false}};
- const [initialDraft]=useState(()=>q.status==='pending'&&scope.authenticated?(hasFields?{text:'',corrupt:false}:readQuestionDraft(storage,draftKey,legacyKey)):{text:'',corrupt:false});
- const [initialFieldsDraft]=useState(()=>hasFields&&q.status==='pending'&&scope.authenticated?readQuestionFieldDraft(storage,draftKey+':fields',fields):{values:{},corrupt:false});
+ const [initialDraft]=useState(()=>q.status==='pending'&&scope.authenticated&&!fieldsInfo.present?readQuestionDraft(storage,draftKey,legacyKey):{text:'',corrupt:false});
+ const [initialFieldsDraft]=useState(()=>hasFields?q.status==='pending'&&scope.authenticated?readQuestionFieldDraft(storage,draftKey+':fields',fields):{values:initialFieldValues(fields),corrupt:false}:{values:{},corrupt:false});
  const [text,setText]=useState(initialDraft.text),[corruptRecovery,setCorruptRecovery]=useState(initialDraft.corrupt||initialFieldsDraft.corrupt);
  const [fieldValues,setFieldValues]=useState(initialFieldsDraft.values),[fieldErrors,setFieldErrors]=useState({});
  const [document,setDocument]=useState(null),[choice,setChoice]=useState(null);
@@ -38,17 +38,23 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
  const [locked,setLocked]=useState(false);
  // External-agent questions have an explicit text-only contract. Do not probe
  // the native attachment API or interpret its refusal as capability discovery.
- const media=useQuestionMedia({scope,dispatch,enabled:!hasFields&&!textOnly&&q.status==='pending'&&q.allowFreeText&&scope.authenticated,canMutate:()=>!pending.current&&!request.current});
- const mediaPending=!hasFields&&!textOnly&&q.allowFreeText&&(media.corrupt||!media.ready||media.loading||media.rows.length>0);
+ const media=useQuestionMedia({scope,dispatch,enabled:!fieldsInfo.present&&!textOnly&&q.status==='pending'&&q.allowFreeText&&scope.authenticated,canMutate:()=>!pending.current&&!request.current});
+ const mediaPending=!fieldsInfo.present&&!textOnly&&q.allowFreeText&&(media.corrupt||!media.ready||media.loading||media.rows.length>0);
  useEffect(()=>{if(media.ready&&(media.items.length||media.rows.length))setAlternativeOpen(true)},[media.ready]);
  useLayoutEffect(()=>{live.current=q.status==='pending';return()=>{live.current=false}},[q.status]);
  useLayoutEffect(()=>{
-  if(q.status!=='pending'||!scope.authenticated)return;
+  if(q.status!=='pending'||!scope.authenticated||malformedFields)return;
   const saved=readQuestionAnswer(storage,draftKey+':answer',scope,q);
   // An old uncertain native answer is not a new text-only answer. Preserve it
   // rather than stripping its files, replaying it, or discarding its identity.
   if(saved.corrupt||textOnly&&saved.request?.args.attachmentIds!==undefined){setCorruptRecovery(true);return}
-  if(saved.request){request.current=saved.request;setLocked(true)}
+  if(saved.request){
+   request.current=saved.request;
+   setLocked(true);
+   if(hasFields&&saved.request.args?.values&&typeof saved.request.args.values==='object'){
+    setFieldValues({...initialFieldValues(fields),...saved.request.args.values});
+   }
+  }
  },[]);
  const dismissal=useRef(null),currentDismissal=useRef(null),dismissalDescription=useId();
  const dismissalKey=JSON.stringify([state.client?.hostInstanceId,sessionId,q.id,q.revision,q.delivery?.inputId,q.status,q.delivery?.status,reminderDismissed(q),history]);
@@ -75,7 +81,7 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
  };
  useEffect(()=>{if(q.status!=='pending')try{for(const key of [draftKey,legacyKey,draftKey+':fields',draftKey+':answer',...(!textOnly?[draftKey+':uploads']:[])])storage?.removeItem(key)}catch{}},[q.status,draftKey,legacyKey,textOnly]);
  async function submit(event,optionId='',confirmedChoice=false){
-  event?.preventDefault();if(corruptRecovery||pending.current||!live.current||!authCurrent())return;
+  event?.preventDefault();if(corruptRecovery||malformedFields||pending.current||!live.current||!authCurrent())return;
   let answer;
   if(!request.current){
    if(hasFields){
@@ -159,7 +165,7 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
   <article className="a-question a-interaction-card" data-attention={q.status==='pending'?'pending':undefined} aria-label={`Question ${q.id}`} data-question-id={q.id}>
   <div className="a-question-kind a-interaction-kind">{q.status==='pending'?(q.required?'Your answer is needed':'Optional question'):q.status==='answered'?'Answered':'Closed question'}</div>
   {q.status==='pending'?<div key="prompt">{original}</div>:<div key="answer" className="a-question-result" role="status">
-   {q.status==='answered'?<><strong>Your answer:</strong>{hasFields&&q.answer?.values?<QuestionFieldsSummary fields={fields} values={q.answer.values}/>:<Markdown text={q.answer.text} userContent fileContext={fileContext}/>}<AttachmentStrip items={q.answer.attachments} act={dispatch} sessionId={sessionId}/><small>{delivery==='accepted'?'Answer saved and delivered to Amplifier.':delivery==='sending'?'Answer saved. Confirming delivery…':delivery==='rejected'?'Answer saved; not delivered.': 'Answer saved. Delivery is unconfirmed; it has not been sent again.'}</small>{q.delivery?.message&&delivery!=='accepted'&&<p>{q.delivery.message}</p>}</>:<small>{q.status==='superseded'?'Replaced by a newer question.':'Question cancelled without an answer.'}</small>}
+   {q.status==='answered'?<><strong>Your answer:</strong>{hasFields&&q.answer?.values&&typeof q.answer.values==='object'&&!Array.isArray(q.answer.values)?<QuestionFieldsSummary fields={fields} values={q.answer.values}/>:<Markdown text={q.answer.text} userContent fileContext={fileContext}/>}<AttachmentStrip items={q.answer.attachments} act={dispatch} sessionId={sessionId}/><small>{delivery==='accepted'?'Answer saved and delivered to Amplifier.':delivery==='sending'?'Answer saved. Confirming delivery…':delivery==='rejected'?'Answer saved; not delivered.': 'Answer saved. Delivery is unconfirmed; it has not been sent again.'}</small>{q.delivery?.message&&delivery!=='accepted'&&<p>{q.delivery.message}</p>}</>:<small>{q.status==='superseded'?'Replaced by a newer question.':'Question cancelled without an answer.'}</small>}
    {reminderDismissed(q)&&<p className="a-caption">Reminder cleared. The saved answer and delivery status are kept.</p>}
    {q.status==='answered'&&delivery==='unknown'&&q.delivery?.inputId&&<div className="a-dialog-actions"><button type="button" className="a-soft" disabled={busy} onClick={checkDelivery}>{busy&&!clearing?'Checking delivery…':'Check delivery'}</button></div>}
    {!history&&!reminderDismissed(q)&&q.status==='answered'&&['unknown','rejected'].includes(delivery)&&q.delivery?.inputId&&<>
@@ -171,10 +177,12 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
   {!!q.artifacts?.length&&<div key="review-artifacts" className="a-question-artifacts" aria-label="Documents for this decision">{q.artifacts.map(ref=><ReviewArtifact key={`${ref.id}:${ref.version}`} reference={ref} question={q} state={state} dispatch={dispatch}
    onExpandedChange={expanded=>onPreviewChange(q.id,`${ref.id}:${ref.version}`,expanded)}/>)}</div>}
   {q.status==='pending'?<form key="decision" ref={form} onSubmit={event=>submit(event)} aria-label={`Answer: ${label}`}>
-   <fieldset disabled={busy||!scope.authenticated||corruptRecovery}><legend className="a-sr-only">{label}</legend>
-    {hasFields
-     ?<QuestionFieldsForm questionId={q.id} fields={fields} values={fieldValues} errors={fieldErrors} locked={locked} disabled={busy||!scope.authenticated||corruptRecovery} onChange={editField} onSubmit={submit}/>
-     :<>
+   <fieldset disabled={busy||!scope.authenticated||corruptRecovery||malformedFields}><legend className="a-sr-only">{label}</legend>
+    {malformedFields
+     ?<p role="alert">This structured question could not be validated. No answer can be sent.</p>
+     :hasFields
+      ?<QuestionFieldsForm questionId={q.id} fields={fields} values={fieldValues} errors={fieldErrors} locked={locked} disabled={busy||!scope.authenticated||corruptRecovery} onChange={editField} onSubmit={submit}/>
+      :<>
       {q.options.map((choice,index)=><div key={choice.id}>
        <button type="button" className="a-question-option" data-action="question.answer" disabled={locked||mediaPending} aria-describedby={choice.description?`${q.id}-choice-${index}-description`:undefined} onClick={event=>submit(event,choice.id)}>
         <strong><ReactMarkdown allowedElements={['strong','em','del','code','br']} unwrapDisallowed skipHtml>{choice.label}</ReactMarkdown></strong>
