@@ -57,7 +57,11 @@ test('safeHandoffOrigin, safeHandoffOpenUrl, and resolveBrowserHandoffState enfo
  assert.equal(resolveBrowserHandoffState({status:'pending',browserHandoffOutcome:'cancelled',browserHandoff:{state:'pending'}}),'cancelled');
  assert.equal(resolveBrowserHandoffState({status:'completed'}),'completed');
  assert.equal(resolveBrowserHandoffState({status:'unavailable'}),'unavailable');
+ // Any supplied unrecognized or empty state field fails closed to 'unknown'
  assert.equal(resolveBrowserHandoffState({status:'active',browserHandoffOutcome:'bogus-state'}),'unknown');
+ assert.equal(resolveBrowserHandoffState({status:'active',browserHandoff:{state:'bogus'}}),'unknown');
+ assert.equal(resolveBrowserHandoffState({status:'bogus',browserHandoff:{state:'pending'}}),'unknown');
+ assert.equal(resolveBrowserHandoffState({status:'pending',browserHandoffOutcome:''}),'unknown');
 });
 
 test('BrowserHandoffCard uses fixed trusted copy, truthful mode-specific privacy assurance, and fails closed on invalid disclosures',()=>{
@@ -252,4 +256,53 @@ test('approvalGroups and PermissionHistory honor terminal-outcome precedence, co
  assert.match(hText,/Browser handoff unavailable/);
  assert.match(hText,/https:\/\/slack\.com/);
  assert.doesNotMatch(hText,/SECRET_PROMPT_SHOULD_NOT_SHOW|SECRET_DETAIL/);
+});
+
+test('Unidentified status response never unlocks replay, missing openUrl errors, and request replacement fences late Done/Cancel',async()=>{
+ const opened=[];
+ const origWindow=globalThis.window;
+ globalThis.window={open:(url)=>{opened.push(url);return null;}};
+ try{
+  // 1. Uncertain Continue followed by unidentified Check status (missing requestId) MUST stay locked!
+  let step=0;
+  const actFn=async(action)=>{
+   step++;
+   if(action==='computers.handoff.continue')throw Error('Timeout');
+   if(action==='computers.handoff.status'&&step===2)return {accepted:true,result:{state:'pending'}}; // missing requestId!
+   if(action==='computers.handoff.status'&&step===3)return {accepted:true,result:{requestId:'req-bh-1',state:'pending'}};
+   return {accepted:true};
+  };
+  let r;
+  act(()=>{r=create(h(ApprovalCard,{approval:makeApproval(),sessionId:'s-1',act:actFn}));});
+  await act(async()=>{await r.root.find(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.continue').props.onClick();});
+  // First Check status lacks requestId -> Continue MUST stay hidden, Check status + Cancel remain available
+  await act(async()=>{await r.root.find(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.status').props.onClick();});
+  assert.equal(r.root.findAll(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.continue').length,0);
+  assert.equal(r.root.findAll(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.status').length,1);
+  assert.equal(r.root.findAll(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.cancel').length,1);
+  // Second Check status carries matching requestId -> unlocks cleanly
+  await act(async()=>{await r.root.find(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.status').props.onClick();});
+  assert.equal(r.root.findAll(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.continue').length,1);
+
+  // 2. Missing openUrl on link Continue shows explicit error and opens nothing
+  let rMiss;
+  act(()=>{rMiss=create(h(ApprovalCard,{approval:makeApproval(),sessionId:'s-1',act:async()=>({accepted:true,result:{requestId:'req-bh-1',state:'active'}})}));});
+  await act(async()=>{await rMiss.root.find(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.continue').props.onClick();});
+  assert.deepEqual(opened,[]);
+  assert.match(textOf(rMiss.toJSON()),/destination could not be verified\. No tab was opened/i);
+
+  // 3. Request replacement during in-flight Done ignores late response from previous request
+  let resolveDone;
+  const activeA=makeApproval({status:'active',browserHandoff:{...makeApproval().browserHandoff,state:'active'}});
+  const pendingB=makeApproval({id:'browser-handoff:req-bh-2',requestHash:'bh-hash-2',status:'pending',browserHandoff:{...makeApproval().browserHandoff,requestId:'req-bh-2',state:'pending'}});
+  let rSwap;
+  act(()=>{rSwap=create(h(ApprovalCard,{approval:activeA,sessionId:'s-1',act:()=>new Promise(res=>{resolveDone=res;})}));});
+  const doneP=rSwap.root.find(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.complete').props.onClick();
+  act(()=>{rSwap.update(h(ApprovalCard,{approval:pendingB,sessionId:'s-1',act:async()=>({accepted:true})}));});
+  await act(async()=>{resolveDone({accepted:true,result:{requestId:'req-bh-1',state:'completed'}});await doneP;});
+  assert.equal(rSwap.toJSON().props['data-browser-handoff-state'],'pending');
+  assert.equal(rSwap.root.findAll(b=>b.type==='button'&&b.props['data-action']==='computers.handoff.continue').length,1);
+ }finally{
+  globalThis.window=origWindow;
+ }
 });

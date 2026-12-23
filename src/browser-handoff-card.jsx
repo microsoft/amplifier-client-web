@@ -16,20 +16,27 @@ export function isTerminalBrowserHandoffState(state){
  */
 export function resolveBrowserHandoffState(row){
  if(!row||typeof row!=='object')return 'unknown';
+ const hasOutcome=row.browserHandoffOutcome!==undefined&&row.browserHandoffOutcome!==null;
+ const hasNested=row.browserHandoff&&typeof row.browserHandoff==='object'&&row.browserHandoff.state!==undefined&&row.browserHandoff.state!==null;
+ const hasOuter=row.status!==undefined&&row.status!==null;
  const outcome=typeof row.browserHandoffOutcome==='string'?row.browserHandoffOutcome.trim():'';
- const nested=typeof row.browserHandoff?.state==='string'?row.browserHandoff.state.trim():'';
+ const nested=hasNested&&typeof row.browserHandoff.state==='string'?row.browserHandoff.state.trim():'';
  const outer=typeof row.status==='string'?row.status.trim():'';
- if(outcome){
-  if(KNOWN_TERMINAL.has(outcome))return outcome;
-  if(!KNOWN_STATES.has(outcome))return 'unknown';
- }
- if(nested&&KNOWN_TERMINAL.has(nested))return nested;
- if(outer){
-  if(KNOWN_TERMINAL.has(outer))return outer;
-  if(outer==='deny'||outer==='denied')return 'cancelled';
- }
- if(nested==='active'||outer==='active')return 'active';
- if(nested==='pending'||outer==='pending'||(!nested&&!outer))return 'pending';
+ const normOuter=outer==='deny'||outer==='denied'?'cancelled':outer;
+
+ // 1. Explicit recognized terminal state anywhere takes precedence.
+ if(hasOutcome&&KNOWN_TERMINAL.has(outcome))return outcome;
+ if(hasNested&&KNOWN_TERMINAL.has(nested))return nested;
+ if(hasOuter&&KNOWN_TERMINAL.has(normOuter))return normOuter;
+
+ // 2. Any supplied state field that is empty or unrecognized fails closed to 'unknown'.
+ if(hasOutcome&&!KNOWN_STATES.has(outcome))return 'unknown';
+ if(hasNested&&!KNOWN_STATES.has(nested))return 'unknown';
+ if(hasOuter&&!KNOWN_STATES.has(normOuter))return 'unknown';
+
+ // 3. Active beats pending; absent status/nested defaults to pending.
+ if(nested==='active'||normOuter==='active')return 'active';
+ if(nested==='pending'||normOuter==='pending'||(!hasNested&&!hasOuter))return 'pending';
  return 'unknown';
 }
 
@@ -99,8 +106,13 @@ export function BrowserHandoffCard({approval,sessionId,act,eyebrow,onOpenAccess}
   }
  },[sessionId,requestId,approval.requestHash]);
 
- // Host terminal transitions immediately invalidate any in-flight Continue/Done/Cancel and clear stale errors.
+ // Clear stale localState whenever hostState advances; invalidate in-flight actions on terminal host state.
+ const prevHostState=useRef(hostState);
  useEffect(()=>{
+  if(prevHostState.current!==hostState){
+   prevHostState.current=hostState;
+   setLocalState(null);
+  }
   if(isTerminalBrowserHandoffState(hostState)){
    requestGen.current++;
    inFlightRef.current=false;
@@ -142,20 +154,20 @@ export function BrowserHandoffCard({approval,sessionId,act,eyebrow,onOpenAccess}
    }
    const payload=result?.result&&typeof result.result==='object'?result.result:null;
    const respRid=nonEmpty(payload?.requestId)?payload.requestId.trim():'';
-   if(respRid&&respRid!==requestId){
-    if(actionName!=='status')setUncertainAction(actionName);
-    throw Error('Received a mismatched browser handoff response. Check status before retrying.');
+   if(respRid!==requestId){
+    setUncertainAction(prev=>prev||actionName);
+    throw Error('Received an unidentified or mismatched browser handoff response. Check status before retrying.');
    }
    const rawNext=typeof payload?.state==='string'?payload.state.trim():'';
-   const nextState=KNOWN_STATES.has(rawNext)?rawNext:'unknown';
+   if(!KNOWN_STATES.has(rawNext)){
+    setUncertainAction(prev=>prev||actionName);
+    throw Error('Received an unrecognized browser handoff state. Check status before retrying.');
+   }
+   const nextState=rawNext;
    setUncertainAction('');
    setLocalState(nextState);
    // Single execution owner: only link mode opens a top-level tab in this browser, and only for the exact request.
    if(actionName==='continue'&&nextState==='active'&&mode==='link'){
-    if(respRid!==requestId){
-     setError('The browser handoff response did not identify this request. No tab was opened.');
-     return;
-    }
     const openUrl=safeHandoffOpenUrl(payload?.openUrl,origin);
     if(!openUrl){
      setError('The browser handoff destination could not be verified. No tab was opened.');
@@ -168,7 +180,7 @@ export function BrowserHandoffCard({approval,sessionId,act,eyebrow,onOpenAccess}
    }
   }catch(e){
    if(mounted.current&&requestGen.current===gen&&!isTerminalBrowserHandoffState(latestHostState.current)){
-    if(actionName!=='status')setUncertainAction(actionName);
+    setUncertainAction(prev=>prev||actionName);
     setError(e.message||'Browser handoff action could not be confirmed. Check status before retrying.');
    }
   }finally{
@@ -189,7 +201,9 @@ export function BrowserHandoffCard({approval,sessionId,act,eyebrow,onOpenAccess}
    ?(returnOrigin
     ?`Browser handoff active on ${deviceLabel}. Finish there \u2014 returns automatically when complete, or click Done.`
     :`Browser handoff active on ${deviceLabel}. Finish in that browser, then click Done.`)
-   :'Browser handoff is active. Finish in your browser, then click Done.')
+   :(linkUrl
+    ?'Browser handoff is active. Finish in your browser, then click Done.'
+    :'Browser handoff is active. Finish in your browser and click Done, or Cancel to start a new handoff.'))
   :effectiveState==='unknown'?'Browser handoff outcome is unknown. Check state before starting a new attempt.'
   :'';
 
