@@ -104,3 +104,51 @@ test('external navigation never mounts previously visited native pages in the ba
   assert.equal(root.root.findAllByProps({'aria-label':'Access and approvals'}).length,0);
  }finally{await renderAct(async()=>root?.unmount())}
 });
+
+test('deep web checks toggle renders for real local chats, dispatches verification.authorize, and handles busy and error states',async()=>{
+ const calls=[];
+ let pendingResolve=null,failNext=false,root;
+ const act=async(name,args)=>{
+  calls.push({name,args});
+  if(name==='access.get')return {accepted:true,result:{revision:'r1',mode:'ask',source:'default',overrides:{session:{mode:'inherit'},workspace:{mode:'inherit'},app:{mode:'inherit'}}}};
+  if(name==='verification.authorize'){
+   if(failNext)return {accepted:false,error:'Deep checks could not be updated.'};
+   return new Promise(resolve=>{pendingResolve=resolve});
+  }
+  return {accepted:true,result:{}};
+ };
+ const baseSession={id:'real-chat',draft:'unsent text',deepVerificationAuthorized:false};
+ try{
+  await renderAct(async()=>{root=create(React.createElement(ChatPages,{page:'chat-write-files',state:{view:{}},session:baseSession,act,open:()=>{}}))});
+  const toggle=()=>root.root.findByProps({'aria-label':'Deep web checks'});
+  assert.equal(toggle().props.checked,false);
+  assert.equal(toggle().props.disabled,false);
+  const rendered=JSON.stringify(root.toJSON());
+  assert.match(rendered,/Deep web checks/);
+  assert.match(rendered,/Allow Amplifier to spend extra model turns interactively checking web deliverables in this chat\./);
+  assert.doesNotMatch(rendered,/Reality Check/i);
+  await renderAct(async()=>{void toggle().props.onChange({target:{checked:true}})});
+  assert.equal(toggle().props.disabled,true,'Checkbox disables while verification.authorize is in flight');
+  assert.deepEqual(calls.filter(c=>c.name==='verification.authorize'),[{name:'verification.authorize',args:{sessionId:'real-chat',authorized:true}}]);
+  await renderAct(async()=>{pendingResolve({accepted:true,result:{sessionId:'real-chat',authorized:true}})});
+  assert.equal(toggle().props.disabled,false);
+  await renderAct(async()=>{root.update(React.createElement(ChatPages,{page:'chat-write-files',state:{view:{}},session:{...baseSession,deepVerificationAuthorized:true},act,open:()=>{}}))});
+  assert.equal(toggle().props.checked,true);
+  failNext=true;
+  await renderAct(async()=>{await toggle().props.onChange({target:{checked:false}})});
+  assert.deepEqual(calls.filter(c=>c.name==='verification.authorize').at(-1),{name:'verification.authorize',args:{sessionId:'real-chat',authorized:false}});
+  assert.match(JSON.stringify(root.toJSON()),/Deep checks could not be updated\./);
+  assert.equal(toggle().props.disabled,false);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('deep web checks toggle is hidden on draft and external-agent chats',async()=>{
+ const act=async(name)=>name==='access.get'?{accepted:true,result:{revision:'r1',mode:'ask',source:'default',overrides:{session:{mode:'inherit'},workspace:{mode:'inherit'},app:{mode:'inherit'}}}}:{accepted:true,result:{}};
+ for(const session of [null,{id:'',deepVerificationAuthorized:true},{id:'draft-chat',draft:true,deepVerificationAuthorized:true},{id:'ext-chat',externalAgent:{id:'remote',label:'Remote'},deepVerificationAuthorized:true}]){
+  let root;
+  try{
+   await renderAct(async()=>{root=create(React.createElement(ChatPages,{page:'chat-write-files',state:{view:{}},session,act,open:()=>{}}))});
+   assert.equal(root.root.findAllByProps({'aria-label':'Deep web checks'}).length,0);
+  }finally{await renderAct(async()=>root?.unmount())}
+ }
+});
