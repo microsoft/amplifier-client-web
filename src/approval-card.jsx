@@ -168,7 +168,7 @@ export function approvalGroups(session){
  const approvals=session?.approvals||[];
  const pending=approvals.filter(row=>row.status==='pending'||!row.status);
  const retired=approvals.filter(row=>row.id?.startsWith('capability:')&&row.status==='expired'&&!row.dismissedAt);
- const history=approvals.filter(row=>row.id?.startsWith('capability:')&&!pending.includes(row)&&!retired.includes(row));
+ const history=approvals.filter(row=>(row.id?.startsWith('capability:')||row.id?.startsWith('provider-handoff:'))&&!pending.includes(row)&&!retired.includes(row));
  return {pending,retired,history};
 }
 
@@ -176,10 +176,20 @@ export function approvalGroups(session){
 // runtime hydration or decision controls belong in this presentation.
 export function PermissionHistory({session}){
  const {history}=approvalGroups(session);
+ const labelFor=row=>{
+  if(row.id?.startsWith('provider-handoff:')){
+   if(row.handoffOutcome==='granted'||row.status==='allow')return 'Key shared once';
+   if(row.handoffOutcome==='declined'||row.status==='deny'||row.status==='denied')return 'Key handoff declined';
+   if(row.handoffOutcome==='unknown')return 'Key handoff outcome unknown';
+   if(row.status==='expired')return 'Key handoff expired';
+   return 'Key handoff failed';
+  }
+  return row.dismissedAt?'Dismissed old request':row.status==='allow'?'Permission allowed':row.status==='deny'||row.status==='denied'?'Permission denied':row.status;
+ };
  return <div className="a-permission-history">
   <p className="a-caption">Saved permission decisions for this chat. Reading history does not request permission or restart work.</p>
   {!history.length&&<p>No permission history yet.</p>}
-  {history.map(row=><article key={row.id} data-permission-history-id={row.id}><strong>{row.dismissedAt?'Dismissed old request':row.status==='allow'?'Permission allowed':row.status==='deny'||row.status==='denied'?'Permission denied':row.status}</strong><p>{row.prompt}</p>{row.detail&&<p>{row.detail}</p>}{row.comment&&<p>Note: {row.comment}</p>}{row.dismissalComment&&<p>History-only note: {row.dismissalComment}</p>}</article>)}
+  {history.map(row=><article key={row.id} data-permission-history-id={row.id}><strong>{labelFor(row)}</strong><p>{row.prompt}</p>{row.detail&&<p>{row.detail}</p>}{row.comment&&<p>Note: {row.comment}</p>}{row.dismissalComment&&<p>History-only note: {row.dismissalComment}</p>}</article>)}
  </div>;
 }
 
@@ -207,7 +217,82 @@ export function ApprovalPanel({session,act,dispatch,freshnessKey,canvasDraft,onO
 export function ApprovalCard({approval,sessionId,act,dispatch,freshnessKey,eyebrow,onOpenAccess}){
  if(approval.source==='external')return <ExternalApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
  if(approval.id?.startsWith('capability:'))return <CapabilityApprovalCard {...{approval,sessionId,dispatch,freshnessKey,eyebrow,onOpenAccess}}/>;
+ if(approval.kind==='provider-handoff'||approval.id?.startsWith('provider-handoff:'))return <ProviderHandoffApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
  return <NativeApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
+}
+
+function ProviderHandoffApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
+ const handoff=approval.handoff&&typeof approval.handoff==='object'?approval.handoff:null;
+ const options=Array.isArray(handoff?.options)?handoff.options:[];
+ const ineligible=Array.isArray(handoff?.ineligible)?handoff.ineligible:[];
+ const hasHash=typeof approval.requestHash==='string'&&!!approval.requestHash.trim();
+ const validOptions=options.length>0
+  &&options.every(option=>typeof option?.optionId==='string'&&!!option.optionId.trim()
+   &&typeof option?.providerLabel==='string'&&!!option.providerLabel.trim()
+   &&typeof option?.preview==='string'&&!!option.preview.trim())
+  &&new Set(options.map(option=>option.optionId)).size===options.length;
+ const valid=hasHash&&!!handoff&&validOptions;
+ const [selected,setSelected]=useState(()=>validOptions&&options.length===1?options[0].optionId:'');
+ const [busy,setBusy]=useState(false),[submitted,setSubmitted]=useState(false),[error,setError]=useState('');
+ const mounted=useRef(true),locked=useRef(false),current=useRef(null);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
+ const pending=approval.status==null||approval.status==='pending';
+ const rendered={approval,sessionId,selected};current.current=rendered;
+
+ const respond=async decision=>{
+  if(!mounted.current||current.current!==rendered||locked.current||!pending||!hasHash)return;
+  if(decision==='allow'&&(!valid||!selected))return;
+  locked.current=true;setBusy(true);setSubmitted(true);setError('');
+  try{
+   const payload={sessionId,id:approval.id,decision,expectedRequestHash:approval.requestHash,
+    ...(decision==='allow'?{optionId:selected}:{})};
+   const result=await act('approval.respond',payload);
+   if(result?.accepted!==true||result.decisionApplied===false)throw Error(result?.error||'The handoff decision was not confirmed. Check the conversation before trying again; nothing was resent.');
+  }catch(e){if(mounted.current)setError(e.message)}
+  finally{if(mounted.current)setBusy(false)}
+ };
+
+ const primaryActions=<>
+  <button type="button" className="a-primary" data-action="approval.respond" data-decision="allow"
+   disabled={!pending||!valid||!selected||busy||submitted} onClick={()=>respond('allow')}><Check/>Share key once</button>
+  <button type="button" className="a-soft" data-action="approval.respond" data-decision="deny"
+   disabled={!pending||!hasHash||busy||submitted} onClick={()=>respond('deny')}>Decline</button>
+ </>;
+ const secondaryActions=onOpenAccess&&<button type="button" className="a-link" disabled={busy} onClick={onOpenAccess}>Access settings</button>;
+ const badge=handoff?.replacesExisting?'Once-only key handoff — replaces existing key':'Once-only key handoff';
+ const targetLabel=handoff?.targetDisplayName||handoff?.target||'local app';
+
+ return <InteractionCard as="div" data-approval-id={approval.id} data-approval-kind="provider-handoff" aria-busy={busy||undefined}
+  attention={pending?'pending':undefined} kind={eyebrow} kindHeading={!!eyebrow} badge={badge}
+  title={approval.title||`Share an AI API key with ${targetLabel}`}
+  actions={primaryActions} secondaryActions={secondaryActions}>
+  <p className="a-interaction-body">{approval.prompt}</p>
+  {handoff&&<dl className="a-interaction-meta" data-part="handoff-summary">
+   <dt>Target</dt><dd>{targetLabel} ({handoff.target})</dd>
+   {handoff.secretName&&<><dt>Target secret slot</dt><dd>{handoff.secretName}</dd></>}
+   {handoff.deliveryMode&&<><dt>Delivery method</dt><dd>{handoff.deliveryMode}</dd></>}
+   <dt>Existing credential</dt><dd>{handoff.replacesExisting?'Replaces existing credential':'Creates new credential (nothing overwritten)'}</dd>
+  </dl>}
+  {valid&&<fieldset className="a-interaction-options" disabled={!pending||busy||submitted}>
+   <legend>Choose one static API key to copy once</legend>
+   {options.map(option=><label key={option.optionId} className="a-interaction-option">
+    <input type="radio" name={`provider-handoff-${approval.id}`} value={option.optionId}
+     checked={selected===option.optionId} onChange={()=>setSelected(option.optionId)}/>
+    <span><strong>{option.providerLabel}</strong> ({option.preview}){option.provenance?` — ${option.provenance}`:''}</span>
+   </label>)}
+  </fieldset>}
+  {ineligible.length>0&&<div className="a-interaction-meta" data-part="handoff-ineligible">
+   <strong>Not eligible for one-time key handoff</strong>
+   <ul>{ineligible.map(item=><li key={item.optionId||item.module}><strong>{item.providerLabel||item.optionId}:</strong> {item.reason}</li>)}</ul>
+  </div>}
+  {handoff?.trustBoundaryDisclosure&&<p className="a-interaction-meta" data-part="handoff-trust-disclosure">{handoff.trustBoundaryDisclosure}</p>}
+  {handoff?.revocationDisclosure&&<p className="a-interaction-meta" data-part="handoff-revocation-disclosure">{handoff.revocationDisclosure}</p>}
+  {approval.expiresAt&&<p className="a-interaction-meta">Expires {new Date(approval.expiresAt*1000).toLocaleString()}</p>}
+  {error&&<p className="a-interaction-error" role="alert">{error}</p>}
+  {!valid&&<p className="a-interaction-status" role="status">Provider handoff choices are unavailable. No decision was sent.</p>}
+  {!pending&&<p className="a-interaction-status" role="status">This handoff request is no longer awaiting a decision.</p>}
+  {submitted&&!error&&<p className="a-interaction-status" role="status">{busy?'Sending your decision…':'Decision sent. Waiting for confirmation…'}</p>}
+ </InteractionCard>;
 }
 
 function ExternalApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
