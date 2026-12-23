@@ -87,6 +87,13 @@
 #amp-one .a-updates .a-update-step-dot{width:7px;height:7px;border-radius:999px;background:currentColor;opacity:.45}
 #amp-one .a-updates .a-update-steps li[data-step="done"] .a-update-step-dot,#amp-one .a-updates .a-update-steps li[data-step="active"] .a-update-step-dot{opacity:1}
 #amp-one .a-updates .a-update-steps li[data-step="active"] .a-update-step-dot{box-shadow:0 0 0 3px color-mix(in srgb,var(--a-accent) 28%,transparent)}
+#amp-one .a-updates .a-update-download-progress{margin-top:10px;min-width:0}
+#amp-one .a-updates .a-update-progress-track{position:relative;height:6px;border-radius:999px;background:var(--a-line,#dce3ef);overflow:hidden}
+#amp-one .a-updates .a-update-progress-fill{height:100%;border-radius:999px;background:var(--a-accent,#6556bd);transition:width .25s ease}
+#amp-one .a-updates .a-update-progress-fill[data-indeterminate="true"]{width:35%;animation:ampUpdateIndeterminate 1.4s ease-in-out infinite}
+#amp-one .a-updates .a-update-progress-meta{margin:6px 0 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@keyframes ampUpdateIndeterminate{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+@media(prefers-reduced-motion:reduce){#amp-one .a-updates .a-update-progress-fill{transition:none}#amp-one .a-updates .a-update-progress-fill[data-indeterminate="true"]{animation:none;width:50%}}
 #amp-one .a-updates .a-update-desktop-callout{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--a-surface);border:1px solid var(--a-line);font-size:var(--a-text-sm,13px)}
 #amp-one .a-updates .a-update-desktop-callout[data-state="working"]{border-color:color-mix(in srgb,var(--a-accent) 35%,var(--a-line))}
 #amp-one .a-updates .a-update-desktop-callout-text{display:inline-flex;align-items:center;gap:8px;min-width:0}

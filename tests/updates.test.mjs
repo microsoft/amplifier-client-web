@@ -1423,3 +1423,80 @@ test('clicking Update desktop app stays visible with progress until the native c
   assert.equal(root.root.findAllByProps({'data-part':'desktop-update-callout'}).length,0);
  }finally{await renderAct(async()=>root?.unmount())}
 });
+
+test('downloadProgress renders an accessible progress bar during staging and hides outside staging or on error',()=>{
+ const stagingHtml=render({
+  phase:'staging',
+  currentStatus:hostStatus('working','Updating Amplifier','Downloading Amplifier v0.145.24\u2026'),
+  downloadProgress:{stage:'downloading',version:'0.145.24',bytesDownloaded:307*1024*1024,totalBytes:730*1024*1024,percent:42},
+ });
+ assert.match(stagingHtml,/data-part="update-download-progress"[^>]*aria-live="off"/);
+ assert.match(stagingHtml,/role="progressbar"/);
+ assert.match(stagingHtml,/aria-valuenow="42"/);
+ assert.match(stagingHtml,/42% · 307 MB of 730 MB/);
+ assert.match(stagingHtml,/width:42%/);
+
+ const indeterminateHtml=render({
+  phase:'staging',
+  currentStatus:hostStatus('working','Updating Amplifier','Downloading Amplifier v0.145.24\u2026'),
+  downloadProgress:{stage:'downloading',version:'0.145.24',bytesDownloaded:120*1024*1024,totalBytes:null,percent:null},
+ });
+ assert.match(indeterminateHtml,/data-indeterminate="true"/);
+ assert.doesNotMatch(indeterminateHtml,/aria-valuenow=/);
+ assert.match(indeterminateHtml,/120 MB prepared/);
+
+ const validatingHtml=render({
+  phase:'validating',
+  currentStatus:hostStatus('working','Updating Amplifier','Unpacking and verifying Amplifier v0.145.24\u2026'),
+  downloadProgress:{stage:'downloading',version:'0.145.24',bytesDownloaded:730*1024*1024,totalBytes:730*1024*1024,percent:100},
+ });
+ assert.doesNotMatch(validatingHtml,/data-part="update-download-progress"/);
+
+ const errorHtml=render({
+  phase:'staging',
+  error:'Download failed.',
+  currentStatus:hostStatus('action-required','Update could not finish','Download failed.','diagnostics'),
+  downloadProgress:{stage:'downloading',version:'0.145.24',bytesDownloaded:10*1024*1024,totalBytes:730*1024*1024,percent:1},
+ });
+ assert.doesNotMatch(errorHtml,/data-part="update-download-progress"/);
+});
+
+test('manual check shows Checked just now only after a real ready completion, and expires cleanly',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const ready=lastCheck=>({phase:'checked',lastCheck,currentStatus:hostStatus('current','You\u2019re up to date','Amplifier is ready.')});
+ let root;
+ const mount=(updates,act=async()=>({accepted:true}))=>React.createElement(UpdateSettings,{state:state(updates),act});
+ try{
+  await renderAct(async()=>{root=create(mount(ready(100)))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  await renderAct(async()=>{await root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  await renderAct(async()=>{root.update(mount(ready(101)))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,1);
+  assert.match(JSON.stringify(root.toJSON()),/Checked just now/);
+  // Expires after 60s back to normal timestamp.
+  await renderAct(async()=>{t.mock.timers.tick(60000)});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  // A subsequent background check does not re-trigger confirmation.
+  await renderAct(async()=>{root.update(mount(ready(102)))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  // A rejected check never confirms even if a later background check advances lastCheck.
+  await renderAct(async()=>{root.update(mount(ready(102),async()=>({accepted:false})))});
+  await renderAct(async()=>{await root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+  await renderAct(async()=>{root.update(mount(ready(103),async()=>({accepted:false})))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  // A manual check that settles as available disarms and does not confirm a later ready check.
+  await renderAct(async()=>{root.update(mount(ready(103)))});
+  await renderAct(async()=>{await root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+  await renderAct(async()=>{root.update(mount({phase:'available',lastCheck:104,currentStatus:hostStatus('available','Updates available','Update ready.','install')}))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  await renderAct(async()=>{root.update(mount(ready(105)))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  // A timed-out unobserved check disarms after 15s and does not confirm a later background check.
+  await renderAct(async()=>{await root.root.findByProps({'data-action':'updates.check'}).props.onClick()});
+  await renderAct(async()=>{t.mock.timers.tick(15000)});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+  await renderAct(async()=>{root.update(mount(ready(106)))});
+  assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,0);
+ }finally{await renderAct(async()=>root?.unmount())}
+});

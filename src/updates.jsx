@@ -66,6 +66,25 @@ export function desktopUpdateNotice(nativeUpdates,nativeLocal,deviceName,pending
  }
  return null;
 }
+function formatBytes(bytes){
+ if(!Number.isFinite(bytes)||bytes<0)return '';
+ if(bytes>=1024**3)return `${(bytes/1024**3).toFixed(1)} GB`;
+ if(bytes>=1024**2)return `${Math.round(bytes/1024**2)} MB`;
+ if(bytes>=1024)return `${Math.round(bytes/1024)} KB`;
+ return `${Math.round(bytes)} B`;
+}
+function downloadProgressView(updates){
+ if(updates.phase!=='staging')return null;
+ const progress=updates.downloadProgress;
+ if(!progress||typeof progress!=='object')return null;
+ const downloaded=progress.bytesDownloaded;
+ if(!Number.isFinite(downloaded)||downloaded<0)return null;
+ const total=Number.isFinite(progress.totalBytes)&&progress.totalBytes>0?progress.totalBytes:null;
+ const rawPercent=Number.isFinite(progress.percent)?progress.percent:total?Math.round((downloaded/total)*100):null;
+ const percent=total&&rawPercent!==null?Math.max(0,Math.min(100,Math.round(rawPercent))):null;
+ const label=percent!==null?`${percent}% \u00b7 ${formatBytes(downloaded)} of ${formatBytes(total)}`:`${formatBytes(downloaded)} prepared`;
+ return {downloaded,total,percent,label};
+}
 function activeStepIndex({localAction,updates,overview}){
  if(updates.pendingRestart||updates.activation==='installing'||updates.activation==='starting'||updates.phase==='activating'||updates.phase==='app-staged'||updates.phase==='staged'||overview.waiting)return 3;
  if(updates.phase==='validating')return 2;
@@ -131,6 +150,10 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const [detailsNotice,setDetailsNotice]=React.useState('');
  const [localAction,setLocalAction]=React.useState('');
  const actionStart=React.useRef(null);
+ const manualCheckRef=React.useRef(null);
+ const serverCheckingRef=React.useRef(false);
+ serverCheckingRef.current=updates.phase==='checking'||!!updates.applicationCheckPending;
+ const [confirmedCheckAt,setConfirmedCheckAt]=React.useState(null);
  const [quickDiagNotice,setQuickDiagNotice]=React.useState('');
  React.useEffect(()=>{
   if(!localAction)return;
@@ -146,9 +169,27 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
   if(!localAction)return;
   // Older hosts may acknowledge without publishing fresh activity.
   // Release only local feedback; live server activity still keeps controls busy.
-  const timer=setTimeout(()=>setLocalAction(''),15000);
+  const timer=setTimeout(()=>{
+   setLocalAction('');
+   if(!serverCheckingRef.current)manualCheckRef.current=null;
+  },15000);
   return()=>clearTimeout(timer);
  },[localAction]);
+ React.useEffect(()=>{
+  if(confirmedCheckAt!==null&&(updates.lastCheck!==confirmedCheckAt||overview.tone!=='ready')){
+   setConfirmedCheckAt(null);
+  }
+  const armed=manualCheckRef.current;
+  if(armed&&updates.lastCheck&&updates.lastCheck!==armed.lastCheck){
+   manualCheckRef.current=null;
+   if(overview.tone==='ready')setConfirmedCheckAt(updates.lastCheck);
+  }
+ },[updates.lastCheck,overview.tone,confirmedCheckAt]);
+ React.useEffect(()=>{
+  if(confirmedCheckAt===null)return;
+  const timer=setTimeout(()=>setConfirmedCheckAt(null),60000);
+  return()=>clearTimeout(timer);
+ },[confirmedCheckAt]);
  function revealDetails(){
   setDetailsOpen(true);
   setDetailsNotice('Advanced details opened below. Copy diagnostics or view the update log.');
@@ -158,15 +199,19 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  }
  async function triggerCheck(){
   const start=actionStart.current={phase:updates.phase,lastCheck:updates.lastCheck,lastAttempt:updates.lastAttempt,observed:false};
+  manualCheckRef.current={lastCheck:updates.lastCheck};
+  setConfirmedCheckAt(null);
   setLocalAction('check');
   if(native&&nativeUpdates?.canCheckSilently===true&&!native.pending)void native.perform('update-check-silent');
   try{
    const receipt=await act('updates.check');
-   if(actionStart.current===start&&!receipt?.accepted)setLocalAction('');
-  }catch(error){if(actionStart.current===start)setLocalAction('');throw error}
+   if(actionStart.current===start&&!receipt?.accepted){manualCheckRef.current=null;setLocalAction('')}
+  }catch(error){if(actionStart.current===start){manualCheckRef.current=null;setLocalAction('')}throw error}
  }
  async function triggerInstall(){
   const start=actionStart.current={phase:updates.phase,lastAttempt:updates.lastAttempt};
+  manualCheckRef.current=null;
+  setConfirmedCheckAt(null);
   setLocalAction('install');
   try{
    const receipt=await act('updates.install');
@@ -211,11 +256,14 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const hasImportantNotices=releaseUnread.length>0||!!application.releaseNotesWarning||malformedNotes||!!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))||(Array.isArray(application.releaseNotes)&&application.releaseNotes.some(entry=>Array.isArray(entry?.notices)&&entry.notices.length>0));
  const checkLabel=updates.applicationCheckPending||localAction==='check'||nativeChecking?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':'Finishing update\u2026'):pending?'Waiting for update\u2026':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
  const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName,native?.pending||'');
+ const downloadProgress=downloadProgressView(updates);
+ const checkConfirmed=confirmedCheckAt!==null&&updates.lastCheck===confirmedCheckAt&&overview.tone==='ready'&&!isProcessing;
  const currentSummary=<div ref={statusRef} className="a-app-update a-update-hero" data-tone={heroTone} data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
    {deviceHeading&&<p className="a-update-hero-device">{deviceHeading}</p>}
    <div className="a-update-overall">{heroTone==='error'?<AlertCircle/>:heroTone==='ready'?<Check/>:heroTone==='available'?<ArrowUpCircle/>:isProcessing?<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>:<Clock3/>}<div><h4>{heroTitle}</h4><p id="update-action-status">{heroDetail}</p></div></div>
-   <p className="a-update-version-line">Amplifier {application.current||'version not reported'}{application.latest&&application.latest.replace(/^v/,'')!==application.current?.replace(/^v/,'')?' \u00b7 Latest '+application.latest:''}{nativeLocal&&nativeState?.appVersion?' \u00b7 Desktop app '+nativeState.appVersion:''}{updates.lastCheck?' \u00b7 Checked '+new Date(updates.lastCheck*1000).toLocaleString():''}</p>
+   <p className="a-update-version-line" data-check-confirmed={checkConfirmed?'true':undefined}>Amplifier {application.current||'version not reported'}{application.latest&&application.latest.replace(/^v/,'')!==application.current?.replace(/^v/,'')?' \u00b7 Latest '+application.latest:''}{nativeLocal&&nativeState?.appVersion?' \u00b7 Desktop app '+nativeState.appVersion:''}{updates.lastCheck?(checkConfirmed?' \u00b7 Checked just now':' \u00b7 Checked '+new Date(updates.lastCheck*1000).toLocaleString()):''}</p>
    {stepIndex>=1&&heroTone!=='error'&&<ol className="a-update-steps" aria-label="Update progress">{UPDATE_STEPS.map(([key,label],idx)=><li key={key} data-step={idx<stepIndex?'done':idx===stepIndex?'active':'upcoming'}><span className="a-update-step-dot" aria-hidden="true"/><span>{label}</span></li>)}</ol>}
+   {downloadProgress&&heroTone!=='error'&&<div className="a-update-download-progress" data-part="update-download-progress" aria-live="off"><div className="a-update-progress-track" role="progressbar" aria-label="Download progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={downloadProgress.percent??undefined} aria-valuetext={downloadProgress.label}><div className="a-update-progress-fill" style={downloadProgress.percent!==null?{width:`${downloadProgress.percent}%`}:undefined} data-indeterminate={downloadProgress.percent===null?'true':undefined}/></div><p className="a-caption a-update-progress-meta">{downloadProgress.label}</p></div>}
    {application.status==='check_failed'&&['working','available'].includes(overview.tone)&&<p className="a-caption a-wrap" data-part="application-check-attention">Application check needs attention. {application.detail||'The published application release could not be checked.'} Component results are separate.</p>}
    {desktopNotice&&native&&<div className="a-update-desktop-callout" data-part="desktop-update-callout" data-state={desktopNotice.working?'working':desktopNotice.ready?'ready':'available'}><span className="a-update-desktop-callout-text">{desktopNotice.working&&<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>}<span>{desktopNotice.message}</span></span>{!desktopNotice.working&&<button type="button" className={desktopNotice.ready?'a-primary':'a-soft'} disabled={!!native.pending} onClick={()=>native.perform(desktopNotice.action)}>{native.pending===desktopNotice.action?'Working\u2026':desktopNotice.button}</button>}</div>}
    {overview.waiting&&!overview.runnerOnlyPending&&<UpdateBlockers updates={updates} act={act}/>}
