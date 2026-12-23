@@ -272,3 +272,57 @@ test('integrated Amplifier host uses seamless computer access copy without Reach
  assert.match(text,/Open computer setup/);
  assert.doesNotMatch(text,/Amplifier Reach/);
 });
+
+test('Settings browser default toggle dispatches computers.setClientDefault distinctly from composer selection',async t=>{
+ let currentDefault=null;
+ const offline={id:'desk',name:'Desk PC',state:'offline',accessMode:'full-computer',canManage:false};
+ const f=await fixture(t,{
+  initial:report('a',{devices:[device,offline],clientDefaultDeviceId:null}),
+  handle:async(name,args)=>{
+   if(name==='computers.setClientDefault'){
+    currentDefault=args.deviceId;
+    const next=report('a',{devices:[device,offline],clientDefaultDeviceId:currentDefault});
+    await f.set(next);
+    return next;
+   }
+   return report('a',{devices:[device,offline],clientDefaultDeviceId:currentDefault});
+  }
+ });
+ const defaultButtons=f.root.root.findAllByType('button').filter(n=>content(n)==='Use as default for this browser');
+ assert.equal(defaultButtons.length,2);
+ assert.equal(defaultButtons[0].props['aria-pressed'],false);
+ assert.equal(defaultButtons[0].props.disabled,false);
+ assert.equal(defaultButtons[1].props.disabled,true,'offline non-default device disables setting default');
+
+ await act(async()=>{await defaultButtons[0].props.onClick()});
+ const setCall=f.calls.find(c=>c.name==='computers.setClientDefault');
+ assert.deepEqual(setCall.args,{sessionId:'a',deviceId:'mac'});
+ assert.equal(f.calls.some(c=>c.name==='computers.select'),false,'browser default is distinct from conversation pick');
+ assert.ok(f.root.root.findAllByType('p').some(n=>content(n)==='Default for this browser'));
+ const clearBtn=button(f.root,'Clear browser default');
+ assert.equal(clearBtn.props['aria-pressed'],true);
+ assert.equal(clearBtn.props.disabled,false);
+
+ // Even if the default computer goes offline, the owner can still clear the browser default.
+ await f.set(report('a',{devices:[{...device,state:'offline',canManage:false},offline],clientDefaultDeviceId:'mac'}));
+ const clearOffline=button(f.root,'Clear browser default');
+ assert.equal(clearOffline.props.disabled,false);
+ await act(async()=>{await clearOffline.props.onClick()});
+ assert.deepEqual(f.calls.filter(c=>c.name==='computers.setClientDefault').at(-1).args,{sessionId:'a',deviceId:null});
+ assert.equal(button(f.root,'Clear browser default'),undefined);
+});
+
+test('Settings browser default toggle works without an active chat and surfaces server errors truthfully',async t=>{
+ const f=await fixture(t,{
+  initial:report(null,{devices:[device],clientDefaultDeviceId:null}),
+  handle:async(name)=>{
+   if(name==='computers.setClientDefault')throw Error('Connect and verify this computer first.');
+   return report(null,{devices:[device],clientDefaultDeviceId:null});
+  }
+ });
+ await act(async()=>{await button(f.root,'Use as default for this browser').props.onClick()});
+ const setCall=f.calls.find(c=>c.name==='computers.setClientDefault');
+ assert.deepEqual(setCall.args,{deviceId:'mac'});
+ assert.ok(f.root.root.findAllByProps({role:'alert'}).some(n=>content(n).includes('Connect and verify this computer first.')));
+ assert.equal(button(f.root,'Clear browser default'),undefined);
+});
