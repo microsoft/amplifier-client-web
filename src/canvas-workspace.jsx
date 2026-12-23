@@ -12,6 +12,7 @@ import {useCanvasReloadGuard} from './canvas-reload-guard.jsx';
 import {hasLocalCanvasEdits} from './canvas-reload-guard.js';
 import {ArtifactFileDetails} from './artifact-file-details';
 import {ContextInspector} from './context-inspector';
+import {SetupProxyViewer} from './setup-proxy-viewer';
 
 const Surface=({canvas,act})=><A2UISurface surface={canvas.surface} act={act}/>;
 // Every built-in format and every contributed renderer enters the same host.
@@ -20,7 +21,7 @@ const builtins=Object.fromEntries(['markdown','text','code','json','jsonl','imag
 builtins['builtin.canvas.gif']=GifCanvasViewer;
 // A native live view, not an HTML artifact or another prompt-body store.
 builtins['builtin.canvas.context-inspector']=({canvas,dispatch})=><ContextInspector session={{id:canvas.sessionId}} act={dispatch} open={panel=>dispatch('view.update',{patch:{panel}})}/>;
-Object.assign(builtins,{'builtin.canvas.settings':({canvas,dispatch})=><button type="button" className="a-soft" onClick={()=>dispatch('canvas.select',{id:canvas.id})}>Open Settings in Canvas</button>,'builtin.canvas.browser':BrowserPreview,'builtin.canvas.mcp-app':McpAppViewer,'builtin.canvas.a2ui':Surface});
+Object.assign(builtins,{'builtin.canvas.settings':({canvas,dispatch})=><button type="button" className="a-soft" onClick={()=>dispatch('canvas.select',{id:canvas.id})}>Open Settings in Canvas</button>,'builtin.canvas.browser':BrowserPreview,'builtin.canvas.mcp-app':McpAppViewer,'builtin.canvas.a2ui':Surface,'builtin.canvas.setup-proxy':SetupProxyViewer});
 const targetOf=view=>Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(key=>[key,view[key]]));
 const factoryCache=new Map();
 async function loadRenderer(url){

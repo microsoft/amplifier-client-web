@@ -165,12 +165,13 @@ function CapabilityApprovalCard({approval,sessionId,dispatch,freshnessKey,eyebro
 }
 
 const isProviderHandoff=row=>row?.kind==='provider-handoff'||row?.id?.startsWith('provider-handoff:');
+const isSetupProxy=row=>row?.kind==='setup-proxy'||row?.id?.startsWith('setup-proxy:');
 
 export function approvalGroups(session){
  const approvals=session?.approvals||[];
  const pending=approvals.filter(row=>row.status==='pending'||!row.status);
  const retired=approvals.filter(row=>row.id?.startsWith('capability:')&&row.status==='expired'&&!row.dismissedAt);
- const history=approvals.filter(row=>(row.id?.startsWith('capability:')||isProviderHandoff(row))&&!pending.includes(row)&&!retired.includes(row));
+ const history=approvals.filter(row=>(row.id?.startsWith('capability:')||isProviderHandoff(row)||isSetupProxy(row))&&!pending.includes(row)&&!retired.includes(row));
  return {pending,retired,history};
 }
 
@@ -190,6 +191,19 @@ export function PermissionHistory({session}){
    if(row.status==='expired')return 'Key handoff expired';
    if(row.status==='allow')return 'Key handoff approved (outcome unconfirmed)';
    return 'Key handoff outcome unknown';
+  }
+  if(isSetupProxy(row)){
+   const outcome=typeof row.setupProxyOutcome==='string'?row.setupProxyOutcome:'';
+   if(outcome==='active')return 'Local setup opened';
+   if(outcome==='ended')return 'Local setup ended';
+   if(outcome==='declined')return 'Local setup declined';
+   if(outcome==='expired')return 'Local setup expired';
+   if(outcome==='unavailable')return 'Local setup unavailable';
+   if(outcome==='unknown')return 'Local setup outcome unknown';
+   if(row.status==='deny'||row.status==='denied')return 'Local setup declined';
+   if(row.status==='expired')return 'Local setup expired';
+   if(row.status==='allow')return 'Local setup approved (outcome unconfirmed)';
+   return 'Local setup outcome unknown';
   }
   return row.dismissedAt?'Dismissed old request':row.status==='allow'?'Permission allowed':row.status==='deny'||row.status==='denied'?'Permission denied':row.status;
  };
@@ -224,8 +238,86 @@ export function ApprovalPanel({session,act,dispatch,freshnessKey,canvasDraft,onO
 export function ApprovalCard({approval,sessionId,act,dispatch,freshnessKey,eyebrow,onOpenAccess}){
  if(approval.source==='external')return <ExternalApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
  if(approval.id?.startsWith('capability:'))return <CapabilityApprovalCard {...{approval,sessionId,dispatch,freshnessKey,eyebrow,onOpenAccess}}/>;
- if(approval.kind==='provider-handoff'||approval.id?.startsWith('provider-handoff:'))return <ProviderHandoffApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
+ if(isProviderHandoff(approval))return <ProviderHandoffApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
+ if(isSetupProxy(approval))return <SetupProxyApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
  return <NativeApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
+}
+
+function safeLoopbackDirectUrl(rawUrl,expectedHost,expectedPort,expectedScheme){
+ if(typeof rawUrl!=='string'||!rawUrl.trim())return null;
+ try{
+  const parsed=new URL(rawUrl);
+  if(parsed.protocol!==`${expectedScheme}:`)return null;
+  if(parsed.username||parsed.password)return null;
+  const host=parsed.hostname==='[::1]'?'::1':parsed.hostname;
+  if(host!==expectedHost)return null;
+  const port=parsed.port?Number(parsed.port):(parsed.protocol==='https:'?443:80);
+  if(port!==expectedPort)return null;
+  return parsed.href;
+ }catch{return null}
+}
+
+function SetupProxyApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
+ const nonEmpty=value=>typeof value==='string'&&!!value.trim();
+ const proxy=approval.setupProxy&&typeof approval.setupProxy==='object'?approval.setupProxy:null;
+ const hasHash=nonEmpty(approval.requestHash);
+ const validHost=proxy?.targetHost==='127.0.0.1'||proxy?.targetHost==='::1';
+ const validPort=Number.isInteger(proxy?.targetPort)&&proxy.targetPort>=1&&proxy.targetPort<=65535;
+ const validScheme=proxy?.scheme==='http'||proxy?.scheme==='https';
+ const validTtl=typeof proxy?.ttlSeconds==='number'&&Number.isFinite(proxy.ttlSeconds)&&proxy.ttlSeconds>0;
+ const valid=hasHash&&!!proxy&&validHost&&validPort&&validScheme&&validTtl
+  &&nonEmpty(proxy.initialPath)&&nonEmpty(proxy.label)&&nonEmpty(proxy.purpose)
+  &&proxy.providedByAssistant===true;
+ const [busy,setBusy]=useState(false),[submitted,setSubmitted]=useState(false),[outcome,setOutcome]=useState(''),[error,setError]=useState('');
+ const mounted=useRef(true),locked=useRef(false),current=useRef(null);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
+ const pending=approval.status==null||approval.status==='pending';
+ const rendered={approval,sessionId};current.current=rendered;
+
+ const respond=async decision=>{
+  if(!mounted.current||current.current!==rendered||locked.current||!pending||!valid)return;
+  locked.current=true;setBusy(true);setSubmitted(true);setError('');
+  try{
+   const result=await act('approval.respond',{sessionId,id:approval.id,decision,expectedRequestHash:approval.requestHash});
+   if(result?.accepted!==true||result.decisionApplied===false)throw Error(result?.error||'The setup decision was not confirmed. Check the conversation status; nothing was resent.');
+   const state=typeof result?.result?.state==='string'?result.result.state:'';
+   if(mounted.current&&state)setOutcome(state);
+  }catch(e){if(mounted.current)setError(e.message)}
+  finally{if(mounted.current)setBusy(false)}
+ };
+
+ const authority=valid?(proxy.targetHost==='::1'?`[::1]:${proxy.targetPort}`:`${proxy.targetHost}:${proxy.targetPort}`):'';
+ const ttlMinutes=valid?Math.max(1,Math.round(proxy.ttlSeconds/60)):0;
+ const directHref=valid?safeLoopbackDirectUrl(proxy.localDirectUrl,proxy.targetHost,proxy.targetPort,proxy.scheme):null;
+ const outcomeText=outcome==='active'?'Local setup opened in Canvas.':outcome==='declined'?'Local setup declined. No connection was opened.':outcome==='unavailable'?'Local setup page is unavailable.':outcome==='expired'?'Setup request expired.':outcome==='ended'?'Setup session ended.':'Decision sent. Waiting for confirmation…';
+
+ const primaryActions=<>
+  <button type="button" className="a-primary" data-action="approval.respond" data-decision="allow"
+   disabled={!pending||!valid||busy||submitted} onClick={()=>respond('allow')}><Check/>Open setup</button>
+  <button type="button" className="a-soft" data-action="approval.respond" data-decision="deny"
+   disabled={!pending||!valid||busy||submitted} onClick={()=>respond('deny')}>Decline</button>
+  {directHref&&<a className="a-link" href={directHref} target="_blank" rel="noopener noreferrer" data-part="setup-proxy-local-link">Open directly on this computer</a>}
+ </>;
+ const secondaryActions=onOpenAccess&&<button type="button" className="a-link" disabled={busy} onClick={onOpenAccess}>Access settings</button>;
+
+ return <InteractionCard as="div" data-approval-id={approval.id} data-approval-kind="setup-proxy" aria-busy={busy||undefined}
+  attention={pending?'pending':undefined} kind={eyebrow} kindHeading={!!eyebrow} badge="Once-only local setup preview"
+  title={approval.title||(valid?`Open local setup: ${proxy.label}`:'Open local setup page')}
+  actions={primaryActions} secondaryActions={secondaryActions}>
+  <p className="a-interaction-body">{approval.prompt}</p>
+  {valid&&<dl className="a-interaction-meta" data-part="setup-proxy-summary">
+   <dt>Service (provided by the assistant)</dt><dd>{proxy.label}</dd>
+   <dt>Purpose (provided by the assistant)</dt><dd>{proxy.purpose}</dd>
+   <dt>Host loopback address</dt><dd><code>{proxy.scheme}://{authority}{proxy.initialPath}</code>{proxy.queryRedacted?' (query parameters redacted)':''}</dd>
+   <dt>Listening process</dt><dd>{nonEmpty(proxy.listenerProcess)?proxy.listenerProcess:'Not exposed on this host'}</dd>
+   <dt>Session lifetime</dt><dd>{ttlMinutes} {ttlMinutes===1?'minute':'minutes'} (ends when closed or host restarts)</dd>
+  </dl>}
+  {valid&&<p className="a-interaction-meta" data-part="setup-proxy-isolation-note">Opens inside an isolated sandbox frame with no Amplifier cookies or account access. Never auto-approved by Full access.</p>}
+  {error&&<p className="a-interaction-error" role="alert">{error}</p>}
+  {!valid&&<p className="a-interaction-status" role="status">Local setup disclosures are incomplete. No decision can be sent.</p>}
+  {!pending&&<p className="a-interaction-status" role="status">This setup request is no longer awaiting a decision.</p>}
+  {submitted&&!error&&<p className="a-interaction-status" role="status">{busy?'Opening local setup…':outcomeText}</p>}
+ </InteractionCard>;
 }
 
 function ProviderHandoffApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
