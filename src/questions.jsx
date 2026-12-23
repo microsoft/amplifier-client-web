@@ -6,6 +6,8 @@ import {AttachmentStrip} from './chat-controls';
 import {clientResume,captureReviewMutation,assertReviewMutationCurrent,authenticationBoundary} from './api';
 import {QuestionCompose,useQuestionMedia,useQuestionAuthentication} from './question-compose.jsx';
 import {questionComposeScope,questionComposeKey,readQuestionDraft,readQuestionAnswer,writeQuestionDraft,questionDraftStorage,questionActionRefused,questionTextLength,QUESTION_TEXT_LIMIT} from './question-compose.js';
+import {QuestionFieldsForm,QuestionFieldsSummary} from './question-fields.jsx';
+import {normalizeQuestionFields,readQuestionFieldDraft,writeQuestionFieldDraft,validateFieldValues} from './question-fields.js';
 import './interaction-card.css';
 import './questions.css';
 import {DisclosureRail} from './disclosure-rail.jsx';
@@ -21,10 +23,14 @@ const questionLabel=q=>q.prompt.replace(/[#*_`]/g,'').slice(0,200);
 
 function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChange,history,onAnswerStart}){
  const q=question,scope=questionComposeScope(state,sessionId,q,clientResume(),authenticationBoundary()),draftKey=questionComposeKey(scope),legacyKey=undefined,storage=questionDraftStorage();
+ const fields=useMemo(()=>normalizeQuestionFields(q.fields),[q.fields]);
+ const hasFields=fields.length>0;
  const [authentication]=useState(()=>captureReviewMutation('question.answer',state.client));
  const authCurrent=()=>{try{assertReviewMutationCurrent(authentication,state.client);return true}catch{return false}};
- const [initialDraft]=useState(()=>q.status==='pending'&&scope.authenticated?readQuestionDraft(storage,draftKey,legacyKey):{text:'',corrupt:false});
- const [text,setText]=useState(initialDraft.text),[corruptRecovery,setCorruptRecovery]=useState(initialDraft.corrupt);
+ const [initialDraft]=useState(()=>q.status==='pending'&&scope.authenticated?(hasFields?{text:'',corrupt:false}:readQuestionDraft(storage,draftKey,legacyKey)):{text:'',corrupt:false});
+ const [initialFieldsDraft]=useState(()=>hasFields&&q.status==='pending'&&scope.authenticated?readQuestionFieldDraft(storage,draftKey+':fields',fields):{values:{},corrupt:false});
+ const [text,setText]=useState(initialDraft.text),[corruptRecovery,setCorruptRecovery]=useState(initialDraft.corrupt||initialFieldsDraft.corrupt);
+ const [fieldValues,setFieldValues]=useState(initialFieldsDraft.values),[fieldErrors,setFieldErrors]=useState({});
  const [document,setDocument]=useState(null),[choice,setChoice]=useState(null);
  const [alternativeOpen,setAlternativeOpen]=useState(()=>!!text);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[draftWarning,setDraftWarning]=useState(''),[deliveryNote,setDeliveryNote]=useState('');
@@ -32,8 +38,8 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
  const [locked,setLocked]=useState(false);
  // External-agent questions have an explicit text-only contract. Do not probe
  // the native attachment API or interpret its refusal as capability discovery.
- const media=useQuestionMedia({scope,dispatch,enabled:!textOnly&&q.status==='pending'&&q.allowFreeText&&scope.authenticated,canMutate:()=>!pending.current&&!request.current});
- const mediaPending=!textOnly&&q.allowFreeText&&(media.corrupt||!media.ready||media.loading||media.rows.length>0);
+ const media=useQuestionMedia({scope,dispatch,enabled:!hasFields&&!textOnly&&q.status==='pending'&&q.allowFreeText&&scope.authenticated,canMutate:()=>!pending.current&&!request.current});
+ const mediaPending=!hasFields&&!textOnly&&q.allowFreeText&&(media.corrupt||!media.ready||media.loading||media.rows.length>0);
  useEffect(()=>{if(media.ready&&(media.items.length||media.rows.length))setAlternativeOpen(true)},[media.ready]);
  useLayoutEffect(()=>{live.current=q.status==='pending';return()=>{live.current=false}},[q.status]);
  useLayoutEffect(()=>{
@@ -59,16 +65,32 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
   try{writeQuestionDraft(storage,draftKey,legacyKey,value);setDraftWarning('')}
   catch{setDraftWarning('This browser could not retain the answer draft across reload. Keep this page open.')}
  };
- useEffect(()=>{if(q.status!=='pending')try{for(const key of [draftKey,legacyKey,draftKey+':answer',...(!textOnly?[draftKey+':uploads']:[])])storage?.removeItem(key)}catch{}},[q.status,draftKey,legacyKey,textOnly]);
+ const editField=(fieldId,value)=>{
+  if(corruptRecovery||pending.current||request.current||!live.current||!authCurrent())return;
+  const next={...fieldValues,[fieldId]:value};
+  setFieldValues(next);
+  setFieldErrors(current=>{if(!current[fieldId])return current;const copy={...current};delete copy[fieldId];return copy;});
+  try{writeQuestionFieldDraft(storage,draftKey+':fields',next);setDraftWarning('')}
+  catch{setDraftWarning('This browser could not retain the answer draft across reload. Keep this page open.')}
+ };
+ useEffect(()=>{if(q.status!=='pending')try{for(const key of [draftKey,legacyKey,draftKey+':fields',draftKey+':answer',...(!textOnly?[draftKey+':uploads']:[])])storage?.removeItem(key)}catch{}},[q.status,draftKey,legacyKey,textOnly]);
  async function submit(event,optionId='',confirmedChoice=false){
   event?.preventDefault();if(corruptRecovery||pending.current||!live.current||!authCurrent())return;
+  let answer;
   if(!request.current){
-   const files=media.controller.getSnapshot();
-   if(!textOnly&&q.allowFreeText&&(files.corrupt||!files.ready||files.loading||files.rows.length))return;
-   if(optionId&&(text.trim()||!textOnly&&media.items.length)&&!confirmedChoice){setChoice(optionId);return;}
-   if(!optionId&&(!q.allowFreeText||questionTextLength(text)>QUESTION_TEXT_LIMIT||!text.trim()&&(textOnly||!media.items.length)))return;
+   if(hasFields){
+    const checked=validateFieldValues(fields,fieldValues);
+    if(!checked.ok){setFieldErrors(checked.errors);return;}
+    setFieldErrors({});
+    answer={values:checked.values};
+   }else{
+    const files=media.controller.getSnapshot();
+    if(!textOnly&&q.allowFreeText&&(files.corrupt||!files.ready||files.loading||files.rows.length))return;
+    if(optionId&&(text.trim()||!textOnly&&media.items.length)&&!confirmedChoice){setChoice(optionId);return;}
+    if(!optionId&&(!q.allowFreeText||questionTextLength(text)>QUESTION_TEXT_LIMIT||!text.trim()&&(textOnly||!media.items.length)))return;
+    answer=optionId?{optionId}:{text,...(!textOnly&&media.items.length?{attachmentIds:media.items.map(file=>file.id)}:{})};
+   }
   }
-  const answer=optionId?{optionId}:{text,...(!textOnly&&media.items.length?{attachmentIds:media.items.map(file=>file.id)}:{})};
   // Keep the same command after a lost reply. Closed revisions also prevent
   // duplicate delivery after reload or submission from a second device.
   if(!request.current)request.current={args:{sessionId,id:q.id,expectedRevision:q.revision,...answer},id:crypto.randomUUID()};
@@ -137,7 +159,7 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
   <article className="a-question a-interaction-card" data-attention={q.status==='pending'?'pending':undefined} aria-label={`Question ${q.id}`} data-question-id={q.id}>
   <div className="a-question-kind a-interaction-kind">{q.status==='pending'?(q.required?'Your answer is needed':'Optional question'):q.status==='answered'?'Answered':'Closed question'}</div>
   {q.status==='pending'?<div key="prompt">{original}</div>:<div key="answer" className="a-question-result" role="status">
-   {q.status==='answered'?<><strong>Your answer:</strong><Markdown text={q.answer.text} userContent fileContext={fileContext}/><AttachmentStrip items={q.answer.attachments} act={dispatch} sessionId={sessionId}/><small>{delivery==='accepted'?'Answer saved and delivered to Amplifier.':delivery==='sending'?'Answer saved. Confirming delivery…':delivery==='rejected'?'Answer saved; not delivered.': 'Answer saved. Delivery is unconfirmed; it has not been sent again.'}</small>{q.delivery?.message&&delivery!=='accepted'&&<p>{q.delivery.message}</p>}</>:<small>{q.status==='superseded'?'Replaced by a newer question.':'Question cancelled without an answer.'}</small>}
+   {q.status==='answered'?<><strong>Your answer:</strong>{hasFields&&q.answer?.values?<QuestionFieldsSummary fields={fields} values={q.answer.values}/>:<Markdown text={q.answer.text} userContent fileContext={fileContext}/>}<AttachmentStrip items={q.answer.attachments} act={dispatch} sessionId={sessionId}/><small>{delivery==='accepted'?'Answer saved and delivered to Amplifier.':delivery==='sending'?'Answer saved. Confirming delivery…':delivery==='rejected'?'Answer saved; not delivered.': 'Answer saved. Delivery is unconfirmed; it has not been sent again.'}</small>{q.delivery?.message&&delivery!=='accepted'&&<p>{q.delivery.message}</p>}</>:<small>{q.status==='superseded'?'Replaced by a newer question.':'Question cancelled without an answer.'}</small>}
    {reminderDismissed(q)&&<p className="a-caption">Reminder cleared. The saved answer and delivery status are kept.</p>}
    {q.status==='answered'&&delivery==='unknown'&&q.delivery?.inputId&&<div className="a-dialog-actions"><button type="button" className="a-soft" disabled={busy} onClick={checkDelivery}>{busy&&!clearing?'Checking delivery…':'Check delivery'}</button></div>}
    {!history&&!reminderDismissed(q)&&q.status==='answered'&&['unknown','rejected'].includes(delivery)&&q.delivery?.inputId&&<>
@@ -150,17 +172,21 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
    onExpandedChange={expanded=>onPreviewChange(q.id,`${ref.id}:${ref.version}`,expanded)}/>)}</div>}
   {q.status==='pending'?<form key="decision" ref={form} onSubmit={event=>submit(event)} aria-label={`Answer: ${label}`}>
    <fieldset disabled={busy||!scope.authenticated||corruptRecovery}><legend className="a-sr-only">{label}</legend>
-    {q.options.map((choice,index)=><div key={choice.id}>
-     <button type="button" className="a-question-option" data-action="question.answer" disabled={locked||mediaPending} aria-describedby={choice.description?`${q.id}-choice-${index}-description`:undefined} onClick={event=>submit(event,choice.id)}>
-      <strong><ReactMarkdown allowedElements={['strong','em','del','code','br']} unwrapDisallowed skipHtml>{choice.label}</ReactMarkdown></strong>
-     </button>
-     {choice.description&&<div id={`${q.id}-choice-${index}-description`} className="a-question-option-description"><Markdown text={choice.description} userContent fileContext={fileContext}/></div>}
-    </div>)}
-    {q.allowFreeText&&(q.options.length?<details className="a-question-alternative" open={alternativeOpen} onToggle={event=>setAlternativeOpen(event.currentTarget.open)}>
-     <summary>Write a different answer</summary><div className="a-question-disclosure-body a-disclosure-with-rail"><DisclosureRail/>{answerEditor}</div>
-    </details>:answerEditor)}
-    {choice&&!locked&&<div role="status" className="a-question-choice-confirm"><p>{textOnly?'Use this option instead of your written answer?':'Use this option instead of your written answer and its files?'}</p><button type="button" className="a-primary" disabled={mediaPending} onClick={event=>submit(event,choice,true)}>Use selected option</button><button type="button" className="a-soft" onClick={()=>setChoice(null)}>Keep writing</button></div>}
-    {locked&&(!q.allowFreeText||!alternativeOpen&&q.options.length>0)&&<button type="button" className="a-primary" onClick={()=>submit()}>Confirm saved answer</button>}
+    {hasFields
+     ?<QuestionFieldsForm questionId={q.id} fields={fields} values={fieldValues} errors={fieldErrors} locked={locked} disabled={busy||!scope.authenticated||corruptRecovery} onChange={editField} onSubmit={submit}/>
+     :<>
+      {q.options.map((choice,index)=><div key={choice.id}>
+       <button type="button" className="a-question-option" data-action="question.answer" disabled={locked||mediaPending} aria-describedby={choice.description?`${q.id}-choice-${index}-description`:undefined} onClick={event=>submit(event,choice.id)}>
+        <strong><ReactMarkdown allowedElements={['strong','em','del','code','br']} unwrapDisallowed skipHtml>{choice.label}</ReactMarkdown></strong>
+       </button>
+       {choice.description&&<div id={`${q.id}-choice-${index}-description`} className="a-question-option-description"><Markdown text={choice.description} userContent fileContext={fileContext}/></div>}
+      </div>)}
+      {q.allowFreeText&&(q.options.length?<details className="a-question-alternative" open={alternativeOpen} onToggle={event=>setAlternativeOpen(event.currentTarget.open)}>
+       <summary>Write a different answer</summary><div className="a-question-disclosure-body a-disclosure-with-rail"><DisclosureRail/>{answerEditor}</div>
+      </details>:answerEditor)}
+      {choice&&!locked&&<div role="status" className="a-question-choice-confirm"><p>{textOnly?'Use this option instead of your written answer?':'Use this option instead of your written answer and its files?'}</p><button type="button" className="a-primary" disabled={mediaPending} onClick={event=>submit(event,choice,true)}>Use selected option</button><button type="button" className="a-soft" onClick={()=>setChoice(null)}>Keep writing</button></div>}
+      {locked&&(!q.allowFreeText||!alternativeOpen&&q.options.length>0)&&<button type="button" className="a-primary" onClick={()=>submit()}>Confirm saved answer</button>}
+     </>}
    </fieldset>
    {!q.required&&<div className="a-dialog-actions"><button className="a-soft" type="button" data-action="question.cancel" disabled={busy||locked||mediaPending} onClick={skip}>Skip question</button></div>}
   </form>:<details key="original" className="a-question-original">
