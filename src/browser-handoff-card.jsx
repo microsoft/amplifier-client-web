@@ -3,7 +3,35 @@ import {Check} from 'lucide-react';
 import {InteractionCard} from './interaction-card.jsx';
 
 const nonEmpty=value=>typeof value==='string'&&!!value.trim();
-const isTerminalState=state=>Boolean(state&&state!=='pending'&&state!=='active');
+const KNOWN_TERMINAL=new Set(['completed','cancelled','expired','unavailable','unknown']);
+const KNOWN_STATES=new Set(['pending','active',...KNOWN_TERMINAL]);
+
+export function isTerminalBrowserHandoffState(state){
+ return KNOWN_TERMINAL.has(state);
+}
+
+/**
+ * Resolve canonical state for a browser-handoff row, prioritizing explicit terminal
+ * outcomes over stale pending/active statuses and mapping unrecognized values to 'unknown'.
+ */
+export function resolveBrowserHandoffState(row){
+ if(!row||typeof row!=='object')return 'unknown';
+ const outcome=typeof row.browserHandoffOutcome==='string'?row.browserHandoffOutcome.trim():'';
+ const nested=typeof row.browserHandoff?.state==='string'?row.browserHandoff.state.trim():'';
+ const outer=typeof row.status==='string'?row.status.trim():'';
+ if(outcome){
+  if(KNOWN_TERMINAL.has(outcome))return outcome;
+  if(!KNOWN_STATES.has(outcome))return 'unknown';
+ }
+ if(nested&&KNOWN_TERMINAL.has(nested))return nested;
+ if(outer){
+  if(KNOWN_TERMINAL.has(outer))return outer;
+  if(outer==='deny'||outer==='denied')return 'cancelled';
+ }
+ if(nested==='active'||outer==='active')return 'active';
+ if(nested==='pending'||outer==='pending'||(!nested&&!outer))return 'pending';
+ return 'unknown';
+}
 
 export function safeHandoffOrigin(raw){
  if(!nonEmpty(raw))return null;
@@ -32,82 +60,122 @@ export function safeHandoffOpenUrl(raw,expectedOrigin){
 export function BrowserHandoffCard({approval,sessionId,act,eyebrow,onOpenAccess}){
  const handoff=approval.browserHandoff&&typeof approval.browserHandoff==='object'?approval.browserHandoff:null;
  const requestId=nonEmpty(handoff?.requestId)?handoff.requestId.trim():'';
+ const idMatches=Boolean(requestId&&approval.id===`browser-handoff:${requestId}`);
  const origin=safeHandoffOrigin(handoff?.origin);
  const returnOrigin=safeHandoffOrigin(handoff?.expectedReturnOrigin);
  const deviceLabel=nonEmpty(handoff?.deviceLabel)?handoff.deviceLabel.trim():'';
  const purpose=nonEmpty(handoff?.purpose)?handoff.purpose.trim():'';
  const mode=handoff?.mode==='component'?'component':handoff?.mode==='link'?'link':'';
  const hasHash=nonEmpty(approval.requestHash);
- const valid=Boolean(handoff&&requestId&&origin&&deviceLabel&&purpose&&mode&&hasHash&&handoff.providedByAssistant===true);
+ const valid=Boolean(handoff&&requestId&&idMatches&&origin&&deviceLabel&&purpose&&mode&&hasHash&&handoff.providedByAssistant===true);
 
- const hostState=approval.status==='active'||handoff?.state==='active'?'active'
-  :approval.status==='pending'||!approval.status?'pending'
-  :typeof approval.browserHandoffOutcome==='string'?approval.browserHandoffOutcome
-  :typeof handoff?.state==='string'?handoff.state:'unknown';
+ const hostState=resolveBrowserHandoffState(approval);
 
  const [localState,setLocalState]=useState(null);
  const [busyAction,setBusyAction]=useState('');
+ const [uncertainAction,setUncertainAction]=useState('');
  const [error,setError]=useState('');
- const [fallbackUrl,setFallbackUrl]=useState('');
+ const [linkUrl,setLinkUrl]=useState('');
  const mounted=useRef(true);
+ const inFlightRef=useRef(false);
  const requestGen=useRef(0);
- const lastKey=useRef(`${sessionId}:${requestId}`);
+ const latestHostState=useRef(hostState);
+ const lastKey=useRef(`${sessionId}:${requestId}:${approval.requestHash||''}`);
+
+ latestHostState.current=hostState;
 
  useEffect(()=>{
   mounted.current=true;
-  return()=>{mounted.current=false;requestGen.current++};
+  return()=>{mounted.current=false;requestGen.current++;inFlightRef.current=false};
  },[]);
 
  useEffect(()=>{
-  const key=`${sessionId}:${requestId}`;
+  const key=`${sessionId}:${requestId}:${approval.requestHash||''}`;
   if(lastKey.current!==key){
    lastKey.current=key;
    requestGen.current++;
-   setLocalState(null);setBusyAction('');setError('');setFallbackUrl('');
+   inFlightRef.current=false;
+   setLocalState(null);setBusyAction('');setUncertainAction('');setError('');setLinkUrl('');
   }
- },[sessionId,requestId]);
+ },[sessionId,requestId,approval.requestHash]);
 
- // Host terminal transitions (auto-return completion, Interrupt, TTL expiry) always take precedence.
- const effectiveState=isTerminalState(hostState)?hostState:(localState||hostState);
+ // Host terminal transitions immediately invalidate any in-flight Continue/Done/Cancel and clear stale errors.
+ useEffect(()=>{
+  if(isTerminalBrowserHandoffState(hostState)){
+   requestGen.current++;
+   inFlightRef.current=false;
+   setBusyAction('');
+   setUncertainAction('');
+   setError('');
+   setLinkUrl('');
+  }
+ },[hostState]);
+
+ const effectiveState=isTerminalBrowserHandoffState(hostState)?hostState:(localState||hostState);
  const isPending=effectiveState==='pending';
  const isActive=effectiveState==='active';
- const isTerminal=isTerminalState(effectiveState);
+ const isTerminal=isTerminalBrowserHandoffState(effectiveState);
  const busy=!!busyAction;
 
  useEffect(()=>{
-  if(isTerminal&&fallbackUrl)setFallbackUrl('');
- },[isTerminal,fallbackUrl]);
+  if(isTerminal&&linkUrl)setLinkUrl('');
+ },[isTerminal,linkUrl]);
 
  const invoke=async(actionName)=>{
-  if(!mounted.current||busy||!valid)return;
+  if(!mounted.current||inFlightRef.current||!valid)return;
+  if(uncertainAction&&actionName!=='status'&&actionName!=='cancel')return;
   if(actionName==='continue'&&!isPending)return;
   if(actionName==='complete'&&!isActive)return;
   if(actionName==='cancel'&&isTerminal)return;
+  inFlightRef.current=true;
   const gen=++requestGen.current;
   setBusyAction(actionName);setError('');
   try{
-   const result=await act(`computers.handoff.${actionName}`,{
-    sessionId,
-    requestId,
-    expectedRequestHash:approval.requestHash,
-   });
-   if(!mounted.current||requestGen.current!==gen)return;
-   if(result?.accepted!==true)throw Error(result?.error||'The browser handoff action was not confirmed.');
-   const nextState=typeof result?.result?.state==='string'?result.result.state:'';
-   if(nextState)setLocalState(nextState);
-   if(actionName==='continue'&&nextState==='active'){
-    const openUrl=safeHandoffOpenUrl(result?.result?.openUrl,origin);
-    if(openUrl&&typeof window!=='undefined'&&typeof window.open==='function'){
-     const opened=window.open(openUrl,'_blank','noopener,noreferrer');
-     if(!opened)setFallbackUrl(openUrl);
-    }else if(openUrl){
-     setFallbackUrl(openUrl);
+   const args=actionName==='status'
+    ?{sessionId,requestId}
+    :{sessionId,requestId,expectedRequestHash:approval.requestHash};
+   const result=await act(`computers.handoff.${actionName}`,args);
+   if(!mounted.current||requestGen.current!==gen||isTerminalBrowserHandoffState(latestHostState.current))return;
+   if(result?.accepted!==true){
+    if(actionName!=='status')setUncertainAction(actionName);
+    throw Error(result?.error||'The browser handoff action was not confirmed. Check status before retrying.');
+   }
+   const payload=result?.result&&typeof result.result==='object'?result.result:null;
+   const respRid=nonEmpty(payload?.requestId)?payload.requestId.trim():'';
+   if(respRid&&respRid!==requestId){
+    if(actionName!=='status')setUncertainAction(actionName);
+    throw Error('Received a mismatched browser handoff response. Check status before retrying.');
+   }
+   const rawNext=typeof payload?.state==='string'?payload.state.trim():'';
+   const nextState=KNOWN_STATES.has(rawNext)?rawNext:'unknown';
+   setUncertainAction('');
+   setLocalState(nextState);
+   // Single execution owner: only link mode opens a top-level tab in this browser, and only for the exact request.
+   if(actionName==='continue'&&nextState==='active'&&mode==='link'){
+    if(respRid!==requestId){
+     setError('The browser handoff response did not identify this request. No tab was opened.');
+     return;
+    }
+    const openUrl=safeHandoffOpenUrl(payload?.openUrl,origin);
+    if(!openUrl){
+     setError('The browser handoff destination could not be verified. No tab was opened.');
+     return;
+    }
+    setLinkUrl(openUrl);
+    if(typeof window!=='undefined'&&typeof window.open==='function'){
+     window.open(openUrl,'_blank','noopener,noreferrer');
     }
    }
   }catch(e){
-   if(mounted.current&&requestGen.current===gen)setError(e.message||'Browser handoff action failed.');
+   if(mounted.current&&requestGen.current===gen&&!isTerminalBrowserHandoffState(latestHostState.current)){
+    if(actionName!=='status')setUncertainAction(actionName);
+    setError(e.message||'Browser handoff action could not be confirmed. Check status before retrying.');
+   }
   }finally{
-   if(mounted.current&&requestGen.current===gen)setBusyAction('');
+   if(mounted.current&&requestGen.current===gen){
+    inFlightRef.current=false;
+    setBusyAction('');
+   }
   }
  };
 
@@ -117,16 +185,24 @@ export function BrowserHandoffCard({approval,sessionId,act,eyebrow,onOpenAccess}
   :effectiveState==='cancelled'?'Browser handoff cancelled.'
   :effectiveState==='expired'?'Browser handoff expired. Request a new handoff if still needed.'
   :effectiveState==='unavailable'?'Interactive browser handoff is unavailable for this target.'
-  :effectiveState==='active'?(mode==='component'&&returnOrigin
-   ?`Browser tab opened on ${deviceLabel}. Finish there — returns automatically when complete, or click Done.`
-   :'Browser tab opened. Finish in your browser, then click Done.')
+  :effectiveState==='active'?(mode==='component'
+   ?(returnOrigin
+    ?`Browser handoff active on ${deviceLabel}. Finish there \u2014 returns automatically when complete, or click Done.`
+    :`Browser handoff active on ${deviceLabel}. Finish in that browser, then click Done.`)
+   :'Browser handoff is active. Finish in your browser, then click Done.')
   :effectiveState==='unknown'?'Browser handoff outcome is unknown. Check state before starting a new attempt.'
   :'';
 
+ const privacyNote=mode==='component'
+  ?'Opens in a top-level browser tab on the target computer only when you click Continue in browser. Amplifier blocks screenshots and page reads of the handoff tab until you finish or cancel.'
+  :'Opens in a top-level tab in your own browser only when you click Continue in browser, without computer control. Click Done when you finish.';
+
  const primaryActions=<>
-  {isPending&&<button type="button" className="a-primary" data-action="computers.handoff.continue"
+  {uncertainAction&&!isTerminal&&<button type="button" className="a-primary" data-action="computers.handoff.status"
+   disabled={!valid||busy} onClick={()=>invoke('status')}>Check status</button>}
+  {isPending&&!uncertainAction&&<button type="button" className="a-primary" data-action="computers.handoff.continue"
    disabled={!valid||busy} onClick={()=>invoke('continue')}>Continue in browser</button>}
-  {isActive&&<button type="button" className="a-primary" data-action="computers.handoff.complete"
+  {isActive&&!uncertainAction&&<button type="button" className="a-primary" data-action="computers.handoff.complete"
    disabled={!valid||busy} onClick={()=>invoke('complete')}><Check/>Done</button>}
   {(isPending||isActive)&&<button type="button" className="a-soft" data-action="computers.handoff.cancel"
    disabled={!valid||busy} onClick={()=>invoke('cancel')}>Cancel</button>}
@@ -137,9 +213,9 @@ export function BrowserHandoffCard({approval,sessionId,act,eyebrow,onOpenAccess}
   data-browser-handoff-state={effectiveState} aria-busy={busy||undefined}
   attention={(isPending||isActive)?'pending':undefined} kind={eyebrow} kindHeading={!!eyebrow}
   badge={isActive?'Browser handoff active':'Browser handoff'}
-  title={approval.title||'Continue in browser'}
+  title="Continue in browser"
   actions={primaryActions} secondaryActions={secondaryActions}>
-  <p className="a-interaction-body">{approval.prompt||'Sign in or confirm directly in a top-level browser tab.'}</p>
+  <p className="a-interaction-body">Sign in or confirm directly in a top-level browser tab.</p>
   {valid&&<dl className="a-interaction-meta" data-part="browser-handoff-summary">
    <dt>Destination origin</dt><dd><code data-part="browser-handoff-origin">{origin}</code></dd>
    <dt>Target computer</dt><dd data-part="browser-handoff-device">{deviceLabel}</dd>
@@ -147,12 +223,12 @@ export function BrowserHandoffCard({approval,sessionId,act,eyebrow,onOpenAccess}
    {returnOrigin&&<><dt>Expected return origin</dt><dd><code>{returnOrigin}</code></dd></>}
    {expiresLabel&&!isTerminal&&<><dt>Expires</dt><dd>{expiresLabel}</dd></>}
   </dl>}
-  {valid&&<p className="a-interaction-meta" data-part="browser-handoff-privacy-note">Opens in a top-level browser tab only when you click Continue in browser. Amplifier blocks screenshots and page reads of the handoff tab until you finish or cancel.</p>}
-  {isActive&&fallbackUrl&&<p className="a-interaction-status" role="status" data-part="browser-handoff-popup-fallback">
-   Browser blocked opening a new tab. <a className="a-link" href={fallbackUrl} target="_blank" rel="noopener noreferrer" data-part="browser-handoff-fallback-link">Open {origin} in new tab</a>
+  {valid&&<p className="a-interaction-meta" data-part="browser-handoff-privacy-note">{privacyNote}</p>}
+  {isActive&&mode==='link'&&linkUrl&&<p className="a-interaction-status" role="status" data-part="browser-handoff-open-link-wrap">
+   If no tab opened, <a className="a-link" href={linkUrl} target="_blank" rel="noopener noreferrer" data-part="browser-handoff-open-link">open {origin} in a new tab</a>.
   </p>}
   {error&&<p className="a-interaction-error" role="alert">{error}</p>}
   {!valid&&<p className="a-interaction-status" role="status">Browser handoff disclosures are incomplete. No action can be taken.</p>}
-  {outcomeText&&!error&&<p className="a-interaction-status" role="status" data-part="browser-handoff-status">{outcomeText}</p>}
+  {outcomeText&&(!error||isTerminal)&&<p className="a-interaction-status" role="status" data-part="browser-handoff-status">{outcomeText}</p>}
  </InteractionCard>;
 }

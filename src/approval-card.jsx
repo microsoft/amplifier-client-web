@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {isValidRedactedPath} from './setup-proxy-viewer';
-import {BrowserHandoffCard} from './browser-handoff-card.jsx';
+import {BrowserHandoffCard,isTerminalBrowserHandoffState,resolveBrowserHandoffState,safeHandoffOrigin} from './browser-handoff-card.jsx';
 import {Check} from 'lucide-react';
 import {InteractionCard,InteractionNote} from './interaction-card.jsx';
 
@@ -172,7 +172,7 @@ const isBrowserHandoff=row=>row?.kind==='browser-handoff'||row?.id?.startsWith('
 
 export function approvalGroups(session){
  const approvals=session?.approvals||[];
- const pending=approvals.filter(row=>row.status==='pending'||!row.status||(isBrowserHandoff(row)&&row.status==='active'));
+ const pending=approvals.filter(row=>isBrowserHandoff(row)?!isTerminalBrowserHandoffState(resolveBrowserHandoffState(row)):(row.status==='pending'||!row.status));
  const retired=approvals.filter(row=>row.id?.startsWith('capability:')&&row.status==='expired'&&!row.dismissedAt);
  const history=approvals.filter(row=>(row.id?.startsWith('capability:')||isProviderHandoff(row)||isSetupProxy(row)||isBrowserHandoff(row))&&!pending.includes(row)&&!retired.includes(row));
  return {pending,retired,history};
@@ -209,14 +209,11 @@ export function PermissionHistory({session}){
    return 'Local setup outcome unknown';
   }
   if(isBrowserHandoff(row)){
-   const outcome=typeof row.browserHandoffOutcome==='string'?row.browserHandoffOutcome:'';
-   if(outcome==='completed')return 'Browser handoff completed';
-   if(outcome==='cancelled')return 'Browser handoff cancelled';
-   if(outcome==='expired')return 'Browser handoff expired';
-   if(outcome==='unavailable')return 'Browser handoff unavailable';
-   if(outcome==='unknown')return 'Browser handoff outcome unknown';
-   if(row.status==='expired')return 'Browser handoff expired';
-   if(row.status==='deny'||row.status==='denied'||row.status==='cancelled')return 'Browser handoff cancelled';
+   const state=resolveBrowserHandoffState(row);
+   if(state==='completed')return 'Browser handoff completed';
+   if(state==='cancelled')return 'Browser handoff cancelled';
+   if(state==='expired')return 'Browser handoff expired';
+   if(state==='unavailable')return 'Browser handoff unavailable';
    return 'Browser handoff outcome unknown';
   }
   return row.dismissedAt?'Dismissed old request':row.status==='allow'?'Permission allowed':row.status==='deny'||row.status==='denied'?'Permission denied':row.status;
@@ -224,7 +221,14 @@ export function PermissionHistory({session}){
  return <div className="a-permission-history">
   <p className="a-caption">Saved permission decisions for this chat. Reading history does not request permission or restart work.</p>
   {!history.length&&<p>No permission history yet.</p>}
-  {history.map(row=><article key={row.id} data-permission-history-id={row.id}><strong>{labelFor(row)}</strong><p>{row.prompt}</p>{row.detail&&<p>{row.detail}</p>}{row.comment&&<p>Note: {row.comment}</p>}{row.dismissalComment&&<p>History-only note: {row.dismissalComment}</p>}</article>)}
+  {history.map(row=>{
+   if(isBrowserHandoff(row)){
+    const origin=safeHandoffOrigin(row.browserHandoff?.origin);
+    const device=typeof row.browserHandoff?.deviceLabel==='string'&&row.browserHandoff.deviceLabel.trim()?row.browserHandoff.deviceLabel.trim():'';
+    return <article key={row.id} data-permission-history-id={row.id}><strong>{labelFor(row)}</strong>{origin&&<p><code>{origin}</code>{device?` \u00b7 ${device}`:''}</p>}</article>;
+   }
+   return <article key={row.id} data-permission-history-id={row.id}><strong>{labelFor(row)}</strong><p>{row.prompt}</p>{row.detail&&<p>{row.detail}</p>}{row.comment&&<p>Note: {row.comment}</p>}{row.dismissalComment&&<p>History-only note: {row.dismissalComment}</p>}</article>;
+  })}
  </div>;
 }
 
