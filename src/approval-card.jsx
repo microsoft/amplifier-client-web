@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {isValidRedactedPath} from './setup-proxy-viewer';
+import {BrowserHandoffCard} from './browser-handoff-card.jsx';
 import {Check} from 'lucide-react';
 import {InteractionCard,InteractionNote} from './interaction-card.jsx';
 
@@ -167,12 +168,13 @@ function CapabilityApprovalCard({approval,sessionId,dispatch,freshnessKey,eyebro
 
 const isProviderHandoff=row=>row?.kind==='provider-handoff'||row?.id?.startsWith('provider-handoff:');
 const isSetupProxy=row=>row?.kind==='setup-proxy'||row?.id?.startsWith('setup-proxy:');
+const isBrowserHandoff=row=>row?.kind==='browser-handoff'||row?.id?.startsWith('browser-handoff:');
 
 export function approvalGroups(session){
  const approvals=session?.approvals||[];
- const pending=approvals.filter(row=>row.status==='pending'||!row.status);
+ const pending=approvals.filter(row=>row.status==='pending'||!row.status||(isBrowserHandoff(row)&&row.status==='active'));
  const retired=approvals.filter(row=>row.id?.startsWith('capability:')&&row.status==='expired'&&!row.dismissedAt);
- const history=approvals.filter(row=>(row.id?.startsWith('capability:')||isProviderHandoff(row)||isSetupProxy(row))&&!pending.includes(row)&&!retired.includes(row));
+ const history=approvals.filter(row=>(row.id?.startsWith('capability:')||isProviderHandoff(row)||isSetupProxy(row)||isBrowserHandoff(row))&&!pending.includes(row)&&!retired.includes(row));
  return {pending,retired,history};
 }
 
@@ -205,6 +207,17 @@ export function PermissionHistory({session}){
    if(row.status==='expired')return 'Local setup expired';
    if(row.status==='allow')return 'Local setup approved (outcome unconfirmed)';
    return 'Local setup outcome unknown';
+  }
+  if(isBrowserHandoff(row)){
+   const outcome=typeof row.browserHandoffOutcome==='string'?row.browserHandoffOutcome:'';
+   if(outcome==='completed')return 'Browser handoff completed';
+   if(outcome==='cancelled')return 'Browser handoff cancelled';
+   if(outcome==='expired')return 'Browser handoff expired';
+   if(outcome==='unavailable')return 'Browser handoff unavailable';
+   if(outcome==='unknown')return 'Browser handoff outcome unknown';
+   if(row.status==='expired')return 'Browser handoff expired';
+   if(row.status==='deny'||row.status==='denied'||row.status==='cancelled')return 'Browser handoff cancelled';
+   return 'Browser handoff outcome unknown';
   }
   return row.dismissedAt?'Dismissed old request':row.status==='allow'?'Permission allowed':row.status==='deny'||row.status==='denied'?'Permission denied':row.status;
  };
@@ -241,6 +254,7 @@ export function ApprovalCard({approval,sessionId,act,dispatch,freshnessKey,eyebr
  if(approval.id?.startsWith('capability:'))return <CapabilityApprovalCard {...{approval,sessionId,dispatch,freshnessKey,eyebrow,onOpenAccess}}/>;
  if(isProviderHandoff(approval))return <ProviderHandoffApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
  if(isSetupProxy(approval))return <SetupProxyApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
+ if(isBrowserHandoff(approval))return <BrowserHandoffCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
  return <NativeApprovalCard key={JSON.stringify([sessionId,approval.id,approval.requestHash??null])} {...{approval,sessionId,act,eyebrow,onOpenAccess}}/>;
 }
 
