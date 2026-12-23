@@ -257,6 +257,20 @@ function safeLoopbackDirectUrl(rawUrl,expectedHost,expectedPort,expectedScheme){
  }catch{return null}
 }
 
+const VALID_REDACTED_SETUP_PATH=/^\/[A-Za-z0-9._~/%:+=-]*$/;
+function isValidRedactedSetupPath(value){
+ return typeof value==='string'&&value.startsWith('/')&&!value.startsWith('//')
+  &&!value.includes('..')&&VALID_REDACTED_SETUP_PATH.test(value);
+}
+
+function formatTtl(seconds){
+ const whole=Math.floor(seconds);
+ if(whole<60)return `${whole} ${whole===1?'second':'seconds'}`;
+ const mins=Math.floor(whole/60),rem=whole%60;
+ const minPart=`${mins} ${mins===1?'minute':'minutes'}`;
+ return rem?`${minPart} ${rem} ${rem===1?'second':'seconds'}`:minPart;
+}
+
 function SetupProxyApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
  const nonEmpty=value=>typeof value==='string'&&!!value.trim();
  const proxy=approval.setupProxy&&typeof approval.setupProxy==='object'?approval.setupProxy:null;
@@ -264,11 +278,11 @@ function SetupProxyApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
  const validHost=proxy?.targetHost==='127.0.0.1'||proxy?.targetHost==='::1';
  const validPort=Number.isInteger(proxy?.targetPort)&&proxy.targetPort>=1&&proxy.targetPort<=65535;
  const validScheme=proxy?.scheme==='http'||proxy?.scheme==='https';
- const validTtl=typeof proxy?.ttlSeconds==='number'&&Number.isFinite(proxy.ttlSeconds)&&proxy.ttlSeconds>0;
- const valid=hasHash&&!!proxy&&validHost&&validPort&&validScheme&&validTtl
-  &&nonEmpty(proxy.initialPath)&&nonEmpty(proxy.label)&&nonEmpty(proxy.purpose)
-  &&proxy.providedByAssistant===true;
- const [busy,setBusy]=useState(false),[submitted,setSubmitted]=useState(false),[outcome,setOutcome]=useState(''),[error,setError]=useState('');
+ const validTtl=typeof proxy?.ttlSeconds==='number'&&Number.isFinite(proxy.ttlSeconds)&&proxy.ttlSeconds>0&&proxy.ttlSeconds<=7200;
+ const validPath=isValidRedactedSetupPath(proxy?.initialPath);
+ const valid=hasHash&&!!proxy&&validHost&&validPort&&validScheme&&validTtl&&validPath
+  &&nonEmpty(proxy.label)&&nonEmpty(proxy.purpose)&&proxy.providedByAssistant===true;
+ const [busy,setBusy]=useState(false),[pendingDecision,setPendingDecision]=useState(''),[submitted,setSubmitted]=useState(false),[outcome,setOutcome]=useState(''),[error,setError]=useState('');
  const mounted=useRef(true),locked=useRef(false),current=useRef(null);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
  const pending=approval.status==null||approval.status==='pending';
@@ -276,7 +290,7 @@ function SetupProxyApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
 
  const respond=async decision=>{
   if(!mounted.current||current.current!==rendered||locked.current||!pending||!valid)return;
-  locked.current=true;setBusy(true);setSubmitted(true);setError('');
+  locked.current=true;setBusy(true);setPendingDecision(decision);setSubmitted(true);setError('');
   try{
    const result=await act('approval.respond',{sessionId,id:approval.id,decision,expectedRequestHash:approval.requestHash});
    if(result?.accepted!==true||result.decisionApplied===false)throw Error(result?.error||'The setup decision was not confirmed. Check the conversation status; nothing was resent.');
@@ -287,7 +301,7 @@ function SetupProxyApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
  };
 
  const authority=valid?(proxy.targetHost==='::1'?`[::1]:${proxy.targetPort}`:`${proxy.targetHost}:${proxy.targetPort}`):'';
- const ttlMinutes=valid?Math.max(1,Math.round(proxy.ttlSeconds/60)):0;
+ const ttlLabel=valid?formatTtl(proxy.ttlSeconds):'';
  const directHref=valid?safeLoopbackDirectUrl(proxy.localDirectUrl,proxy.targetHost,proxy.targetPort,proxy.scheme):null;
  const outcomeText=outcome==='active'?'Local setup opened in Canvas.':outcome==='declined'?'Local setup declined. No connection was opened.':outcome==='unavailable'?'Local setup page is unavailable.':outcome==='expired'?'Setup request expired.':outcome==='ended'?'Setup session ended.':'Decision sent. Waiting for confirmation…';
 
@@ -310,13 +324,13 @@ function SetupProxyApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
    <dt>Purpose (provided by the assistant)</dt><dd>{proxy.purpose}</dd>
    <dt>Host loopback address</dt><dd><code>{proxy.scheme}://{authority}{proxy.initialPath}</code>{proxy.queryRedacted?' (query parameters redacted)':''}</dd>
    <dt>Listening process</dt><dd>{nonEmpty(proxy.listenerProcess)?proxy.listenerProcess:'Not exposed on this host'}</dd>
-   <dt>Session lifetime</dt><dd>{ttlMinutes} {ttlMinutes===1?'minute':'minutes'} (ends when closed or host restarts)</dd>
+   <dt>Session lifetime</dt><dd>{ttlLabel} (ends when closed or host restarts)</dd>
   </dl>}
   {valid&&<p className="a-interaction-meta" data-part="setup-proxy-isolation-note">Opens inside an isolated sandbox frame with no Amplifier cookies or account access. Never auto-approved by Full access.</p>}
   {error&&<p className="a-interaction-error" role="alert">{error}</p>}
   {!valid&&<p className="a-interaction-status" role="status">Local setup disclosures are incomplete. No decision can be sent.</p>}
   {!pending&&<p className="a-interaction-status" role="status">This setup request is no longer awaiting a decision.</p>}
-  {submitted&&!error&&<p className="a-interaction-status" role="status">{busy?'Opening local setup…':outcomeText}</p>}
+  {submitted&&!error&&<p className="a-interaction-status" role="status">{busy?(pendingDecision==='deny'?'Declining local setup…':'Opening local setup…'):outcomeText}</p>}
  </InteractionCard>;
 }
 

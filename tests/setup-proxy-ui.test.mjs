@@ -39,7 +39,7 @@ const makeApproval=(patch={})=>({
 const renderCard=(approval,send,sessionId='chat-1')=>React.createElement(ApprovalCard,{approval,sessionId,act:send});
 const btn=(root,decision)=>root.root.find(el=>el.type==='button'&&el.props['data-decision']===decision);
 
-test('SetupProxyApprovalCard renders LH1 disclosures, Provided by the assistant, and submits expectedRequestHash on Open setup',async()=>{
+test('SetupProxyApprovalCard renders LH1 disclosures, Provided by the assistant, IPv6 authority, and submits expectedRequestHash on Open setup & Decline',async()=>{
  const calls=[];let root;
  await act(async()=>{root=create(renderCard(makeApproval(),async(...args)=>{calls.push(args);return {accepted:true,result:{state:'active'}}}))});
  try{
@@ -50,7 +50,7 @@ test('SetupProxyApprovalCard renders LH1 disclosures, Provided by the assistant,
   assert.match(text,/127\.0\.0\.1:39791/);
   assert.match(text,/google-workspace-mcp/);
   assert.match(text,/query parameters redacted/i);
-  assert.match(text,/15/);
+  assert.match(text,/15 minutes/);
 
   await act(async()=>btn(root,'allow').props.onClick());
   assert.deepEqual(calls,[['approval.respond',{
@@ -59,6 +59,22 @@ test('SetupProxyApprovalCard renders LH1 disclosures, Provided by the assistant,
   assert.match(JSON.stringify(root.toJSON()),/Local setup opened in Canvas/);
   await act(async()=>btn(root,'allow').props.onClick());
   assert.equal(calls.length,1,'No duplicate replay');
+
+  // Hash swap remounts with clean state; test IPv6 [::1] + Decline payload & in-flight label
+  const base=makeApproval();
+  let resolveDeny;
+  const denyPromise=new Promise(r=>{resolveDeny=r});
+  const ipv6=makeApproval({requestHash:'setup-hash-ipv6',setupProxy:{...base.setupProxy,targetHost:'::1',ttlSeconds:90}});
+  await act(async()=>{root.update(renderCard(ipv6,(...args)=>{calls.push(args);return denyPromise}))});
+  assert.match(JSON.stringify(root.toJSON()),/\[::1\]:39791/);
+  assert.match(JSON.stringify(root.toJSON()),/1 minute 30 seconds/);
+  let pending;
+  await act(async()=>{pending=btn(root,'deny').props.onClick()});
+  assert.match(JSON.stringify(root.toJSON()),/Declining local setup/);
+  await act(async()=>{resolveDeny({accepted:true,result:{state:'declined'}});await pending});
+  assert.deepEqual(calls[1],['approval.respond',{
+   sessionId:'chat-1',id:'setup-proxy:req-setup-1',decision:'deny',expectedRequestHash:'setup-hash-ipv6',
+  }]);
  }finally{await act(async()=>root.unmount())}
 });
 
@@ -71,14 +87,14 @@ test('SetupProxyApprovalCard shows safe local direct shortcut only when URL matc
   assert.equal(link.props.href,'http://127.0.0.1:39791/setup');
  }finally{await act(async()=>root.unmount())}
 
- // Mismatched port or external URL must NEVER render as a local shortcut
- await act(async()=>{root=create(renderCard(makeApproval({setupProxy:{...base.setupProxy,localDirectUrl:'http://127.0.0.1:9999/evil'}}),async()=>({accepted:true})))});
- try{
-  assert.equal(root.root.findAll(el=>el.type==='a').length,0);
- }finally{await act(async()=>root.unmount())}
+ for(const badUrl of ['http://127.0.0.1:9999/evil','http://user:pass@127.0.0.1:39791/setup','javascript:alert(1)']){
+  await act(async()=>{root=create(renderCard(makeApproval({setupProxy:{...base.setupProxy,localDirectUrl:badUrl}}),async()=>({accepted:true})))});
+  try{assert.equal(root.root.findAll(el=>el.type==='a').length,0)}
+  finally{await act(async()=>root.unmount())}
+ }
 });
 
-test('SetupProxyApprovalCard fails closed on missing hash, non-loopback host, or incomplete disclosures',async()=>{
+test('SetupProxyApprovalCard fails closed on missing hash, non-loopback host, malformed initialPath, or out-of-bounds TTL',async()=>{
  const base=makeApproval();
  const broken=[
   ['missing hash',makeApproval({requestHash:''})],
@@ -87,6 +103,13 @@ test('SetupProxyApprovalCard fails closed on missing hash, non-loopback host, or
   ['missing assistant tag',makeApproval({setupProxy:{...base.setupProxy,providedByAssistant:false}})],
   ['missing purpose',makeApproval({setupProxy:{...base.setupProxy,purpose:''}})],
   ['invalid port',makeApproval({setupProxy:{...base.setupProxy,targetPort:70000}})],
+  ['unbounded TTL',makeApproval({setupProxy:{...base.setupProxy,ttlSeconds:1e9}})],
+  ['path with query',makeApproval({setupProxy:{...base.setupProxy,initialPath:'/setup?token=SECRET'}})],
+  ['path with dot prefix',makeApproval({setupProxy:{...base.setupProxy,initialPath:'.evil.example/setup'}})],
+  ['path with @',makeApproval({setupProxy:{...base.setupProxy,initialPath:'@evil.example/'}})],
+  ['path without leading slash',makeApproval({setupProxy:{...base.setupProxy,initialPath:'setup'}})],
+  ['protocol-relative path',makeApproval({setupProxy:{...base.setupProxy,initialPath:'//evil.example/setup'}})],
+  ['path with traversal',makeApproval({setupProxy:{...base.setupProxy,initialPath:'/setup/../admin'}})],
  ];
  for(const [label,item] of broken){
   const calls=[];let root;
@@ -96,11 +119,12 @@ test('SetupProxyApprovalCard fails closed on missing hash, non-loopback host, or
    assert.equal(btn(root,'deny').props.disabled,true,`${label}: deny disabled`);
    await act(async()=>{await btn(root,'allow').props.onClick();await btn(root,'deny').props.onClick()});
    assert.deepEqual(calls,[],`${label}: submits nothing`);
+   assert.doesNotMatch(JSON.stringify(root.toJSON()),/token=SECRET/,`${label}: query secret never rendered`);
   }finally{await act(async()=>root.unmount())}
  }
 });
 
-test('SetupProxyViewer renders persistent Local setup page banner, Keep open / End setup actions, and non-active ended state',async()=>{
+test('SetupProxyViewer sets sandbox/referrerPolicy, binds keepOpen/end responses to current request, latches ended, and renders distinct truthful states',async()=>{
  const calls=[];let root;
  const activeCanvas={
   id:'setup-proxy:req-setup-1',
@@ -117,33 +141,59 @@ test('SetupProxyViewer renders persistent Local setup page banner, Keep open / E
    expiresAt:1800000900,
   },
  };
- await act(async()=>{root=create(React.createElement(SetupProxyViewer,{canvas:activeCanvas,dispatch:async(...args)=>{calls.push(args);return {accepted:true}}}))});
+ const responder=async(action,args)=>{
+  calls.push([action,args]);
+  if(action==='setupProxy.keepOpen')return {accepted:true,result:{state:'active'},expiresAt:1800001800};
+  if(action==='setupProxy.end')return {accepted:true,result:{state:'ended'}};
+  return {accepted:true};
+ };
+ await act(async()=>{root=create(React.createElement(SetupProxyViewer,{canvas:activeCanvas,dispatch:responder}))});
  try{
-  const text=JSON.stringify(root.toJSON());
-  assert.match(text,/Local setup page — not Amplifier/);
   const iframe=root.root.findByType('iframe');
   assert.match(iframe.props.src,/\/api\/setup-proxy\/req-setup-1\/frame/);
+  assert.equal(iframe.props.sandbox,'allow-scripts allow-forms');
+  assert.equal(iframe.props.referrerPolicy,'no-referrer');
 
   const keepBtn=root.root.find(el=>el.type==='button'&&el.props['data-action']==='setupProxy.keepOpen');
   const endBtn=root.root.find(el=>el.type==='button'&&el.props['data-action']==='setupProxy.end');
   await act(async()=>keepBtn.props.onClick());
+  assert.match(JSON.stringify(root.toJSON()),/Session extended until/);
   await act(async()=>endBtn.props.onClick());
+  assert.equal(root.root.findAllByType('iframe').length,0,'End setup latches ended immediately and removes iframe');
   assert.deepEqual(calls,[
    ['setupProxy.keepOpen',{sessionId:'chat-1',requestId:'req-setup-1'}],
    ['setupProxy.end',{sessionId:'chat-1',requestId:'req-setup-1'}],
   ]);
 
-  // Ended state removes iframe and displays truthful ended message
-  await act(async()=>{root.update(React.createElement(SetupProxyViewer,{canvas:{...activeCanvas,setupProxy:{...activeCanvas.setupProxy,state:'ended'}},dispatch:async()=>({accepted:true})}))});
-  assert.equal(root.root.findAllByType('iframe').length,0);
-  assert.match(JSON.stringify(root.toJSON()),/Setup session ended/);
+  // Verify distinct truthful messages for unknown, pending_approval, declined, unavailable (no false destruction claim!)
+  for(const [st,expectedHeading,shouldClaimDestroyed] of [
+   ['unknown',/status is unknown/i,false],
+   ['pending_approval',/Waiting for your approval/i,false],
+   ['declined',/was declined/i,false],
+   ['unavailable',/is unavailable/i,false],
+   ['expired',/session expired/i,true],
+   ['ended',/session ended/i,true],
+  ]){
+   await act(async()=>{root.update(React.createElement(SetupProxyViewer,{canvas:{...activeCanvas,setupProxy:{...activeCanvas.setupProxy,requestId:`req-${st}`,state:st}},dispatch:responder}))});
+   const text=JSON.stringify(root.toJSON());
+   assert.match(text,expectedHeading,`state ${st}`);
+   if(shouldClaimDestroyed)assert.match(text,/cookie jar have been destroyed/i);
+   else assert.doesNotMatch(text,/cookie jar have been destroyed/i,`state ${st} must not falsely claim destruction`);
+  }
+
+  // Non-loopback host or query-bearing path never renders in banner
+  await act(async()=>{root.update(React.createElement(SetupProxyViewer,{canvas:{...activeCanvas,setupProxy:{...activeCanvas.setupProxy,requestId:'req-bad-disp',targetHost:'10.0.0.5',initialPath:'/setup?secret=1'}},dispatch:responder}))});
+  const badText=JSON.stringify(root.toJSON());
+  assert.doesNotMatch(badText,/10\.0\.0\.5/);
+  assert.doesNotMatch(badText,/secret=1/);
  }finally{await act(async()=>root.unmount())}
 });
 
-test('SetupProxyViewer intercepts external https redirect from its own frame and blocks javascript/http redirects',async()=>{
+test('SetupProxyViewer intercepts external https redirect strictly from own frame, never echoes untrusted origin text, and clears redirect on termination',async()=>{
  const listeners=[];
  const prevWindow=globalThis.window;
  globalThis.window={
+  location:{origin:'https://amplifier.test'},
   addEventListener(type,fn){if(type==='message')listeners.push(fn)},
   removeEventListener(type,fn){const i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1)},
  };
@@ -157,21 +207,32 @@ test('SetupProxyViewer intercepts external https redirect from its own frame and
  let root;
  try{
   await act(async()=>{root=create(React.createElement(SetupProxyViewer,{canvas:activeCanvas,dispatch:async()=>({accepted:true})}),{createNodeMock:el=>el.type==='iframe'?{contentWindow:fakeWin}:null})});
-  assert.equal(listeners.length,1);
-  // Ignore messages from wrong source
-  await act(async()=>listeners[0]({source:{},data:{type:'setup-proxy-redirect',requestId:'req-redir',origin:'https://accounts.google.com',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  // Ignore wrong source, wrong origin, wrong requestId
+  await act(async()=>listeners[0]({source:{},origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  await act(async()=>listeners[0]({source:fakeWin,origin:'https://evil.example',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'other-req',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
   assert.equal(root.root.findAll(el=>el.props['data-part']==='setup-proxy-redirect').length,0);
 
-  // Accept valid https redirect from frame
-  await act(async()=>listeners[0]({source:fakeWin,data:{type:'setup-proxy-redirect',requestId:'req-redir',origin:'https://accounts.google.com',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  // Accept valid https redirect from opaque-origin frame
+  await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
   const link=root.root.find(el=>el.type==='a'&&el.props['data-part']==='setup-proxy-continue-link');
   assert.equal(link.props.href,'https://accounts.google.com/o/oauth2/v2/auth');
   assert.equal(link.props.rel,'noopener noreferrer');
 
-  // Block javascript: redirect (never renders an <a> link)
-  await act(async()=>listeners[0]({source:fakeWin,data:{type:'setup-proxy-redirect',requestId:'req-redir',origin:'javascript:',url:'javascript:alert(1)'}}));
-  assert.equal(root.root.findAll(el=>el.type==='a').length,0);
-  assert.match(JSON.stringify(root.toJSON()),/Blocked non-HTTPS destination/);
+  // Block javascript:, http:, and userinfo URLs — and NEVER echo untrusted data.origin text!
+  for(const bad of ['javascript:alert(1)','http://example.com/setup','https://user:pass@example.com/auth']){
+   await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',origin:'Amplifier Phishing Banner',url:bad}}));
+   assert.equal(root.root.findAll(el=>el.type==='a').length,0);
+   const txt=JSON.stringify(root.toJSON());
+   assert.doesNotMatch(txt,/Amplifier Phishing Banner/);
+   assert.match(txt,/disallowed or non-HTTPS destination was blocked/i);
+  }
+
+  // Re-trigger valid redirect, then transition to expired -> Continue at link MUST disappear!
+  await act(async()=>listeners[0]({source:fakeWin,origin:'null',data:{type:'setup-proxy-redirect',requestId:'req-redir',url:'https://accounts.google.com/o/oauth2/v2/auth'}}));
+  assert.equal(root.root.findAll(el=>el.props['data-part']==='setup-proxy-continue-link').length,1);
+  await act(async()=>{root.update(React.createElement(SetupProxyViewer,{canvas:{...activeCanvas,setupProxy:{...activeCanvas.setupProxy,state:'expired'}},dispatch:async()=>({accepted:true})}))});
+  assert.equal(root.root.findAll(el=>el.props['data-part']==='setup-proxy-redirect').length,0);
  }finally{
   if(root)await act(async()=>root.unmount());
   globalThis.window=prevWindow;
