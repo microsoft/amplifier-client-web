@@ -1,4 +1,5 @@
 import {viewStorageFor} from './view-storage.js';
+import {parseQuestionFields,validateFieldValues} from './question-fields.js';
 // Question-private intake. Encoding stays in the shared readAttachment helper;
 // only host-confirmed metadata and unresolved upload identities survive reload.
 export const QUESTION_TEXT_LIMIT=8000;
@@ -47,11 +48,14 @@ export function readQuestionAnswer(storage,key,scope,question){
   if(raw===null||raw===undefined)return {request:null,corrupt:false};
   const saved=JSON.parse(raw),args=saved?.args;
   const binding=commandId(saved?.id)&&args?.id===scope.questionId&&args?.sessionId===scope.sessionId&&Number.isInteger(args.expectedRevision)&&args.expectedRevision>0;
-  const permitted=args&&Object.keys(args).every(key=>['sessionId','id','expectedRevision','text','optionId','attachmentIds'].includes(key));
+  const permitted=args&&Object.keys(args).every(key=>['sessionId','id','expectedRevision','text','optionId','attachmentIds','values'].includes(key));
   const ids=args?.attachmentIds,files=ids===undefined||Array.isArray(ids)&&ids.length<=QUESTION_FILE_LIMIT&&new Set(ids).size===ids.length&&ids.every(attachmentId);
-  const choice=typeof args?.optionId==='string'&&question.options.some(row=>row.id===args.optionId)&&args.text===undefined&&ids===undefined;
-  const text=question.allowFreeText&&args?.optionId===undefined&&typeof args?.text==='string'&&questionTextLength(args.text)<=QUESTION_TEXT_LIMIT&&files&&(!!args.text.trim()||ids?.length>0);
-  if(!binding||!permitted||!files||!choice&&!text)return {request:null,corrupt:true};
+  const parsedFields=parseQuestionFields(question.fields);
+  if(parsedFields.present&&!parsedFields.valid)return {request:null,corrupt:true};
+  const structured=parsedFields.present&&args?.values!==undefined&&args?.optionId===undefined&&args?.text===undefined&&ids===undefined&&validateFieldValues(parsedFields.fields,args.values,{strict:true}).ok;
+  const choice=!parsedFields.present&&typeof args?.optionId==='string'&&question.options.some(row=>row.id===args.optionId)&&args.text===undefined&&args.values===undefined&&ids===undefined;
+  const text=!parsedFields.present&&question.allowFreeText&&args?.optionId===undefined&&args?.values===undefined&&typeof args?.text==='string'&&questionTextLength(args.text)<=QUESTION_TEXT_LIMIT&&files&&(!!args.text.trim()||ids?.length>0);
+  if(!binding||!permitted||!files||!choice&&!text&&!structured)return {request:null,corrupt:true};
   return {request:{id:saved.id,args,uncertain:true},corrupt:false};
  }catch{return {request:null,corrupt:true};}
 }
