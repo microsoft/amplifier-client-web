@@ -337,7 +337,7 @@ test('Browser & DTU choices show capability indicator and suppress redundant pre
   assert.ok(button(root,'Use ubuntu-reach-dtu · revision 1 · Browser & DTU'));
   const select=root.root.findByProps({'aria-label':'Sandbox preset'});
   await act(async()=>select.props.onChange({target:{value:'ubuntu-reach-dtu'}}));
-  assert.equal(button(root,'Prepare Ubuntu + browser & DTU'),undefined);
+  assert.ok(!button(root,'Prepare Ubuntu + browser & DTU'));
   assert.ok(button(root,'Check availability'));
   assert.doesNotMatch(ordinaryText(root),/one-time setup VM/);
   assert.match(text(root.root.findByType('details')),/or start a guest/);
@@ -347,7 +347,7 @@ test('Browser & DTU choices show capability indicator and suppress redundant pre
   for(const unprovisioned of [seedOnlyChoice,{...seedOnlyChoice,provisioned:false}]){
    current={...checked,presets:presetList,inspection:{...checked.inspection,choices:[choice,unprovisioned]}};
    await act(async()=>button(root,'Refresh Sandbox status').props.onClick());
-   assert.equal(button(root,'Use ubuntu-reach-dtu · revision 1 · Browser & DTU'),undefined);
+   assert.ok(!button(root,'Use ubuntu-reach-dtu · revision 1 · Browser & DTU'));
    assert.ok(button(root,'Use ubuntu-reach-dtu · revision 1'));
    assert.ok(button(root,'Prepare Ubuntu + browser & DTU'));
    assert.match(ordinaryText(root),/one-time setup VM/);
@@ -391,4 +391,25 @@ test('Windows desktop hosts do not show the Linux Sandbox preset selector',async
   assert.equal(root.root.findAllByType('select').length,0);
   assert.doesNotMatch(ordinaryText(root),/Sandbox preset|Ubuntu \+ browser & DTU/);
  });
+});
+
+test('Continue setup surfaces the host error detail alongside continuation guidance and falls back cleanly when absent',async()=>{
+ const request={requestId:'reach-setup-fail',expectedRevision:'config-one',preset:'ubuntu-reach-dtu'};
+ const detail='Sandbox setup failed (reach-dtu-bake-failed): Preparing the Ubuntu browser and container image failed during one-time setup. Check outbound internet access and free disk space, then continue setup.';
+ const failed={...base,presets:presetList,operation:{id:'op-fail',state:'outcome_unknown',canContinue:true,request,detail}};
+ await mount(SandboxSetup,{act:async()=>accepted(failed)},async root=>{
+  const alertText=text(root.root.findByProps({role:'alert'}));
+  assert.match(alertText,/Sandbox setup failed \(reach-dtu-bake-failed\): Preparing the Ubuntu browser and container image failed during one-time setup\./);
+  assert.match(alertText,/Continue setup to check or finish the original preparation\./);
+  assert.doesNotMatch(alertText,/\.\./);
+  assert.ok(button(root,'Continue setup'));
+ });
+ for(const missingDetail of [undefined,'','   ','Continue setup to check or finish the original preparation.']){
+  const fallback={...base,presets:presetList,operation:{id:'op-fallback',state:'outcome_unknown',canContinue:true,request,...(missingDetail===undefined?{}:{detail:missingDetail})}};
+  await mount(SandboxSetup,{act:async()=>accepted(fallback)},async root=>{
+   const alertText=text(root.root.findByProps({role:'alert'}));
+   assert.equal(alertText,'Continue setup to check or finish the original preparation.');
+   assert.ok(button(root,'Continue setup'));
+  });
+ }
 });
