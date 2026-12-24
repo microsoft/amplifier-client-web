@@ -123,7 +123,10 @@ export function SandboxSetup({act}){
  const selectedPreset=continuing?(data?.operation?.request?.preset||preset):preset;
  const reachPreset=supportsReachDtuPreset&&selectedPreset==='ubuntu-reach-dtu',prepare=!desktop&&(reachPreset?!hasReachDtu:!available);
  const setupArgs={...(prepare&&reachPreset?{preset:selectedPreset}:{}),...(folder?{stateRoot:folder}:{})};
- const outcome=error||(!data?'Loading Sandbox settings…':unavailable?data.reason:working?data.operation.detail:continuing?'Continue setup to check or finish the original preparation.':data.operation?.state==='outcome_unknown'?'Couldn’t confirm the check. Refresh status.':data.operation?.state==='failed'?data.operation.detail:inspection?.prepared?'Ubuntu is prepared. Choose it for future work.':inspection&&!inspection.choices.length?'Set up Sandbox to prepare Ubuntu for this computer.':data.operation?.state==='completed'?'Availability checked.':'');
+ const continueGuidance='Continue setup to check or finish the original preparation.';
+ const continueDetail=continuing&&typeof data?.operation?.detail==='string'?data.operation.detail.trim():'';
+ const continueOutcome=continueDetail&&continueDetail!==continueGuidance?`${continueDetail}${/[.!?]$/.test(continueDetail)?'':'.'} ${continueGuidance}`:continueGuidance;
+ const outcome=error||(!data?'Loading Sandbox settings…':unavailable?data.reason:working?data.operation.detail:continuing?continueOutcome:data.operation?.state==='outcome_unknown'?'Couldn’t confirm the check. Refresh status.':data.operation?.state==='failed'?data.operation.detail:inspection?.prepared?'Ubuntu is prepared. Choose it for future work.':inspection&&!inspection.choices.length?'Set up Sandbox to prepare Ubuntu for this computer.':data.operation?.state==='completed'?'Availability checked.':'');
  return <section className="a-testing-section" aria-label="Sandbox setup"><h4>Sandbox</h4>
   <p>Run work in an isolated computer.</p>
   {data?.selected&&<p>Selected: {data.selected.kind==='windows-desktop'?`${data.selected.name} · ${data.selected.location}`:`${data.selected.baselineId} · revision ${data.selected.baselineRevision} · ${data.selected.name} · ${data.selected.location}`}</p>}
