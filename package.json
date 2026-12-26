@@ -35,7 +35,8 @@
     "test:inline-mermaid-browser": "node tests/inline-mermaid-browser.mjs",
     "test:clipboard-paste-browser": "node tests/composer-clipboard-paste-browser.mjs",
     "test:accent-contrast-browser": "node tests/accent-contrast-browser.mjs",
-    "test:dot-diagram-browser": "node tests/dot-diagram-browser.mjs"
+    "test:dot-diagram-browser": "node tests/dot-diagram-browser.mjs",
+    "test:canvas-reload-browser": "node tests/canvas-reload-browser.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

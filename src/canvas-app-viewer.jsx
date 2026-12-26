@@ -105,7 +105,8 @@ export function CanvasAppViewer({canvas,dispatch}){
  const args=()=>({id:canvas.id,sessionId:canvas.sessionId,expectedRevision:latest.current.app.revision,expectedStateRevision:latest.current.app.stateRevision});
  const run=async(action,extra)=>{try{const result=await dispatch(action,{...args(),...extra});setError('');return result}catch(e){setError(e.message)}};
  const preview=async(request,origin)=>{const result=await dispatch('canvas.apps.inspect',{id:canvas.id,sessionId:canvas.sessionId,requestId:request.id});setReview({request,input:result.result.requestInput,origin})};
- const url=clientUrl(`/api/canvas/${mounted.id}/app-host?`+new URLSearchParams(targetOf(mounted)));
+ const reloadToken=canvas.view?.reload||0;
+ const url=clientUrl(`/api/canvas/${mounted.id}/app-host?`+new URLSearchParams({...targetOf(mounted),...(reloadToken?{reload:String(reloadToken)}:{})}));
  return <section className="a-canvas-app" aria-label="Interactive conversation surface">
   {dirty&&<p className="a-canvas-unsaved" role="status">Unsaved input</p>}
   <CanvasControl><div className="a-canvas-app-bar"><span>Revision {app.revision}</span>
@@ -121,6 +122,6 @@ export function CanvasAppViewer({canvas,dispatch}){
    {review.request.action==='appearance.preferences.update'?<><p>Scope: {{client:'This browser',workspace:'This workspace',global:'All workspaces'}[review.input.scope]||review.input.scope}</p><pre>{JSON.stringify(review.input.patch,null,2)}</pre></>:<pre>{review.input.css||'Cancel the preview; preference undo is separate and conditional.'}</pre>}
    <button type="button" onClick={async()=>{if(await run('canvas.apps.resolve',{requestId:review.request.id,approve:true}))setReview(null)}}>Approve appearance change</button><button type="button" onClick={()=>{setReview(null);if(review.origin?.isConnected)review.origin.focus({preventScroll:true})}}>Back</button></section>}
   {canvas.readOnlyVersion&&<p role="status">Saved design, read only.{canvas.historicalStateUnavailable?' Inputs were not recorded for this older design.':' Inputs show the state saved when this version was created.'}</p>}
-  <iframe key={mounted.app.revision} title={canvas.title} ref={frame} src={url} sandbox="allow-scripts allow-same-origin" onLoad={()=>send(true)}/>
+  <iframe key={`${mounted.app.revision}:${reloadToken}`} title={canvas.title} ref={frame} src={url} sandbox="allow-scripts allow-same-origin" onLoad={()=>send(true)}/>
  </section>;
 }

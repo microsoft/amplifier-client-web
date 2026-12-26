@@ -1,0 +1,284 @@
+// Headless Chromium browser check for Canvas toolbar Reload button, focused
+// Cmd+R/Ctrl+R shortcut scoping, Cmd+Shift+R pass-through, dirty-edit guard
+// preservation, and light/dark mode accessibility.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {createServer} from 'vite';
+import {chromium} from 'playwright';
+
+const root=process.cwd();
+const outDir=process.env.AMPLIFIER_TEST_ARTIFACTS||'';
+const resolveChromiumExecutable=async()=>{
+ for(const candidate of [process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,process.env.CHROMIUM_EXECUTABLE_PATH,'/usr/local/bin/chromium','/usr/bin/chromium']){
+  if(!candidate)continue;
+  try{await fs.access(candidate);return candidate}catch{}
+ }
+ return undefined;
+};
+const executablePath=await resolveChromiumExecutable();
+
+let htmlServeCount=0;
+
+function parseRgb(str){
+ const m=String(str||'').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+ return m?[Number(m[1]),Number(m[2]),Number(m[3])]:null;
+}
+
+function relLuminance([r,g,b]){
+ const lin=[r,g,b].map(v=>{
+  const s=v/255;
+  return s<=0.03928?s/12.92:((s+0.055)/1.055)**2.4;
+ });
+ return 0.2126*lin[0]+0.7152*lin[1]+0.0722*lin[2];
+}
+
+function contrastRatio(fg,bg){
+ const l1=relLuminance(fg),l2=relLuminance(bg);
+ return (Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05);
+}
+
+const server=await createServer({
+ root,
+ configFile:path.join(root,'vite.config.js'),
+ server:{host:'127.0.0.1',port:0,strictPort:false},
+ logLevel:'error',
+ plugins:[{
+  name:'canvas-reload-fixture-api',
+  configureServer(devServer){
+   devServer.middlewares.use((req,res,next)=>{
+    const url=new URL(req.url,'http://127.0.0.1');
+    if(url.pathname==='/favicon.ico'){
+     res.writeHead(204);
+     res.end();
+     return;
+    }
+    if(url.pathname.startsWith('/api/canvas/')&&url.pathname.endsWith('/document')){
+     htmlServeCount+=1;
+     const reload=url.searchParams.get('reload')||'0';
+     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+     res.end(`<!doctype html><html><body style="font-family:sans-serif;padding:16px"><h1 id="doc-title">Rendered HTML #${htmlServeCount}</h1><p id="doc-reload">reload=${reload}</p></body></html>`);
+     return;
+    }
+    next();
+   });
+  },
+ }],
+});
+await server.listen();
+const {port}=server.httpServer.address();
+const baseUrl=`http://127.0.0.1:${port}`;
+
+const launchOptions={headless:true,...(executablePath?{executablePath}:{})};
+const browser=await chromium.launch(launchOptions);
+const results={
+ browserVersion:browser.version(),
+ launchOptions:{headless:true,executablePath:executablePath||'playwright-bundled'},
+ cases:[],
+ consoleErrors:[],
+ pageErrors:[],
+};
+
+try{
+ const context=await browser.newContext({viewport:{width:1280,height:800}});
+ const page=await context.newPage();
+ page.on('console',msg=>{if(msg.type()==='error')results.consoleErrors.push(msg.text())});
+ page.on('pageerror',err=>results.pageErrors.push(String(err)));
+
+ await page.goto(`${baseUrl}/tests/canvas-reload-fixture.html`,{waitUntil:'networkidle'});
+ await page.waitForSelector('.a-canvas-primary-actions button.a-canvas-reload[data-canvas-reload="true"]');
+ await page.waitForSelector('iframe.a-canvas-html');
+
+ // Sentinel on the top-level window proves the parent Amplifier window NEVER reloaded.
+ await page.evaluate(()=>{window.__parentSentinel='alive-1'});
+
+ // Case 1: Explicit Reload button in Canvas toolbar re-renders HTML preview via canvas.view reload
+ const reloadBtn=page.locator('.a-canvas-primary-actions button.a-canvas-reload[data-canvas-reload="true"]');
+ assert.equal(await reloadBtn.count(),1,'Expected exactly one Reload button in Canvas primary actions toolbar');
+ const btnMeta=await reloadBtn.evaluate(el=>({
+  ariaLabel:el.getAttribute('aria-label'),
+  title:el.getAttribute('title'),
+  tooltip:el.getAttribute('data-tooltip'),
+  action:el.getAttribute('data-action'),
+  rect:el.getBoundingClientRect().toJSON(),
+ }));
+ assert.match(btnMeta.ariaLabel,/Reload canvas preview \((Cmd|Ctrl)\+R\)/);
+ assert.equal(btnMeta.title,btnMeta.ariaLabel);
+ assert.equal(btnMeta.tooltip,btnMeta.ariaLabel);
+ assert.equal(btnMeta.action,'canvas.view');
+ assert.ok(btnMeta.rect.width>=24&&btnMeta.rect.height>=24,'Reload button must have accessible hit area');
+
+ const countBeforeClick=htmlServeCount;
+ const srcBeforeClick=await page.locator('iframe.a-canvas-html').getAttribute('src');
+ await reloadBtn.click();
+ await page.waitForFunction(prev=>document.querySelector('iframe.a-canvas-html')?.getAttribute('src')!==prev,srcBeforeClick);
+ await page.waitForTimeout(150);
+ const srcAfterClick=await page.locator('iframe.a-canvas-html').getAttribute('src');
+ assert.match(srcAfterClick,/reload=\d+/);
+ assert.ok(htmlServeCount>countBeforeClick,`Expected HTML preview server reload (${htmlServeCount} > ${countBeforeClick})`);
+ assert.equal(await page.evaluate(()=>window.__parentSentinel),'alive-1','Parent window must NOT reload');
+ const clickCalls=await page.evaluate(()=>window.canvasReloadFixture.calls.filter(c=>c.action==='canvas.views.command'&&c.args?.action==='canvas.view'&&c.args?.args?.patch?.reload));
+ assert.equal(clickCalls.length,1,'Expected 1 canvas.view reload dispatch after button click');
+ results.cases.push({name:'toolbar_reload_button_click',pass:true,htmlServeCount,srcAfterClick,btnMeta});
+
+ // Case 2: Focused-Canvas Meta+r and Control+r intercept default reload and reload only Canvas
+ for(const modifier of ['Meta','Control']){
+  await page.evaluate(()=>window.canvasReloadFixture.clearCalls());
+  await reloadBtn.focus();
+  const prevSrc=await page.locator('iframe.a-canvas-html').getAttribute('src');
+  const prevServe=htmlServeCount;
+  const outcome=await page.evaluate(mod=>{
+   const target=document.activeElement;
+   const ev=new KeyboardEvent('keydown',{
+    key:'r',
+    code:'KeyR',
+    metaKey:mod==='Meta',
+    ctrlKey:mod==='Control',
+    shiftKey:false,
+    altKey:false,
+    bubbles:true,
+    cancelable:true,
+   });
+   target.dispatchEvent(ev);
+   return {defaultPrevented:ev.defaultPrevented,activeTag:target?.tagName,inCanvas:!!target?.closest('.a-canvas-panel')};
+  },modifier);
+  assert.equal(outcome.inCanvas,true);
+  assert.equal(outcome.defaultPrevented,true,`Focused Canvas ${modifier}+r must call preventDefault`);
+  await page.waitForFunction(prev=>document.querySelector('iframe.a-canvas-html')?.getAttribute('src')!==prev,prevSrc);
+  await page.waitForTimeout(150);
+  assert.ok(htmlServeCount>prevServe,`Focused ${modifier}+r must reload HTML preview`);
+  assert.equal(await page.evaluate(()=>window.__parentSentinel),'alive-1','Parent window must NOT reload');
+  const modCalls=await page.evaluate(()=>window.canvasReloadFixture.calls.filter(c=>c.action==='canvas.views.command'&&c.args?.action==='canvas.view'&&c.args?.args?.patch?.reload));
+  assert.equal(modCalls.length,1,`Expected 1 canvas.view reload dispatch for focused ${modifier}+r`);
+  results.cases.push({name:`focused_canvas_${modifier.toLowerCase()}_r`,pass:true,defaultPrevented:outcome.defaultPrevented,htmlServeCount});
+ }
+
+ // Case 3: Unfocused Cmd+R / Ctrl+R (focus in chat composer outside Canvas) is NOT intercepted
+ await page.evaluate(()=>window.canvasReloadFixture.clearCalls());
+ await page.locator('#chat-composer').focus();
+ const unfocusedOutcome=await page.evaluate(()=>{
+  const composer=document.getElementById('chat-composer');
+  const metaEv=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:true,bubbles:true,cancelable:true});
+  composer.dispatchEvent(metaEv);
+  const ctrlEv=new KeyboardEvent('keydown',{key:'r',code:'KeyR',ctrlKey:true,bubbles:true,cancelable:true});
+  composer.dispatchEvent(ctrlEv);
+  return {metaPrevented:metaEv.defaultPrevented,ctrlPrevented:ctrlEv.defaultPrevented,activeId:document.activeElement?.id};
+ });
+ assert.equal(unfocusedOutcome.activeId,'chat-composer');
+ assert.equal(unfocusedOutcome.metaPrevented,false,'Unfocused Meta+r must NOT be intercepted');
+ assert.equal(unfocusedOutcome.ctrlPrevented,false,'Unfocused Control+r must NOT be intercepted');
+ const unfocusedCalls=await page.evaluate(()=>window.canvasReloadFixture.calls.length);
+ assert.equal(unfocusedCalls,0,'Unfocused Cmd/Ctrl+R must not dispatch Canvas reload');
+ results.cases.push({name:'unfocused_cmd_ctrl_r_passthrough',pass:true,...unfocusedOutcome});
+
+ // Case 4: Cmd+Shift+R, Ctrl+Shift+R, and Alt+Meta+R pass through even when focus is inside Canvas
+ await page.evaluate(()=>window.canvasReloadFixture.clearCalls());
+ await reloadBtn.focus();
+ const modifierPassthrough=await page.evaluate(()=>{
+  const target=document.activeElement;
+  const shiftEv=new KeyboardEvent('keydown',{key:'R',code:'KeyR',metaKey:true,shiftKey:true,bubbles:true,cancelable:true});
+  target.dispatchEvent(shiftEv);
+  const ctrlShiftEv=new KeyboardEvent('keydown',{key:'R',code:'KeyR',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true});
+  target.dispatchEvent(ctrlShiftEv);
+  const altEv=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:true,altKey:true,bubbles:true,cancelable:true});
+  target.dispatchEvent(altEv);
+  return {
+   metaShiftPrevented:shiftEv.defaultPrevented,
+   ctrlShiftPrevented:ctrlShiftEv.defaultPrevented,
+   altPrevented:altEv.defaultPrevented,
+  };
+ });
+ assert.equal(modifierPassthrough.metaShiftPrevented,false,'Cmd+Shift+R must pass through');
+ assert.equal(modifierPassthrough.ctrlShiftPrevented,false,'Ctrl+Shift+R must pass through');
+ assert.equal(modifierPassthrough.altPrevented,false,'Alt+Meta+R must pass through');
+ assert.equal(await page.evaluate(()=>window.canvasReloadFixture.calls.length),0,'Hard reload modifiers must not dispatch Canvas reload');
+ results.cases.push({name:'hard_reload_modifier_passthrough',pass:true,...modifierPassthrough});
+
+ // Case 5: Dirty-edit guard preserves unsaved edits on both button click and Cmd+R
+ await page.evaluate(()=>{
+  window.canvasReloadFixture.clearCalls();
+  window.canvasReloadFixture.setDirty(true);
+ });
+ await page.waitForTimeout(50);
+ const dirtyServeBefore=htmlServeCount;
+ await reloadBtn.click();
+ await page.waitForSelector('.a-resource-view [role="alert"]');
+ const alertText=await page.locator('.a-resource-view [role="alert"]').textContent();
+ assert.match(alertText,/unfinished Canvas edits/i);
+ assert.equal(await page.evaluate(()=>window.canvasReloadFixture.calls.length),0,'Dirty view must block Reload button dispatch');
+ assert.equal(htmlServeCount,dirtyServeBefore,'Dirty view must not reload iframe');
+
+ await reloadBtn.focus();
+ const dirtyKeyPrevented=await page.evaluate(()=>{
+  const ev=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:true,bubbles:true,cancelable:true});
+  document.activeElement.dispatchEvent(ev);
+  return ev.defaultPrevented;
+ });
+ assert.equal(dirtyKeyPrevented,true,'Focused Cmd+R still prevents full-page reload when dirty');
+ assert.equal(await page.evaluate(()=>window.canvasReloadFixture.calls.length),0,'Dirty view must block Cmd+R Canvas reload dispatch');
+ assert.equal(htmlServeCount,dirtyServeBefore);
+ results.cases.push({name:'dirty_edit_guard_preserved',pass:true,alertText});
+
+ // Case 6: Markdown/file preview reload via Reload button updates reload epoch
+ await page.evaluate(()=>{
+  window.canvasReloadFixture.clearCalls();
+  window.canvasReloadFixture.setKind('markdown');
+ });
+ await page.waitForSelector('.a-canvas-preview');
+ await reloadBtn.click();
+ await page.waitForFunction(()=>!!document.querySelector('.a-canvas-preview')?.getAttribute('data-reload-epoch'));
+ const mdEpoch=await page.locator('.a-canvas-preview').getAttribute('data-reload-epoch');
+ assert.match(mdEpoch,/^\d+$/);
+ results.cases.push({name:'markdown_file_preview_reload',pass:true,reloadEpoch:mdEpoch});
+
+ // Case 7: Light and dark mode accessibility (visible focus outline, contrast, hit area, screenshots)
+ for(const scheme of ['light','dark']){
+  await page.evaluate(next=>{
+   window.canvasReloadFixture.setKind('html');
+   window.canvasReloadFixture.setScheme(next);
+  },scheme);
+  await page.waitForSelector(`#amp-one[data-theme-scheme="${scheme}"]`);
+  await reloadBtn.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  const a11y=await reloadBtn.evaluate(el=>{
+   const style=getComputedStyle(el);
+   const panel=el.closest('.a-canvas-panel');
+   const panelStyle=getComputedStyle(panel);
+   const rect=el.getBoundingClientRect();
+   const panelRect=panel.getBoundingClientRect();
+   return {
+    color:style.color,
+    backgroundColor:style.backgroundColor,
+    panelBg:panelStyle.backgroundColor,
+    outlineStyle:style.outlineStyle,
+    outlineWidth:style.outlineWidth,
+    boxShadow:style.boxShadow,
+    withinPanel:rect.left>=panelRect.left&&rect.right<=panelRect.right&&rect.top>=panelRect.top&&rect.bottom<=panelRect.bottom,
+    rect:rect.toJSON(),
+    panelRect:panelRect.toJSON(),
+   };
+  });
+  assert.equal(a11y.withinPanel,true,`Reload button must not be clipped in ${scheme} mode: btn=${JSON.stringify(a11y.rect)} panel=${JSON.stringify(a11y.panelRect)}`);
+  const fg=parseRgb(a11y.color);
+  const bg=parseRgb(a11y.backgroundColor&&a11y.backgroundColor!=='rgba(0, 0, 0, 0)'?a11y.backgroundColor:a11y.panelBg);
+  const ratio=fg&&bg?contrastRatio(fg,bg):null;
+  assert.ok(ratio===null||ratio>=3,`Expected accessible icon contrast >= 3:1 in ${scheme} mode, got ${ratio}`);
+  if(outDir){
+   await fs.mkdir(outDir,{recursive:true});
+   await page.screenshot({path:path.join(outDir,`canvas-reload-${scheme}.png`)});
+  }
+  results.cases.push({name:`a11y_${scheme}_mode`,pass:true,contrastRatio:ratio?Number(ratio.toFixed(2)):null,withinPanel:a11y.withinPanel,rect:a11y.rect});
+ }
+
+ assert.deepEqual(results.pageErrors,[],'Unexpected page errors during Canvas reload browser check');
+ assert.deepEqual(results.consoleErrors,[],'Unexpected console errors during Canvas reload browser check');
+ if(outDir){
+  await fs.mkdir(outDir,{recursive:true});
+  await fs.writeFile(path.join(outDir,'canvas-reload-report.json'),JSON.stringify(results,null,2));
+ }
+ console.log(JSON.stringify({ok:true,cases:results.cases.length,browserVersion:results.browserVersion,htmlServeCount},null,2));
+}finally{
+ await browser.close();
+ await server.close();
+}

@@ -70,8 +70,8 @@
    controls are full-sized list actions, not the header's 32px mouse icons. */
 #amp-one.a-chat-shell .a-canvas-head .a-open-documents-dialog .a-icon{width:44px;min-width:44px;height:44px;min-height:44px;flex:none}
 #amp-one .a-canvas-artifact-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px;min-height:42px;padding:3px 6px;flex:none;border-bottom:1px solid var(--a-line)}
-#amp-one .a-canvas-refresh{flex:none}
-#amp-one .a-canvas-refresh[aria-disabled=true]{opacity:.65;cursor:progress}
+#amp-one .a-canvas-refresh,#amp-one .a-canvas-reload{flex:none}
+#amp-one .a-canvas-refresh[aria-disabled=true],#amp-one .a-canvas-reload:disabled{opacity:.65;cursor:progress}
 #amp-one .a-canvas-freshness{order:10;flex-basis:100%;min-width:0;padding:0 4px 6px;color:var(--a-muted);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
 #amp-one .a-canvas-freshness[role=alert]{color:var(--a-ink)}
 #amp-one .a-canvas-reader>.a-canvas-freshness{flex:0 0 auto;order:0;max-height:30%;overflow:auto;padding:6px 10px;border-bottom:1px solid var(--a-line)}
