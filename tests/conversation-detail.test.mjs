@@ -501,3 +501,116 @@ test('exact recording response seeds existing work details without a duplicate r
   assert.equal(calls.length,2);assert.deepEqual(work.nodes.map(row=>row.id),['recording-two']);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });
+
+test('useWorkDetail recovers cleanly past the 800-row work-sync limit after loading earlier steps',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const makeRows=(start,count)=>Array.from({length:count},(_,index)=>({
+  id:`node-${start+index}`,kind:'tool',title:`Step ${start+index}`,status:'done',detailVersion:`v-${start+index}`,
+ }));
+ const allRows=makeRows(1,900);
+ let work,root,revision='rev-1';
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async(url,options={})=>{
+  const parsed=new URL(url,'http://test');
+  const body=options.body?JSON.parse(options.body):null;
+  requests.push({pathname:parsed.pathname,search:parsed.search,knownCount:body?Object.keys(body.known||{}).length:null});
+  if(parsed.pathname==='/api/conversation/work-sync'){
+   const knownCount=Object.keys(body.known||{}).length;
+   if(knownCount>800){
+    return new Response(JSON.stringify({error:'Work sync known map exceeds limit'}),{status:400,headers:{'content-type':'application/json'}});
+   }
+   const latest=allRows.slice(-600);
+   return response({revision,items:latest.slice(-2),order:latest.map(row=>row.id),before:latest[0].id});
+  }
+  const before=parsed.searchParams.get('before');
+  if(before==='node-301'){
+   return response({revision,items:allRows.slice(0,300),before:null});
+  }
+  const latest=allRows.slice(-600);
+  return response({revision,items:latest,before:latest[0].id});
+ };
+ function Probe(){
+  work=useWorkDetail({sessionId:'large-work',detailsDeferred:true,nodes:[]},{id:'group-1',detailRevision:revision},true);
+  return null;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,600);
+  assert.equal(work.before,'node-301');
+  // Load earlier steps so resident rows exceed 800 (600 + 300 = 900).
+  await act(async()=>work.earlier());
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,900,'explicit Load earlier steps keeps the requested older rows visible');
+  assert.equal(work.before,null);
+  // Now trigger a live revision refresh while resident rows > 800.
+  revision='rev-2';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'','live refresh above 800 rows must recover without surfacing an error');
+  assert.equal(work.nodes.length,600);
+  assert.equal(work.before,'node-301');
+  // No work-sync request may ever exceed 800 known entries.
+  const syncCalls=requests.filter(req=>req.pathname==='/api/conversation/work-sync');
+  assert.equal(syncCalls.filter(req=>req.knownCount>800).length,0,'client must not send >800 known entries to work-sync');
+  // Subsequent refresh while <= 800 resumes normal work-sync.
+  revision='rev-3';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(requests.at(-1).pathname,'/api/conversation/work-sync');
+  assert.ok(requests.at(-1).knownCount<=800);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('useWorkDetail falls back to full detail fetch when work-sync returns 400 and trims oversized sync payloads to 800 rows',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const makeRows=(start,count)=>Array.from({length:count},(_,index)=>({
+  id:`row-${start+index}`,kind:'tool',title:`Tool ${start+index}`,status:'done',detailVersion:`v-${start+index}`,
+ }));
+ const initialRows=makeRows(1,100);
+ const oversizedRows=makeRows(1,850);
+ let work,root,revision='r1',syncAttempts=0;
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async(url,options={})=>{
+  const parsed=new URL(url,'http://test');
+  const body=options.body?JSON.parse(options.body):null;
+  requests.push({pathname:parsed.pathname,knownCount:body?Object.keys(body.known||{}).length:null});
+  if(parsed.pathname==='/api/conversation/work-sync'){
+   syncAttempts++;
+   if(syncAttempts===1){
+    return new Response(JSON.stringify({error:'known map rejected'}),{status:400,headers:{'content-type':'application/json'}});
+   }
+   return response({revision,items:oversizedRows,order:oversizedRows.map(row=>row.id),before:null});
+  }
+  const rows=revision==='r1'?initialRows:makeRows(101,100);
+  return response({revision,items:rows,before:revision==='r1'?null:'row-101'});
+ };
+ function Probe(){
+  work=useWorkDetail({sessionId:'fallback-work',detailsDeferred:true,nodes:[]},{id:'group-fb',detailRevision:revision},true);
+  return null;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,100);
+  // Revision 2 triggers work-sync which returns 400; must fall back to /api/conversation/detail cleanly.
+  revision='r2';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'','400 from work-sync must fall back to detail without surfacing an error');
+  assert.equal(work.nodes[0].id,'row-101');
+  assert.deepEqual(requests.slice(-2).map(r=>r.pathname),['/api/conversation/work-sync','/api/conversation/detail']);
+  // Revision 3 returns 850 rows from work-sync; resident rows must be capped at 800 with before cursor preserved.
+  revision='r3';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,800);
+  assert.equal(work.nodes[0].id,'row-51');
+  assert.equal(work.nodes.at(-1).id,'row-850');
+  assert.equal(work.before,'row-51');
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});

@@ -11,6 +11,13 @@ function drain(){
 }
 function read(path,signal,options={}){return new Promise((resolve,reject)=>{waiting.push({path,signal,options,resolve,reject});drain()})}
 
+const MAX_WORK_SYNC_KNOWN=800;
+
+function trimWorkItems(items,limit=MAX_WORK_SYNC_KNOWN){
+ if(!items||items.length<=limit)return items||[];
+ return items.slice(-limit);
+}
+
 export function useWorkDetail(data,turn,open,automatic=false){
  const element=useRef(null),run=useRef(null),[visible,setVisible]=useState(false),[saved,setSaved]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const key=JSON.stringify([data.sessionId,turn.id,turn.windowMessageId]),current=useRef(key);current.current=key;
@@ -38,12 +45,28 @@ export function useWorkDetail(data,turn,open,automatic=false){
     const previous=state.page;
     const windowArgs=turn.windowMessageId?{windowMessageId:turn.windowMessageId}:{};
     const args={sessionId:data.sessionId,part:'nodes',group:turn.id,...windowArgs};if(before)args.before=before;
-    const sync=previous&&!before;
-    const result=sync?await read('/api/conversation/work-sync',state.abort.signal,{method:'POST',body:{sessionId:data.sessionId,group:turn.id,...windowArgs,known:Object.fromEntries(previous.items.map(row=>[row.id,row.detailVersion]))}}):await read('/api/conversation/detail?'+new URLSearchParams(args),state.abort.signal);
+    const sync=previous&&!before&&previous.items.length<=MAX_WORK_SYNC_KNOWN;
+    const loadFull=()=>read('/api/conversation/detail?'+new URLSearchParams(args),state.abort.signal);
+    const loadSync=knownRows=>read('/api/conversation/work-sync',state.abort.signal,{method:'POST',body:{sessionId:data.sessionId,group:turn.id,...windowArgs,known:Object.fromEntries(knownRows.map(row=>[row.id,row.detailVersion]))}});
+    let usedSync=sync,result;
+    if(sync){
+     try{result=await loadSync(previous.items)}
+     catch(syncError){
+      if(!live()||syncError?.name==='AbortError'||syncError?.status!==400)throw syncError;
+      usedSync=false;
+      result=await loadFull();
+     }
+    }else result=await loadFull();
     if(!live())return;
     const byId=new Map((previous?.items||[]).map(row=>[row.id,row]));for(const row of result.items)byId.set(row.id,row);
-    const items=sync?result.order.map(id=>byId.get(id)):before?[...result.items,...previous.items.filter(row=>!result.items.some(older=>older.id===row.id))]:result.items;
-    state.page={key,...result,items};setSaved(state.page);
+    const merged=usedSync?result.order.map(id=>byId.get(id)).filter(Boolean):before?[...result.items,...previous.items.filter(row=>!result.items.some(older=>older.id===row.id))]:result.items;
+    // Keep live sync/detail refreshes within the 800-row work-sync window, and
+    // preserve older rows loaded explicitly via "Load earlier steps" (with
+    // subsequent live refreshes naturally falling back to detail when >800).
+    const trimmed=!before&&merged.length>MAX_WORK_SYNC_KNOWN;
+    const items=trimmed?trimWorkItems(merged):merged;
+    const nextBefore=trimmed?(items[0]?.id||result.before||null):result.before;
+    state.page={key,...result,items,before:nextBefore};setSaved(state.page);
     if(!before)state.handled=target;
    }catch(e){if(live()){setError(e.message);state.handled=state.wanted}}
    finally{state.busy=false;if(live()){setBusy(false);if(state.handled!==state.wanted)state.schedule()}}

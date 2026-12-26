@@ -735,3 +735,61 @@ for(const activeStatus of ['working','starting'])test(`normal in-flight retry ke
  assert.equal(button(root,'Send again'),undefined);
  await act(async()=>root.unmount());
 });
+
+test('older saved failed message hides Retry while latest saved failed message keeps working Retry',async()=>{
+ const older={id:'m-older',inputId:'input-older',role:'user',text:'Earlier failed prompt',delivery:{status:'failed',error:'Provider error'}};
+ const laterReply={id:'m-later-assistant',role:'assistant',text:'Later turn output'};
+ const latest={id:'m-latest',inputId:'input-latest',role:'user',text:'Latest failed prompt',delivery:{status:'failed',error:'Provider error'}};
+ const session={id:'older-retry-chat',status:'idle',messages:[older,laterReply,latest]};
+ const calls=[];
+ const dispatch=async(action,args)=>{calls.push({action,args});return {accepted:true,result:{delivery:'sending',resent:true}}};
+ let olderRoot,latestRoot;
+ await act(async()=>{
+  olderRoot=create(React.createElement(MessageDelivery,{message:older,session,delivery:older.delivery,dispatch}));
+  latestRoot=create(React.createElement(MessageDelivery,{message:latest,session,delivery:latest.delivery,dispatch}));
+ });
+ assert.match(text(olderRoot.toJSON()),/Not sent/);
+ assert.equal(button(olderRoot,'Retry'),undefined,'older saved failed message must not render Retry');
+ assert.equal(button(olderRoot,'Send again'),undefined,'older saved failed message must not render Send again');
+ assert.ok(button(olderRoot,'Dismiss warning'),'older saved failed message keeps non-destructive Dismiss warning');
+ const latestRetry=button(latestRoot,'Retry');
+ assert.ok(latestRetry,'latest saved failed message keeps Retry button');
+ assert.equal(latestRetry.props.disabled,false);
+ await act(async()=>latestRetry.props.onClick());
+ assert.deepEqual(calls,[{action:'conversation.retry',args:{sessionId:'older-retry-chat',inputId:'input-latest',confirmUncertain:true}}]);
+ await act(async()=>{olderRoot.unmount();latestRoot.unmount()});
+});
+
+test('older saved message that transitions from latest to non-latest invalidates open retry confirmation and hides Retry/Send again',async()=>{
+ const first={id:'m-first',inputId:'input-first',role:'user',text:'First prompt',delivery:{status:'unknown'}};
+ const second={id:'m-second',inputId:'input-second',role:'user',text:'Second prompt',delivery:{status:'accepted'}};
+ const sessionBefore={id:'older-confirm-chat',status:'idle',messages:[first]};
+ const sessionAfter={id:'older-confirm-chat',status:'idle',messages:[first,second]};
+ const calls=[];
+ const dispatch=async(action,args)=>{
+  calls.push({action,args});
+  if(action==='conversation.delivery')return {accepted:true,result:{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown',message:'Still unknown.'}};
+  return {accepted:true,result:{delivery:'sending',resent:true}};
+ };
+ let root;
+ await act(async()=>{root=create(React.createElement(MessageDelivery,{message:first,session:sessionBefore,delivery:first.delivery,dispatch}))});
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ await act(async()=>button(root,'Send again').props.onClick());
+ const confirmHandler=button(root,'Send this message again').props.onClick;
+ await act(async()=>root.update(React.createElement(MessageDelivery,{message:first,session:sessionAfter,delivery:first.delivery,dispatch})));
+ assert.equal(button(root,'Send again'),undefined);
+ assert.equal(button(root,'Send this message again'),undefined);
+ await act(async()=>confirmHandler());
+ assert.equal(calls.filter(c=>c.action==='conversation.retry').length,0,'retained confirmation handler cannot retry superseded older message');
+ await act(async()=>root.unmount());
+});
+
+test('saved failed message in an earlier focus window with later messages hides Retry',async()=>{
+ const saved={id:'m-window',inputId:'input-window',role:'user',text:'Old message in focus slice',delivery:{status:'failed',error:'Timed out'}};
+ const session={id:'focus-window-chat',status:'idle',messages:[saved],messageWindow:{mode:'focus',status:'ready',after:'m-newer'}};
+ let root;
+ await act(async()=>{root=create(React.createElement(MessageDelivery,{message:saved,session,delivery:saved.delivery,dispatch:async()=>{throw Error('must not retry')}}))});
+ assert.match(text(root.toJSON()),/Not sent/);
+ assert.equal(button(root,'Retry'),undefined);
+ await act(async()=>root.unmount());
+});
