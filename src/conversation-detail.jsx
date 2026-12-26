@@ -68,8 +68,11 @@ export function useConversationDetail(source,beforeApply){
   executionWindow:{...source.executionWindow,...extra.groupWindow,...(extra.nodes.length?{offset:extra.nodeOffset,before:extra.nodes[0].id}:{})}}:projected,[source,extra,projected,expandedMessages,messageWindow]);
  const focusedHere=focused?.sessionId===source?.id?focused:null;
  const nativeHere=nativeView?.id===source?.id?nativeView:null;
- const readingSession=useMemo(()=>nativeHere?{...projected,messages:nativeHere.messages,historyLoading:false,historyError:null,messageWindow:nativeHere.window,workProjection:undefined,streaming:'',execution:{nodes:[],turns:[],segments:[]},executionWindow:null}:focusedHere?{...projected,messages:focusedHere.messages,historyLoading:false,historyError:null,workProjection:undefined,streaming:'',execution:focusedHere.execution,
-  sharedHistoryOffset:0,navigationOffset:focusedHere.sourceOffset??focusedHere.offset,sharedHistoryUserTurnOffset:focusedHere.userOffset,messageWindow:{mode:'focus',status:'ready'},executionWindow:undefined}:regular,[nativeHere,focusedHere,projected,regular]);
+ const frozenHasLater=!!frozen&&!!originalSource&&frozen.id===originalSource.id&&
+  !!originalSource.messages?.some(row=>row.role==='user'&&!row.observation&&!frozen.messages?.some(existing=>existing.id===row.id));
+ const focusedWindow=useMemo(()=>focusedHere?{mode:'focus',status:'ready',before:focusedHere.before??null,after:focusedHere.after??null}:null,[focusedHere?.before,focusedHere?.after,!!focusedHere]);
+ const readingSession=useMemo(()=>nativeHere?{...projected,messages:nativeHere.messages,historyLoading:false,historyError:null,messageWindow:{...nativeHere.window,hasLater:true},workProjection:undefined,streaming:'',execution:{nodes:[],turns:[],segments:[]},executionWindow:null}:focusedHere?{...projected,messages:focusedHere.messages,historyLoading:false,historyError:null,workProjection:undefined,streaming:'',execution:focusedHere.execution,
+  sharedHistoryOffset:0,navigationOffset:focusedHere.sourceOffset??focusedHere.offset,sharedHistoryUserTurnOffset:focusedHere.userOffset,messageWindow:focusedWindow,executionWindow:undefined}:frozenHasLater?{...regular,hasLaterHistory:true}:regular,[nativeHere,focusedHere,focusedWindow,frozenHasLater,projected,regular]);
  // An explicitly addressed recording adds only its bounded work page. It does
  // not replace the person's message window or search earlier event pages.
  const recordingsHere=recordingPages&&recordingPages.id===source?.id?recordingPages.pages:null;

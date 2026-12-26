@@ -94,12 +94,15 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
   if(value)globalThis.requestAnimationFrame?.(()=>summary.current?.focus({preventScroll:true}));
  };
  const blocked=session.configurationBusy||session.ownership?.status==='blocked'||session.workspaceAvailable===false||!!session.historyReadOnlyReason;
- const savedIndex=Array.isArray(session.messages)?session.messages.findIndex(m=>m.role==='user'&&m.inputId===inputId):-1;
+ const savedIndex=inputId&&Array.isArray(session.messages)?session.messages.findIndex(m=>m.role==='user'&&!m.observation&&m.inputId===inputId):-1;
  const saved=savedIndex>=0;
- // Older saved messages cannot be retried in place (host rejects non-latest
- // saved inputs). Also gate when a focus/earlier window explicitly has later
- // messages beyond the loaded slice.
- const supersededByLaterSaved=saved&&(savedIndex<session.messages.length-1||!!session.messageWindow?.after);
+ // Older saved user messages cannot be retried in place once a newer saved
+ // user message exists (or when a focused/earlier/frozen window has later
+ // saved messages beyond the loaded slice). Trailing observations or non-user
+ // notices do not supersede the genuinely latest failed user message.
+ const hasLaterSavedUser=saved&&session.messages.slice(savedIndex+1).some(m=>m.role==='user'&&!m.observation);
+ const hasLaterWindow=!!(session.messageWindow?.after||session.messageWindow?.hasLater||session.hasLaterHistory);
+ const supersededByLaterSaved=saved&&(hasLaterSavedUser||hasLaterWindow);
  const oneTimeAllowance=!!(message.recoveryAllowance||localDelivery?.recoveryAllowance);
  const originalSubmission=!!localDelivery&&!saved;
  const steering=report?.steering||message.steering;

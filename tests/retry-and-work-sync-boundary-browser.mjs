@@ -1,10 +1,13 @@
 // Real bundled UI, synthetic HTTP/SSE only; no live model, runtime, or provider execution.
 // Verifies two regression paths in headless Chromium across light and dark modes:
-// 1) Older saved failed messages do not render Retry, while the latest saved failed
-//    message retains a working Retry button (no client-induced 400).
-// 2) Opening Work with >800 resident rows (via Load earlier steps) and receiving live
-//    revision refreshes never sends >800 known entries to /api/conversation/work-sync,
-//    never renders "Retry loading work", and stays interactive.
+// 1) Older saved failed messages do not render Retry (across initial load, multi-turn,
+//    trailing non-user notice, and page.reload()), while the genuinely latest saved
+//    failed user message retains a working Retry button (no client-induced 400).
+// 2) Long Work detail views (>800 resident rows via Load earlier steps, HTTP 400
+//    work-sync reset, and shifted work-sync order recovery) cleanly detect, surface
+//    a user-visible boundary status notice, recover via /api/conversation/detail,
+//    keep Load earlier steps re-paginating, survive scrolling and page.reload(),
+//    and never render "Retry loading work".
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
 import {createServer} from 'vite';
 import {chromium,expect} from '@playwright/test';
@@ -77,6 +80,13 @@ function makeInitialState(scheme){
      createdAt:now-5,
      delivery:{status:'failed',error:'Transient provider timeout.'},
     },
+    {
+     id:'msg-trailing-notice',
+     role:'assistant',
+     via:'owner_outbox',
+     text:'Background status notice following the latest failed user message.',
+     createdAt:now-2,
+    },
    ],
    execution:{
     nodes:[],
@@ -147,6 +157,7 @@ try{
 
  for(const scheme of ['light','dark']){
   let state=makeInitialState(scheme);
+  let forceNextWorkSync400=false;
   const adapter=createShellHttpFixture(()=>state);
   const historyScope='synthetic-host/boundary-account';
   const shell={
@@ -157,6 +168,7 @@ try{
    },
   };
   const actions=[],workSyncRequests=[],detailRequests=[],modeErrors=[],modeConsoleErrors=[];
+  let expectingForced400Console=false;
   const context=await browser.newContext({
    viewport:{width:1440,height:960},
    colorScheme:scheme,
@@ -165,7 +177,14 @@ try{
   });
   const page=await context.newPage();
   page.on('pageerror',e=>{modeErrors.push(e.message);report.pageErrors.push(`${scheme}: ${e.message}`)});
-  page.on('console',msg=>{if(msg.type()==='error'){modeConsoleErrors.push(msg.text());report.consoleErrors.push(`${scheme}: ${msg.text()}`)}});
+  page.on('console',msg=>{
+   if(msg.type()==='error'){
+    const text=msg.text();
+    if(expectingForced400Console&&text.includes('400 (Bad Request)')){expectingForced400Console=false;return}
+    modeConsoleErrors.push(text);
+    report.consoleErrors.push(`${scheme}: ${text}`);
+   }
+  });
   await page.addInitScript(installFixtureEvents);
   const emit=async()=>{
    state.revision++;
@@ -196,8 +215,10 @@ try{
    if(path==='/api/conversation/work-sync'){
     const body=req.postDataJSON();
     const knownCount=Object.keys(body.known||{}).length;
-    workSyncRequests.push({knownCount,group:body.group});
-    if(knownCount>800){
+    const forced400=forceNextWorkSync400;
+    forceNextWorkSync400=false;
+    workSyncRequests.push({knownCount,group:body.group,forced400});
+    if(knownCount>800||forced400){
      return route.fulfill({status:400,json:{error:'known map exceeds 800-entry limit'}});
     }
     const rev=state.sessions[0].execution.segments[0].detailRevision;
@@ -210,10 +231,11 @@ try{
     actions.push(body);
     if(body.action==='conversation.retry'){
      const session=state.sessions[0];
-     const target=session.messages.find(m=>m.inputId===body.args.inputId);
-     const isLatest=session.messages.at(-1)?.inputId===body.args.inputId;
-     if(!target||!isLatest){
-      return route.fulfill({status:400,json:{error:'Only the latest saved message can be retried.'}});
+     const userMessages=session.messages.filter(m=>m.role==='user'&&!m.observation);
+     const target=userMessages.find(m=>m.inputId===body.args.inputId);
+     const isLatestUser=userMessages.at(-1)?.inputId===body.args.inputId;
+     if(!target||!isLatestUser){
+      return route.fulfill({status:400,json:{error:'Only the latest saved user message can be retried.'}});
      }
      target.delivery={status:'sending'};
      session.status='working';
@@ -230,7 +252,8 @@ try{
 
   await page.goto(vite.resolvedUrls.local[0]);
 
-  // 1) Older saved failed message hides Retry; latest saved failed message keeps Retry.
+  // 1) Older saved failed message hides Retry; latest saved failed user message
+  //    keeps Retry even with a trailing non-user notice after it.
   const olderRow=page.locator('[data-input-id="input-older-failed"]');
   const latestRow=page.locator('[data-input-id="input-latest-failed"]');
   await expect(olderRow).toBeVisible();
@@ -247,8 +270,15 @@ try{
   const beforeRetryShot=`${artifact}/${scheme}-older-vs-latest-retry.png`;
   await page.screenshot({path:beforeRetryShot,fullPage:false});
 
+  // Reload the page before clicking Retry and verify gating persists across reload.
+  await page.reload();
+  await expect(olderRow).toBeVisible();
+  await expect(olderRow.getByRole('button',{name:'Retry',exact:true})).toHaveCount(0);
+  await expect(olderRow.getByRole('button',{name:'Send again',exact:true})).toHaveCount(0);
+  await expect(latestRow.getByRole('button',{name:'Retry',exact:true})).toBeEnabled();
+
   // Trigger Retry on the latest failed message and confirm it sends cleanly (no 400).
-  await latestRetryBtn.click();
+  await latestRow.getByRole('button',{name:'Retry',exact:true}).click();
   await expect(latestRow).toContainText('Sending\u2026');
   const retryActions=actions.filter(a=>a.action==='conversation.retry');
   assert.equal(retryActions.length,1,'expected exactly one conversation.retry dispatch');
@@ -259,7 +289,8 @@ try{
   state.sessions[0].status='idle';
   await emit();
 
-  // 2) Open the deferred Work group, load earlier steps past 800 rows, then trigger live refreshes.
+  // 2) Open the deferred Work group, load earlier steps past 800 rows, then trigger
+  //    live refreshes, scroll checks, HTTP 400 work-sync fallback, re-pagination, and reload.
   const workRegion=page.getByRole('region',{name:'Execution details'}).first();
   const workToggle=workRegion.getByRole('button',{name:/Worked for/});
   await expect(workToggle).toBeVisible();
@@ -274,25 +305,79 @@ try{
   await expect(workRegion).toContainText('Inspect step 1');
   await expect(loadEarlierBtn).toHaveCount(0);
 
-  // Trigger live detailRevision refresh while 900 rows are resident.
+  // Scroll within the transcript viewport to confirm earlier steps are genuinely scrollable.
+  const scrollMetricsBefore=await page.evaluate(()=>{
+   const scroller=document.querySelector('.a-messages')||document.querySelector('[data-part="messages"]')||document.scrollingElement;
+   if(!scroller)return null;
+   scroller.scrollTop=0;
+   const topPos=scroller.scrollTop;
+   scroller.scrollTop=scroller.scrollHeight;
+   return {scrollHeight:scroller.scrollHeight,clientHeight:scroller.clientHeight,topPos,bottomPos:scroller.scrollTop};
+  });
+  assert.ok(scrollMetricsBefore&&scrollMetricsBefore.scrollHeight>scrollMetricsBefore.clientHeight,`${scheme}: expected scrollable Work timeline`);
+
+  // Trigger live detailRevision refresh while 900 rows are resident (>800 boundary).
+  const detailsBeforeRefresh=detailRequests.length;
   state.sessions[0].execution.turns[0].detailRevision='rev-2';
   state.sessions[0].execution.segments[0].detailRevision='rev-2';
   await emit();
-  // Wait for the debounced 100ms refresh + fetch to complete (initial + earlier + fallback detail = 3).
-  await expect.poll(()=>detailRequests.length).toBeGreaterThanOrEqual(3);
+  await expect.poll(()=>detailRequests.length).toBeGreaterThanOrEqual(detailsBeforeRefresh+1);
 
-  // Trigger another live revision refresh (now resident <= 800, should resume work-sync cleanly).
+  // Boundary recovery must surface a user-visible notice and restore "Load earlier steps".
+  await expect(workRegion).toContainText('Showing the latest work window after a live update.');
+  await expect(loadEarlierBtn).toBeVisible();
+  await expect(workRegion.getByRole('button',{name:'Retry loading work',exact:true})).toHaveCount(0);
+  await expect(workRegion.getByRole('alert')).toHaveCount(0);
+
+  // Post-reset re-pagination: clicking "Load earlier steps" again loads earlier steps cleanly and clears the notice.
+  await loadEarlierBtn.click();
+  await expect(workRegion).toContainText('Inspect step 1');
+  await expect(workRegion).not.toContainText('Showing the latest work window after a live update.');
+
+  // Trigger another live refresh back to <=800, then force an HTTP 400 on work-sync
+  // to prove browser-level 400 fallback to /api/conversation/detail works without showing an error.
+  const detailsBeforeRev3=detailRequests.length;
   state.sessions[0].execution.turns[0].detailRevision='rev-3';
   state.sessions[0].execution.segments[0].detailRevision='rev-3';
   await emit();
-  await expect.poll(()=>workSyncRequests.length).toBeGreaterThanOrEqual(1);
+  await expect.poll(()=>detailRequests.length).toBeGreaterThanOrEqual(detailsBeforeRev3+1);
 
+  forceNextWorkSync400=true;
+  expectingForced400Console=true;
+  const detailsBefore400=detailRequests.length;
+  state.sessions[0].execution.turns[0].detailRevision='rev-4';
+  state.sessions[0].execution.segments[0].detailRevision='rev-4';
+  await emit();
+  await expect.poll(()=>workSyncRequests.some(r=>r.forced400)).toBe(true);
+  await expect.poll(()=>detailRequests.length).toBeGreaterThanOrEqual(detailsBefore400+1);
+
+  // After the 400 fallback, no error alert or "Retry loading work" appears, boundary notice and Load earlier steps remain available.
+  await expect(workRegion).toContainText('Showing the latest work window after a live update.');
+  await expect(loadEarlierBtn).toBeVisible();
   await expect(workRegion.getByRole('button',{name:'Retry loading work',exact:true})).toHaveCount(0);
   await expect(workRegion.getByRole('alert')).toHaveCount(0);
+
+  // One more normal live revision refresh confirms work-sync resumes cleanly <= 800.
+  const normalSyncsBefore=workSyncRequests.filter(r=>!r.forced400).length;
+  state.sessions[0].execution.turns[0].detailRevision='rev-5';
+  state.sessions[0].execution.segments[0].detailRevision='rev-5';
+  await emit();
+  await expect.poll(()=>workSyncRequests.filter(r=>!r.forced400).length).toBeGreaterThanOrEqual(normalSyncsBefore+1);
   await expect(workRegion).toContainText('Inspect step 900');
 
   const workAfterSyncShot=`${artifact}/${scheme}-work-after-800-refresh.png`;
   await page.screenshot({path:workAfterSyncShot,fullPage:false});
+
+  // Reload the page with Work expanded and verify clean hydration + pagination + scrolling after reload.
+  const detailsBeforeReload=detailRequests.length;
+  await page.reload();
+  await expect(workRegion).toBeVisible();
+  await expect.poll(()=>detailRequests.length).toBeGreaterThanOrEqual(detailsBeforeReload+1);
+  await expect(workRegion).toContainText('Inspect step 900');
+  await expect(loadEarlierBtn).toBeVisible();
+  await loadEarlierBtn.click();
+  await expect(workRegion).toContainText('Inspect step 1');
+  await expect(workRegion.getByRole('button',{name:'Retry loading work',exact:true})).toHaveCount(0);
 
   assert.equal(workSyncRequests.filter(r=>r.knownCount>800).length,0,`${scheme}: work-sync must never send >800 known entries`);
   assert.deepEqual(modeErrors,[],`${scheme}: unexpected pageerror`);
@@ -302,8 +387,13 @@ try{
    scheme,
    olderRetryButtonCount:0,
    latestRetryDispatchedInputId:retryActions[0].args.inputId,
+   reloadedRetryCheckPassed:true,
+   scrollMetricsBefore,
    detailRequestCount:detailRequests.length,
    workSyncRequests,
+   forced400Recovered:true,
+   postResetRepaginationPassed:true,
+   postReloadWorkPaginationPassed:true,
    screenshots:[beforeRetryShot,workAfterSyncShot],
   });
   await context.close();
