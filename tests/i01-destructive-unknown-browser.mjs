@@ -18,7 +18,7 @@ const bundled=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',contents
   return <main data-kind={kind}>
    <button onClick={()=>setVisible(false)} disabled={!visible}>Close fixture review</button>
    <button onClick={()=>setVisible(true)} disabled={visible}>Reopen fixture review</button>
-   {visible&&<div data-mounted-review>{kind==='chat'?<ChatDelete id={identities.chat} act={peer.dispatch} cancel={()=>setVisible(false)} onDeleted={()=>peer.state.successCallbacks++}/>:
+   {visible&&<div data-mounted-review>{kind==='chat'?<ChatDelete id={identities.chat} detailedReview act={peer.dispatch} cancel={()=>setVisible(false)} onDeleted={()=>peer.state.successCallbacks++}/>:
     kind==='workspace'?<WorkspaceCleanup id={identities.workspace} act={peer.act} onDone={()=>peer.state.successCallbacks++}/>:<StorageSettings act={peer.act}/>}</div>}
   </main>;
  }
@@ -42,7 +42,7 @@ const report={kind:'I01_NEGATIVE_DOM_CHARACTERIZATION_NOT_RECOVERY_ACCEPTANCE',c
 ]};
 let browser;
 try{
- browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--disable-dev-shm-usage']});
+ browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:['--disable-dev-shm-usage']});
  for(const width of [1440,390]){
   const context=await browser.newContext({viewport:{width,height:1000}});
   await context.route('**/*',route=>{

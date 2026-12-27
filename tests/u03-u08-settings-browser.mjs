@@ -58,7 +58,7 @@ const compiled=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',content
  }
  window.mount=(kind,options={})=>{window.calls=[];window.reject=false;window.delay=false;root.render(<Frame key={++generation} {...{kind,options}}/>)};
  window.fixtureReady=true;
-`},bundle:true,write:false,platform:'browser',format:'iife',resolveExtensions:['.js','.jsx','.json'],loader:{'.css':'empty'}});
+`},bundle:true,write:false,platform:'browser',format:'iife',resolveExtensions:['.js','.jsx','.json'],loader:{'.css':'empty','.webp':'dataurl'}});
 const script=compiled.outputFiles[0].text,server=createServer((req,res)=>{res.setHeader('Content-Type',req.url==='/fixture.js'?'application/javascript':'text/html');res.end(req.url==='/fixture.js'?script:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main id="amp-one"></main><script src="/fixture.js"></script>')});
 await new Promise(done=>server.listen(0,'127.0.0.1',done));
 const report={kind:'U03-U08-inert-production-DOM',cases:[],errors:[],forbidden:[],limits:['No actual authority/filesystem enforcement, Global configuration or provider/receiver/device operation.','Native unstyled production DOM, not styled-host/visual/WCAG/hardware acceptance.']};

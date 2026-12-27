@@ -139,18 +139,27 @@ try{
    await expect(page.getByRole('combobox',{name:'Settings page',exact:true})).toHaveValue('advanced');
    await page.getByRole('combobox',{name:'Settings page',exact:true}).selectOption('advanced');
    await expect(root()).toHaveAttribute('data-settings-page','advanced');
-   await page.locator('summary').filter({hasText:'Performance & runtime'}).click();
-   await expect(page.locator('.a-advanced-group [data-settings-destination="testing"]')).toHaveCount(0);
+   const dev=page.locator('.a-advanced-group').filter({hasText:'Development & agents'});
+   if(!await dev.evaluate(node=>node.open))await dev.locator('summary').click();
+   await expect(dev.locator('[data-settings-destination="testing"]')).toHaveCount(1);
   }
   const box=await root().evaluate(node=>({width:innerWidth,left:node.getBoundingClientRect().left,right:node.getBoundingClientRect().right,overflow:node.scrollWidth>node.clientWidth+1}));
   assert.ok(box.left>=-1&&box.right<=box.width+1&&!box.overflow,JSON.stringify(box));
-  cases.push(width+': six groups, empty search, Escape/clear focus, heading/Tab and narrow page selection');
-  phase=width+' direct Environments';await index();
-  await page.locator('[data-settings-section="ai"]').click();
-  if(width===390)await page.getByRole('combobox',{name:'Settings page',exact:true}).selectOption('testing');
-  else await page.getByRole('navigation',{name:'AI & tools pages',exact:true}).getByRole('button',{name:'Environments',exact:true}).click();
+  cases.push(width+': seven groups, empty search, Escape/clear focus, heading/Tab and narrow page selection');
+  phase=width+' Environments via Advanced';await index();
+  await page.locator('[data-settings-section="connected-apps"]').click();
+  if(width===390){
+   await page.getByRole('combobox',{name:'Settings page',exact:true}).selectOption('advanced');
+  }else{
+   const nav=page.getByRole('navigation',{name:'Connected apps pages',exact:true});
+   await expect(nav.getByRole('button',{name:'Environments',exact:true})).toHaveCount(0);
+   await nav.getByRole('button',{name:'Advanced',exact:true}).click();
+  }
+  const devGroup=page.locator('.a-advanced-group').filter({hasText:'Development & agents'});
+  if(!await devGroup.evaluate(node=>node.open))await devGroup.locator('summary').click();
+  await devGroup.locator('[data-settings-destination="testing"]').click();
   await expect(root()).toHaveAttribute('data-settings-page','testing');
-  if(width===390)await expect(page.getByRole('combobox',{name:'Settings page',exact:true})).toHaveValue('testing');
+  if(width===390)await expect(page.getByRole('combobox',{name:'Settings page',exact:true})).toHaveValue('advanced');
   await expect(heading).toBeFocused();await page.keyboard.press('Tab');
   assert.ok(await root().evaluate(node=>node.contains(document.activeElement)),'next Tab from Environments stays in Settings');
   await expect(page.locator('.a-settings-scope-note')).toContainText('Across workspaces on this Amplifier installation');
@@ -178,11 +187,11 @@ try{
    window.amplifierWindow={version:1,getState:()=>window.nativeSettingsState,postMessage:()=>{throw Error('Navigation must not send a native command')}};
    window.dispatchEvent(new Event('amplifier-window-changed'));
   });
-  await index();await input.fill('install app');await expect(page.locator('.a-settings-search-result')).toHaveCount(0);
+  await index();await input.fill('install app');await expect(page.locator('.a-settings-search-result').filter({hasText:'Install app'})).toHaveCount(0);
   await expect(root()).not.toContainText('connect to Amplifier');
   await search('Advanced','Advanced');
-  const runtime=page.locator('.a-advanced-group').filter({hasText:'Performance & runtime'});
-  if(!await runtime.evaluate(node=>node.open))await runtime.locator('summary').click();
+  const devAgents=page.locator('.a-advanced-group').filter({hasText:'Development & agents'});
+  if(!await devAgents.evaluate(node=>node.open))await devAgents.locator('summary').click();
   await expect(page.locator('[data-settings-destination="install-app"]')).toHaveCount(0);
   await search('capacity','Model capacity');await expect(field).toHaveValue('17');
   await page.evaluate(()=>{
@@ -195,6 +204,8 @@ try{
   phase=width+' native Settings presentation';
   await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=model-capacity',location.href).href));
   await expect(field).toHaveValue('17');
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=ai-connections',location.href).href));
+  await expect(root()).toHaveAttribute('data-settings-page','ai-connections');
   await page.evaluate(()=>{
    window.settingsLayouts=[];
    window.nativeSettingsState={version:2,revision:3,origin:location.origin,visible:false,rect:null,scale:1,computerName:'This computer'};
@@ -205,13 +216,15 @@ try{
   await expect.poll(shownSettings).toEqual({group:'ai'});
   await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=privacy',location.href).href));
   await expect.poll(shownSettings).toEqual({group:'privacy'});
-  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=model-capacity',location.href).href));
-  await expect.poll(shownSettings).toEqual({group:'ai'});await expect(field).toHaveValue('17');
-  if(width===390){await index();await expect.poll(shownSettings).toEqual({group:null});await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=model-capacity',location.href).href));await expect.poll(shownSettings).toEqual({group:'ai'})}
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=ai-connections',location.href).href));
+  await expect.poll(shownSettings).toEqual({group:'ai'});
+  if(width===390){await index();await expect.poll(shownSettings).toEqual({group:null});await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=ai-connections',location.href).href));await expect.poll(shownSettings).toEqual({group:'ai'})}
   await page.getByRole('button',{name:'Close Settings fixture',exact:true}).click();
   await expect(page.getByRole('alertdialog',{name:'Unsaved settings changes'})).toBeVisible();
   await page.getByRole('button',{name:'Keep settings open',exact:true}).click();
-  await expect.poll(shownSettings).toEqual({group:'ai'});await expect(field).toHaveValue('17');
+  await expect.poll(shownSettings).toEqual({group:'ai'});
+  await page.evaluate(()=>window.deliverWorkspaceLink(new URL('?settings=model-capacity',location.href).href));
+  await expect(field).toHaveValue('17');
   await field.fill('256');
   await page.getByRole('button',{name:'Close Settings fixture',exact:true}).click();
   await expect(root()).toHaveCount(0);await expect.poll(shownSettings).toBe(null);

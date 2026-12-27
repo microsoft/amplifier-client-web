@@ -78,7 +78,7 @@ async function check(id,expected,run){
  catch(e){row.status='failed';row.error=e.message;throw e}
 }
 try{
- browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--disable-dev-shm-usage']});
+ browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:['--disable-dev-shm-usage']});
  context=await browser.newContext({viewport:{width:1280,height:1000}});page=await context.newPage();page.setDefaultTimeout(7000);
  page.on('pageerror',e=>report.pageErrors.push(e.message));
  await page.route('**/*',route=>route.request().url().startsWith(url+'/')?route.continue():(report.networkRefusals.push(route.request().url()),route.abort()));
@@ -196,9 +196,15 @@ try{
   await page.getByRole('checkbox',{name:/On another device/}).click();assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save').at(-1).args),{patch:{enabled:false}});
  });
  // Every finite application state and source status is enumerated below, not a visit count.
- const appStates=[['not_checked','Not checked'],['update','Update available'],['current','Latest release installed'],['check_failed','Needs attention'],['release_channel_needed','Release channel not configured'],['historical','Older saved configuration']];
- for(const [status,label] of appStates)await check(`U08-U-app-${status}`,'Application status '+label+'; rendering sends no updater action',async()=>{
-  await show('updates',{updates:{application:{...await page.evaluate(()=>window.fixtureApplication),status,latest:status==='update'?'v1.0.1':'v1.0.0'},items:[]}});await expect(page.locator('.a-app-update-status')).toContainText(label);assert.equal((await callNames()).some(n=>n.startsWith('updates.')),false);
+ const appStates=['not_checked','update','current','check_failed','release_channel_needed','historical'];
+ for(const status of appStates)await check(`U08-U-app-${status}`,'Application status '+status+'; unified hero omits legacy app-status row and sends no updater action',async()=>{
+  await show('updates',{updates:{application:{...await page.evaluate(()=>window.fixtureApplication),status,latest:status==='update'?'v1.0.1':'v1.0.0'},items:[]}});
+  await expect(page.locator('.a-app-update-status')).toHaveCount(0);
+  await expect(page.locator('.a-update-version-line')).toContainText(status==='update'?'Amplifier 1.0.0 · Latest v1.0.1':'Amplifier 1.0.0');
+  if(status==='update')await expect(page.locator('[data-action="updates.install"]')).toHaveText('Update Amplifier');
+  else await expect(page.locator('[data-action="updates.install"]')).toHaveCount(0);
+  await expect(page.locator('[data-part="ecosystem-update-details"] > summary')).toHaveText(status==='check_failed'?'Advanced details · update issue':'Advanced details');
+  assert.equal((await callNames()).some(n=>n.startsWith('updates.')),false);
  });
  const phases=[['checking','Checking for updates'],['staging','Updating Amplifier'],['validating','Updating Amplifier'],['activating','Updating Amplifier'],['error','Updates need attention'],['interrupted','Updates need attention']];
  for(const [phase,title] of phases)await check(`U08-U-phase-${phase}`,'Overall status '+title+' and no inferred completion',async()=>{
@@ -212,35 +218,44 @@ try{
   await show('updates',{updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],currentStatus:{status,title:'Fixture '+status,detail:'Authoritative inert status',actionRequired:status==='action-required',action:'sources'}}});
   await expect(page.locator('.a-update-overall h4')).toHaveText('Fixture '+status);await expect(page.locator('#update-action-status')).toHaveText('Authoritative inert status');
  });
- await check('U08-U-intervals','1/4/8/24 exact settings patches; legacy interval retained until choice',async()=>{
+ await check('U08-U-intervals','Legacy interval retained without schedule UI; channel and Keep Amplifier up to date send exact patches',async()=>{
   await show('updates',{settings:{updates:{intervalHours:6}},view:{maintenanceDraft:{updatesExpanded:true}}});
-  // Open based on current DOM, not assumptions about details state.
-  await page.locator('[data-part="ecosystem-update-details"]').evaluate(n=>n.open=true);await page.getByText('Update preferences',{exact:true}).click();
-  await expect(page.locator('#update-frequency-saved')).toContainText('every 6 hours');assert.equal((await callNames()).includes('settings.update'),false);
-  assert.deepEqual(await page.locator('#update-frequency option:not([disabled])').evaluateAll(ns=>ns.map(n=>n.value)),['1','4','8','24']);
-  for(const value of ['1','4','8','24'])await page.locator('#update-frequency').selectOption(value);
-  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='settings.update').map(c=>c.args)),[1,4,8,24].map(intervalHours=>({patch:{updates:{intervalHours}}})));
-  await page.getByRole('checkbox',{name:'Automatically check for updates',exact:true}).click();await page.getByRole('checkbox',{name:'Keep Amplifier up to date',exact:true}).click();
-  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='settings.update').slice(-2).map(c=>c.args)),[{patch:{updates:{autoCheck:false,autoInstall:false}}},{patch:{updates:{autoInstall:false}}}]);
+  await expect(page.locator('#update-frequency')).toHaveCount(0);
+  await expect(page.locator('#update-frequency-saved')).toHaveCount(0);
+  await expect(page.getByRole('checkbox')).toHaveCount(1);
+  assert.equal((await callNames()).includes('settings.update'),false);
+  assert.deepEqual(await page.locator('#update-channel option').evaluateAll(ns=>ns.map(n=>n.value)),['recommended','preview','experimental']);
+  for(const value of ['preview','experimental','recommended'])await page.locator('#update-channel').selectOption(value);
+  await page.getByRole('checkbox',{name:'Keep Amplifier up to date',exact:true}).click();
+  await page.evaluate(()=>window.snapshot({settings:{updates:{intervalHours:6,autoInstall:false}}}));
+  await page.getByRole('checkbox',{name:'Keep Amplifier up to date',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='settings.update').map(c=>c.args)),[
+   {patch:{updates:{channel:'preview'}}},
+   {patch:{updates:{channel:'experimental'}}},
+   {patch:{updates:{channel:'recommended'}}},
+   {patch:{updates:{autoInstall:false}}},
+   {patch:{updates:{autoCheck:true,autoInstall:true}}},
+  ]);
  });
- await check('U08-U-sources-components','All 11 source statuses; 4 result statuses; private/unsupported result fields absent',async()=>{
+ await check('U08-U-sources-components','All 11 historical source statuses; 4 result statuses; private/unsupported result fields absent',async()=>{
   const statuses=['skipped','update','current','pinned','check_failed','local_changes','not_checked','release_channel_needed','historical','unexpected','check_failed'];
-  const items=statuses.map((status,i)=>({id:'source-'+i,label:'amplifier-bundle-fixture-'+i,status,kind:'bundle',ref:'main',usage:i===10?'unknown':'configured',updateTier:i%2?'other':'included',packageCount:2,members:[{id:'member-'+i,package:'Fixture package '+i,kind:'bundle'},{id:'companion-'+i,package:'Fixture companion '+i,kind:'module'}]}));
+  const items=statuses.map((status,i)=>({id:'source-'+i,label:'amplifier-bundle-fixture-'+i,status,kind:'history',ref:'main',usage:i===10?'unknown':'configured',updateTier:i%2?'other':'included',packageCount:2,members:[{id:'member-'+i,package:'Fixture package '+i,kind:'bundle'},{id:'companion-'+i,package:'Fixture companion '+i,kind:'module'}]}));
   await show('updates',{view:{maintenanceDraft:{updatesExpanded:true}},updates:{application:await page.evaluate(()=>window.fixtureApplication),items,componentResults:['failed','dependency-held','awaiting-adoption','updated','unsupported'].map((status,i)=>({id:'source-'+i,status,revision:'a'.repeat(40),detail:'PRIVATE-IGNORED',url:'https://private.invalid'}))}});
-  await expect(page.locator('#update-sources-list > li')).toHaveCount(11);await expect(page.locator('[aria-label="Component update results"] li')).toHaveCount(4);await expect(page.locator('main')).not.toContainText('PRIVATE-IGNORED');
+  await page.locator('[data-part="historical-source-settings"] > summary').click();
+  await expect(page.locator('#historical-source-settings-list > li')).toHaveCount(11);await expect(page.locator('[aria-label="Component update results"] li')).toHaveCount(4);await expect(page.locator('main')).not.toContainText('PRIVATE-IGNORED');
   const labels=['This version was skipped','Update available','Current','Fixed version (kept as configured)','Check failed','Local changes','Not checked','Release channel not configured','Older saved configuration','unexpected','Check failed'];
   for(let i=0;i<labels.length;i++){
-   const row=page.locator(`#update-sources-list strong[title="amplifier-bundle-fixture-${i}"]`).locator('xpath=ancestor::li[1]');
+   const row=page.locator(`#historical-source-settings-list strong[title="amplifier-bundle-fixture-${i}"]`).locator('xpath=ancestor::li[1]');
    await expect(row.locator('svg').first()).toHaveAttribute('aria-label',labels[i]);
   }
   for(const [i,label] of ['Failed — working version retained','Dependency-held — working version retained','Awaiting adoption','Updated'].entries()){
    const row=page.locator('[aria-label="Component update results"] li').nth(i);await expect(row).toContainText('amplifier-bundle-fixture-'+i);await expect(row).toContainText(label);
   }
-  await expect(page.locator('main')).toContainText('Awaiting adoption is not a completed update');await expect(page.locator('main')).toContainText('Usage is unknown');
-  await page.locator('#filter-update-sources').fill('no-fixture-match');
-  await expect(page.locator('#update-sources-list > li')).toHaveCount(0);await expect(page.locator('#filter-update-sources').locator('xpath=../..')).toContainText('No matches');
-  await page.getByRole('button',{name:'Clear filter update sources',exact:true}).click();await expect(page.locator('#update-sources-list > li')).toHaveCount(11);
-  for(const summary of await page.locator('#update-sources-list summary').all())await summary.click();await expect(page.locator('#update-sources-list')).toContainText('Fixture package 0');
+  await expect(page.locator('main')).toContainText('Awaiting adoption is not a completed update');await expect(page.locator('main')).toContainText('Usage unknown; it may still be needed.');
+  await page.locator('#filter-historical-source-settings').fill('no-fixture-match');
+  await expect(page.locator('#historical-source-settings-list > li')).toHaveCount(0);await expect(page.locator('#filter-historical-source-settings').locator('xpath=../..')).toContainText('No matches');
+  await page.getByRole('button',{name:'Clear filter update sources',exact:true}).click();await expect(page.locator('#historical-source-settings-list > li')).toHaveCount(11);
+  for(const summary of await page.locator('#historical-source-settings-list summary').all())await summary.click();await expect(page.locator('#historical-source-settings-list')).toContainText('Fixture package 0');
  });
  await check('U08-U-notice-missing-late','Missing notice details explain waiting; late content becomes reviewable without invented updater work',async()=>{
   const application=await page.evaluate(()=>window.fixtureApplication),item={id:'release-notice:v1.0.0:fixture',page:'updates',fingerprint:'fp1',read:false};

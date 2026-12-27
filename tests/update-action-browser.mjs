@@ -131,11 +131,13 @@ try{
  await expect(advanced).toHaveJSProperty('open',true);
  await expect(updates.locator('[data-part="update-attempt-history"]')).toHaveCount(0);
  await updates.getByRole('button',{name:'View update log',exact:true}).focus();await page.keyboard.press('Enter');
- const receipt=updates.locator('#update-diagnostic-receipt');await expect(receipt).toBeVisible();
- assert.deepEqual(JSON.parse(await receipt.inputValue()).lastFailure,historical);
+ const details=updates.locator('.a-update-diagnostic-details');await expect(details).toBeVisible();
+ await expect(details.locator('textarea')).toHaveCount(0);
+ await expect(details).toContainText('Last recorded failure: Resolve worker dependencies');
+ await expect(details.getByText(historical.attemptId,{exact:true})).toBeVisible();
  await expect(updates.locator('[data-part="update-attempt-history"] summary')).toHaveText('Previous failed attempts (39)');
  await updates.getByRole('button',{name:'Hide update log',exact:true}).click();
- await expect(receipt).toHaveCount(0);assert.equal(updateCalls().length,4);
+ await expect(details).toHaveCount(0);await expect(updates.getByText(historical.attemptId,{exact:true})).toHaveCount(0);assert.equal(updateCalls().length,4);
  cases.push('Current installation keeps 39 old failures and reviews only in a deliberately opened log');
 
  phase='current issue and confirmed recovery';
@@ -144,7 +146,7 @@ try{
  await project(state.updates.updateAction);
  await expect(updates.getByRole('heading',{name:'Update could not finish',exact:true})).toBeVisible();
  await expect(advanced).toHaveJSProperty('open',true);
- await expect(updates.locator('.a-update-current-action button')).toBeEnabled();
+ await expect(updates.locator('[data-part="application-update"] button[data-action="updates.check"]')).toBeEnabled();
  await expect(updates.getByText(historical.attemptId,{exact:true})).toHaveCount(0);
  await expect(updates.locator('[data-part="update-attempt-history"]')).toHaveCount(0);
  state.updates.currentStatus={status:'current',title:'You’re up to date',detail:'Amplifier is ready.',actionRequired:false};
@@ -170,23 +172,22 @@ try{
   window.amplifierWindow={version,getState:()=>state,postMessage:()=>{}};
   window.dispatchEvent(new Event('amplifier-window-changed'));
  },{localMaintenance,version});
- const check=()=>updates.locator('[data-part="update-controls"]').getByRole('button',{name:'Check for updates',exact:true});
+ const check=()=>updates.locator('[data-part="application-update"]').getByRole('button',{name:'Check for updates',exact:true});
  await nativePresentation(true);
- await expect(check()).toHaveCount(0);await expect(entry()).toHaveCount(0);
+ await expect(check()).toBeVisible();await expect(entry()).toHaveCount(0);
  await expect(action().getByRole('alert')).toContainText('outcome is unknown');
  assert.equal(updateCalls().length,5);await draftKept();
- await expect(advanced.locator('[data-part="application-update"]')).toHaveCount(1);
- await expect(updates.locator(':scope > [data-part="application-update"]')).toHaveCount(0);
+ await expect(updates.locator(':scope > [data-part="application-update"]')).toHaveCount(1);
+ await expect(advanced.locator('[data-part="application-update"]')).toHaveCount(0);
  await expect(updates.getByLabel('Update channel',{exact:true})).toBeVisible();
  await expect(updates.getByLabel('Keep Amplifier up to date',{exact:true})).toBeVisible();
- cases.push('Local native presentation keeps the original unknown result and shared preferences without duplicate primary controls');
+ cases.push('Native presentation change keeps the original unknown result, unified hero and shared preferences without replaying');
 
  // A new host observation ends the earlier unknown request. Presentation does
  // not reconcile it, submit an update or change its target by itself.
  loseUpdateReply=false;await project({...busy,canSuspend:true,requestId:'confirmed-service-result'});
- const continuation=()=>action().getByRole('button',{name:'Choose when to restart…',exact:true});
- await expect(continuation()).toBeVisible();await expect(entry()).toHaveCount(0);
- await continuation().focus();await page.keyboard.press('Enter');
+ await expect(entry()).toBeVisible();
+ await entry().focus();await page.keyboard.press('Enter');
  await expect(dialog.getByRole('button',{name:'Update when idle',exact:true})).toBeVisible();
  await expect(dialog.getByRole('button',{name:'Suspend and update',exact:true})).toBeVisible();
  await dialog.getByRole('button',{name:'Update when idle',exact:true}).click();
@@ -195,9 +196,9 @@ try{
  await action().getByRole('button',{name:'Cancel update',exact:true}).click();
  await expect.poll(()=>updateCalls().length).toBe(7);
  assert.deepEqual(updateCalls()[6].args,{...target,requestId:updateCalls()[5].id});
- await project(ready);await expect(entry()).toHaveCount(0);await expect(continuation()).toHaveCount(0);
+ await project(ready);await expect(entry()).toBeVisible();
  await draftKept();assert.equal(updateCalls().length,7);
- cases.push('Native maintenance retains exact wait/suspend/cancel choices but has no second idle Update gesture');
+ cases.push('A new host observation restores exact wait/suspend/cancel choices and unified ready action without implicit replay');
 
  await nativePresentation(false);await expect(entry()).toBeVisible();await expect(check()).toBeVisible();
  await nativePresentation(true,2);await expect(entry()).toBeVisible();await expect(check()).toBeVisible();
