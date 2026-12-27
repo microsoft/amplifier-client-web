@@ -1,5 +1,6 @@
-import {CanvasControl,CanvasControlsHost,CanvasPrimaryActionsHost,CanvasViewControls,useCanvasVersionLoad,canvasLoadSelection,canvasLoadBinding,acceptedCanvasLoad,failedCanvasLoad} from './canvas-controls';
-import React,{useContext,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {CanvasControl,CanvasControlsHost,CanvasPrimaryAction,CanvasPrimaryActionsHost,CanvasViewControls,useCanvasVersionLoad,canvasLoadSelection,canvasLoadBinding,acceptedCanvasLoad,failedCanvasLoad} from './canvas-controls';
+import React,{useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {RotateCw} from 'lucide-react';
 import {request} from './api';
 import {CanvasAppViewer} from './canvas-app-viewer';
 import {CanvasViewer,GifCanvasViewer} from './canvas-viewer';
@@ -10,13 +11,15 @@ import {A2UISurface} from './a2ui';
 import './canvas-workspace.css';
 import {useCanvasReloadGuard} from './canvas-reload-guard.jsx';
 import {hasLocalCanvasEdits} from './canvas-reload-guard.js';
+import {canvasReloadAriaKeyShortcut,canvasReloadTooltip,dispatchCanvasReload,isCanvasReloadBlocked,isCanvasReloadShortcut,isFocusInsideCanvas} from './canvas-reload.js';
 import {ArtifactFileDetails} from './artifact-file-details';
 import {ContextInspector} from './context-inspector';
 import {SetupProxyViewer} from './setup-proxy-viewer';
 
 const Surface=({canvas,act})=><A2UISurface surface={canvas.surface} act={act}/>;
+const WorkspaceCanvasViewer=props=><CanvasViewer {...props} workspaceManaged/>;
 // Every built-in format and every contributed renderer enters the same host.
-const builtins=Object.fromEntries(['markdown','text','code','json','jsonl','image','pdf','html','babylon','mermaid','dot'].map(kind=>['builtin.canvas.'+kind,CanvasViewer]));
+const builtins=Object.fromEntries(['markdown','text','code','json','jsonl','image','pdf','html','babylon','mermaid','dot'].map(kind=>['builtin.canvas.'+kind,WorkspaceCanvasViewer]));
 // Native retained references are not new contributed-renderer SDK kinds.
 builtins['builtin.canvas.gif']=GifCanvasViewer;
 // A native live view, not an HTML artifact or another prompt-body store.
@@ -61,10 +64,18 @@ export function Renderer({view,canvas,dispatch,recovery,connectionKey,lifecycleR
  },[target,dispatch]);
  const bypassed=recovery&&!view.renderer.startsWith('builtin.');
  const reportMounted=useMemo(()=>(status,message)=>report(bypassed||!view.available?'error':status,bypassed?'Recovery mode is displaying the standard viewer.':!view.available?'The saved renderer is unavailable; displaying the standard viewer.':message),[report,bypassed,view.available]);
- const act=useMemo(()=> (action,args)=>{
-  const result=dispatch('canvas.views.command',{...target,action,args});
-  if(action==='canvas.report'){result.catch(()=>{});return result}
-  return action==='canvas.reference'?result:result.catch(()=>{});
+ const act=useMemo(()=> (action,args={})=>{
+  let resolvedAction=action,resolvedArgs=args;
+  if(action==='canvas.reload'){
+   const raw=args?.reload!==undefined?args.reload:args?.patch?.reload;
+   const token=raw===undefined||raw===null?Date.now():raw;
+   if(typeof token!=='number'||!Number.isFinite(token)||token<0)return Promise.reject(Error('Invalid reload token.'));
+   resolvedAction='canvas.view';
+   resolvedArgs={id:args?.id??target.resourceId,patch:{...(args?.patch||{}),reload:token}};
+  }
+  const result=dispatch('canvas.views.command',{...target,action:resolvedAction,args:resolvedArgs});
+  if(resolvedAction==='canvas.report'){result.catch(()=>{});return result}
+  return resolvedAction==='canvas.reference'?result:result.catch(()=>{});
  },[target,dispatch]);
  const builtin='builtin.canvas.'+canvas.kind,Default=builtins[builtin];
  const choice=view.choices.find(choice=>choice.id===view.renderer);
@@ -80,14 +91,17 @@ export function Renderer({view,canvas,dispatch,recovery,connectionKey,lifecycleR
  const fail=message=>{setError(message);report('error',message)};
  const fallback=Default?<Default canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef} active={active}/>:<p role="alert">No standard viewer supports this artifact.</p>;
  const Builtin=builtins[selected],Component=external;
+ const remountOnReload=['gif','a2ui','setup-proxy'].includes(canvas.kind);
+ const reloadKey=canvas.view?.reload||0;
  return <>
   {(error||!choice||recovery)&&<div role="status" className="a-renderer-notice"><span>{recovery?'Recovery mode uses standard viewers.':error?`This renderer needs attention: ${error}`:'The saved renderer is unavailable. Showing the standard viewer; your artifact is retained.'}</span><button type="button" className="a-link" onClick={()=>dispatch('canvas.views.recover',target)}>Use standard viewer</button></div>}
-  {Builtin?<><Builtin canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef} active={active}/>{canvas.kind!=='gif'&&<Mounted report={reportMounted}/>}</>:Component?<RendererBoundary onError={fail} fallback={fallback}><Component host={host}/><Mounted report={reportMounted}/></RendererBoundary>:error?fallback:<p role="status">Loading viewer…</p>}
+  {Builtin?<><Builtin key={remountOnReload?reloadKey:undefined} canvas={canvas} act={act} dispatch={dispatch} reportStatus={reportMounted} connectionKey={connectionKey} lifecycleRef={lifecycleRef} active={active}/>{canvas.kind!=='gif'&&<Mounted report={reportMounted}/>}</>:Component?<RendererBoundary key={reloadKey} onError={fail} fallback={fallback}><Component host={host}/><Mounted report={reportMounted}/></RendererBoundary>:error?fallback:<p role="status">Loading viewer…</p>}
  </>;
 }
 
 function ResourceView({view,state,dispatch,recovery,lifecycleRef,active=true}){
  const [error,setError]=useState(''),[choice,setChoice]=useState(null),[choosing,setChoosing]=useState(false),choicePending=useRef(false);
+ const [reloading,setReloading]=useState(false),reloadPending=useRef(false),sectionRef=useRef(null);
  const {state:[load,setLoad],pending:loadPending}=useCanvasVersionLoad();
  const selection=canvasLoadSelection(view),binding=canvasLoadBinding(view);
  const unresolved=load?.selection===selection&&load.needsCheck;
@@ -95,6 +109,36 @@ function ResourceView({view,state,dispatch,recovery,lifecycleRef,active=true}){
  const server=state.smartTools?.servers?.find(row=>row.id===canvas?.mcp?.serverId);
  const connectionKey=JSON.stringify([server?.status,server?.catalogState,server?.catalogRevision,server?.account,server?.accountBinding,canvas?.mcp?.catalogRevision,canvas?.mcp?.contractFingerprint]);
  const run=async(action,args)=>{try{const result=await dispatch(action,args);setError(result?.result?.status==='deferred'?result.result.reason:'')}catch(error){setError(error.message)}};
+ const reloadLabel=canvasReloadTooltip(),reloadKeyShortcut=canvasReloadAriaKeyShortcut();
+ const reloadCanvas=useCallback(async()=>{
+  if(!canvas||reloadPending.current)return;
+  if(isCanvasReloadBlocked({view,workspace:state.canvasWorkspace})){setError('Save or discard your unfinished Canvas edits before reloading.');return}
+  if(canvas.kind==='mcp-app'&&!canvas.app&&typeof window!=='undefined'&&typeof window.confirm==='function'){
+   if(!window.confirm('Reload this saved tool view? Unfinished input inside it will be reset. Previous tool calls will not be replayed.'))return;
+  }
+  reloadPending.current=true;setReloading(true);
+  try{
+   const result=await dispatchCanvasReload({view,canvas,workspace:state.canvasWorkspace,dispatch});
+   if(result?.blocked){setError(result.reason||'Save or discard your unfinished Canvas edits before reloading.');return}
+   if(result?.result?.status==='deferred'){setError(result.result.reason||'');return}
+   setError('');
+  }catch(error){setError(error.message||'Could not reload the canvas preview.')}
+  finally{reloadPending.current=false;setReloading(false)}
+ },[view,canvas,state.canvasWorkspace,dispatch]);
+ useEffect(()=>{
+  setError('');
+ },[view.viewId,view.resourceId,view.resourceRevision,view.generation,view.dirty,canvas?.view?.reload]);
+ useEffect(()=>{
+  if(!active||!canvas||canvas.kind==='context-inspector'||typeof window==='undefined')return;
+  const onKeyDown=event=>{
+   if(!isCanvasReloadShortcut(event))return;
+   if(!isFocusInsideCanvas(sectionRef.current,typeof document!=='undefined'?document.activeElement:null,event.target))return;
+   event.preventDefault();
+   reloadCanvas();
+  };
+  window.addEventListener('keydown',onKeyDown);
+  return()=>window.removeEventListener('keydown',onKeyDown);
+ },[active,canvas,reloadCanvas]);
  const choose=async(version,confirmed=false)=>{
   if(choicePending.current||loadPending.current||unresolved)return;
   if(hasLocalCanvasEdits()){setError('Save or cancel unfinished Canvas edits before changing the preview.');return}
@@ -119,8 +163,9 @@ function ResourceView({view,state,dispatch,recovery,lifecycleRef,active=true}){
  };
  useEffect(()=>{setChoice(null);setError('')},[view.resourceId,view.resourceRevision,view.generation]);
  const viewAttr=active?{'data-canvas-view':view.viewId}:{'data-canvas-parked-view':view.viewId};
- if(canvas?.kind==='context-inspector')return <section className="a-resource-view" {...viewAttr} aria-label="Context inspector view"><div className="a-resource-renderer"><Renderer key={view.resourceId} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery}/></div></section>;
- return <CanvasViewControls label="Artifact controls"><section className="a-resource-view" {...viewAttr} aria-label="Artifact view">
+ if(canvas?.kind==='context-inspector')return <section ref={sectionRef} className="a-resource-view" {...viewAttr} aria-label="Context inspector view"><div className="a-resource-renderer"><Renderer key={view.resourceId} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery}/></div></section>;
+ return <CanvasViewControls label="Artifact controls"><section ref={sectionRef} className="a-resource-view" {...viewAttr} aria-label="Artifact view">
+  {canvas&&<CanvasPrimaryAction><button type="button" className="a-icon a-canvas-reload" aria-label="Reload canvas preview" aria-keyshortcuts={reloadKeyShortcut} title={reloadLabel} data-tooltip={reloadLabel} data-action="canvas.view" data-canvas-reload="true" aria-disabled={reloading||undefined} onClick={reloadCanvas}><RotateCw aria-hidden="true"/></button></CanvasPrimaryAction>}
   <CanvasControl><div className="a-resource-view-controls a-canvas-toolbar">
    {!!view.versions?.length&&<><label>Version<select aria-label="Artifact version" disabled={!!unresolved} value={view.selectedVersion??'latest'} onChange={event=>choose(event.target.value==='latest'?null:Number(event.target.value))}>
     <option value="latest">Latest · Version {view.latestVersion}</option>
@@ -170,7 +215,7 @@ export function CanvasWorkspace({state,dispatch,hidden=false}){
  const identity=canvasResourceIdentity(state,view,recovery);
  const scopeKey=JSON.stringify([state.client?.hostInstanceId??null,state.client?.historyScope??null]);
  const snapshot=view?{
-  identity,view,state:{canvas:state.canvas,smartTools:{servers:state.smartTools?.servers}},dispatch,recovery,
+  identity,view,state:{canvas:state.canvas,canvasWorkspace:state.canvasWorkspace,smartTools:{servers:state.smartTools?.servers}},dispatch,recovery,
   mcp:state.canvas?.kind==='mcp-app'&&!state.canvas?.app,
   poolable:isPoolableCanvas(state,view,recovery),
   scopeKey,
