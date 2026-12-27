@@ -1176,3 +1176,22 @@ test('returning to a live call chat preserves saved manual-reading scrollback wh
  assert.equal(h.pane.scrollTop,2700,'live call without scrollback lands at tail');
  h.controller.dispose();
 });
+
+test('a previously saved send pin yields to follow-tail when a live call starts on an inactive chat',()=>{
+ const m1=message('m1',0,800,'in-1'),m2=message('m2',800,800);
+ const h=harness({messages:[m1,m2],scrollHeight:1600,clientHeight:300});
+ h.controller.select('call');
+ h.controller.submitted('in-1');
+ h.settle();
+ assert.equal(h.controller.getState().kind,'pinned-anchor');
+
+ // Switch away (persisting pinned-anchor), start a live call on the inactive chat, then return.
+ h.controller.select('other',false);
+ h.controller.setCall('voice-2','call');
+ h.controller.select('call');
+ h.settle();
+ assert.equal(h.controller.getState().kind,'follow-tail','stale send pin yields to live call following');
+ assert.equal(h.controller.getState().call,true);
+ assert.equal(h.pane.scrollTop,1300);
+ h.controller.dispose();
+});

@@ -292,11 +292,12 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
  // persistence, leaves pan untouched on non-limiting-axis resizes, and defers
  // lastFit advancement while a pointer drag is active so release/cancel reconciles it.
  useEffect(()=>{
-  if(!enabled||settling)return;
+  if(!enabled)return;
   if(!(fit>0)){
    if(!drag.current)lastFit.current=null;
    return;
   }
+  if(settling&&lastFit.current===null)return;
   if(lastFit.current===null&&stageNodeRef.current){
    const rawW=stageNodeRef.current.clientWidth,rawH=stageNodeRef.current.clientHeight;
    if(rawW>0&&rawH>0){
@@ -441,6 +442,7 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
  const events=enabled?{
   onPointerDown:event=>{
    if(event.button!==0||drag.current)return;
+   if(lastFit.current===null&&fitRef.current>0)lastFit.current=fitRef.current;
    const pendingPersist=wheelTimer.current!==null||resizeTimer.current!==null;
    clearTimers();
    const stageEl=event.currentTarget||stageNodeRef.current;

@@ -359,6 +359,33 @@ test('settling initial pending banner layout does not scale or persist saved pan
  }
 });
 
+test('delayed or absent quality report does not freeze drag release or subsequent resizes',async()=>{
+ const env=installBrowserEnv();
+ try{
+  const natural={width:1000,height:3000};
+  const stage=env.createStage({width:808,height:608});
+  const h=await mountNav({view:{zoom:4,panX:100,panY:-80},natural,settling:true});
+  await renderAct(async()=>{h.current.ref(stage);});
+
+  // User starts dragging while host quality is still settling; drag anchors lastFit cleanly
+  await renderAct(async()=>{
+   h.current.events.onPointerDown({button:0,pointerId:1,clientX:100,clientY:100,currentTarget:stage});
+   h.current.events.onPointerMove({pointerId:1,buttons:1,clientX:120,clientY:110});
+   h.current.events.onPointerUp({pointerId:1,clientX:120,clientY:110});
+  });
+  assert.deepEqual(h.current.value,{zoom:4,panX:120,panY:-70},'Drag release while settling must not jump');
+
+  // Later container resize while settling is still true reconciles normally because lastFit is anchored
+  stage.clientHeight=308; // usable 300 vs 600 -> 0.5x
+  await renderAct(async()=>{env.triggerResize();});
+  assert.ok(Math.abs(h.current.value.panX-60)<1e-6);
+  assert.ok(Math.abs(h.current.value.panY-(-35))<1e-6);
+  await h.unmount();
+ }finally{
+  env.restore();
+ }
+});
+
 test('resize persistence is debounced across rapid splitter frames and flushes on unmount',async()=>{
  const env=installBrowserEnv();
  try{
