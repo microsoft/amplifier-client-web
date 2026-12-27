@@ -66,7 +66,8 @@ function DiagramView({kind,source,canvas,act,part,embedded,sourceLine,unreported
  const lastReportRef=useRef(null);
  const reportedKeyRef=useRef(reportKey);
  const view=canvas.view||{};
- const navigation=useDiagramNavigation(view,patch=>viewAction(canvas,act,patch),!embedded,{natural});
+ const settling=canvas.quality?.status==='pending'||canvas.quality?.status==='not_checked';
+ const navigation=useDiagramNavigation(view,patch=>viewAction(canvas,act,patch),!embedded,{natural,settling});
  const {zoom}=navigation.value;
  useEffect(()=>{
   let active=true,worker,timer;setResult({});setNatural(null);const detail=sourceLine?{sourceLine}:{};

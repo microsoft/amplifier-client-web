@@ -135,7 +135,7 @@ export function diagramTransform(value){
 // Pass `natural` ({width, height}) so fitScale and adaptive maxZoom are derived
 // directly from the measured stage size without extra render cycles or stale
 // resize clobbering.
-export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=null}={}) {
+export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=null,settling=false}={}) {
  const [stage,setStage]=useState(null);
  const [size,setSize]=useState({width:0,height:0});
  const fit=computeFitScale(natural,size);
@@ -292,10 +292,20 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
  // persistence, leaves pan untouched on non-limiting-axis resizes, and defers
  // lastFit advancement while a pointer drag is active so release/cancel reconciles it.
  useEffect(()=>{
-  if(!enabled)return;
+  if(!enabled||settling)return;
   if(!(fit>0)){
    if(!drag.current)lastFit.current=null;
    return;
+  }
+  if(lastFit.current===null&&stageNodeRef.current){
+   const rawW=stageNodeRef.current.clientWidth,rawH=stageNodeRef.current.clientHeight;
+   if(rawW>0&&rawH>0){
+    const liveW=Math.max(1,rawW-STAGE_PADDING),liveH=Math.max(1,rawH-STAGE_PADDING);
+    if(liveW!==size.width||liveH!==size.height){
+     setSize({width:liveW,height:liveH});
+     return;
+    }
+   }
   }
   if(drag.current)return;
   const prevFit=lastFit.current;
@@ -307,7 +317,7 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
   if(!viewsDiffer(next,before))return;
   commitState(next);
   scheduleResizePersist();
- },[fit,effectiveMaxZoom,enabled]);
+ },[fit,effectiveMaxZoom,enabled,settling,size.width,size.height]);
 
  // Pure ResizeObserver measurement — updates stage dimensions only; ignores
  // zero-size measurements (e.g. display:none when Canvas is hidden or Overview

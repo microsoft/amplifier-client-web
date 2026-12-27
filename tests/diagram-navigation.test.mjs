@@ -115,9 +115,9 @@ function installBrowserEnv(){
  return {mockWindow,flushRaf,triggerResize,createStage,restore};
 }
 
-async function mountNav({view={},enabled=true,natural=null,maxZoom=null,onSave=null}={}){
+async function mountNav({view={},enabled=true,natural=null,maxZoom=null,settling=false,onSave=null}={}) {
  const saves=[];
- let currentProps={view,enabled,natural,maxZoom};
+ let currentProps={view,enabled,natural,maxZoom,settling};
  let nav,root;
  const save=patch=>{
   saves.push(patch);
@@ -127,6 +127,7 @@ async function mountNav({view={},enabled=true,natural=null,maxZoom=null,onSave=n
   nav=useDiagramNavigation(currentProps.view,save,currentProps.enabled,{
    natural:currentProps.natural,
    maxZoom:currentProps.maxZoom,
+   settling:currentProps.settling,
   });
   return null;
  }
@@ -322,6 +323,36 @@ test('hidden 0x0 stage preserves last valid size and pan with zero writes',async
   assert.deepEqual(h.current.value,{zoom:4,panX:180,panY:-120});
   assert.equal(h.saves.length,0);
 
+  await h.unmount();
+ }finally{
+  env.restore();
+ }
+});
+
+test('settling initial pending banner layout does not scale or persist saved pan on reload',async()=>{
+ const env=installBrowserEnv();
+ try{
+  const natural={width:1000,height:3000};
+  const stage=env.createStage({width:808,height:778});
+  const saved={zoom:1.44,panX:-65.845,panY:30};
+  const h=await mountNav({view:saved,natural,settling:true});
+  await renderAct(async()=>{h.current.ref(stage);});
+  assert.deepEqual(h.current.value,saved);
+  assert.equal(h.saves.length,0);
+
+  // Pending banner leaves the flex column as status flips to rendered; DOM height grows before ResizeObserver fires
+  stage.clientHeight=806;
+  await h.render({settling:false});
+  await renderAct(async()=>{env.triggerResize();});
+  await sleep(230);
+  assert.deepEqual(h.current.value,saved,'Settling initial pending layout must not scale saved pan');
+  assert.equal(h.saves.length,0,'Settling initial pending layout must not trigger resize persistence');
+
+  // Subsequent real container resize reconciles normally against the settled fit (798 -> 600)
+  stage.clientHeight=608;
+  await renderAct(async()=>{env.triggerResize();});
+  const expectedRatio=600/798;
+  assert.ok(Math.abs(h.current.value.panX-saved.panX*expectedRatio)<1e-6);
   await h.unmount();
  }finally{
   env.restore();
