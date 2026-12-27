@@ -247,8 +247,8 @@ async function runCase(fault){
   await selectChat('other');await invariant('other-chat');
   allowAgentCatalog=true;
   await selectChat(null);
-  await expect(page.getByRole('combobox',{name:'Agent for new chat',exact:true})).toBeEnabled();
-  assert.equal(agentCatalogReads,1);allowAgentCatalog=false;
+  await expect(page.getByRole('button',{name:'Choose workspace',exact:true})).toBeVisible();
+  await expect.poll(()=>agentCatalogReads).toBe(1);allowAgentCatalog=false;
   await invariant('new-chat-composer');
   await composer.fill('Separate new-chat draft');await expect(composer).toHaveDraft('Separate new-chat draft');
   await expect.poll(()=>drafts.get(null)?.draft).toBe('Separate new-chat draft');await settled();

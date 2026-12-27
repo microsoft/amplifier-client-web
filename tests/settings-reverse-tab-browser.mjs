@@ -324,9 +324,9 @@ async function journey(row){
   await returned(opener);
   opener=await open();
   if(compact){
-   await activate(section('ai'),'Open AI & tools');
+   await activate(section('connected-apps'),'Open Connected apps');
    const picker=settings.getByRole('combobox',{name:'Settings page',exact:true});
-   await reach(picker,'AI Settings page','Tab',true);
+   await reach(picker,'Connected apps Settings page','Tab',true);
    await key('End','Choose Advanced Settings page',true);
    await expect(picker).toHaveValue('advanced');
    await expect(settings).toHaveAttribute('data-settings-page','advanced');

@@ -1130,3 +1130,68 @@ test('registerStickyTable coordinates top-fade suppression on .a-messages and st
  assert.equal(frame.dataset.stickyPinned,undefined);
  h.controller.dispose();
 });
+
+test('returning to a live call chat preserves saved manual-reading scrollback while unpaused calls keep following the tail',()=>{
+ const m1=message('m1',0,800),m2=message('m2',800,800);
+ const h=harness({messages:[m1,m2],scrollHeight:1600,clientHeight:300});
+ h.controller.select('call');
+ h.controller.setCall('voice-1','call');
+ h.settle();
+ assert.equal(h.pane.scrollTop,1300,'live call starts at tail');
+ assert.equal(h.controller.getState().kind,'follow-tail');
+ assert.equal(h.controller.getState().call,true);
+
+ // User scrolls back during the live call, switches to another chat, then returns.
+ const up=new Event('wheel');Object.assign(up,{deltaY:-120});
+ h.pane.dispatchEvent(up);
+ h.scrollTo(240);
+ assert.equal(h.controller.getState().kind,'manual-reading');
+ assert.equal(h.following.current,false);
+
+ h.controller.select('other',false);
+ // New speech arrives while away.
+ const m3=message('m3',1600,500);m3.pane=h.pane;h.rows.push(m3);h.pane.scrollHeight=2100;
+ h.controller.select('call');
+ h.settle();
+ assert.equal(h.controller.getState().kind,'manual-reading','saved manual-reading survives returning to a live call');
+ assert.equal(h.pane.scrollTop,240,'scrollback position is preserved instead of jumping to bottom');
+ assert.equal(h.following.current,false);
+
+ // Further speech growth keeps the reader anchored until they explicitly resume.
+ h.pane.scrollHeight=2400;h.mutationObservers[0].callback();h.flushFrames();
+ assert.equal(h.pane.scrollTop,240);
+
+ // Resuming follow-tail (via reveal) and switching away/back keeps live call following the tail.
+ h.controller.reveal();
+ assert.equal(h.pane.scrollTop,2100);
+ assert.equal(h.controller.getState().kind,'follow-tail');
+ assert.equal(h.controller.getState().call,true);
+
+ h.controller.select('other',false);
+ const m4=message('m4',2400,600);m4.pane=h.pane;h.rows.push(m4);h.pane.scrollHeight=3000;
+ h.controller.select('call');
+ h.settle();
+ assert.equal(h.controller.getState().kind,'follow-tail','unpaused live call resumes follow-tail on return');
+ assert.equal(h.controller.getState().call,true);
+ assert.equal(h.pane.scrollTop,2700,'live call without scrollback lands at tail');
+ h.controller.dispose();
+});
+
+test('a previously saved send pin yields to follow-tail when a live call starts on an inactive chat',()=>{
+ const m1=message('m1',0,800,'in-1'),m2=message('m2',800,800);
+ const h=harness({messages:[m1,m2],scrollHeight:1600,clientHeight:300});
+ h.controller.select('call');
+ h.controller.submitted('in-1');
+ h.settle();
+ assert.equal(h.controller.getState().kind,'pinned-anchor');
+
+ // Switch away (persisting pinned-anchor), start a live call on the inactive chat, then return.
+ h.controller.select('other',false);
+ h.controller.setCall('voice-2','call');
+ h.controller.select('call');
+ h.settle();
+ assert.equal(h.controller.getState().kind,'follow-tail','stale send pin yields to live call following');
+ assert.equal(h.controller.getState().call,true);
+ assert.equal(h.pane.scrollTop,1300);
+ h.controller.dispose();
+});

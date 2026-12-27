@@ -81,7 +81,7 @@ const result=await build({
  `},
  bundle:true,write:false,format:'iife',platform:'browser',outfile:'fixture.js',
  resolveExtensions:['.js','.jsx','.json'],
- loader:{'.css':voiceReadOnly?'css':'empty'},
+ loader:{'.css':voiceReadOnly?'css':'empty','.webp':'dataurl'},
  plugins:[{name:'synthetic-voice-catalog',setup(bundler){
   bundler.onResolve({filter:/voice_options\.json$/},()=>({path:'voice',namespace:'fixture'}));
   bundler.onResolve({filter:/^\.\/dictation-controls$/},()=>({path:'dictation',namespace:'fixture'}));

@@ -10,7 +10,8 @@ const only=process.env.AMPLIFIER_TEST_CASES||'';
 const main=await readFile(new URL('../src/main.jsx',import.meta.url),'utf8');
 // Exercise the existing inspector JSX without mounting App, full app state,
 // authentication, subscriptions or a replacement authoritative host.
-const inspector=main.slice(main.indexOf("{panel==='agent'&&"),main.indexOf("{panel==='delete-session'"));
+const inspectorStart=main.indexOf("{panel==='agent'&&");
+const inspector=main.slice(inspectorStart,main.indexOf("{panel==='delete-session'",inspectorStart));
 const fixture=`
 import React,{useState,useRef} from 'react';import {createRoot} from 'react-dom/client';
 import {Download} from 'lucide-react';
@@ -91,7 +92,7 @@ try{
  if(!req.url?.startsWith('/remainder-fixture'))return next();res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;overflow:auto!important;height:auto!important}#amp-one{padding:12px;min-height:100vh}#fixture{max-width:1000px;margin:auto;min-width:0}#fixture section{min-width:0}</style><main id="amp-one"><div id="fixture"></div></main><script type="module" src="/remainder.jsx"></script>');
  })}}]});
  await vite.listen();const origin='http://127.0.0.1:'+vite.httpServer.address().port;
- browser=await chromium.launch({executablePath:process.env.AMPLIFIER_TEST_CONTRACT?chromium.executablePath():'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--renderer-process-limit=1','--disable-gpu','--no-zygote']});
+ browser=await chromium.launch({...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{}),headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--renderer-process-limit=1','--disable-gpu','--no-zygote']});
  const run=async(id,scene,width,check)=>{
   if(only&&!id.includes(only))return;
   const page=await browser.newPage({viewport:{width,height:900}}),localErrors=[];

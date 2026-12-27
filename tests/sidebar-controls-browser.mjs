@@ -85,7 +85,7 @@ async function menuRegression({page,scenario,readState,emit}){
  };
  await expect(trigger.locator('.lucide-info')).toHaveCount(1);
  await trigger.focus();await trigger.press('Enter');await expect(copy()).toBeFocused();
- assert.deepEqual(await labels(items.getByRole('button')),['Copy session ID','Rename','Pin','Share or save','Chat info','Help & diagnostics','Advanced','Archive']);
+ assert.deepEqual(await labels(items.getByRole('button')),['Copy session ID','Rename','Pin','Share or save','Chat info','Help & diagnostics','Advanced','Archive','Delete']);
  await capture('chat-options');
  menuPhase='chat-menu-escape';
  await page.keyboard.press('Escape');await expect(trigger).toBeFocused();
@@ -147,7 +147,8 @@ async function menuRegression({page,scenario,readState,emit}){
   await page.evaluate(()=>delete navigator.clipboard);
   readState().sessions[0]=original;await emit();await expect(notice).toBeEmpty();
   readState().selectedSessionId=null;await emit();await expect(trigger).toHaveCount(0);
-  await expect(page.getByRole('combobox',{name:'Agent for new chat',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Choose workspace',exact:true})).toBeVisible();
+  await expect.poll(()=>proof.actionTrace.filter(row=>row.call.action==='externalAgents.list').length).toBe(1);
   await expect.poll(()=>proof.actionTrace.filter(row=>row.call.action==='computers.list').length).toBe(1);
   readState().selectedSessionId=original.id;await emit();await expect(trigger).toHaveCount(1);
   await expect.poll(()=>proof.actionTrace.filter(row=>row.call.action==='computers.list').length).toBe(2);
@@ -733,8 +734,11 @@ try{
   });
   if(scenario.forced)await page.emulateMedia({forcedColors:'active'});
   await page.goto(vite.resolvedUrls.local[0]);
-  await openRecentFilters(page);
-  await page.getByRole('slider',{name:'Show chats active within'}).waitFor();
+  const isStatus=scenario.navMode==='status';
+  if(!isStatus){
+   await openRecentFilters(page);
+   await page.getByRole('slider',{name:'Show chats active within'}).waitFor();
+  }
   await page.locator('.a-sidebar-section').first().waitFor();
   if(scenario.gap){
    await page.addStyleTag({content:`#amp-one .a-layout[data-pane-layout]{gap:${scenario.gap}px!important}`});
@@ -752,25 +756,32 @@ try{
   }
   const slider=page.getByRole('slider',{name:'Show chats active within'});
   const metrics=await page.evaluate(()=>{
-   const filter=document.querySelector('.a-chat-age-filter'),label=filter.querySelector('label'),range=filter.querySelector('input'),first=document.querySelector('.a-sidebar-section');
+   const filter=document.querySelector('.a-chat-age-filter'),label=filter?.querySelector('label'),range=filter?.querySelector('input'),first=document.querySelector('.a-sidebar-section');
    const rect=node=>{const {x,y,width,height}=node.getBoundingClientRect();return {x,y,width,height}};
    const style=node=>{const s=getComputedStyle(node);return {fontSize:s.fontSize,lineHeight:s.lineHeight,color:s.color,marginTop:s.marginTop,marginBottom:s.marginBottom,height:s.height,padding:s.padding}};
    const buttons=[...document.querySelectorAll('.a-sidebar-modes button')].map(button=>({label:button.getAttribute('aria-label')||button.textContent,rect:rect(button),hit:button.contains(document.elementFromPoint(button.getBoundingClientRect().x+button.offsetWidth/2,button.getBoundingClientRect().y+button.offsetHeight/2))}));
-   return {filter:rect(filter),label:rect(label),range:rect(range),first:rect(first),labelStyle:style(label),rangeStyle:style(range),firstStyle:style(first),gap:first.getBoundingClientRect().top-filter.getBoundingClientRect().bottom,sidebar:rect(document.querySelector('#workspace-navigation')),buttons,sectionMargins:[...document.querySelectorAll('.a-sidebar-section')].map(node=>getComputedStyle(node).marginTop)};
+   return {filter:filter?rect(filter):null,label:label?rect(label):null,range:range?rect(range):null,first:rect(first),labelStyle:label?style(label):null,rangeStyle:range?style(range):null,firstStyle:style(first),gap:filter?first.getBoundingClientRect().top-filter.getBoundingClientRect().bottom:null,sidebar:rect(document.querySelector('#workspace-navigation')),buttons,sectionMargins:[...document.querySelectorAll('.a-sidebar-section')].map(node=>getComputedStyle(node).marginTop)};
   });
   results.push({scenario:scenario.name,baseline,...metrics});
   const emit=async()=>{const revision=++state.revision;await page.evaluate(value=>window.emitFixtureState(value),shell.state());await expect.poll(()=>page.evaluate(()=>window.amplifier.getState().revision)).toBeGreaterThanOrEqual(revision)};
   await page.screenshot({path:`${artifacts}/${scenario.name}.png`});
-  assert.equal(await slider.getAttribute('aria-valuetext'),'All activity dates');
-  assert.equal(await page.locator('.a-chat-age-stops>span').count(),6);
+  if(isStatus){
+   await expect(page.locator('#workspace-navigation').getByRole('button',{name:'Back to Browse',exact:true})).toHaveAttribute('aria-pressed','true');
+   await expect(page.locator('.a-chat-age-filter')).toHaveCount(0);
+  }else{
+   assert.equal(await slider.getAttribute('aria-valuetext'),'All activity dates');
+   assert.equal(await page.locator('.a-chat-age-stops>span').count(),6);
+  }
   assert.equal(await page.locator('#workspace-navigation').getByRole('button',{name:'Home',exact:true}).count(),baseline?1:0);
   if(!baseline){
    assert.equal(await page.locator('.a-sidebar-new .lucide-message-square-plus').count(),1);
-   assert.ok(metrics.gap<=16,JSON.stringify(metrics));
-   assert.ok(metrics.range.height>= (scenario.touch?44:24));
-   assert.ok(metrics.filter.x>=metrics.sidebar.x&&metrics.filter.x+metrics.filter.width<=metrics.sidebar.x+metrics.sidebar.width);
-   assert.equal(await page.locator('.a-chat-age-filter').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
-   assert.ok(parseFloat(metrics.labelStyle.fontSize)<=(scenario.enlarged?24:12));
+   if(!isStatus){
+    assert.ok(metrics.gap<=16,JSON.stringify(metrics));
+    assert.ok(metrics.range.height>= (scenario.touch?44:24));
+    assert.ok(metrics.filter.x>=metrics.sidebar.x&&metrics.filter.x+metrics.filter.width<=metrics.sidebar.x+metrics.sidebar.width);
+    assert.equal(await page.locator('.a-chat-age-filter').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+    assert.ok(parseFloat(metrics.labelStyle.fontSize)<=(scenario.enlarged?24:12));
+   }
    assert.ok(metrics.sectionMargins.slice(1).every(margin=>margin==='16px'),'Later section rhythm is unchanged');
    assert.equal(metrics.buttons.length,3);
    for(const button of metrics.buttons){
@@ -779,28 +790,30 @@ try{
    }
   }
   if(!baseline)await menuRegression({page,scenario,readState:()=>state,emit});
-  // Native keyboard semantics and meaningful values remain six-stop choices.
-  await slider.focus();
-  await slider.press('Home');
-  await page.waitForFunction(()=>window.amplifier.getState().view.navAge==='24h');
-  for(const age of ['7d','14d','30d','90d','all']){
-   await slider.press('ArrowRight');
-   await page.waitForFunction(age=>window.amplifier.getState().view.navAge===age,age);
+  if(!isStatus){
+   // Native keyboard semantics and meaningful values remain six-stop choices.
+   await slider.focus();
+   await slider.press('Home');
+   await page.waitForFunction(()=>window.amplifier.getState().view.navAge==='24h');
+   for(const age of ['7d','14d','30d','90d','all']){
+    await slider.press('ArrowRight');
+    await page.waitForFunction(age=>window.amplifier.getState().view.navAge===age,age);
+   }
+   assert.equal(await slider.evaluate(node=>document.activeElement===node),true,'Filter edits retain focus');
+   await slider.press('Home');
+   const box=await slider.boundingBox();
+   if(scenario.touch)await page.touchscreen.tap(box.x+box.width-2,box.y+box.height/2);
+   else await slider.click({position:{x:box.width-2,y:box.height/2}});
+   await page.waitForFunction(()=>window.amplifier.getState().view.navAge==='all');
+   // An API-saved year is shown truthfully until an explicit six-stop choice.
+   state={...state,revision:state.revision+1,view:{...state.view,navAge:'1y'}};
+   await page.evaluate(state=>window.emitFixtureState(state),shell.state());
+   await page.waitForFunction(()=>document.querySelector('.a-chat-age-filter input').value==='9');
+   assert.equal(await slider.getAttribute('aria-valuetext'),'Within the last year');
+   assert.equal(await page.locator('.a-chat-age-filter strong').innerText(),'1y');
+   await slider.press('End');
+   await page.waitForFunction(()=>window.amplifier.getState().view.navAge==='all');
   }
-  assert.equal(await slider.evaluate(node=>document.activeElement===node),true,'Filter edits retain focus');
-  await slider.press('Home');
-  const box=await slider.boundingBox();
-  if(scenario.touch)await page.touchscreen.tap(box.x+box.width-2,box.y+box.height/2);
-  else await slider.click({position:{x:box.width-2,y:box.height/2}});
-  await page.waitForFunction(()=>window.amplifier.getState().view.navAge==='all');
-  // An API-saved year is shown truthfully until an explicit six-stop choice.
-  state={...state,revision:state.revision+1,view:{...state.view,navAge:'1y'}};
-  await page.evaluate(state=>window.emitFixtureState(state),shell.state());
-  await page.waitForFunction(()=>document.querySelector('.a-chat-age-filter input').value==='9');
-  assert.equal(await slider.getAttribute('aria-valuetext'),'Within the last year');
-  assert.equal(await page.locator('.a-chat-age-filter strong').innerText(),'1y');
-  await slider.press('End');
-  await page.waitForFunction(()=>window.amplifier.getState().view.navAge==='all');
   if(scenario.touch){
    await slider.press('Escape');
    await page.waitForFunction(()=>!document.querySelector('#workspace-navigation').getClientRects().length);

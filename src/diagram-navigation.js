@@ -135,7 +135,7 @@ export function diagramTransform(value){
 // Pass `natural` ({width, height}) so fitScale and adaptive maxZoom are derived
 // directly from the measured stage size without extra render cycles or stale
 // resize clobbering.
-export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=null}={}) {
+export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=null,settling=false}={}) {
  const [stage,setStage]=useState(null);
  const [size,setSize]=useState({width:0,height:0});
  const fit=computeFitScale(natural,size);
@@ -297,6 +297,17 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
    if(!drag.current)lastFit.current=null;
    return;
   }
+  if(settling&&lastFit.current===null)return;
+  if(lastFit.current===null&&stageNodeRef.current){
+   const rawW=stageNodeRef.current.clientWidth,rawH=stageNodeRef.current.clientHeight;
+   if(rawW>0&&rawH>0){
+    const liveW=Math.max(1,rawW-STAGE_PADDING),liveH=Math.max(1,rawH-STAGE_PADDING);
+    if(liveW!==size.width||liveH!==size.height){
+     setSize({width:liveW,height:liveH});
+     return;
+    }
+   }
+  }
   if(drag.current)return;
   const prevFit=lastFit.current;
   lastFit.current=fit;
@@ -307,7 +318,7 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
   if(!viewsDiffer(next,before))return;
   commitState(next);
   scheduleResizePersist();
- },[fit,effectiveMaxZoom,enabled]);
+ },[fit,effectiveMaxZoom,enabled,settling,size.width,size.height]);
 
  // Pure ResizeObserver measurement — updates stage dimensions only; ignores
  // zero-size measurements (e.g. display:none when Canvas is hidden or Overview
@@ -365,6 +376,7 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
   if(!stage||!enabled)return;
   const wheel=event=>{
    if(drag.current||!event.deltaY)return;
+   if(lastFit.current===null&&fitRef.current>0)lastFit.current=fitRef.current;
    event.preventDefault();
    const box=stage.getBoundingClientRect();
    const factor=wheelZoomFactor(event,box.height);
@@ -431,6 +443,7 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
  const events=enabled?{
   onPointerDown:event=>{
    if(event.button!==0||drag.current)return;
+   if(lastFit.current===null&&fitRef.current>0)lastFit.current=fitRef.current;
    const pendingPersist=wheelTimer.current!==null||resizeTimer.current!==null;
    clearTimers();
    const stageEl=event.currentTarget||stageNodeRef.current;

@@ -71,9 +71,10 @@ async function retainedRecovery(){
  const eligible={...retained,currentStatus:{...retained.currentStatus,action:'install',
   detail:'The working version is kept. Choose Retry installation to try the retained component again.'}};
  const updates=page.locator('[data-part="updates"]');
- const controls=updates.locator('[data-part="update-controls"]');
- const retry=controls.getByRole('button',{name:'Retry installation',exact:true});
- const check=controls.getByRole('button',{name:'Check for updates',exact:true});
+ const hero=updates.locator('[data-part="application-update"]');
+ const actions=hero.locator('.a-update-hero-actions');
+ const retry=actions.getByRole('button',{name:'Retry installation',exact:true});
+ const check=actions.getByRole('button',{name:'Check for updates',exact:true});
  const install=updates.locator('button[data-action="updates.install"]');
  async function project(value){
   phase='retained: project '+(value.currentStatus?.detail||'missing current status');
@@ -111,25 +112,25 @@ async function retainedRecovery(){
  await expect.poll(()=>updateCalls().map(call=>call.action)).toEqual(['updates.check']);
  await expect(check).toBeEnabled();
  await unchanged('Check is read-only with respect to installation',['updates.check']);
- await capture('retained-check-only',controls);
+ await capture('retained-check-only',hero);
 
  // The synthetic peer explicitly publishes the proposed eligible host action.
  // There is deliberately no eligibility algorithm in this fixture or client.
  await project(eligible);
  await expect(install).toHaveCount(1);await expect(retry).toBeVisible();await expect(retry).toBeEnabled();
- await expect(updates.locator('.a-update-current-action button')).toHaveCount(0);
- await expect(updates.locator('.a-update-current-action')).toContainText('Checking for updates does not install them.');
+ await expect(updates.locator('[data-recovery-action="install"]')).toHaveCount(0);
+ await expect(hero).toContainText('Checking for updates does not install them.');
  await expect(updates.locator('[data-part="component-update-results"]')).toContainText('Failed — working version retained');
  await expect(updates.locator('[data-part="available-updates"] .a-update-count')).toHaveCount(0);
  await unchanged('eligible projection alone does not install',['updates.check']);
- await capture('retained-retry-desktop',controls);
- await capture('retained-retry-explanation',updates.locator('.a-update-current-action'));
+ await capture('retained-retry-desktop',hero);
+ await capture('retained-retry-explanation',hero);
  // A reload with the same projection is also not an install gesture.
  await page.reload();await expect(retry).toBeVisible();await expect(retry).toBeEnabled();
  await unchanged('reload does not consume the explicit retry',['updates.check']);
  await page.setViewportSize({width:390,height:844});
  await expect(retry).toBeVisible();await expect(retry).toBeEnabled();
- await capture('retained-retry-mobile',controls);
+ await capture('retained-retry-mobile',hero);
  await check.click();
  await expect.poll(()=>updateCalls().map(call=>call.action)).toEqual(['updates.check','updates.check']);
  await expect(check).toBeEnabled();
@@ -144,7 +145,7 @@ async function retainedRecovery(){
   await project({...retained,currentStatus:{...retained.currentStatus,action,detail:label}});
   await expect(install).toHaveCount(0);
   await unchanged(label+' revokes Retry',['updates.check','updates.check']);
-  if(label==='missing target')await capture('retained-missing-target',controls);
+  if(label==='missing target')await capture('retained-missing-target',hero);
   await project(eligible);await expect(retry).toBeEnabled();
  }
  for(const currentStatus of [null,undefined]){
@@ -178,7 +179,7 @@ async function retainedRecovery(){
   await project({...eligible,...patch});
   await expect(updates.locator('button[data-action="updates.install"]:enabled')).toHaveCount(0);
   await unchanged(label+' guards explicit retry',['updates.check','updates.check']);
-  if(label==='replacement outcome unknown')await capture('retained-replacement-guard',controls);
+  if(label==='replacement outcome unknown')await capture('retained-replacement-guard',hero);
  }
  await project(eligible);await expect(retry).toBeEnabled();
  phase='retained: explicit Retry installation';
@@ -189,7 +190,7 @@ async function retainedRecovery(){
  await expect.poll(()=>page.evaluate(()=>window.amplifier.getState().updates.phase)).toBe('staging');
  await expect(updates.locator('[data-part="application-update"]')).toContainText('Updating retained fixture components');
  await expect(updates.locator('button[data-action="updates.install"]:enabled')).toHaveCount(0);
- await capture('retained-explicit-attempt',controls);
+ await capture('retained-explicit-attempt',hero);
  await page.reload();
  await expect(updates.locator('[data-part="application-update"]')).toContainText('Updating retained fixture components');
  await page.waitForTimeout(250);
@@ -272,6 +273,9 @@ async function runJourney(){
   if(body.action==='view.update')state.view={...state.view,...body.args.patch};
   if(body.action.startsWith('updates.'))assert.ok(['updates.check','updates.install'].includes(body.action),
    'The recovery fixture must not request a restart, rollback or other updater action');
+  if(body.action==='updates.check'){
+   state.updates={...state.updates,lastCheck:(state.updates?.lastCheck||0)+1};
+  }
   if(body.action==='updates.install'){
    // Record only a synthetic attempt; never invoke an updater, host or model.
    installAttempts++;

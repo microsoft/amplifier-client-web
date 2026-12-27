@@ -130,7 +130,7 @@ try{
     for(const node of [document.documentElement,document.body])Object.assign(node.style,{height:'auto',overflow:'visible'});
     document.querySelector('#fixture>.a-dialog').style.maxHeight='none';
     const conversation=document.querySelector('[aria-label="Dependency alignment"] .a-conversation');
-    Object.assign(conversation.style,{containerType:'inline-size',containerName:'conversation',minWidth:0});
+    Object.assign(conversation.style,{containerType:'inline-size',containerName:'conversation',minWidth:0,height:'auto'});
    });
    if(enlarged)await page.locator('#amp-one').evaluate(node=>{node.style.setProperty('--a-text-base','24px');node.style.setProperty('--a-text-sm','24px')});
    const label=`${viewport.width}-${scheme}${enlarged?'-large-text':''}`;

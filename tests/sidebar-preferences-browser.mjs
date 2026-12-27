@@ -152,7 +152,7 @@ try{
   await expect(nav).toHaveAttribute('data-docked','false');
   const rail=nav.locator('.a-nav-rail');
   assert.equal(Math.round(await rail.evaluate(node=>node.getBoundingClientRect().width)),Math.round(normalWidth),'normal-width overlay');
-  await nav.getByRole('button',{name:'Browse',exact:true}).hover();await dwell(page);
+  await nav.getByRole('button',{name:'Activity view',exact:true}).hover();await dwell(page);
   await visibleRail(nav);assert.deepEqual(await saved(page),before);
   // Sidebar-owned menu stays open and takes the first Escape itself.
   const appOptions=nav.getByRole('button',{name:'App options',exact:true});
@@ -183,14 +183,14 @@ try{
   assert.equal(await page.evaluate(()=>window.amplifier.getState().view.navPinned),true,'old per-chat false cannot fight browser-wide true');
   currentCase='sidebar preference edits';
   report.cases.push('keyboard toggle; hover traversal/close delay; menu/focus retention; Escape; click pins; hover never saved or dispatched');
+  await openRecentFilters();
+  await age.fill('4');
   // Browser-owned disclosures use the root view, not disposable module views.
   for(const name of ['Pinned','Workspaces','Recent chats']){
    const heading=nav.getByRole('button',{name,exact:true});await expect(heading).toHaveAttribute('aria-expanded','true');
    await heading.click();await expect(heading).toHaveAttribute('aria-expanded','false');
   }
-  await openRecentFilters();
-  await age.fill('4');
-  await nav.getByRole('button',{name:'Status',exact:true}).click();
+  await nav.getByRole('button',{name:'Activity view',exact:true}).click();
   const idle=nav.locator('[data-status-group="idle"]');
   await idle.getByRole('button',{name:'Show more pick up again chats',exact:true}).click();
   for(const kind of ['attention','idle'])await nav.locator(`[data-status-group="${kind}"] .a-sidebar-section-heading button`).click();
@@ -210,9 +210,9 @@ try{
    navStatusExpanded:['idle'],navStatusCollapsed:['attention','idle']});
   currentCase='reload restore';
   await page.reload();await visibleRail(nav);
-  await expect(nav.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(nav.getByRole('button',{name:'Back to Browse',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(nav.locator('[data-status-group="unread"] .a-sidebar-section-heading button')).toHaveAttribute('aria-expanded','true');
-  await expect(age).toHaveAttribute('aria-valuetext','Within the last 14 days');
+  assert.equal(await page.evaluate(()=>window.amplifier.getState().view.navAge),'14d');
   assert.deepEqual(await saved(page),expected);
   currentCase='runtime restart restore';
   // A fresh real host attachment opens Home without workHomeView. Its Home
@@ -220,7 +220,7 @@ try{
   const restarted=await open(context,{runtimeHost:'new-runtime-after-update',home:true});
   await expect(restarted.page.locator('[data-part="work-browser"]')).toHaveAttribute('data-view','brief');
   await visibleRail(restarted.page.locator('#workspace-navigation'));
-  await expect(restarted.page.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(restarted.page.getByRole('button',{name:'Back to Browse',exact:true})).toHaveAttribute('aria-pressed','true');
   assert.equal(await restarted.page.evaluate(()=>window.amplifier.getState().client.hostInstanceId),'new-runtime-after-update');
   assert.deepEqual(await saved(restarted.page),expected,'same authenticated scope restores after runtime UUID changes');
   assert.ok(restarted.calls.some(call=>call.action==='view.update'&&call.args.patch.navPinned===true));
@@ -242,7 +242,7 @@ try{
   await failed.page.close();
   report.cases.push('runtime UUID changes restore same stable authenticated scope; other origin is isolated; optional unknown restore leaves mounted app usable without replay');
   currentCase='fresh launch and expansion edits';
-  await nav.getByRole('button',{name:'Browse',exact:true}).click();
+  await nav.getByRole('button',{name:'Back to Browse',exact:true}).click();
   for(const name of ['Pinned','Workspaces','Recent chats'])await expect(nav.getByRole('button',{name,exact:true})).toHaveAttribute('aria-expanded','false');
   // Restore expansion edits as well as collapses; unrelated search is excluded.
   await nav.getByRole('button',{name:'Workspaces',exact:true}).click();
@@ -279,7 +279,7 @@ try{
   await toggle.focus();await toggle.press('Enter');
   await expect.poll(async()=> (await saved(a.page))?.navPinned).toBe(false);
   await visibleRail(b.page.locator('#workspace-navigation'));
-  await b.page.getByRole('button',{name:'Status',exact:true}).click();
+  await b.page.getByRole('button',{name:'Activity view',exact:true}).click();
   await expect.poll(async()=> (await saved(b.page))?.navMode).toBe('status');
   assert.equal((await saved(b.page)).navPinned,false,'stale tab mode save does not overwrite another tab close');
   const fresh=await open(twoTabs,{defaultPinned:true});
@@ -315,8 +315,8 @@ try{
    },{failure,storageKey});
    const fixture=await open(isolated),nav=fixture.page.locator('#workspace-navigation'),toggle=fixture.page.locator('#navigation-toggle');
    await hiddenRail(nav);await toggle.focus();await toggle.press('Enter');await visibleRail(nav);
-   await nav.getByRole('button',{name:'Status',exact:true}).click();
-   await expect(nav.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
+   await nav.getByRole('button',{name:'Activity view',exact:true}).click();
+   await expect(nav.getByRole('button',{name:'Back to Browse',exact:true})).toHaveAttribute('aria-pressed','true');
    await toggle.focus();await toggle.press('Enter');await hiddenRail(nav);
    report.cases.push(failure+' storage keeps sidebar usable');
   }finally{await isolated.close()}
@@ -330,7 +330,7 @@ try{
   await toggle.hover();await dwell(page);await hiddenRail(nav);
   await toggle.tap();await visibleRail(nav);await expect(nav).toHaveAttribute('role','dialog');
   await expect(nav).toHaveAttribute('aria-modal','true');await expect(nav).not.toHaveAttribute('data-peeking','true');
-  await expect(nav.getByRole('button',{name:'Status',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(nav.getByRole('button',{name:'Back to Browse',exact:true})).toHaveAttribute('aria-pressed','true');
   assert.ok(await page.locator('[data-part="conversation"]').evaluate(node=>!!node.closest('[inert]')));
   await page.screenshot({path:output+'/touch-status.png'});
   await page.keyboard.press('Escape');await hiddenRail(nav);await expect(toggle).toBeFocused();
