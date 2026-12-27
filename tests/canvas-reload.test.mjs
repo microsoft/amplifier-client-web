@@ -16,13 +16,16 @@ globalThis.cancelAnimationFrame=()=>{};
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {
  buildCanvasReloadArgs,
+ canvasReloadAriaKeyShortcut,
  canvasReloadShortcutLabel,
  canvasReloadTooltip,
  dispatchCanvasReload,
  isCanvasReloadBlocked,
  isCanvasReloadShortcut,
+ isEditableTarget,
  isFocusInsideCanvas,
  normalizeCanvasReloadAction,
+ normalizeReloadToken,
 }=await server.ssrLoadModule('/src/canvas-reload.js');
 const {createCanvasReloadGuard}=await server.ssrLoadModule('/src/canvas-reload-guard.js');
 const {CanvasWorkspace}=await server.ssrLoadModule('/src/canvas-workspace.jsx');
@@ -30,60 +33,125 @@ const {CanvasViewer}=await server.ssrLoadModule('/src/canvas-viewer.jsx');
 const {CanvasAppViewer}=await server.ssrLoadModule('/src/canvas-app-viewer.jsx');
 test.after(()=>server.close());
 
-test('canvasReloadShortcutLabel and tooltip adapt to platform',()=>{
+test('canvasReloadShortcutLabel, aria keyshortcut, and tooltip adapt to platform',()=>{
  assert.equal(canvasReloadShortcutLabel('MacIntel'),'Cmd+R');
+ assert.equal(canvasReloadAriaKeyShortcut('MacIntel'),'Meta+R');
  assert.equal(canvasReloadTooltip('MacIntel'),'Reload canvas preview (Cmd+R)');
  assert.equal(canvasReloadShortcutLabel('Linux x86_64'),'Ctrl+R');
+ assert.equal(canvasReloadAriaKeyShortcut('Linux x86_64'),'Control+R');
  assert.equal(canvasReloadTooltip('Win32'),'Reload canvas preview (Ctrl+R)');
 });
 
-test('isCanvasReloadShortcut accepts Meta+r / Ctrl+r and rejects Shift, Alt, composing, or other keys',()=>{
- assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false}),true);
- assert.equal(isCanvasReloadShortcut({key:'R',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false}),true);
- assert.equal(isCanvasReloadShortcut({key:'r',metaKey:false,ctrlKey:true,shiftKey:false,altKey:false}),true);
- assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:false,shiftKey:true,altKey:false}),false);
- assert.equal(isCanvasReloadShortcut({key:'r',metaKey:false,ctrlKey:true,shiftKey:true,altKey:false}),false);
- assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:false,shiftKey:false,altKey:true}),false);
- assert.equal(isCanvasReloadShortcut({key:'r',metaKey:false,ctrlKey:false,shiftKey:false,altKey:false}),false);
- assert.equal(isCanvasReloadShortcut({key:'k',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false}),false);
- assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,defaultPrevented:true}),false);
- assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,isComposing:true}),false);
+test('isCanvasReloadShortcut is platform-strict and rejects Meta+Ctrl, repeat, Shift, Alt, composing, and editable targets',()=>{
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false},'MacIntel'),true);
+ assert.equal(isCanvasReloadShortcut({key:'R',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false},'MacIntel'),true);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:false,ctrlKey:true,shiftKey:false,altKey:false},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:true,shiftKey:false,altKey:false},'MacIntel'),false);
+
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:false,ctrlKey:true,shiftKey:false,altKey:false},'Linux x86_64'),true);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false},'Linux x86_64'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:true,shiftKey:false,altKey:false},'Win32'),false);
+
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:false,shiftKey:true,altKey:false},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:false,ctrlKey:true,shiftKey:true,altKey:false},'Win32'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,ctrlKey:false,shiftKey:false,altKey:true},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:false,ctrlKey:false,shiftKey:false,altKey:false},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'k',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,repeat:true},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,defaultPrevented:true},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,isComposing:true},'MacIntel'),false);
+
+ const inputTarget={tagName:'INPUT'};
+ const textareaTarget={tagName:'TEXTAREA'};
+ const selectTarget={tagName:'SELECT'};
+ const editableTarget={tagName:'DIV',isContentEditable:true};
+ assert.equal(isEditableTarget(inputTarget),true);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,target:inputTarget},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,target:textareaTarget},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,target:selectTarget},'MacIntel'),false);
+ assert.equal(isCanvasReloadShortcut({key:'r',metaKey:true,target:editableTarget},'MacIntel'),false);
 });
 
-test('isFocusInsideCanvas matches only focus inside the Canvas panel or container',()=>{
+test('isFocusInsideCanvas scopes to visible artifact view and toolbar, rejecting concealed slots, overview/settings, and editable targets',()=>{
  const outside={id:'composer'};
- const toolbarBtn={id:'reload-btn'};
- const previewEl={id:'preview'};
+ const overviewEl={id:'overview-heading'};
+ const toolbarBtn={id:'reload-btn',tagName:'BUTTON'};
+ const previewEl={id:'preview',tagName:'DIV'};
+ const filterInput={id:'json-filter',tagName:'INPUT'};
  const body=globalThis.document.body;
  const docEl=globalThis.document.documentElement;
- const panel={contains:el=>el===toolbarBtn||el===previewEl};
- const section={closest:sel=>sel==='.a-canvas-panel'?panel:null,contains:el=>el===previewEl};
+ const toolbar={contains:el=>el===toolbarBtn};
+ const panel={
+  hidden:false,
+  inert:false,
+  querySelector:sel=>sel.includes('.a-canvas-artifact-toolbar')?toolbar:null,
+  contains:el=>el===toolbarBtn||el===previewEl||el===overviewEl,
+ };
+ const section={
+  hidden:false,
+  inert:false,
+  closest:sel=>sel==='.a-canvas-panel'?panel:null,
+  contains:el=>el===previewEl||el===filterInput,
+ };
  assert.equal(isFocusInsideCanvas(section,toolbarBtn,toolbarBtn),true);
  assert.equal(isFocusInsideCanvas(section,previewEl,null),true);
+ assert.equal(isFocusInsideCanvas(section,overviewEl,overviewEl),false,'Overview inside panel must NOT match artifact focus');
+ assert.equal(isFocusInsideCanvas(section,filterInput,filterInput),false,'Editable input inside Canvas must NOT match');
  assert.equal(isFocusInsideCanvas(section,outside,outside),false);
  assert.equal(isFocusInsideCanvas(section,body,body),false);
  assert.equal(isFocusInsideCanvas(section,docEl,null),false);
  assert.equal(isFocusInsideCanvas(null,toolbarBtn,toolbarBtn),false);
+
+ // Concealed slot (hidden/inert ancestor when Overview or Settings covers Canvas)
+ const concealedSection={
+  hidden:false,
+  inert:false,
+  closest:sel=>sel==='[hidden],[inert]'?{hidden:true}:sel==='.a-canvas-panel'?panel:null,
+  contains:el=>el===previewEl,
+ };
+ assert.equal(isFocusInsideCanvas(concealedSection,toolbarBtn,toolbarBtn),false,'Concealed slot must NOT match focus');
+ assert.equal(isFocusInsideCanvas(concealedSection,previewEl,previewEl),false);
 });
 
-test('dirty-edit guard blocks Canvas reload for local edits, dirty view, dirty canvas, or dirty workspace',async()=>{
+test('normalizeReloadToken, buildCanvasReloadArgs, and normalizeCanvasReloadAction validate finite non-negative numbers',()=>{
+ assert.equal(normalizeReloadToken(0),0);
+ assert.equal(normalizeReloadToken(42),42);
+ assert.equal(normalizeReloadToken(-1),null);
+ assert.equal(normalizeReloadToken(Number.NaN),null);
+ assert.equal(normalizeReloadToken(Number.POSITIVE_INFINITY),null);
+ assert.equal(normalizeReloadToken('123'),null);
+ assert.equal(buildCanvasReloadArgs({canvas:{id:'c1'},reloadToken:-5}),null);
+ assert.equal(buildCanvasReloadArgs({canvas:{id:'c1'},reloadToken:Number.NaN}),null);
+ assert.equal(normalizeCanvasReloadAction('canvas.reload',{id:'c1',reload:-1}),null);
+ assert.equal(normalizeCanvasReloadAction('canvas.reload',{id:'c1',patch:{reload:'bad'}}),null);
+ assert.deepEqual(normalizeCanvasReloadAction('canvas.reload',{id:'doc-4',reload:555}),{
+  action:'canvas.view',
+  args:{id:'doc-4',patch:{reload:555}},
+ });
+});
+
+test('dirty-edit guard blocks Canvas reload for local edits, dirty view, or secondary dirty workspace view',async()=>{
  const calls=[];
  const dispatch=(action,args)=>{calls.push([action,args]);return Promise.resolve({accepted:true})};
  const guard=createCanvasReloadGuard();
  const unmountGuard=guard.mount();
  try{
-  assert.equal(isCanvasReloadBlocked({view:{viewId:'v1',dirty:false},canvas:{id:'c1',dirty:false}}),false);
+  assert.equal(isCanvasReloadBlocked({view:{viewId:'v1',dirty:false}}),false);
   assert.equal(isCanvasReloadBlocked({view:{viewId:'v1',dirty:true}}),true);
-  assert.equal(isCanvasReloadBlocked({canvas:{id:'c1',dirty:true}}),true);
   assert.equal(isCanvasReloadBlocked({workspace:{views:[{viewId:'v2',dirty:true}]}}),true);
 
   const blockedByView=await dispatchCanvasReload({view:{viewId:'v1',resourceId:'c1',dirty:true},canvas:{id:'c1'},dispatch,reloadToken:101});
   assert.equal(blockedByView.blocked,true);
   assert.equal(calls.length,0);
 
+  const invalidToken=await dispatchCanvasReload({view:{viewId:'v1',resourceId:'c1',dirty:false},canvas:{id:'c1'},dispatch,reloadToken:-10});
+  assert.equal(invalidToken.accepted,false);
+  assert.equal(invalidToken.blocked,false);
+  assert.equal(calls.length,0);
+
   let releaseDirty;
   const pending=guard.declare(true,()=>new Promise(resolve=>{releaseDirty=resolve}));
-  assert.equal(isCanvasReloadBlocked({view:{viewId:'v1',dirty:false},canvas:{id:'c1'}}),true);
+  assert.equal(isCanvasReloadBlocked({view:{viewId:'v1',dirty:false}}),true);
   const blockedByLocal=await dispatchCanvasReload({view:{viewId:'v1',resourceId:'c1',dirty:false},canvas:{id:'c1'},dispatch,reloadToken:102});
   assert.equal(blockedByLocal.blocked,true);
   assert.equal(calls.length,0);
@@ -91,46 +159,13 @@ test('dirty-edit guard blocks Canvas reload for local edits, dirty view, dirty c
   releaseDirty?.({accepted:true});
   await pending;
   unmountGuard();
-  assert.equal(isCanvasReloadBlocked({view:{viewId:'v1',dirty:false},canvas:{id:'c1'}}),false);
+  assert.equal(isCanvasReloadBlocked({view:{viewId:'v1',dirty:false}}),false);
  }finally{
   unmountGuard();
  }
 });
 
-test('dispatchCanvasReload and normalizeCanvasReloadAction preserve canvas.view reload / canvas.reload parity',async()=>{
- const calls=[];
- const dispatch=(action,args)=>{calls.push([action,args]);return Promise.resolve({accepted:true})};
- const view={viewId:'v1',resourceId:'doc-1',resourceRevision:3,generation:2,dirty:false};
- const canvas={id:'doc-1',resourceRevision:3,generation:2};
-
- const res=await dispatchCanvasReload({view,canvas,dispatch,reloadToken:777});
- assert.equal(res.accepted,true);
- assert.deepEqual(calls,[
-  ['canvas.views.command',{
-   viewId:'v1',
-   resourceId:'doc-1',
-   resourceRevision:3,
-   generation:2,
-   action:'canvas.view',
-   args:{id:'doc-1',patch:{reload:777}},
-  }],
- ]);
-
- const directCalls=[];
- await dispatchCanvasReload({canvas:{id:'doc-2'},act:(a,p)=>{directCalls.push([a,p]);return Promise.resolve({accepted:true})},reloadToken:888});
- assert.deepEqual(directCalls,[['canvas.view',{id:'doc-2',patch:{reload:888}}]]);
-
- assert.deepEqual(buildCanvasReloadArgs({canvas:{id:'doc-3'},reloadToken:999}),{id:'doc-3',patch:{reload:999}});
- assert.deepEqual(normalizeCanvasReloadAction('canvas.reload',{id:'doc-4',reload:555}),{
-  action:'canvas.view',
-  args:{id:'doc-4',patch:{reload:555}},
- });
- assert.equal(normalizeCanvasReloadAction('canvas.reload',{},'doc-5').action,'canvas.view');
- assert.equal(normalizeCanvasReloadAction('canvas.reload',{},'doc-5').args.id,'doc-5');
- assert.equal(typeof normalizeCanvasReloadAction('canvas.reload',{},'doc-5').args.patch.reload,'number');
-});
-
-test('ResourceView renders accessible Reload button, dispatches canvas.view reload, and blocks dirty reload',async()=>{
+test('CanvasWorkspace renders Reload button, dispatches canvas.view reload, blocks secondary dirty view, and cleans up keydown listener',async()=>{
  const listeners=new Map();
  const prevWindow=globalThis.window;
  globalThis.window={
@@ -153,39 +188,57 @@ test('ResourceView renders accessible Reload button, dispatches canvas.view relo
   },
   canvasWorkspace:{
    activeViewId:'primary',
-   views:[{
-    viewId:'primary',
-    resourceId:'art-html',
-    resourceRevision:2,
-    generation:1,
-    renderIdentity:'art-html:2',
-    renderer:'builtin.canvas.html',
-    available:true,
-    dirty:!!overrides.dirty,
-    choices:[{id:'builtin.canvas.html',label:'HTML preview',builtin:true}],
-    versions:[{version:2,title:'v2'}],
-    selectedVersion:2,
-    view:overrides.viewPatch||{},
-   }],
+   views:[
+    {
+     viewId:'primary',
+     resourceId:'art-html',
+     resourceRevision:2,
+     generation:1,
+     renderIdentity:'art-html:2',
+     renderer:'builtin.canvas.html',
+     available:true,
+     dirty:!!overrides.dirty,
+     choices:[{id:'builtin.canvas.html',label:'HTML preview',builtin:true}],
+     versions:[{version:2,title:'v2'}],
+     selectedVersion:2,
+     view:overrides.viewPatch||{},
+    },
+    ...(overrides.secondaryDirty?[{
+     viewId:'secondary',
+     resourceId:'art-other',
+     resourceRevision:1,
+     generation:1,
+     renderer:'builtin.canvas.html',
+     available:true,
+     dirty:true,
+     choices:[],
+     versions:[],
+     view:{},
+    }]:[]),
+   ],
   },
   smartTools:{servers:[]},
  });
 
  let tree;
- const insideEl={id:'inside-canvas'};
- const outsideEl={id:'outside-canvas'};
- const panelNode={contains:el=>el===insideEl};
+ const insideEl={id:'inside-canvas',tagName:'DIV'};
+ const outsideEl={id:'outside-canvas',tagName:'DIV'};
+ const inputEl={id:'inside-input',tagName:'INPUT'};
+ const toolbarNode={contains:el=>el===insideEl};
+ const panelNode={hidden:false,inert:false,querySelector:sel=>sel.includes('.a-canvas-artifact-toolbar')?toolbarNode:null,contains:el=>el===insideEl};
+ const mac=canvasReloadShortcutLabel()==='Cmd+R';
  try{
   await act(async()=>{
    tree=create(React.createElement(CanvasWorkspace,{state:baseState(),dispatch}),{
-    createNodeMock:el=>el.type==='section'?{closest:sel=>sel==='.a-canvas-panel'?panelNode:null,contains:node=>node===insideEl}:null,
+    createNodeMock:el=>el.type==='section'?{hidden:false,inert:false,closest:sel=>sel==='.a-canvas-panel'?panelNode:null,contains:node=>node===insideEl||node===inputEl}:null,
    });
   });
   const reloadBtn=tree.root.find(node=>node.type==='button'&&node.props['data-canvas-reload']==='true');
   assert.equal(reloadBtn.props['data-action'],'canvas.view');
-  assert.match(reloadBtn.props['aria-label'],/Reload canvas preview \((Cmd|Ctrl)\+R\)/);
-  assert.equal(reloadBtn.props.title,reloadBtn.props['aria-label']);
-  assert.equal(reloadBtn.props['data-tooltip'],reloadBtn.props['aria-label']);
+  assert.equal(reloadBtn.props['aria-label'],'Reload canvas preview');
+  assert.equal(reloadBtn.props['aria-keyshortcuts'],canvasReloadAriaKeyShortcut());
+  assert.equal(reloadBtn.props.title,canvasReloadTooltip());
+  assert.equal(reloadBtn.props['data-tooltip'],canvasReloadTooltip());
 
   await act(async()=>{
    await reloadBtn.props.onClick();
@@ -204,7 +257,7 @@ test('ResourceView renders accessible Reload button, dispatches canvas.view relo
   const iframe=tree.root.findByType('iframe');
   assert.match(iframe.props.src,new RegExp(`reload=${reloadToken}`));
 
-  // Focused Meta+r triggers reload and calls preventDefault; unfocused and Shift+Meta+r do NOT
+  // Platform-strict shortcut checks
   calls.length=0;
   const keyHandlers=[...(listeners.get('keydown')||[])];
   assert.ok(keyHandlers.length>0,'Expected keydown listener on window');
@@ -212,60 +265,164 @@ test('ResourceView renders accessible Reload button, dispatches canvas.view relo
   let prevented=false;
   globalThis.document.activeElement=outsideEl;
   await act(async()=>{
-   keyHandlers.forEach(fn=>fn({key:'r',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false,target:outsideEl,preventDefault:()=>{prevented=true}}));
+   keyHandlers.forEach(fn=>fn({key:'r',metaKey:mac,ctrlKey:!mac,shiftKey:false,altKey:false,target:outsideEl,preventDefault:()=>{prevented=true}}));
   });
-  assert.equal(prevented,false,'Unfocused Meta+r must NOT be intercepted');
+  assert.equal(prevented,false,'Unfocused shortcut must NOT be intercepted');
   assert.equal(calls.length,0);
 
+  // Meta+Ctrl+R rejected
   globalThis.document.activeElement=insideEl;
   await act(async()=>{
-   keyHandlers.forEach(fn=>fn({key:'r',metaKey:true,ctrlKey:false,shiftKey:true,altKey:false,target:insideEl,preventDefault:()=>{prevented=true}}));
+   keyHandlers.forEach(fn=>fn({key:'r',metaKey:true,ctrlKey:true,shiftKey:false,altKey:false,target:insideEl,preventDefault:()=>{prevented=true}}));
   });
-  assert.equal(prevented,false,'Cmd+Shift+R must NOT be intercepted');
+  assert.equal(prevented,false,'Combined Meta+Ctrl+R must NOT be intercepted');
   assert.equal(calls.length,0);
 
+  // Editable target inside Canvas rejected
+  globalThis.document.activeElement=inputEl;
   await act(async()=>{
-   keyHandlers.forEach(fn=>fn({key:'r',metaKey:true,ctrlKey:false,shiftKey:false,altKey:false,target:insideEl,preventDefault:()=>{prevented=true}}));
+   keyHandlers.forEach(fn=>fn({key:'r',metaKey:mac,ctrlKey:!mac,shiftKey:false,altKey:false,target:inputEl,preventDefault:()=>{prevented=true}}));
   });
-  assert.equal(prevented,true,'Focused Meta+r must call preventDefault');
+  assert.equal(prevented,false,'Editable field inside Canvas must NOT be intercepted');
+  assert.equal(calls.length,0);
+
+  // Valid focused shortcut dispatches reload
+  globalThis.document.activeElement=insideEl;
+  await act(async()=>{
+   keyHandlers.forEach(fn=>fn({key:'r',metaKey:mac,ctrlKey:!mac,shiftKey:false,altKey:false,target:insideEl,preventDefault:()=>{prevented=true}}));
+  });
+  assert.equal(prevented,true,'Focused platform shortcut must call preventDefault');
   assert.ok(calls.some(([action,args])=>action==='canvas.views.command'&&args?.action==='canvas.view'&&args?.args?.patch?.reload));
 
-  // Dirty view blocks reload and surfaces alert instead of dispatching
+  // Secondary dirty view in workspace blocks reload even when primary is clean
   calls.length=0;
   await act(async()=>{
-   tree.update(React.createElement(CanvasWorkspace,{state:baseState({dirty:true}),dispatch}));
+   tree.update(React.createElement(CanvasWorkspace,{state:baseState({dirty:false,secondaryDirty:true}),dispatch}));
   });
-  const dirtyReloadBtn=tree.root.find(node=>node.type==='button'&&node.props['data-canvas-reload']==='true');
+  const blockedBtn=tree.root.find(node=>node.type==='button'&&node.props['data-canvas-reload']==='true');
   await act(async()=>{
-   await dirtyReloadBtn.props.onClick();
+   await blockedBtn.props.onClick();
   });
   assert.equal(calls.filter(([action,args])=>action==='canvas.views.command'&&args?.action==='canvas.view').length,0);
   const alertNode=tree.root.find(node=>node.props?.role==='alert');
   assert.match(String(alertNode.children.join('')),/unfinished Canvas edits/i);
+
+  // Unmount cleans up window keydown listener
   await act(async()=>{tree.unmount()});
+  assert.equal(listeners.get('keydown')?.size||0,0,'Window keydown listener must be removed on unmount');
  }finally{
   globalThis.window=prevWindow;
   globalThis.document.activeElement=null;
  }
 });
 
-test('CanvasViewer standalone and CanvasAppViewer react to view.reload for file, diagram, and app views',async()=>{
+test('CanvasAppViewer routes view.reload through mount() bridge reset and defers reload while dirty',async()=>{
+ const msgHandlers=new Set();
+ const prevWindow=globalThis.window;
+ globalThis.window={
+  addEventListener:(name,fn)=>{if(name==='message')msgHandlers.add(fn)},
+  removeEventListener:(name,fn)=>{if(name==='message')msgHandlers.delete(fn)},
+ };
+ const posted=[];
+ const frameWindow={postMessage:msg=>posted.push(msg)};
+ const calls=[];
+ const dispatch=(action,args)=>{
+  calls.push([action,args]);
+  if(action==='canvas.views.dirty')return Promise.resolve({accepted:true});
+  return Promise.resolve({accepted:true,result:{app:{revision:1,stateRevision:1,state:{ok:true},manifest:{},versions:[],requests:[]}}});
+ };
+ const makeAppCanvas=reload=>({
+  id:'app-1',
+  sessionId:'s1',
+  title:'App',
+  open:true,
+  viewId:'v-app',
+  resourceId:'app-1',
+  resourceRevision:1,
+  generation:0,
+  view:reload?{reload}:{},
+  app:{revision:1,stateRevision:0,state:{},manifest:{},versions:[],requests:[]},
+ });
+
+ try{
+  let appTree;
+  try{
+   await act(async()=>{
+    appTree=create(React.createElement(CanvasAppViewer,{canvas:makeAppCanvas(0),dispatch}),{
+     createNodeMock:node=>node.type==='iframe'?{contentWindow:frameWindow}:null,
+    });
+   });
+   // Initial handshake captures channel 1 and advances editVersion + seen cache
+   const initialChannel=posted.at(-1)?.channel;
+   assert.ok(initialChannel,'Initial snapshot must establish a bridge channel');
+
+   // Send request #1 on channel 1 to populate seen cache and editVersion
+   await act(async()=>{
+    for(const fn of msgHandlers){
+     await fn({source:frameWindow,data:{type:'canvas-app',id:'app-1',channel:initialChannel,op:'state',requestId:'1',revision:1,stateRevision:0,editVersion:0,args:{patch:{a:1}}}});
+    }
+   });
+   assert.equal(calls.filter(([a])=>a==='canvas.apps.state').length,1);
+
+   // Trigger clean view.reload -> must call mount(), rotate channel, clear seen, and update iframe src
+   await act(async()=>{
+    appTree.update(React.createElement(CanvasAppViewer,{canvas:makeAppCanvas(4321),dispatch}));
+   });
+   const frameAfterReload=appTree.root.findByType('iframe');
+   assert.match(frameAfterReload.props.src,/reload=4321/);
+   // Trigger frame onLoad so host sends snapshot on rotated channel
+   await act(async()=>{
+    frameAfterReload.props.onLoad();
+   });
+   const reloadedChannel=posted.at(-1)?.channel;
+   assert.ok(reloadedChannel&&reloadedChannel!==initialChannel,'view.reload must rotate bridge channel via mount()');
+
+   // Re-sending requestId:'1' on the new channel must NOT replay stale seen cache; it must execute fresh dispatch!
+   await act(async()=>{
+    for(const fn of msgHandlers){
+     await fn({source:frameWindow,data:{type:'canvas-app',id:'app-1',channel:reloadedChannel,op:'state',requestId:'1',revision:1,stateRevision:0,editVersion:0,args:{patch:{a:2}}}});
+    }
+   });
+   assert.equal(calls.filter(([a])=>a==='canvas.apps.state').length,2,'Cleared seen cache must execute requestId 1 after reload');
+
+   // Now mark dirty via editing op (editVersion: 1) and send another view.reload -> MUST defer remount!
+   await act(async()=>{
+    for(const fn of msgHandlers){
+     await fn({source:frameWindow,data:{type:'canvas-app',id:'app-1',channel:reloadedChannel,op:'editing',editVersion:1}});
+    }
+   });
+   await act(async()=>{
+    appTree.update(React.createElement(CanvasAppViewer,{canvas:makeAppCanvas(9999),dispatch}));
+   });
+   const frameWhileDirty=appTree.root.findByType('iframe');
+   assert.match(frameWhileDirty.props.src,/reload=4321/,'Dirty CanvasAppViewer must defer reload without remounting iframe');
+   const statusNotices=appTree.root.findAll(n=>n.props?.role==='status').map(n=>n.children.filter(c=>typeof c==='string').join('')).join(' ');
+   assert.match(statusNotices,/A preview reload is ready/);
+  }finally{
+   if(appTree)await act(async()=>{appTree.unmount()});
+  }
+ }finally{
+  globalThis.window=prevWindow;
+ }
+});
+
+test('CanvasViewer standalone reacts to view.reload without remounting on generation-only updates',async()=>{
  const calls=[];
  const actFn=(action,args)=>{calls.push([action,args]);return Promise.resolve({accepted:true})};
- const makeCanvas=(kind,reload)=>({
+ const makeCanvas=(kind,reload,generation=1)=>({
   id:`doc-${kind}`,
   kind,
   title:`Test ${kind}`,
   content:kind==='markdown'?'# Title\n\nBody':kind==='dot'?'digraph { a -> b }':'plain text',
   revision:1,
   resourceRevision:1,
-  generation:1,
+  generation,
   view:reload?{reload}:{},
  });
 
  let tree;
  await act(async()=>{
-  tree=create(React.createElement(CanvasViewer,{canvas:makeCanvas('markdown',0),act:actFn}));
+  tree=create(React.createElement(CanvasViewer,{canvas:makeCanvas('markdown',0,1),act:actFn}));
  });
  const reloadBtn=tree.root.find(node=>node.type==='button'&&node.props['data-canvas-reload']==='true');
  await act(async()=>{
@@ -276,37 +433,9 @@ test('CanvasViewer standalone and CanvasAppViewer react to view.reload for file,
  assert.equal(dispatched[1].id,'doc-markdown');
 
  await act(async()=>{
-  tree.update(React.createElement(CanvasViewer,{canvas:makeCanvas('markdown',dispatched[1].patch.reload),act:actFn}));
+  tree.update(React.createElement(CanvasViewer,{canvas:makeCanvas('markdown',dispatched[1].patch.reload,2),act:actFn}));
  });
  const preview=tree.root.find(node=>node.props?.className==='a-canvas-preview');
  assert.equal(preview.props['data-reload-epoch'],dispatched[1].patch.reload);
  await act(async()=>{tree.unmount()});
-
- // CanvasAppViewer iframe URL includes reload query param when view.reload is set
- const prevWindow=globalThis.window;
- globalThis.window={addEventListener(){},removeEventListener(){}};
- try{
-  const appCanvas={
-   id:'app-1',
-   sessionId:'s1',
-   title:'App',
-   viewId:'v-app',
-   resourceId:'app-1',
-   resourceRevision:1,
-   generation:0,
-   view:{reload:4321},
-   app:{revision:1,stateRevision:0,state:{},manifest:{},versions:[],requests:[]},
-  };
-  let appTree;
-  await act(async()=>{
-   appTree=create(React.createElement(CanvasAppViewer,{canvas:appCanvas,dispatch:async()=>({accepted:true})}),{
-    createNodeMock:node=>node.type==='iframe'?{contentWindow:{postMessage(){}}}:null,
-   });
-  });
-  const appFrame=appTree.root.findByType('iframe');
-  assert.match(appFrame.props.src,/reload=4321/);
-  await act(async()=>{appTree.unmount()});
- }finally{
-  globalThis.window=prevWindow;
- }
 });

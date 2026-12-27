@@ -54,6 +54,7 @@ const makeState=(scheme='light',kind='html',dirty=false,reload=0)=>{
 
 function CanvasReloadFixture(){
  const [state,setState]=useState(()=>makeState('light','html',false,0));
+ const [concealed,setConcealed]=useState(false);
  const [controlsHost,setControlsHost]=useState(null);
  const [actionsHost,setActionsHost]=useState(null);
  const callsRef=useRef([]);
@@ -78,6 +79,7 @@ function CanvasReloadFixture(){
  window.canvasReloadFixture={
   setScheme:scheme=>setState(prev=>({...prev,scheme})),
   setKind:kind=>setState(prev=>makeState(prev.scheme,kind,false,0)),
+  setConcealed:next=>setConcealed(!!next),
   setDirty:dirty=>setState(prev=>({
    ...prev,
    canvasWorkspace:{
@@ -121,7 +123,10 @@ function CanvasReloadFixture(){
     <div className="a-canvas-body" style={{flex:1,minHeight:0,display:'flex',flexDirection:'column'}}>
      <CanvasControlsHost.Provider value={controlsHost}>
       <CanvasPrimaryActionsHost.Provider value={actionsHost}>
-       <CanvasWorkspace state={state} dispatch={dispatch}/>
+       <CanvasWorkspace state={state} dispatch={dispatch} hidden={concealed}/>
+       <div id="canvas-overview-mock" hidden={!concealed}>
+        <button id="overview-focus-btn" type="button">Overview action</button>
+       </div>
       </CanvasPrimaryActionsHost.Provider>
      </CanvasControlsHost.Provider>
     </div>

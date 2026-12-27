@@ -97,22 +97,25 @@ try{
  assert.equal(await reloadBtn.count(),1,'Expected exactly one Reload button in Canvas primary actions toolbar');
  const btnMeta=await reloadBtn.evaluate(el=>({
   ariaLabel:el.getAttribute('aria-label'),
+  ariaKeyshortcuts:el.getAttribute('aria-keyshortcuts'),
   title:el.getAttribute('title'),
   tooltip:el.getAttribute('data-tooltip'),
   action:el.getAttribute('data-action'),
   rect:el.getBoundingClientRect().toJSON(),
  }));
- assert.match(btnMeta.ariaLabel,/Reload canvas preview \((Cmd|Ctrl)\+R\)/);
- assert.equal(btnMeta.title,btnMeta.ariaLabel);
- assert.equal(btnMeta.tooltip,btnMeta.ariaLabel);
+ assert.equal(btnMeta.ariaLabel,'Reload canvas preview');
+ assert.match(btnMeta.ariaKeyshortcuts,/^(Meta|Control)\+R$/);
+ assert.match(btnMeta.title,/Reload canvas preview \((Cmd|Ctrl)\+R\)/);
+ assert.equal(btnMeta.tooltip,btnMeta.title);
  assert.equal(btnMeta.action,'canvas.view');
  assert.ok(btnMeta.rect.width>=24&&btnMeta.rect.height>=24,'Reload button must have accessible hit area');
 
  const countBeforeClick=htmlServeCount;
  const srcBeforeClick=await page.locator('iframe.a-canvas-html').getAttribute('src');
+ const nextDocResponse=page.waitForResponse(res=>res.url().includes('/api/canvas/')&&res.url().includes('/document')&&res.status()===200);
  await reloadBtn.click();
+ await nextDocResponse;
  await page.waitForFunction(prev=>document.querySelector('iframe.a-canvas-html')?.getAttribute('src')!==prev,srcBeforeClick);
- await page.waitForTimeout(150);
  const srcAfterClick=await page.locator('iframe.a-canvas-html').getAttribute('src');
  assert.match(srcAfterClick,/reload=\d+/);
  assert.ok(htmlServeCount>countBeforeClick,`Expected HTML preview server reload (${htmlServeCount} > ${countBeforeClick})`);
@@ -121,37 +124,69 @@ try{
  assert.equal(clickCalls.length,1,'Expected 1 canvas.view reload dispatch after button click');
  results.cases.push({name:'toolbar_reload_button_click',pass:true,htmlServeCount,srcAfterClick,btnMeta});
 
- // Case 2: Focused-Canvas Meta+r and Control+r intercept default reload and reload only Canvas
- for(const modifier of ['Meta','Control']){
-  await page.evaluate(()=>window.canvasReloadFixture.clearCalls());
-  await reloadBtn.focus();
-  const prevSrc=await page.locator('iframe.a-canvas-html').getAttribute('src');
-  const prevServe=htmlServeCount;
-  const outcome=await page.evaluate(mod=>{
-   const target=document.activeElement;
-   const ev=new KeyboardEvent('keydown',{
-    key:'r',
-    code:'KeyR',
-    metaKey:mod==='Meta',
-    ctrlKey:mod==='Control',
-    shiftKey:false,
-    altKey:false,
-    bubbles:true,
-    cancelable:true,
-   });
-   target.dispatchEvent(ev);
-   return {defaultPrevented:ev.defaultPrevented,activeTag:target?.tagName,inCanvas:!!target?.closest('.a-canvas-panel')};
-  },modifier);
-  assert.equal(outcome.inCanvas,true);
-  assert.equal(outcome.defaultPrevented,true,`Focused Canvas ${modifier}+r must call preventDefault`);
-  await page.waitForFunction(prev=>document.querySelector('iframe.a-canvas-html')?.getAttribute('src')!==prev,prevSrc);
-  await page.waitForTimeout(150);
-  assert.ok(htmlServeCount>prevServe,`Focused ${modifier}+r must reload HTML preview`);
-  assert.equal(await page.evaluate(()=>window.__parentSentinel),'alive-1','Parent window must NOT reload');
-  const modCalls=await page.evaluate(()=>window.canvasReloadFixture.calls.filter(c=>c.action==='canvas.views.command'&&c.args?.action==='canvas.view'&&c.args?.args?.patch?.reload));
-  assert.equal(modCalls.length,1,`Expected 1 canvas.view reload dispatch for focused ${modifier}+r`);
-  results.cases.push({name:`focused_canvas_${modifier.toLowerCase()}_r`,pass:true,defaultPrevented:outcome.defaultPrevented,htmlServeCount});
- }
+ // Case 2: Platform-strict focused-Canvas Cmd/Ctrl+R intercepts default reload; combined Meta+Ctrl+R passes through
+ const primaryMod=btnMeta.ariaKeyshortcuts==='Meta+R'?'Meta':'Control';
+ const otherMod=primaryMod==='Meta'?'Control':'Meta';
+ await page.evaluate(()=>window.canvasReloadFixture.clearCalls());
+ await reloadBtn.focus();
+ const prevSrc=await page.locator('iframe.a-canvas-html').getAttribute('src');
+ const prevServe=htmlServeCount;
+ const modDocResponse=page.waitForResponse(res=>res.url().includes('/api/canvas/')&&res.url().includes('/document')&&res.status()===200);
+ const outcome=await page.evaluate(mod=>{
+  const target=document.activeElement;
+  const ev=new KeyboardEvent('keydown',{
+   key:'r',
+   code:'KeyR',
+   metaKey:mod==='Meta',
+   ctrlKey:mod==='Control',
+   shiftKey:false,
+   altKey:false,
+   bubbles:true,
+   cancelable:true,
+  });
+  target.dispatchEvent(ev);
+  return {defaultPrevented:ev.defaultPrevented,activeTag:target?.tagName,inToolbar:!!target?.closest('.a-canvas-artifact-toolbar')};
+ },primaryMod);
+ assert.equal(outcome.inToolbar,true);
+ assert.equal(outcome.defaultPrevented,true,`Focused Canvas ${primaryMod}+r must call preventDefault`);
+ await modDocResponse;
+ await page.waitForFunction(prev=>document.querySelector('iframe.a-canvas-html')?.getAttribute('src')!==prev,prevSrc);
+ assert.ok(htmlServeCount>prevServe,`Focused ${primaryMod}+r must reload HTML preview`);
+ assert.equal(await page.evaluate(()=>window.__parentSentinel),'alive-1','Parent window must NOT reload');
+ const modCalls=await page.evaluate(()=>window.canvasReloadFixture.calls.filter(c=>c.action==='canvas.views.command'&&c.args?.action==='canvas.view'&&c.args?.args?.patch?.reload));
+ assert.equal(modCalls.length,1,`Expected 1 canvas.view reload dispatch for focused ${primaryMod}+r`);
+ results.cases.push({name:`focused_canvas_${primaryMod.toLowerCase()}_r`,pass:true,defaultPrevented:outcome.defaultPrevented,htmlServeCount});
+
+ // Case 2b: Combined Meta+Ctrl+R, non-platform modifier, and concealed preview pass through untouched
+ await page.evaluate(()=>window.canvasReloadFixture.clearCalls());
+ await reloadBtn.focus();
+ const extraModifierChecks=await page.evaluate(other=>{
+  const target=document.activeElement;
+  const bothEv=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:true,ctrlKey:true,bubbles:true,cancelable:true});
+  target.dispatchEvent(bothEv);
+  const wrongEv=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:other==='Meta',ctrlKey:other==='Control',bubbles:true,cancelable:true});
+  target.dispatchEvent(wrongEv);
+  return {bothPrevented:bothEv.defaultPrevented,wrongPrevented:wrongEv.defaultPrevented};
+ },otherMod);
+ assert.equal(extraModifierChecks.bothPrevented,false,'Meta+Ctrl+R must pass through');
+ assert.equal(extraModifierChecks.wrongPrevented,false,'Non-platform modifier must pass through');
+ assert.equal(await page.evaluate(()=>window.canvasReloadFixture.calls.length),0);
+
+ // Concealed Canvas slot (Overview covering artifact) must NOT intercept shortcut
+ await page.evaluate(()=>window.canvasReloadFixture.setConcealed(true));
+ await page.waitForSelector('#overview-focus-btn');
+ await page.locator('#overview-focus-btn').focus();
+ const concealedPrevented=await page.evaluate(mod=>{
+  const target=document.activeElement;
+  const ev=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:mod==='Meta',ctrlKey:mod==='Control',bubbles:true,cancelable:true});
+  target.dispatchEvent(ev);
+  return ev.defaultPrevented;
+ },primaryMod);
+ assert.equal(concealedPrevented,false,'Concealed artifact slot must NOT intercept Cmd/Ctrl+R');
+ assert.equal(await page.evaluate(()=>window.canvasReloadFixture.calls.length),0);
+ await page.evaluate(()=>window.canvasReloadFixture.setConcealed(false));
+ await page.waitForSelector('button[data-canvas-reload="true"]');
+ results.cases.push({name:'concealed_and_combined_modifier_passthrough',pass:true,...extraModifierChecks,concealedPrevented});
 
  // Case 3: Unfocused Cmd+R / Ctrl+R (focus in chat composer outside Canvas) is NOT intercepted
  await page.evaluate(()=>window.canvasReloadFixture.clearCalls());
@@ -209,12 +244,12 @@ try{
  assert.equal(htmlServeCount,dirtyServeBefore,'Dirty view must not reload iframe');
 
  await reloadBtn.focus();
- const dirtyKeyPrevented=await page.evaluate(()=>{
-  const ev=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:true,bubbles:true,cancelable:true});
+ const dirtyKeyPrevented=await page.evaluate(mod=>{
+  const ev=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:mod==='Meta',ctrlKey:mod==='Control',bubbles:true,cancelable:true});
   document.activeElement.dispatchEvent(ev);
   return ev.defaultPrevented;
- });
- assert.equal(dirtyKeyPrevented,true,'Focused Cmd+R still prevents full-page reload when dirty');
+ },primaryMod);
+ assert.equal(dirtyKeyPrevented,true,'Focused platform Cmd/Ctrl+R still prevents full-page reload when dirty');
  assert.equal(await page.evaluate(()=>window.canvasReloadFixture.calls.length),0,'Dirty view must block Cmd+R Canvas reload dispatch');
  assert.equal(htmlServeCount,dirtyServeBefore);
  results.cases.push({name:'dirty_edit_guard_preserved',pass:true,alertText});
@@ -262,8 +297,9 @@ try{
   assert.equal(a11y.withinPanel,true,`Reload button must not be clipped in ${scheme} mode: btn=${JSON.stringify(a11y.rect)} panel=${JSON.stringify(a11y.panelRect)}`);
   const fg=parseRgb(a11y.color);
   const bg=parseRgb(a11y.backgroundColor&&a11y.backgroundColor!=='rgba(0, 0, 0, 0)'?a11y.backgroundColor:a11y.panelBg);
-  const ratio=fg&&bg?contrastRatio(fg,bg):null;
-  assert.ok(ratio===null||ratio>=3,`Expected accessible icon contrast >= 3:1 in ${scheme} mode, got ${ratio}`);
+  assert.ok(fg&&bg,`Expected parseable rgb colors in ${scheme} mode, got fg=${a11y.color} bg=${a11y.backgroundColor}/${a11y.panelBg}`);
+  const ratio=contrastRatio(fg,bg);
+  assert.ok(ratio>=3,`Expected accessible icon contrast >= 3:1 in ${scheme} mode, got ${ratio}`);
   if(outDir){
    await fs.mkdir(outDir,{recursive:true});
    await page.screenshot({path:path.join(outDir,`canvas-reload-${scheme}.png`)});

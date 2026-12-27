@@ -18,7 +18,7 @@ export function CanvasAppViewer({canvas,dispatch}){
  const reloadGuard=useCanvasReloadGuard();
  const [mounted,setMounted]=useState(canvas),[error,setError]=useState(''),[renderError,setRenderError]=useState(''),[dirty,setDirty]=useState(false),[review,setReview]=useState(null);
  const frame=useRef(),latest=useRef(canvas),shown=useRef(mounted),dirtyRef=useRef(false),busy=useRef(0),editVersion=useRef(0),channel=useRef(crypto.randomUUID()),seen=useRef(new Map()),dirtyWrites=useRef(Promise.resolve()),sent=useRef(),reported=useRef();
- if(canvas.app.revision!==latest.current.app.revision||canvas.app.stateRevision>=latest.current.app.stateRevision)latest.current=canvas;
+ if(canvas.app.revision!==latest.current.app.revision||canvas.app.stateRevision>=latest.current.app.stateRevision||(canvas.view?.reload||0)!==(latest.current.view?.reload||0))latest.current=canvas;
  shown.current=mounted;
  const app=canvas.app;
  const checkpoints=useRef(new Map());
@@ -41,7 +41,8 @@ export function CanvasAppViewer({canvas,dispatch}){
   return write.catch(e=>{if(epoch===channel.current){dirtyRef.current=true;setDirty(true);setError(e.message)}throw e});
  };
  useEffect(()=>{
-  if(canvas.app.revision!==mounted.app.revision&&!dirtyRef.current&&!busy.current){mount(canvas)}
+  const needsRemount=canvas.app.revision!==mounted.app.revision||(canvas.view?.reload||0)!==(mounted.view?.reload||0);
+  if(needsRemount&&!dirtyRef.current&&!busy.current){mount(canvas)}
   else send();
  },[canvas]);
  useEffect(()=>{
@@ -91,7 +92,7 @@ export function CanvasAppViewer({canvas,dispatch}){
     if(epoch!==channel.current)return;
     const response={snapshot:{id:latest.current.id,app:result.app,theme:hostTheme()}};seen.current.set(data.requestId,response);reply(response);setError('');
    }catch(e){if(epoch!==channel.current)return;const response={error:e.message};seen.current.set(data.requestId,response);reply(response);setError(e.message)}
-   finally{busy.current--;if(epoch===channel.current&&!busy.current&&!dirtyRef.current&&latest.current.app.revision!==shown.current.app.revision)mount(latest.current)}
+   finally{busy.current--;if(epoch===channel.current&&!busy.current&&!dirtyRef.current&&(latest.current.app.revision!==shown.current.app.revision||(latest.current.view?.reload||0)!==(shown.current.view?.reload||0)))mount(latest.current)}
   };
   window.addEventListener('message',receive);
   let scheduled;
@@ -105,7 +106,7 @@ export function CanvasAppViewer({canvas,dispatch}){
  const args=()=>({id:canvas.id,sessionId:canvas.sessionId,expectedRevision:latest.current.app.revision,expectedStateRevision:latest.current.app.stateRevision});
  const run=async(action,extra)=>{try{const result=await dispatch(action,{...args(),...extra});setError('');return result}catch(e){setError(e.message)}};
  const preview=async(request,origin)=>{const result=await dispatch('canvas.apps.inspect',{id:canvas.id,sessionId:canvas.sessionId,requestId:request.id});setReview({request,input:result.result.requestInput,origin})};
- const reloadToken=canvas.view?.reload||0;
+ const reloadToken=mounted.view?.reload||0;
  const url=clientUrl(`/api/canvas/${mounted.id}/app-host?`+new URLSearchParams({...targetOf(mounted),...(reloadToken?{reload:String(reloadToken)}:{})}));
  return <section className="a-canvas-app" aria-label="Interactive conversation surface">
   {dirty&&<p className="a-canvas-unsaved" role="status">Unsaved input</p>}
@@ -116,7 +117,7 @@ export function CanvasAppViewer({canvas,dispatch}){
    </details>
   </div></CanvasControl>
   {(error||renderError)&&<div className="a-canvas-app-errors" role="alert">{renderError&&<p>{renderError}</p>}{error&&error!==renderError&&<p>{error}</p>}</div>}
-  {mounted.app.revision!==app.revision&&<p role="status">A new design is ready. Your unfinished input is still here. <button type="button" onClick={async()=>{const version=editVersion.current,epoch=channel.current;try{await reloadGuard.declare(false,()=>dispatch('canvas.views.dirty',{...targetOf(latest.current),dirty:false}));if(version!==editVersion.current||epoch!==channel.current)return;dirtyRef.current=false;setDirty(false);mount(latest.current)}catch(e){setError(e.message)}}}>Discard unfinished input and load revision {app.revision}</button></p>}
+  {(mounted.app.revision!==app.revision||(mounted.view?.reload||0)!==(canvas.view?.reload||0))&&<p role="status">{mounted.app.revision!==app.revision?'A new design is ready.':'A preview reload is ready.'} Your unfinished input is still here. <button type="button" onClick={async()=>{const version=editVersion.current,epoch=channel.current;try{await reloadGuard.declare(false,()=>dispatch('canvas.views.dirty',{...targetOf(latest.current),dirty:false}));if(version!==editVersion.current||epoch!==channel.current)return;dirtyRef.current=false;setDirty(false);mount(latest.current)}catch(e){setError(e.message)}}}>{mounted.app.revision!==app.revision?`Discard unfinished input and load revision ${app.revision}`:'Discard unfinished input and reload preview'}</button></p>}
   {app.requests.filter(r=>r.status==='pending').map(r=><div className="a-canvas-app-request" key={r.id}><span>{r.action==='appearance.preview'?'Preview on this device':r.action==='appearance.preferences.update'?'Update the selected appearance preference':'Cancel this device preview'}: {r.summary}</span><button type="button" onClick={event=>preview(r,event.currentTarget).catch(e=>setError(e.message))}>Review appearance change</button><button type="button" onClick={()=>run('canvas.apps.resolve',{requestId:r.id,approve:false})}>Decline</button></div>)}
   {review&&app.requests.some(r=>r.id===review.request.id&&r.status==='pending')&&<section className="a-canvas-app-review" aria-label="Review requested appearance change"><strong>{review.request.summary}</strong><p>{review.request.action==='appearance.preferences.update'?'Applying commits this preference in its selected scope.':'This action uses this device’s preview controls.'}</p>
    {review.request.action==='appearance.preferences.update'?<><p>Scope: {{client:'This browser',workspace:'This workspace',global:'All workspaces'}[review.input.scope]||review.input.scope}</p><pre>{JSON.stringify(review.input.patch,null,2)}</pre></>:<pre>{review.input.css||'Cancel the preview; preference undo is separate and conditional.'}</pre>}

@@ -11,7 +11,7 @@ import {MediaFigure,validateMediaMetadata} from './inline-media';
 import {computeNaturalZoom,diagramTransform,useDiagramNavigation} from './diagram-navigation';
 import {SavedFileDownload} from './artifact-file-details';
 import {mermaidSvgDataUri,renderMermaidSvg} from './mermaid-diagram.js';
-import {canvasReloadTooltip,dispatchCanvasReload,isCanvasReloadBlocked,isCanvasReloadShortcut,isFocusInsideCanvas} from './canvas-reload.js';
+import {canvasReloadAriaKeyShortcut,canvasReloadTooltip,dispatchCanvasReload,isCanvasReloadBlocked,isCanvasReloadShortcut,isFocusInsideCanvas} from './canvas-reload.js';
 
 const PdfPreview=lazy(()=>import('./pdf-preview'));
 const localReport=()=>Promise.resolve();
@@ -165,14 +165,15 @@ export function CanvasViewer({canvas,act,dispatch,active=true,workspaceManaged=f
  const report=useReport(canvas,act),view=canvas.view||{},source=canvas.content||'',rich=!['text','image','pdf'].includes(canvas.kind);
  const reportCopy=useReport(canvas,act,'clipboard');
  const copyIdentity=[canvas.id,canvas.selectedVersion,canvas.revision,canvas.resourceRevision,canvas.generation].join(':');
+ const previewIdentity=[canvas.id,canvas.selectedVersion,canvas.revision,canvas.resourceRevision].join(':');
  const inlineSourceCopy=canvas.kind!=='pdf'&&!canvas.contentResource&&(view.source||['text','code','mermaid','dot'].includes(canvas.kind));
  const textBody=useRef(null),viewerRef=useRef(null),quoteControl=useRef(null),quotePending=useRef(false),[selection,setSelection]=useState(null),[quoting,setQuoting]=useState(false),[quoteNotice,setQuoteNotice]=useState('');
  const [reloadError,setReloadError]=useState(''),[reloading,setReloading]=useState(false),reloadPending=useRef(false);
  const reloadToken=view.reload||0;
- const reloadLabel=canvasReloadTooltip();
+ const reloadLabel=canvasReloadTooltip(),reloadKeyShortcut=canvasReloadAriaKeyShortcut();
  const reloadCanvas=useCallback(async()=>{
   if(!canvas?.id||reloadPending.current)return;
-  if(isCanvasReloadBlocked({canvas})){setReloadError('Save or discard your unfinished Canvas edits before reloading.');return}
+  if(isCanvasReloadBlocked({})){setReloadError('Save or discard your unfinished Canvas edits before reloading.');return}
   reloadPending.current=true;setReloading(true);
   try{
    const result=await dispatchCanvasReload({canvas,act,dispatch});
@@ -214,7 +215,7 @@ export function CanvasViewer({canvas,act,dispatch,active=true,workspaceManaged=f
  return <div className="a-canvas-viewer" ref={viewerRef}>
   <CanvasPrimaryAction><div className="a-canvas-toolbar a-canvas-view-choice">
    {rich&&<><button type="button" className="a-soft" aria-pressed={!view.source} data-action="canvas.view" onClick={()=>viewAction(canvas,act,{source:false})}><Eye/>Preview</button><button type="button" className="a-soft" aria-pressed={!!view.source} data-action="canvas.view" onClick={()=>viewAction(canvas,act,{source:true})}><Code/>Source</button></>}
-   {!managed&&<button type="button" className="a-icon a-canvas-reload" aria-label={reloadLabel} title={reloadLabel} data-tooltip={reloadLabel} data-action="canvas.view" data-canvas-reload="true" disabled={reloading} onClick={reloadCanvas}><RotateCw aria-hidden="true"/></button>}
+   {!managed&&<button type="button" className="a-icon a-canvas-reload" aria-label="Reload canvas preview" aria-keyshortcuts={reloadKeyShortcut} title={reloadLabel} data-tooltip={reloadLabel} data-action="canvas.view" data-canvas-reload="true" aria-disabled={reloading||undefined} disabled={reloading} onClick={reloadCanvas}><RotateCw aria-hidden="true"/></button>}
   </div></CanvasPrimaryAction>
   {reloadError&&<p role="alert" className="a-renderer-notice">{reloadError}</p>}
   <CanvasControl><div className="a-canvas-common-actions">
@@ -227,7 +228,7 @@ export function CanvasViewer({canvas,act,dispatch,active=true,workspaceManaged=f
   {referenceable&&<div className="a-canvas-reference" ref={quoteControl}><button type="button" className="a-soft" data-action="canvas.reference" disabled={quoting||!selection?.excerpt} onMouseDown={event=>event.preventDefault()} onClick={referenceText}>{quoting?'Adding reference…':'Reference in chat'}</button><span role="status" className="a-caption">{quoteNotice||selection?.error||(selection?.excerpt?`${[...selection.excerpt].length} characters selected`:'Select document text to quote in your draft.')}</span></div>}
   <div className="a-canvas-preview" ref={textBody} tabIndex={referenceable?0:undefined} aria-label={referenceable?'Document text':undefined} data-reload-epoch={reloadToken||undefined}>
    {inlineSourceCopy&&<CopyControl text={source} label="Copy canvas source" identity={copyIdentity} onResult={reportCopy}/>}
-   {canvas.kind==='pdf'?<Suspense fallback={<p role="status">Loading PDF viewer…</p>}><PdfPreview key={`${copyIdentity}:${reloadToken}`} canvas={canvas} report={report} act={act}/></Suspense>:view.source?(canvas.contentResource?<StoredSource key={`${copyIdentity}:${reloadToken}`} canvas={canvas}/>:<CodePreview key={`${copyIdentity}:${reloadToken}`} text={source}/>):['html','babylon'].includes(canvas.kind)?<HtmlPreview canvas={canvas} act={act} active={active}/>:['mermaid','dot'].includes(canvas.kind)?<Diagram kind={canvas.kind} source={source} canvas={canvas} act={act}/>:canvas.kind==='markdown'?<CanvasMarkdown key={`${copyIdentity}:${reloadToken}`} canvas={canvas} act={act}/>:canvas.kind==='image'?<img key={`${copyIdentity}:${reloadToken}`} className="a-canvas-image" src={source} alt={canvas.title||'Workspace image'} onLoad={()=>report('ready','Image loaded')} onError={()=>report('error','This image could not be decoded')}/>:['json','jsonl'].includes(canvas.kind)?parsed.error?<BlockCopy text={parsed.error} label="Copy preview error" identity={copyIdentity}><div className="a-canvas-result error" role="alert">{parsed.error}</div></BlockCopy>:<StructuredData key={`${copyIdentity}:${reloadToken}`} value={parsed.value} canvas={canvas} act={act}/>:canvas.kind==='code'?<CodePreview key={`${copyIdentity}:${reloadToken}`} text={source}/>:<pre key={`${copyIdentity}:${reloadToken}`} className="a-canvas-plain"><span data-canvas-source-start="0" data-canvas-source-end={source.length} data-canvas-literal="true">{source}</span></pre>}
+   {canvas.kind==='pdf'?<Suspense fallback={<p role="status">Loading PDF viewer…</p>}><PdfPreview key={`${previewIdentity}:${reloadToken}`} canvas={canvas} report={report} act={act}/></Suspense>:view.source?(canvas.contentResource?<StoredSource key={`${previewIdentity}:${reloadToken}`} canvas={canvas}/>:<CodePreview key={`${previewIdentity}:${reloadToken}`} text={source}/>):['html','babylon'].includes(canvas.kind)?<HtmlPreview canvas={canvas} act={act} active={active}/>:['mermaid','dot'].includes(canvas.kind)?<Diagram kind={canvas.kind} source={source} canvas={canvas} act={act}/>:canvas.kind==='markdown'?<CanvasMarkdown key={`${previewIdentity}:${reloadToken}`} canvas={canvas} act={act}/>:canvas.kind==='image'?<img key={`${previewIdentity}:${reloadToken}`} className="a-canvas-image" src={source} alt={canvas.title||'Workspace image'} onLoad={()=>report('ready','Image loaded')} onError={()=>report('error','This image could not be decoded')}/>:['json','jsonl'].includes(canvas.kind)?parsed.error?<BlockCopy text={parsed.error} label="Copy preview error" identity={copyIdentity}><div className="a-canvas-result error" role="alert">{parsed.error}</div></BlockCopy>:<StructuredData key={`${previewIdentity}:${reloadToken}`} value={parsed.value} canvas={canvas} act={act}/>:canvas.kind==='code'?<CodePreview key={`${previewIdentity}:${reloadToken}`} text={source}/>:<pre key={`${previewIdentity}:${reloadToken}`} className="a-canvas-plain"><span data-canvas-source-start="0" data-canvas-source-end={source.length} data-canvas-literal="true">{source}</span></pre>}
   </div>
   <CanvasControl inline={!rendered}><div className={`a-canvas-result ${error?'error':rendered?'success':''}`} role="status" aria-label="Artifact quality feedback">{error?<AlertCircle/>:rendered?<Check/>:null}<span>{quality.message}{quality.diagnostics?.map((item,index)=><span key={index} style={{display:'block'}}>{item.sourceLine?`Source line ${item.sourceLine}: `:''}{item.message}</span>)}{quality.truncated&&<span>More diagnostic detail was omitted.</span>}</span></div></CanvasControl>
   {canvas.renderReports?.clipboard?.message&&<CanvasControl inline={canvas.renderReports.clipboard.status==='error'}><p role="status">{canvas.renderReports.clipboard.message}</p></CanvasControl>}
