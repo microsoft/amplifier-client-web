@@ -376,6 +376,7 @@ export function useDiagramNavigation(view,save,enabled,{natural=null,maxZoom=nul
   if(!stage||!enabled)return;
   const wheel=event=>{
    if(drag.current||!event.deltaY)return;
+   if(lastFit.current===null&&fitRef.current>0)lastFit.current=fitRef.current;
    event.preventDefault();
    const box=stage.getBoundingClientRect();
    const factor=wheelZoomFactor(event,box.height);
