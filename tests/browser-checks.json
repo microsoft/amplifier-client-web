@@ -462,6 +462,11 @@
       "id": "canvas-reload",
       "command": ["node", "tests/canvas-reload-browser.mjs"],
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/canvas-reload"}
+    },
+    {
+      "id": "retry-and-work-sync-boundary",
+      "command": ["node", "tests/retry-and-work-sync-boundary-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/retry-and-work-sync-boundary"}
     }
   ]
 }

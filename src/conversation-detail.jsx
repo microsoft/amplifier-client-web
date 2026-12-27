@@ -26,6 +26,24 @@ export function DetailText({text,reference,markdown=false,automatic=false,writin
  return <div className="a-detail-text" ref={element}>{markdown?<Markdown text={value??text} mapSource userContent={userContent} writingContext={writingContext} fileContext={fileContext}/>:<p>{value??text}</p>}{reference&&value===null&&(automatic&&!error?<span className="a-caption" role="status">{busy?'Loading complete response…':'Complete response loads when visible.'}</span>:<button type="button" className="a-link" disabled={busy} onClick={load}>{busy?'Loading full text…':error?'Retry loading full text':'Show full text'}</button>)}{error&&<p role="alert">{error}</p>}</div>;
 }
 const unique=rows=>[...new Map(rows.map(row=>[row.id,row])).values()];
+const isUserInputMessage=row=>row?.role==='user'&&(!row.observation||Boolean(row.inputId||row.nativeInputId)||'delivery' in row||!(typeof row.observation==='object'&&row.observation.source&&row.observation.id));
+function hasLaterLiveUser(liveMessages,sliceMessages){
+ if(!Array.isArray(liveMessages)||!liveMessages.length||!Array.isArray(sliceMessages)||!sliceMessages.length)return false;
+ const sliceIds=new Set(sliceMessages.map(row=>row.id));
+ // Locate the latest overlapping message in the live tail to preserve chronological order
+ // (preventing older hydrated messages from falsely appearing newer than the slice).
+ for(let i=liveMessages.length-1;i>=0;i--){
+  if(sliceIds.has(liveMessages[i].id)){
+   return liveMessages.slice(i+1).some(isUserInputMessage);
+  }
+ }
+ // No overlap: live tail moved completely past the slice (or slice is an earlier window).
+ const sliceTail=sliceMessages.at(-1);
+ if(typeof sliceTail?.createdAt==='number'){
+  return liveMessages.some(row=>isUserInputMessage(row)&&typeof row.createdAt==='number'&&row.createdAt>sliceTail.createdAt);
+ }
+ return liveMessages.some(isUserInputMessage);
+}
 export function useConversationDetail(source,beforeApply){
  const [saved,setSaved]=useState(null),[busy,setBusy]=useState(''),[error,setError]=useState(''),[focused,setFocused]=useState(null),[jumpTarget,setJumpTarget]=useState(null),[nativeView,setNativeView]=useState(null),[recordingPages,setRecordingPages]=useState(null);
  const current=useRef(null);
@@ -68,8 +86,11 @@ export function useConversationDetail(source,beforeApply){
   executionWindow:{...source.executionWindow,...extra.groupWindow,...(extra.nodes.length?{offset:extra.nodeOffset,before:extra.nodes[0].id}:{})}}:projected,[source,extra,projected,expandedMessages,messageWindow]);
  const focusedHere=focused?.sessionId===source?.id?focused:null;
  const nativeHere=nativeView?.id===source?.id?nativeView:null;
- const readingSession=useMemo(()=>nativeHere?{...projected,messages:nativeHere.messages,historyLoading:false,historyError:null,messageWindow:nativeHere.window,workProjection:undefined,streaming:'',execution:{nodes:[],turns:[],segments:[]},executionWindow:null}:focusedHere?{...projected,messages:focusedHere.messages,historyLoading:false,historyError:null,workProjection:undefined,streaming:'',execution:focusedHere.execution,
-  sharedHistoryOffset:0,navigationOffset:focusedHere.sourceOffset??focusedHere.offset,sharedHistoryUserTurnOffset:focusedHere.userOffset,messageWindow:{mode:'focus',status:'ready'},executionWindow:undefined}:regular,[nativeHere,focusedHere,projected,regular]);
+ const frozenHasLater=useMemo(()=>!!frozen&&!!originalSource&&frozen.id===originalSource.id&&hasLaterLiveUser(originalSource.messages,frozen.messages),[frozen,originalSource?.id,originalSource?.messages]);
+ const focusedHasLater=useMemo(()=>!!focusedHere&&(!!focusedHere.after||hasLaterLiveUser(originalSource?.messages,focusedHere.messages)),[focusedHere,originalSource?.messages]);
+ const focusedWindow=useMemo(()=>focusedHere?{mode:'focus',status:'ready',before:focusedHere.before??null,after:focusedHere.after??null}:null,[focusedHere?.before,focusedHere?.after,!!focusedHere]);
+ const readingSession=useMemo(()=>nativeHere?{...projected,messages:nativeHere.messages,historyLoading:false,historyError:null,messageWindow:nativeHere.window,hasLaterHistory:true,workProjection:undefined,streaming:'',execution:{nodes:[],turns:[],segments:[]},executionWindow:null}:focusedHere?{...projected,messages:focusedHere.messages,historyLoading:false,historyError:null,workProjection:undefined,streaming:'',execution:focusedHere.execution,
+  sharedHistoryOffset:0,navigationOffset:focusedHere.sourceOffset??focusedHere.offset,sharedHistoryUserTurnOffset:focusedHere.userOffset,messageWindow:focusedWindow,hasLaterHistory:focusedHasLater,executionWindow:undefined}:frozenHasLater?{...regular,hasLaterHistory:true}:regular,[nativeHere,focusedHere,focusedWindow,focusedHasLater,frozenHasLater,projected,regular]);
  // An explicitly addressed recording adds only its bounded work page. It does
  // not replace the person's message window or search earlier event pages.
  const recordingsHere=recordingPages&&recordingPages.id===source?.id?recordingPages.pages:null;

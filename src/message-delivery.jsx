@@ -93,8 +93,17 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
   catch{setError('Warning preference could not be saved in this browser. It may return after reload.')}
   if(value)globalThis.requestAnimationFrame?.(()=>summary.current?.focus({preventScroll:true}));
  };
- const blocked=session.configurationBusy||session.ownership?.status==='blocked'||session.workspaceAvailable===false||!!session.historyReadOnlyReason;
- const saved=session.messages?.some(m=>m.role==='user'&&m.inputId===inputId);
+const isUserInputMessage=m=>m?.role==='user'&&(!m.observation||Boolean(m.inputId||m.nativeInputId)||'delivery' in m||!(typeof m.observation==='object'&&m.observation.source&&m.observation.id));
+
+const blocked=session.configurationBusy||session.ownership?.status==='blocked'||session.workspaceAvailable===false||!!session.historyReadOnlyReason;
+ const savedIndex=inputId&&Array.isArray(session.messages)?session.messages.findIndex(m=>isUserInputMessage(m)&&m.inputId===inputId):-1;
+ const saved=savedIndex>=0;
+ // Match server latest_user_input(session) at service.py:4412-4416:
+ // Positively failed messages can still be deliberately retried without rewriting
+ // later history, while uncertain delivery ("Send again") is strictly latest-only.
+ const hasLaterSavedUser=saved&&session.messages.slice(savedIndex+1).some(isUserInputMessage);
+ const hasLaterWindow=!!(session.messageWindow?.after||session.hasLaterHistory);
+ const supersededByLaterSaved=saved&&(hasLaterSavedUser||hasLaterWindow);
  const oneTimeAllowance=!!(message.recoveryAllowance||localDelivery?.recoveryAllowance);
  const originalSubmission=!!localDelivery&&!saved;
  const steering=report?.steering||message.steering;
@@ -110,13 +119,13 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
  const heldSource=[delivery,localDelivery,message.delivery].some(row=>row?.status==='held');
  const retryAvailable=!pending&&!blocked&&!oneTimeAllowance&&!active&&!steering&&!heldSource&&!localDelivery?.closed;
  const canConfirm=retryAvailable&&!working&&report&&['unknown','failed','not_saved'].includes(report.delivery)&&
-  (originalSubmission||saved&&report.delivery!=='not_saved');
+  (originalSubmission||saved&&report.delivery!=='not_saved')&&(report.delivery==='failed'||!supersededByLaterSaved);
  const knownFailure=retryAvailable&&delivery?.status==='failed'&&(!report||report.delivery==='failed');
  const resume=originalSubmission&&delivery?.status==='failed'&&!oneTimeAllowance&&!steering&&(stoppedDelivery(localDelivery)||localDelivery.errorCode==='resume_failed')&&pausedChat;
  // Consent names the exact evidence and source being reviewed. New host state,
  // a check, allowance, ownership/working change or scope invalidates it.
  const retrySource=JSON.stringify([recovery?.scope,recovery?.connection,session.id,inputId,sourceDelivery,sourceSteering,report||null,
-  !!localDelivery,!!localDelivery?.closed,originalSubmission,saved,blocked,working,oneTimeAllowance,active,pending,resume||null]);
+  !!localDelivery,!!localDelivery?.closed,originalSubmission,saved,supersededByLaterSaved,blocked,working,oneTimeAllowance,active,pending,resume||null]);
  const confirmationOpen=canConfirm&&confirm===retrySource;
  const retryGuard=useRef(null),retryFlight=useRef(false);
  retryGuard.current={source:retrySource,canConfirm,knownFailure,confirmationOpen};
@@ -164,7 +173,7 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
    (confirmed?!guard.confirmationOpen:!guard.knownFailure))return;
   retryFlight.current=true;setPending(true);setError('');
   try{
-   const saved=session.messages?.some(m=>m.role==='user'&&m.inputId===inputId);
+   const saved=session.messages?.some(m=>isUserInputMessage(m)&&m.inputId===inputId);
    if(saved){
     const startEpoch=sourceEpoch.current,startSession=session;
     const result=await dispatch('conversation.retry',{sessionId:session.id,inputId,confirmUncertain:true},{feedback:false});
@@ -214,6 +223,7 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
   {steeringContent||<span className="a-message-delivery" role="status"><AlertCircle/>{resume?'Work is paused':held?'Not sent.':(report?.delivery||delivery.status)==='failed'?(message.questionId?'Answer saved · delivery failed':'Not sent'):'Delivery not confirmed'}
    {held?<span className="a-delivery-detail"> {delivery.reason||'Message retained without sending.'}</span>:delivery.status==='failed'&&!oneTimeAllowance?<button type="button" className="a-link" data-action="conversation.send" disabled={!knownFailure} onClick={()=>resend()}><RotateCcw/>{resume?'Resume and send':'Retry'}</button>:<button key="check-delivery" type="button" className="a-link" data-action="conversation.delivery" {...checkButton}><RotateCcw/>{pending?'Checking…':'Check delivery'}</button>}
   </span>}
+  {supersededByLaterSaved&&report?.delivery==='unknown'&&!active&&!steering&&<p role="status" className="a-delivery-detail">Only the latest unconfirmed message can be sent again. Review later messages first.</p>}
   {!stoppedDelivery(localDelivery)&&(!steering||steeringWarning)&&delivery?.error&&<p role="alert" className="a-delivery-detail">{delivery.error}</p>}
   {oneTimeAllowance&&unresolved&&<p className="a-delivery-detail">To try again, review preparation and send a fresh message.</p>}
   {closeable&&<button type="button" className="a-link" disabled={submitting} title="Keep the original submission in Chat info without resending or confirming delivery." onClick={()=>{if(!submitting)discard?.(message)}}>Close delivery item</button>}

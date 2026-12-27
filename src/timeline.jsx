@@ -91,6 +91,7 @@ export function TurnTimeline({data,turnId,state,act,embedded=false,automatic=fal
   {!partial&&!embedded&&(turn.aggregateUsage||turn.usage)?.calls>0&&<UsageDetails usage={turn.aggregateUsage||turn.usage} scope="turn" record={{startedAt:turn.startedAt,endedAt:turn.endedAt,status:turn.status,phase:turn.phase,elapsedSeconds:turn.elapsedSeconds,calls:(turn.aggregateUsage||turn.usage)?.calls}} observedAt={now} label="Work usage" costLabel="Work cost (USD)"/>}
   {loaded.initialLoading&&<p className="a-caption" role="status">Loading work details…</p>}
   {loaded.error&&<p role="alert">{loaded.error} <button className="a-link" onClick={loaded.reload}>Retry loading work</button></p>}
+  {loaded.windowNotice&&!loaded.error&&<p className="a-caption" role="status">{loaded.windowNotice}</p>}
   {loaded.before&&<button className="a-link a-execution-earlier" disabled={loaded.busy} onClick={loaded.earlier}>Load earlier steps</button>}
   {entries.length>0&&<DelegateStreamSources entries={entries}><div className="a-execution-roots a-work-stream" data-part="work-stream">{entries.map(entry=>
    entry.kind==='exchange'?<DelegateStreamMessage key={entry.id} entry={entry} expanded={expanded} toggle={toggle} showTime={stepTimes}/>:

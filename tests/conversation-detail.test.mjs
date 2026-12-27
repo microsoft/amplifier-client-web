@@ -501,3 +501,286 @@ test('exact recording response seeds existing work details without a duplicate r
   assert.equal(calls.length,2);assert.deepEqual(work.nodes.map(row=>row.id),['recording-two']);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });
+
+test('useWorkDetail recovers cleanly past the 800-row work-sync limit after loading earlier steps',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const makeRows=(start,count)=>Array.from({length:count},(_,index)=>({
+  id:`node-${start+index}`,kind:'tool',title:`Step ${start+index}`,status:'done',detailVersion:`v-${start+index}`,
+ }));
+ const allRows=makeRows(1,900);
+ let work,root,revision='rev-1';
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async(url,options={})=>{
+  const parsed=new URL(url,'http://test');
+  const body=options.body?JSON.parse(options.body):null;
+  requests.push({pathname:parsed.pathname,search:parsed.search,knownCount:body?Object.keys(body.known||{}).length:null});
+  if(parsed.pathname==='/api/conversation/work-sync'){
+   const knownCount=Object.keys(body.known||{}).length;
+   if(knownCount>800){
+    return new Response(JSON.stringify({error:'Work sync known map exceeds limit'}),{status:400,headers:{'content-type':'application/json'}});
+   }
+   const latest=allRows.slice(-600);
+   return response({revision,items:latest.slice(-2),order:latest.map(row=>row.id),before:latest[0].id});
+  }
+  const before=parsed.searchParams.get('before');
+  if(before==='node-301'){
+   return response({revision,items:allRows.slice(0,300),before:null});
+  }
+  const latest=allRows.slice(-600);
+  return response({revision,items:latest,before:latest[0].id});
+ };
+ function Probe(){
+  work=useWorkDetail({sessionId:'large-work',detailsDeferred:true,nodes:[]},{id:'group-1',detailRevision:revision},true);
+  return null;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,600);
+  assert.equal(work.before,'node-301');
+  // Load earlier steps so resident rows exceed 800 (600 + 300 = 900).
+  await act(async()=>work.earlier());
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,900,'explicit Load earlier steps keeps the requested older rows visible');
+  assert.equal(work.before,null);
+  // Now trigger a live revision refresh while resident rows > 800.
+  revision='rev-2';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'','live refresh above 800 rows must recover without surfacing an error');
+  assert.equal(work.nodes.length,600);
+  assert.equal(work.before,'node-301');
+  assert.match(work.windowNotice,/latest work window/i,'boundary recovery must surface user-visible window notice');
+  // Re-paginating via Load earlier steps works after recovery and clears the notice.
+  await act(async()=>work.earlier());
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,900);
+  assert.equal(work.windowNotice,'','explicit Load earlier steps clears the boundary notice');
+  // Trigger another live revision refresh to settle back <= 800, then verify subsequent refresh resumes work-sync.
+  revision='rev-2b';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.nodes.length,600);
+  // No work-sync request may ever exceed 800 known entries.
+  const syncCalls=requests.filter(req=>req.pathname==='/api/conversation/work-sync');
+  assert.equal(syncCalls.filter(req=>req.knownCount>800).length,0,'client must not send >800 known entries to work-sync');
+  // Subsequent refresh while <= 800 resumes normal work-sync and clears the boundary notice.
+  revision='rev-3';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.windowNotice,'','subsequent clean work-sync must clear the boundary notice');
+  assert.equal(requests.at(-1).pathname,'/api/conversation/work-sync');
+  assert.ok(requests.at(-1).knownCount<=800);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('useWorkDetail detects shifted work-sync order with missing IDs and recovers via full detail read without dropping rows',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const makeRows=(start,count)=>Array.from({length:count},(_,index)=>({
+  id:`step-${start+index}`,kind:'tool',title:`Step ${start+index}`,status:'done',detailVersion:`v-${start+index}`,
+ }));
+ const pageOne=makeRows(1,100);
+ const shiftedPage=makeRows(51,100);
+ let work,root,revision='s1';
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async(url,options={})=>{
+  const parsed=new URL(url,'http://test');
+  requests.push(parsed.pathname);
+  if(parsed.pathname==='/api/conversation/work-sync'){
+   // Simulate shifted window where order references 100 rows (step-51..step-150),
+   // only 1 new item is returned, and 49 IDs (step-101..step-149) are absent from both previous and result.items.
+   return response({revision,items:[shiftedPage.at(-1)],order:shiftedPage.map(r=>r.id),before:shiftedPage[0].id});
+  }
+  const rows=revision==='s1'?pageOne:shiftedPage;
+  return response({revision,items:rows,before:revision==='s1'?null:shiftedPage[0].id});
+ };
+ function Probe(){
+  work=useWorkDetail({sessionId:'shifted-work',detailsDeferred:true,nodes:[]},{id:'group-shift',detailRevision:revision},true);
+  return null;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.nodes.length,100);
+  revision='s2';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,100,'must recover all 100 rows instead of silently dropping missing order IDs');
+  assert.equal(work.nodes[0].id,'step-51');
+  assert.equal(work.nodes.at(-1).id,'step-150');
+  assert.equal(work.before,'step-51');
+  assert.match(work.windowNotice,/latest work window/i);
+  assert.deepEqual(requests,['/api/conversation/detail','/api/conversation/work-sync','/api/conversation/detail']);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('useWorkDetail fails closed on non-400 work-sync errors and failing detail fallbacks, keeping Retry loading work functional',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const makeRows=(start,count)=>Array.from({length:count},(_,index)=>({
+  id:`err-${start+index}`,kind:'tool',title:`Step ${start+index}`,status:'done',detailVersion:`v-${start+index}`,
+ }));
+ let work,root,revision='e1',mode='ok';
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async url=>{
+  const parsed=new URL(url,'http://test');
+  requests.push(`${parsed.pathname}:${mode}`);
+  if(parsed.pathname==='/api/conversation/work-sync'){
+   if(mode==='sync-500')return new Response(JSON.stringify({error:'Internal server error'}),{status:500,headers:{'content-type':'application/json'}});
+   if(mode==='sync-400-detail-500')return new Response(JSON.stringify({error:'Bad work-sync window'}),{status:400,headers:{'content-type':'application/json'}});
+   return response({revision,items:makeRows(1,5),order:makeRows(1,5).map(r=>r.id),before:null});
+  }
+  if(mode==='sync-400-detail-500')return new Response(JSON.stringify({error:'Detail read unavailable'}),{status:500,headers:{'content-type':'application/json'}});
+  return response({revision,items:makeRows(1,5),before:null});
+ };
+ function Probe(){
+  work=useWorkDetail({sessionId:'error-work',detailsDeferred:true,nodes:[]},{id:'group-err',detailRevision:revision},true);
+  return null;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,5);
+  // 1) Non-400 (500) work-sync failure must NOT fall back to /api/conversation/detail; surfaces error.
+  mode='sync-500';revision='e2';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.match(work.error,/Internal server error/);
+  assert.equal(requests.at(-1),'/api/conversation/work-sync:sync-500','non-400 error must not silently fall back to detail');
+  // 2) 400 work-sync followed by 500 detail fallback must surface detail failure error.
+  mode='sync-400-detail-500';revision='e3';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.match(work.error,/Detail read unavailable/);
+  assert.deepEqual(requests.slice(-2),['/api/conversation/work-sync:sync-400-detail-500','/api/conversation/detail:sync-400-detail-500']);
+  // 3) Reload ("Retry loading work") recovers once server is healthy again.
+  mode='ok';
+  await act(async()=>{work.reload();await new Promise(resolve=>setTimeout(resolve,140))});
+  assert.equal(work.error,'','reload must clear error and recover');
+  assert.equal(work.nodes.length,5);
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('useWorkDetail falls back to full detail fetch when work-sync returns 400 and trims oversized sync payloads to 800 rows',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const makeRows=(start,count)=>Array.from({length:count},(_,index)=>({
+  id:`row-${start+index}`,kind:'tool',title:`Tool ${start+index}`,status:'done',detailVersion:`v-${start+index}`,
+ }));
+ const initialRows=makeRows(1,100);
+ const oversizedRows=makeRows(1,850);
+ let work,root,revision='r1',syncAttempts=0;
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async(url,options={})=>{
+  const parsed=new URL(url,'http://test');
+  const body=options.body?JSON.parse(options.body):null;
+  requests.push({pathname:parsed.pathname,knownCount:body?Object.keys(body.known||{}).length:null});
+  if(parsed.pathname==='/api/conversation/work-sync'){
+   syncAttempts++;
+   if(syncAttempts===1){
+    return new Response(JSON.stringify({error:'known map rejected'}),{status:400,headers:{'content-type':'application/json'}});
+   }
+   return response({revision,items:oversizedRows,order:oversizedRows.map(row=>row.id),before:null});
+  }
+  const rows=revision==='r1'?initialRows:makeRows(101,100);
+  return response({revision,items:rows,before:revision==='r1'?null:'row-101'});
+ };
+ function Probe(){
+  work=useWorkDetail({sessionId:'fallback-work',detailsDeferred:true,nodes:[]},{id:'group-fb',detailRevision:revision},true);
+  return null;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,100);
+  // Revision 2 triggers work-sync which returns 400; must fall back to /api/conversation/detail cleanly.
+  revision='r2';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'','400 from work-sync must fall back to detail without surfacing an error');
+  assert.equal(work.nodes[0].id,'row-101');
+  assert.deepEqual(requests.slice(-2).map(r=>r.pathname),['/api/conversation/work-sync','/api/conversation/detail']);
+  // Revision 3 returns 850 rows from work-sync; client falls back to /api/conversation/detail
+  // and keeps the genuine signed server cursor (never fabricating a raw row ID).
+  revision='r3';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.equal(work.nodes.length,100);
+  assert.equal(work.nodes[0].id,'row-101');
+  assert.equal(work.before,'row-101');
+  assert.equal(requests.at(-1).pathname,'/api/conversation/detail');
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('useWorkDetail rejects duplicate sync order IDs and does not swallow newer revisions on failed in-flight request',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const makeRows=(start,count)=>Array.from({length:count},(_,index)=>({
+  id:`dup-${start+index}`,kind:'tool',title:`Step ${start+index}`,status:'done',detailVersion:`v-${start+index}`,
+ }));
+ let work,root,revision='d1',rejectFirstSync;
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async url=>{
+  const parsed=new URL(url,'http://test');
+  requests.push(`${parsed.pathname}:${revision}`);
+  if(parsed.pathname==='/api/conversation/work-sync'){
+   if(revision==='d2'){
+    // Duplicate IDs in order -> must trigger fallback to /api/conversation/detail
+    return response({revision,items:makeRows(1,2),order:['dup-1','dup-1'],before:'signed-dup'});
+   }
+   if(revision==='d3'){
+    return new Promise((_,reject)=>{rejectFirstSync=()=>reject(new Error('transient d3 failure'))});
+   }
+   return response({revision,items:makeRows(1,3),order:['dup-1','dup-2','dup-3'],before:null});
+  }
+  return response({revision,items:makeRows(1,3),before:'signed-detail'});
+ };
+ function Probe(){
+  work=useWorkDetail({sessionId:'dup-rev-work',detailsDeferred:true,nodes:[]},{id:'group-dup',detailRevision:revision},true);
+  return null;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.nodes.length,3);
+  // Duplicate order triggers detail fallback cleanly (no duplicate React keys).
+  revision='d2';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.deepEqual(work.nodes.map(n=>n.id),['dup-1','dup-2','dup-3']);
+  assert.equal(requests.at(-1),'/api/conversation/detail:d2');
+  // In-flight d3 fails AFTER d4 arrives -> d4 must NOT be swallowed; d4 must execute and clear error!
+  revision='d3';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.ok(rejectFirstSync,'d3 sync request must be in flight');
+  revision='d4';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>{rejectFirstSync();await new Promise(resolve=>setTimeout(resolve,160))});
+  assert.equal(work.error,'','newer revision d4 must run after d3 failed instead of being swallowed');
+  assert.ok(requests.includes('/api/conversation/work-sync:d4'));
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('useConversationDetail native view preserves messageWindow reference identity across re-renders',async()=>{
+ const {useConversationDetail}=await server.ssrLoadModule('/src/conversation-detail.jsx');
+ let source={id:'native-stable',status:'idle',messages:[{id:'m1',role:'user',text:'hi'}],messageWindow:{mode:'cursor',hasEarlier:true,before:'c1'},execution:{nodes:[],turns:[],segments:[]},executionWindow:null};
+ const original=globalThis.fetch;
+ globalThis.fetch=async()=>response({items:[{id:'native-window:1',role:'user',text:'native'}],before:null,hasEarlier:false,mode:'cursor'});
+ let detail,root;
+ function Probe(){detail=useConversationDetail(source);return null}
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>detail.around('native-window:1',{reference:{kind:'transcript-window',restoreCursor:'signed-c'}}));
+  const firstWin=detail.session.messageWindow;
+  assert.equal(detail.session.hasLaterHistory,true);
+  // Trigger re-render with updated source object -> messageWindow identity must stay identical!
+  source={...source,status:'working'};
+  await act(async()=>root.update(React.createElement(Probe)));
+  assert.strictEqual(detail.session.messageWindow,firstWin,'native reading view must preserve messageWindow identity across re-renders');
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
