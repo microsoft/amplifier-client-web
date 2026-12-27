@@ -51,11 +51,19 @@ function makeInitialState(scheme){
    historyLoaded:true,
    messages:[
     {
+     id:'msg-older-unknown',
+     inputId:'input-older-unknown',
+     role:'user',
+     text:'Older uncertain request that is no longer the latest message.',
+     createdAt:now-120,
+     delivery:{status:'unknown'},
+    },
+    {
      id:'msg-older-failed',
      inputId:'input-older-failed',
      role:'user',
-     text:'Older failed request that is no longer the latest message.',
-     createdAt:now-120,
+     text:'Older failed request that remains deliberately retryable per server contract.',
+     createdAt:now-90,
      delivery:{status:'failed',error:'Earlier turn failed before completion.'},
     },
     {
@@ -229,13 +237,16 @@ try{
    if(path==='/api/actions'){
     const body=req.postDataJSON();
     actions.push(body);
+    if(body.action==='conversation.delivery'){
+     return route.fulfill({json:{accepted:true,result:{sessionId:body.args.sessionId,inputId:body.args.inputId,delivery:'unknown',message:'Delivery is still uncertain.',source:{workspace:'/fixture',nativeIdentity:'chat-boundary'}},state:shell.state()}});
+    }
     if(body.action==='conversation.retry'){
      const session=state.sessions[0];
      const userMessages=session.messages.filter(m=>m.role==='user'&&!m.observation);
      const target=userMessages.find(m=>m.inputId===body.args.inputId);
      const isLatestUser=userMessages.at(-1)?.inputId===body.args.inputId;
-     if(!target||!isLatestUser){
-      return route.fulfill({status:400,json:{error:'Only the latest saved user message can be retried.'}});
+     if(!target||(target.delivery?.status!=='failed'&&!isLatestUser)){
+      return route.fulfill({status:409,json:{error:'Only the latest unconfirmed message can be resent. Review later messages first.'}});
      }
      target.delivery={status:'sending'};
      session.status='working';
@@ -252,16 +263,19 @@ try{
 
   await page.goto(vite.resolvedUrls.local[0]);
 
-  // 1) Older saved failed message hides Retry; latest saved failed user message
-  //    keeps Retry even with a trailing non-user notice after it.
-  const olderRow=page.locator('[data-input-id="input-older-failed"]');
+  // 1) Older uncertain message keeps Check delivery but hides Send again;
+  //    older positively failed and latest failed messages keep working Retry (service.py:4412-4416).
+  const olderUnknownRow=page.locator('[data-input-id="input-older-unknown"]');
+  const olderFailedRow=page.locator('[data-input-id="input-older-failed"]');
   const latestRow=page.locator('[data-input-id="input-latest-failed"]');
-  await expect(olderRow).toBeVisible();
+  await expect(olderUnknownRow).toBeVisible();
+  await expect(olderFailedRow).toBeVisible();
   await expect(latestRow).toBeVisible();
-  await expect(olderRow).toContainText('Not sent');
-  await expect(olderRow.getByRole('button',{name:'Retry',exact:true})).toHaveCount(0);
-  await expect(olderRow.getByRole('button',{name:'Send again',exact:true})).toHaveCount(0);
-  await expect(olderRow.getByRole('button',{name:'Dismiss warning',exact:true})).toBeEnabled();
+  await olderUnknownRow.getByRole('button',{name:'Check delivery',exact:true}).click();
+  await expect(olderUnknownRow).toContainText('Only the latest unconfirmed message can be sent again.');
+  await expect(olderUnknownRow.getByRole('button',{name:'Send again',exact:true})).toHaveCount(0);
+  await expect(olderUnknownRow.getByRole('button',{name:'Dismiss warning',exact:true})).toBeEnabled();
+  await expect(olderFailedRow.getByRole('button',{name:'Retry',exact:true})).toBeEnabled();
 
   const latestRetryBtn=latestRow.getByRole('button',{name:'Retry',exact:true});
   await expect(latestRetryBtn).toBeVisible();
@@ -272,12 +286,12 @@ try{
 
   // Reload the page before clicking Retry and verify gating persists across reload.
   await page.reload();
-  await expect(olderRow).toBeVisible();
-  await expect(olderRow.getByRole('button',{name:'Retry',exact:true})).toHaveCount(0);
-  await expect(olderRow.getByRole('button',{name:'Send again',exact:true})).toHaveCount(0);
+  await expect(olderUnknownRow).toBeVisible();
+  await olderUnknownRow.getByRole('button',{name:'Check delivery',exact:true}).click();
+  await expect(olderUnknownRow.getByRole('button',{name:'Send again',exact:true})).toHaveCount(0);
   await expect(latestRow.getByRole('button',{name:'Retry',exact:true})).toBeEnabled();
 
-  // Trigger Retry on the latest failed message and confirm it sends cleanly (no 400).
+  // Trigger Retry on the latest failed message and confirm it sends cleanly (no 409).
   await latestRow.getByRole('button',{name:'Retry',exact:true}).click();
   await expect(latestRow).toContainText('Sending\u2026');
   const retryActions=actions.filter(a=>a.action==='conversation.retry');
@@ -285,7 +299,7 @@ try{
   assert.equal(retryActions[0].args.inputId,'input-latest-failed');
 
   // Settle the retry back to accepted so the chat is idle for the Work verification.
-  state.sessions[0].messages[3].delivery={status:'accepted'};
+  state.sessions[0].messages.find(m=>m.inputId==='input-latest-failed').delivery={status:'accepted'};
   state.sessions[0].status='idle';
   await emit();
 
@@ -302,7 +316,7 @@ try{
 
   // Click "Load earlier steps" so resident rows become 900 (>800).
   await loadEarlierBtn.click();
-  await expect(workRegion).toContainText('Inspect step 1');
+  await expect(workRegion.getByRole('button',{name:/^Inspect step 1 ·/})).toBeVisible();
   await expect(loadEarlierBtn).toHaveCount(0);
 
   // Scroll within the transcript viewport to confirm earlier steps are genuinely scrollable.
@@ -331,7 +345,7 @@ try{
 
   // Post-reset re-pagination: clicking "Load earlier steps" again loads earlier steps cleanly and clears the notice.
   await loadEarlierBtn.click();
-  await expect(workRegion).toContainText('Inspect step 1');
+  await expect(workRegion.getByRole('button',{name:/^Inspect step 1 ·/})).toBeVisible();
   await expect(workRegion).not.toContainText('Showing the latest work window after a live update.');
 
   // Trigger another live refresh back to <=800, then force an HTTP 400 on work-sync
@@ -376,7 +390,7 @@ try{
   await expect(workRegion).toContainText('Inspect step 900');
   await expect(loadEarlierBtn).toBeVisible();
   await loadEarlierBtn.click();
-  await expect(workRegion).toContainText('Inspect step 1');
+  await expect(workRegion.getByRole('button',{name:/^Inspect step 1 ·/})).toBeVisible();
   await expect(workRegion.getByRole('button',{name:'Retry loading work',exact:true})).toHaveCount(0);
 
   assert.equal(workSyncRequests.filter(r=>r.knownCount>800).length,0,`${scheme}: work-sync must never send >800 known entries`);

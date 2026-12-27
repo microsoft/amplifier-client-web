@@ -702,14 +702,84 @@ test('useWorkDetail falls back to full detail fetch when work-sync returns 400 a
   assert.equal(work.error,'','400 from work-sync must fall back to detail without surfacing an error');
   assert.equal(work.nodes[0].id,'row-101');
   assert.deepEqual(requests.slice(-2).map(r=>r.pathname),['/api/conversation/work-sync','/api/conversation/detail']);
-  // Revision 3 returns 850 rows from work-sync; resident rows must be capped at 800 with before cursor preserved.
+  // Revision 3 returns 850 rows from work-sync; client falls back to /api/conversation/detail
+  // and keeps the genuine signed server cursor (never fabricating a raw row ID).
   revision='r3';
   await act(async()=>root.update(React.createElement(Probe)));
   await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
   assert.equal(work.error,'');
-  assert.equal(work.nodes.length,800);
-  assert.equal(work.nodes[0].id,'row-51');
-  assert.equal(work.nodes.at(-1).id,'row-850');
-  assert.equal(work.before,'row-51');
+  assert.equal(work.nodes.length,100);
+  assert.equal(work.nodes[0].id,'row-101');
+  assert.equal(work.before,'row-101');
+  assert.equal(requests.at(-1).pathname,'/api/conversation/detail');
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('useWorkDetail rejects duplicate sync order IDs and does not swallow newer revisions on failed in-flight request',async()=>{
+ const {useWorkDetail}=await server.ssrLoadModule('/src/work-detail.jsx');
+ const makeRows=(start,count)=>Array.from({length:count},(_,index)=>({
+  id:`dup-${start+index}`,kind:'tool',title:`Step ${start+index}`,status:'done',detailVersion:`v-${start+index}`,
+ }));
+ let work,root,revision='d1',rejectFirstSync;
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async url=>{
+  const parsed=new URL(url,'http://test');
+  requests.push(`${parsed.pathname}:${revision}`);
+  if(parsed.pathname==='/api/conversation/work-sync'){
+   if(revision==='d2'){
+    // Duplicate IDs in order -> must trigger fallback to /api/conversation/detail
+    return response({revision,items:makeRows(1,2),order:['dup-1','dup-1'],before:'signed-dup'});
+   }
+   if(revision==='d3'){
+    return new Promise((_,reject)=>{rejectFirstSync=()=>reject(new Error('transient d3 failure'))});
+   }
+   return response({revision,items:makeRows(1,3),order:['dup-1','dup-2','dup-3'],before:null});
+  }
+  return response({revision,items:makeRows(1,3),before:'signed-detail'});
+ };
+ function Probe(){
+  work=useWorkDetail({sessionId:'dup-rev-work',detailsDeferred:true,nodes:[]},{id:'group-dup',detailRevision:revision},true);
+  return null;
+ }
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.nodes.length,3);
+  // Duplicate order triggers detail fallback cleanly (no duplicate React keys).
+  revision='d2';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.equal(work.error,'');
+  assert.deepEqual(work.nodes.map(n=>n.id),['dup-1','dup-2','dup-3']);
+  assert.equal(requests.at(-1),'/api/conversation/detail:d2');
+  // In-flight d3 fails AFTER d4 arrives -> d4 must NOT be swallowed; d4 must execute and clear error!
+  revision='d3';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
+  assert.ok(rejectFirstSync,'d3 sync request must be in flight');
+  revision='d4';
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>{rejectFirstSync();await new Promise(resolve=>setTimeout(resolve,160))});
+  assert.equal(work.error,'','newer revision d4 must run after d3 failed instead of being swallowed');
+  assert.ok(requests.includes('/api/conversation/work-sync:d4'));
+ }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
+});
+
+test('useConversationDetail native view preserves messageWindow reference identity across re-renders',async()=>{
+ const {useConversationDetail}=await server.ssrLoadModule('/src/conversation-detail.jsx');
+ let source={id:'native-stable',status:'idle',messages:[{id:'m1',role:'user',text:'hi'}],messageWindow:{mode:'cursor',hasEarlier:true,before:'c1'},execution:{nodes:[],turns:[],segments:[]},executionWindow:null};
+ const original=globalThis.fetch;
+ globalThis.fetch=async()=>response({items:[{id:'native-window:1',role:'user',text:'native'}],before:null,hasEarlier:false,mode:'cursor'});
+ let detail,root;
+ function Probe(){detail=useConversationDetail(source);return null}
+ try{
+  await act(async()=>{root=create(React.createElement(Probe))});
+  await act(async()=>detail.around('native-window:1',{reference:{kind:'transcript-window',restoreCursor:'signed-c'}}));
+  const firstWin=detail.session.messageWindow;
+  assert.equal(detail.session.hasLaterHistory,true);
+  // Trigger re-render with updated source object -> messageWindow identity must stay identical!
+  source={...source,status:'working'};
+  await act(async()=>root.update(React.createElement(Probe)));
+  assert.strictEqual(detail.session.messageWindow,firstWin,'native reading view must preserve messageWindow identity across re-renders');
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}
 });

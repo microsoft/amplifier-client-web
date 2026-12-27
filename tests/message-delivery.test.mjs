@@ -736,31 +736,41 @@ for(const activeStatus of ['working','starting'])test(`normal in-flight retry ke
  await act(async()=>root.unmount());
 });
 
-test('older saved failed message hides Retry while latest saved failed message keeps working Retry',async()=>{
- const older={id:'m-older',inputId:'input-older',role:'user',text:'Earlier failed prompt',delivery:{status:'failed',error:'Provider error'}};
+test('older saved failed message keeps working Retry per server contract while older uncertain message hides Send again',async()=>{
+ const olderFailed={id:'m-older-failed',inputId:'input-older-failed',role:'user',text:'Earlier failed prompt',delivery:{status:'failed',error:'Provider error'}};
+ const olderUnknown={id:'m-older-unknown',inputId:'input-older-unknown',role:'user',text:'Earlier uncertain prompt',delivery:{status:'unknown'}};
  const laterReply={id:'m-later-assistant',role:'assistant',text:'Later turn output'};
  const latest={id:'m-latest',inputId:'input-latest',role:'user',text:'Latest failed prompt',delivery:{status:'failed',error:'Provider error'}};
- const session={id:'older-retry-chat',status:'idle',messages:[older,laterReply,latest]};
+ const session={id:'older-retry-chat',status:'idle',messages:[olderFailed,olderUnknown,laterReply,latest]};
  const calls=[];
- const dispatch=async(action,args)=>{calls.push({action,args});return {accepted:true,result:{delivery:'sending',resent:true}}};
- let olderRoot,latestRoot;
+ const dispatch=async(action,args)=>{
+  calls.push({action,args});
+  if(action==='conversation.delivery')return {accepted:true,result:{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown',message:'Delivery is still uncertain.'}};
+  return {accepted:true,result:{delivery:'sending',resent:true}};
+ };
+ let failedRoot,unknownRoot,latestRoot;
  await act(async()=>{
-  olderRoot=create(React.createElement(MessageDelivery,{message:older,session,delivery:older.delivery,dispatch}));
+  failedRoot=create(React.createElement(MessageDelivery,{message:olderFailed,session,delivery:olderFailed.delivery,dispatch}));
+  unknownRoot=create(React.createElement(MessageDelivery,{message:olderUnknown,session,delivery:olderUnknown.delivery,dispatch}));
   latestRoot=create(React.createElement(MessageDelivery,{message:latest,session,delivery:latest.delivery,dispatch}));
  });
- assert.match(text(olderRoot.toJSON()),/Not sent/);
- assert.equal(button(olderRoot,'Retry'),undefined,'older saved failed message must not render Retry');
- assert.equal(button(olderRoot,'Send again'),undefined,'older saved failed message must not render Send again');
- assert.ok(button(olderRoot,'Dismiss warning'),'older saved failed message keeps non-destructive Dismiss warning');
+ // Server service.py:4412-4416 deliberately allows retrying positively failed older messages.
+ const olderFailedRetry=button(failedRoot,'Retry');
+ assert.ok(olderFailedRetry,'older positively failed message keeps working Retry');
+ assert.equal(olderFailedRetry.props.disabled,false);
+ // Older uncertain message keeps passive Check delivery, but hides Send again after checking.
+ await act(async()=>button(unknownRoot,'Check delivery').props.onClick());
+ assert.equal(button(unknownRoot,'Send again'),undefined,'older uncertain message must not offer Send again');
+ assert.match(text(unknownRoot.toJSON()),/Only the latest unconfirmed message can be sent again/);
+ assert.ok(button(unknownRoot,'Dismiss warning'),'older uncertain message keeps non-destructive Dismiss warning');
  const latestRetry=button(latestRoot,'Retry');
  assert.ok(latestRetry,'latest saved failed message keeps Retry button');
- assert.equal(latestRetry.props.disabled,false);
  await act(async()=>latestRetry.props.onClick());
- assert.deepEqual(calls,[{action:'conversation.retry',args:{sessionId:'older-retry-chat',inputId:'input-latest',confirmUncertain:true}}]);
- await act(async()=>{olderRoot.unmount();latestRoot.unmount()});
+ assert.ok(calls.some(c=>c.action==='conversation.retry'&&c.args.inputId==='input-latest'));
+ await act(async()=>{failedRoot.unmount();unknownRoot.unmount();latestRoot.unmount()});
 });
 
-test('older saved message that transitions from latest to non-latest invalidates open retry confirmation and hides Retry/Send again',async()=>{
+test('older saved message that transitions from latest to non-latest invalidates open retry confirmation and hides Send again',async()=>{
  const first={id:'m-first',inputId:'input-first',role:'user',text:'First prompt',delivery:{status:'unknown'}};
  const second={id:'m-second',inputId:'input-second',role:'user',text:'Second prompt',delivery:{status:'accepted'}};
  const sessionBefore={id:'older-confirm-chat',status:'idle',messages:[first]};
@@ -784,34 +794,40 @@ test('older saved message that transitions from latest to non-latest invalidates
  await act(async()=>root.unmount());
 });
 
-test('latest saved failed user message retains working Retry when followed by non-user observations or assistant notices',async()=>{
- const latestUser={id:'m-latest-user',inputId:'input-latest-user',role:'user',text:'Latest user prompt',delivery:{status:'failed',error:'Provider error'}};
- const invisibleObs={id:'m-obs',role:'user',observation:true,text:'Internal observation'};
+test('latest saved uncertain user message retains Send again when followed by observation or assistant notices',async()=>{
+ const latestUser={id:'m-latest-user',inputId:'input-latest-user',role:'user',text:'Latest user prompt',delivery:{status:'unknown'}};
+ const invisibleObs={id:'m-obs',role:'user',observation:{source:'system',id:'obs-1'},text:'Internal observation'};
  const outboxNotice={id:'m-outbox',role:'assistant',via:'owner_outbox',text:'Background status notice'};
  const session={id:'trailing-non-user-chat',status:'idle',messages:[latestUser,invisibleObs,outboxNotice]};
  const calls=[];
- const dispatch=async(action,args)=>{calls.push({action,args});return {accepted:true,result:{delivery:'sending',resent:true}}};
+ const dispatch=async(action,args)=>{
+  calls.push({action,args});
+  if(action==='conversation.delivery')return {accepted:true,result:{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown',message:'Uncertain.'}};
+  return {accepted:true,result:{delivery:'sending',resent:true}};
+ };
  let root;
  await act(async()=>{root=create(React.createElement(MessageDelivery,{message:latestUser,session,delivery:latestUser.delivery,dispatch}))});
- const retryBtn=button(root,'Retry');
- assert.ok(retryBtn,'genuinely latest failed user message must keep Retry even with trailing observation/outbox rows');
- assert.equal(retryBtn.props.disabled,false);
- await act(async()=>retryBtn.props.onClick());
- assert.deepEqual(calls,[{action:'conversation.retry',args:{sessionId:'trailing-non-user-chat',inputId:'input-latest-user',confirmUncertain:true}}]);
+ await act(async()=>button(root,'Check delivery').props.onClick());
+ const sendAgainBtn=button(root,'Send again');
+ assert.ok(sendAgainBtn,'genuinely latest uncertain user message must keep Send again with trailing observation/outbox rows');
+ await act(async()=>sendAgainBtn.props.onClick());
+ await act(async()=>button(root,'Send this message again').props.onClick());
+ assert.ok(calls.some(c=>c.action==='conversation.retry'&&c.args.inputId==='input-latest-user'));
  await act(async()=>root.unmount());
 });
 
-test('real useConversationDetail focus window with later messages hides Retry on older saved failed message',async()=>{
+test('real useConversationDetail focus window (both with after cursor and at tail with live arrival) hides Send again on uncertain message',async()=>{
  const {useConversationDetail}=await server.ssrLoadModule('/src/conversation-detail.jsx');
- const olderFailed={id:'m-older',inputId:'input-older',role:'user',text:'Older failed in focus slice',delivery:{status:'failed',error:'Timed out'}};
+ const olderUnknown={id:'m-older',inputId:'input-older',role:'user',text:'Older uncertain in focus slice',delivery:{status:'unknown'}};
  const liveLatest={id:'m-latest',inputId:'input-latest',role:'user',text:'Newer live prompt',delivery:{status:'accepted'}};
- const sourceSession={id:'real-focus-chat',status:'idle',messages:[liveLatest],messageWindow:{mode:'cursor',hasEarlier:true,before:'m-latest'},execution:{nodes:[],turns:[],segments:[]},executionWindow:null};
+ let sourceSession={id:'real-focus-chat',status:'idle',messages:[olderUnknown],messageWindow:{mode:'cursor',hasEarlier:false,before:null},execution:{nodes:[],turns:[],segments:[]},executionWindow:null};
  const originalFetch=globalThis.fetch;
  const retryCalls=[];
  globalThis.fetch=async url=>{
   const parsed=new URL(url,'http://test');
   if(parsed.pathname==='/api/conversation/navigation'){
-   return new Response(JSON.stringify({messages:[olderFailed],before:null,after:'m-latest',offset:0,execution:{nodes:[],turns:[],segments:[]}}),{status:200,headers:{'content-type':'application/json'}});
+   // Focused slice initially reaches the tail (after: null)
+   return new Response(JSON.stringify({messages:[olderUnknown],before:null,after:null,offset:0,execution:{nodes:[],turns:[],segments:[]}}),{status:200,headers:{'content-type':'application/json'}});
   }
   return new Response(JSON.stringify({items:[],before:null,hasEarlier:false,mode:'cursor'}),{status:200,headers:{'content-type':'application/json'}});
  };
@@ -819,45 +835,57 @@ test('real useConversationDetail focus window with later messages hides Retry on
  function Probe(){
   detail=useConversationDetail(sourceSession);
   const shown=detail.session.messages.find(m=>m.id==='m-older');
-  return shown?React.createElement(MessageDelivery,{message:shown,session:detail.session,delivery:shown.delivery,dispatch:async(a,args)=>{retryCalls.push({a,args});return {accepted:true}}}):null;
+  return shown?React.createElement(MessageDelivery,{message:shown,session:detail.session,delivery:shown.delivery,dispatch:async(a,args)=>{
+   if(a==='conversation.delivery')return {accepted:true,result:{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown',message:'Uncertain.'}};
+   retryCalls.push({a,args});return {accepted:true};
+  }}):null;
  }
  try{
   await act(async()=>{root=create(React.createElement(Probe))});
   await act(async()=>detail.around('m-older'));
-  assert.equal(detail.hasLater,true);
   assert.equal(detail.session.messageWindow?.mode,'focus');
-  assert.equal(detail.session.messageWindow?.after,'m-latest');
-  assert.match(text(root.toJSON()),/Not sent/);
-  assert.equal(button(root,'Retry'),undefined,'focused older message with hasLater must hide Retry');
-  assert.equal(button(root,'Send again'),undefined);
+  assert.equal(detail.session.hasLaterHistory,false);
+  await act(async()=>button(root,'Check delivery').props.onClick());
+  assert.ok(button(root,'Send again'),'focus at tail with no later message keeps Send again');
+  // Now a newer live user message arrives in sourceSession while focused at the tail!
+  sourceSession={...sourceSession,messages:[olderUnknown,liveLatest]};
+  await act(async()=>root.update(React.createElement(Probe)));
+  assert.equal(detail.session.hasLaterHistory,true,'focused tail slice must reconcile live newer user arrival');
+  assert.equal(button(root,'Send again'),undefined,'superseded focused uncertain message must hide Send again');
   assert.equal(retryCalls.length,0);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=originalFetch}
 });
 
-test('real useConversationDetail frozen earlier window hides Retry when a newer saved user message arrives live',async()=>{
+test('real useConversationDetail frozen earlier window reconciles chronological order and preserves native messageWindow identity',async()=>{
  const {useConversationDetail}=await server.ssrLoadModule('/src/conversation-detail.jsx');
- const earlierFailed={id:'m-earlier',inputId:'input-earlier',role:'user',text:'Earlier failed',delivery:{status:'failed',error:'Timed out'}};
- const currentUser={id:'m-current',inputId:'input-current',role:'user',text:'Current user',delivery:{status:'accepted'}};
+ const olderHydrated={id:'m-hydrated-older',inputId:'input-hydrated',role:'user',text:'Older hydrated'};
+ const earlierUnknown={id:'m-earlier',inputId:'input-earlier',role:'user',text:'Earlier uncertain',delivery:{status:'unknown'}};
  const newerLiveUser={id:'m-newer-live',inputId:'input-newer-live',role:'user',text:'Newer live user',delivery:{status:'accepted'}};
- let sourceSession={id:'frozen-window-chat',status:'idle',messages:[earlierFailed],messageWindow:{mode:'cursor',hasEarlier:true,before:'m-earlier'},execution:{nodes:[],turns:[],segments:[]},executionWindow:null};
+ let sourceSession={id:'frozen-window-chat',status:'idle',messages:[earlierUnknown],messageWindow:{mode:'cursor',hasEarlier:true,before:'m-earlier'},execution:{nodes:[],turns:[],segments:[]},executionWindow:null};
  const originalFetch=globalThis.fetch;
  globalThis.fetch=async()=>new Response(JSON.stringify({items:[{id:'m-oldest',role:'user',inputId:'input-oldest',text:'Oldest'}],before:null,hasEarlier:false,mode:'cursor'}),{status:200,headers:{'content-type':'application/json'}});
  let detail,root;
  function Probe(){
   detail=useConversationDetail(sourceSession);
   const shown=detail.session.messages.find(m=>m.id==='m-earlier');
-  return shown?React.createElement(MessageDelivery,{message:shown,session:detail.session,delivery:shown.delivery,dispatch:async()=>{throw Error('must not retry')}}):null;
+  return shown?React.createElement(MessageDelivery,{message:shown,session:detail.session,delivery:shown.delivery,dispatch:async(a,args)=>{
+   if(a==='conversation.delivery')return {accepted:true,result:{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown',message:'Uncertain.'}};
+   throw Error('must not retry');
+  }}):null;
  }
  try{
   await act(async()=>{root=create(React.createElement(Probe))});
-  // Before paging, m-earlier is genuinely latest and Retry is available.
-  assert.ok(button(root,'Retry'));
-  // Page earlier -> view freezes on [m-oldest, m-earlier].
   await act(async()=>detail.earlier());
-  // A newer user message arrives in live sourceSession while frozen on earlier page.
-  sourceSession={...sourceSession,messages:[currentUser,newerLiveUser]};
+  await act(async()=>button(root,'Check delivery').props.onClick());
+  // Adding an OLDER hydrated message before m-earlier in live source must NOT falsely hide Send again!
+  sourceSession={...sourceSession,messages:[olderHydrated,earlierUnknown]};
+  await act(async()=>root.update(React.createElement(Probe)));
+  assert.equal(detail.session.hasLaterHistory,undefined,'older hydrated message must not falsely set hasLaterHistory');
+  assert.ok(button(root,'Send again'),'legitimate Send again stays available when only older messages hydrated');
+  // Now a NEWER live user message arrives after m-earlier -> must hide Send again!
+  sourceSession={...sourceSession,messages:[olderHydrated,earlierUnknown,newerLiveUser]};
   await act(async()=>root.update(React.createElement(Probe)));
   assert.equal(detail.session.hasLaterHistory,true);
-  assert.equal(button(root,'Retry'),undefined,'frozen earlier slice must hide Retry once newer saved user message exists live');
+  assert.equal(button(root,'Send again'),undefined,'frozen earlier slice must hide Send again once newer user message arrives live');
  }finally{await act(async()=>root?.unmount());globalThis.fetch=originalFetch}
 });

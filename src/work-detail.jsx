@@ -62,10 +62,16 @@ export function useWorkDetail(data,turn,open,automatic=false){
     if(!live())return;
     let byId=new Map((previous?.items||[]).map(row=>[row.id,row]));
     for(const row of result.items)byId.set(row.id,row);
-    // If work-sync shifted across the resident window boundary and references
-    // step IDs missing from both previous.items and result.items, recover with
-    // a complete /api/conversation/detail read instead of silently dropping rows.
-    if(usedSync&&(!Array.isArray(result.order)||result.order.some(id=>!byId.has(id)))){
+    // If work-sync shifted across the resident window boundary, contains duplicate
+    // IDs, references missing step IDs, or exceeds the 800-row budget, recover with
+    // a complete /api/conversation/detail read so rows and signed server cursors stay valid.
+    const invalidSyncOrder=usedSync&&(
+     !Array.isArray(result.order)
+     ||result.order.length>MAX_WORK_SYNC_KNOWN
+     ||new Set(result.order).size!==result.order.length
+     ||result.order.some(id=>!byId.has(id))
+    );
+    if(invalidSyncOrder){
      usedSync=false;
      recovered=true;
      result=await loadFull();
@@ -74,12 +80,10 @@ export function useWorkDetail(data,turn,open,automatic=false){
      for(const row of result.items)byId.set(row.id,row);
     }
     const merged=usedSync?result.order.map(id=>byId.get(id)):before?[...result.items,...previous.items.filter(row=>!result.items.some(older=>older.id===row.id))]:result.items;
-    // Keep live sync/detail refreshes within the 800-row work-sync window, and
-    // preserve older rows loaded explicitly via "Load earlier steps" (with
-    // subsequent live refreshes recovering cleanly to the latest window).
+    // Never fabricate a raw row ID as a signed server cursor; preserve result.before.
     const trimmed=!before&&merged.length>MAX_WORK_SYNC_KNOWN;
     const items=trimmed?trimWorkItems(merged):merged;
-    const nextBefore=trimmed?(items[0]?.id||result.before||null):result.before;
+    const nextBefore=result.before??null;
     state.page={key,...result,items,before:nextBefore};setSaved(state.page);
     if(before)setWindowNotice('');
     else if(recovered||trimmed){
@@ -88,9 +92,11 @@ export function useWorkDetail(data,turn,open,automatic=false){
       :'Work details refreshed to the latest window.');
     }else if(previous&&items.length<previous.items.length&&nextBefore){
      setWindowNotice('Showing the latest work window after a live update. Use Load earlier steps to view older steps again.');
+    }else{
+     setWindowNotice('');
     }
     if(!before)state.handled=target;
-   }catch(e){if(live()){setError(e.message);state.handled=state.wanted}}
+   }catch(e){if(live()){setError(e.message);if(!before)state.handled=target}}
    finally{state.busy=false;if(live()){setBusy(false);if(state.handled!==state.wanted)state.schedule()}}
   };
   if(enabled&&state.handled!==state.wanted)state.schedule();
