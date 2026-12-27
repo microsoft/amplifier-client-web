@@ -26,7 +26,7 @@ export function DetailText({text,reference,markdown=false,automatic=false,writin
  return <div className="a-detail-text" ref={element}>{markdown?<Markdown text={value??text} mapSource userContent={userContent} writingContext={writingContext} fileContext={fileContext}/>:<p>{value??text}</p>}{reference&&value===null&&(automatic&&!error?<span className="a-caption" role="status">{busy?'Loading complete response…':'Complete response loads when visible.'}</span>:<button type="button" className="a-link" disabled={busy} onClick={load}>{busy?'Loading full text…':error?'Retry loading full text':'Show full text'}</button>)}{error&&<p role="alert">{error}</p>}</div>;
 }
 const unique=rows=>[...new Map(rows.map(row=>[row.id,row])).values()];
-const isUserInputMessage=row=>row?.role==='user'&&(!row.observation||Boolean(row.inputId||row.nativeInputId||row.delivery)||!(typeof row.observation==='object'&&row.observation.source&&row.observation.id));
+const isUserInputMessage=row=>row?.role==='user'&&(!row.observation||Boolean(row.inputId||row.nativeInputId)||'delivery' in row||!(typeof row.observation==='object'&&row.observation.source&&row.observation.id));
 function hasLaterLiveUser(liveMessages,sliceMessages){
  if(!Array.isArray(liveMessages)||!liveMessages.length||!Array.isArray(sliceMessages)||!sliceMessages.length)return false;
  const sliceIds=new Set(sliceMessages.map(row=>row.id));

@@ -1,13 +1,12 @@
 // Real bundled UI, synthetic HTTP/SSE only; no live model, runtime, or provider execution.
 // Verifies two regression paths in headless Chromium across light and dark modes:
-// 1) Older saved failed messages do not render Retry (across initial load, multi-turn,
-//    trailing non-user notice, and page.reload()), while the genuinely latest saved
-//    failed user message retains a working Retry button (no client-induced 400).
-// 2) Long Work detail views (>800 resident rows via Load earlier steps, HTTP 400
-//    work-sync reset, and shifted work-sync order recovery) cleanly detect, surface
-//    a user-visible boundary status notice, recover via /api/conversation/detail,
-//    keep Load earlier steps re-paginating, survive scrolling and page.reload(),
-//    and never render "Retry loading work".
+// 1) Older uncertain (unknown) saved messages keep passive Check delivery and hide Send again
+//    with explicit guidance (matching server service.py:4412-4416), while older positively
+//    failed and latest failed messages retain working Retry without client-induced 409s.
+// 2) Long Work detail views (>800 resident rows via Load earlier steps and HTTP 400
+//    work-sync reset) cleanly detect, surface a user-visible boundary status notice,
+//    recover via /api/conversation/detail, keep Load earlier steps re-paginating, survive
+//    scrolling and page.reload(), and never render "Retry loading work".
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
 import {createServer} from 'vite';
 import {chromium,expect} from '@playwright/test';
@@ -291,12 +290,19 @@ try{
   await expect(olderUnknownRow.getByRole('button',{name:'Send again',exact:true})).toHaveCount(0);
   await expect(latestRow.getByRole('button',{name:'Retry',exact:true})).toBeEnabled();
 
+  // Trigger Retry on the older positively failed message (deliberately allowed by server
+  // service.py:4412-4416) and confirm it dispatches cleanly, then settle back to idle.
+  await olderFailedRow.getByRole('button',{name:'Retry',exact:true}).click();
+  await expect(olderFailedRow).toContainText('Sending\u2026');
+  state.sessions[0].messages.find(m=>m.inputId==='input-older-failed').delivery={status:'accepted'};
+  state.sessions[0].status='idle';
+  await emit();
+
   // Trigger Retry on the latest failed message and confirm it sends cleanly (no 409).
   await latestRow.getByRole('button',{name:'Retry',exact:true}).click();
   await expect(latestRow).toContainText('Sending\u2026');
   const retryActions=actions.filter(a=>a.action==='conversation.retry');
-  assert.equal(retryActions.length,1,'expected exactly one conversation.retry dispatch');
-  assert.equal(retryActions[0].args.inputId,'input-latest-failed');
+  assert.deepEqual(retryActions.map(a=>a.args.inputId),['input-older-failed','input-latest-failed'],'expected both older-failed and latest-failed conversation.retry dispatches');
 
   // Settle the retry back to accepted so the chat is idle for the Work verification.
   state.sessions[0].messages.find(m=>m.inputId==='input-latest-failed').delivery={status:'accepted'};
@@ -399,8 +405,9 @@ try{
 
   report.modes.push({
    scheme,
-   olderRetryButtonCount:0,
-   latestRetryDispatchedInputId:retryActions[0].args.inputId,
+   olderUnknownSendAgainCount:0,
+   olderFailedRetryDispatchedInputId:retryActions[0].args.inputId,
+   latestRetryDispatchedInputId:retryActions[1].args.inputId,
    reloadedRetryCheckPassed:true,
    scrollMetricsBefore,
    detailRequestCount:detailRequests.length,

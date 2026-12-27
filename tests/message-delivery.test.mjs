@@ -758,6 +758,8 @@ test('older saved failed message keeps working Retry per server contract while o
  const olderFailedRetry=button(failedRoot,'Retry');
  assert.ok(olderFailedRetry,'older positively failed message keeps working Retry');
  assert.equal(olderFailedRetry.props.disabled,false);
+ await act(async()=>olderFailedRetry.props.onClick());
+ assert.ok(calls.some(c=>c.action==='conversation.retry'&&c.args.inputId==='input-older-failed'),'clicking older failed Retry dispatches conversation.retry for older inputId');
  // Older uncertain message keeps passive Check delivery, but hides Send again after checking.
  await act(async()=>button(unknownRoot,'Check delivery').props.onClick());
  assert.equal(button(unknownRoot,'Send again'),undefined,'older uncertain message must not offer Send again');
@@ -851,7 +853,21 @@ test('real useConversationDetail focus window (both with after cursor and at tai
   sourceSession={...sourceSession,messages:[olderUnknown,liveLatest]};
   await act(async()=>root.update(React.createElement(Probe)));
   assert.equal(detail.session.hasLaterHistory,true,'focused tail slice must reconcile live newer user arrival');
-  assert.equal(button(root,'Send again'),undefined,'superseded focused uncertain message must hide Send again');
+  // Also verify non-null focused after cursor hides Send again immediately.
+  let navAfter='m-latest';
+  globalThis.fetch=async url=>{
+   const parsed=new URL(url,'http://test');
+   if(parsed.pathname==='/api/conversation/navigation'){
+    return new Response(JSON.stringify({messages:[olderUnknown],before:null,after:navAfter,offset:0,execution:{nodes:[],turns:[],segments:[]}}),{status:200,headers:{'content-type':'application/json'}});
+   }
+   return new Response(JSON.stringify({items:[],before:null,hasEarlier:false,mode:'cursor'}),{status:200,headers:{'content-type':'application/json'}});
+  };
+  sourceSession={id:'real-focus-chat',status:'idle',messages:[olderUnknown],messageWindow:{mode:'cursor',hasEarlier:false,before:null},execution:{nodes:[],turns:[],segments:[]},executionWindow:null};
+  await act(async()=>root.update(React.createElement(Probe)));
+  await act(async()=>detail.around('m-older'));
+  assert.equal(detail.session.messageWindow?.after,'m-latest');
+  assert.equal(detail.session.hasLaterHistory,true);
+  assert.equal(button(root,'Send again'),undefined,'non-null focused after cursor must hide Send again');
   assert.equal(retryCalls.length,0);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=originalFetch}
 });

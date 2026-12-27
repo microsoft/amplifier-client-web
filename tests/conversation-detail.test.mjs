@@ -565,11 +565,12 @@ test('useWorkDetail recovers cleanly past the 800-row work-sync limit after load
   // No work-sync request may ever exceed 800 known entries.
   const syncCalls=requests.filter(req=>req.pathname==='/api/conversation/work-sync');
   assert.equal(syncCalls.filter(req=>req.knownCount>800).length,0,'client must not send >800 known entries to work-sync');
-  // Subsequent refresh while <= 800 resumes normal work-sync.
+  // Subsequent refresh while <= 800 resumes normal work-sync and clears the boundary notice.
   revision='rev-3';
   await act(async()=>root.update(React.createElement(Probe)));
   await act(async()=>new Promise(resolve=>setTimeout(resolve,140)));
   assert.equal(work.error,'');
+  assert.equal(work.windowNotice,'','subsequent clean work-sync must clear the boundary notice');
   assert.equal(requests.at(-1).pathname,'/api/conversation/work-sync');
   assert.ok(requests.at(-1).knownCount<=800);
  }finally{await act(async()=>root?.unmount());globalThis.fetch=original}

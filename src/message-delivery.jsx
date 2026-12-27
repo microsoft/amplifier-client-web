@@ -93,7 +93,7 @@ function DeliveryWarning({message,session,delivery,localDelivery,pausedChat,disp
   catch{setError('Warning preference could not be saved in this browser. It may return after reload.')}
   if(value)globalThis.requestAnimationFrame?.(()=>summary.current?.focus({preventScroll:true}));
  };
-const isUserInputMessage=m=>m?.role==='user'&&(!m.observation||Boolean(m.inputId||m.nativeInputId||m.delivery)||!(typeof m.observation==='object'&&m.observation.source&&m.observation.id));
+const isUserInputMessage=m=>m?.role==='user'&&(!m.observation||Boolean(m.inputId||m.nativeInputId)||'delivery' in m||!(typeof m.observation==='object'&&m.observation.source&&m.observation.id));
 
 const blocked=session.configurationBusy||session.ownership?.status==='blocked'||session.workspaceAvailable===false||!!session.historyReadOnlyReason;
  const savedIndex=inputId&&Array.isArray(session.messages)?session.messages.findIndex(m=>isUserInputMessage(m)&&m.inputId===inputId):-1;
