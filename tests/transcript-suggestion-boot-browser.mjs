@@ -16,19 +16,25 @@ const artifact=positional[0]?await readClientArtifact(positional[0],positional[1
 const activationOutcomes=new Map();
 const acknowledgementModes=new Map();
 let failedSettingsReads=0,nextSetupChange=null;
-let state={revision:1,settings:{workspace:'/fixture',suggestedMessages:true,suggestedMessagesRevision:0},runtime:{available:true},view:{setupJourney:'done',scheme:'system',navPinned:true},sessions:[],workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],selectedSessionId:null,selectedWorkspaceId:'project',setup:{providers:[{id:'fixture',module:'provider-fixture',enabled:true,config:{default_model:'fixture-model'}}],providersLoadedAt:1,providersWorkspace:'/fixture'},canvas:{open:false},attention:{items:[],sessions:{}}};
+let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},view:{setupJourney:'done',scheme:'system',navPinned:true},sessions:[],workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],selectedSessionId:null,selectedWorkspaceId:'project',setup:{providers:[{id:'fixture',module:'provider-fixture',enabled:true,config:{default_model:'fixture-model'}}],providersLoadedAt:1,providersWorkspace:'/fixture'},canvas:{open:false},attention:{items:[],sessions:{}}};
 const catalogMetadata={info:{config_fields:[]},configSchema:{fields:[{id:'reasoning_effort',choices:['low','medium','high'],requires_model:true}]}};
-const suggestionCatalog=['settings.update','providers.suggestionModels','providers.configureSuggestions','session.suggestion.request','session.suggestion.status','session.suggestion.cancel','session.suggestion.restore'].map(name=>({name}));
-let supportsSuggestions=false,historyScope='b'.repeat(64),holdCatalog=false,heldCatalog=null;
-let suggestionConfig={enabled:true,provider:'fixture',model:'fixture-model',effort:'low',revision:'boot-config',prompt:'Default fixture instruction.',defaultPrompt:'Default fixture instruction.'},rejectSetup=false;
+const suggestionCatalog=['settings.update','providers.chatHelpers','providers.configureChatHelpers','session.suggestion.request','session.suggestion.status','session.suggestion.cancel'].map(name=>({name}));
+let supportsSuggestions=false,historyScope='b'.repeat(64),holdCatalog=false,heldCatalog=null,configSeq=0;
+let suggestionConfig={
+ autoName:true,continuousRenaming:false,suggestedMessages:true,mode:'auto',
+ provider:null,model:null,effort:'low',suggestionPrompt:null,
+ defaultSuggestionPrompt:'Default fixture instruction.',
+ resolved:{provider:'fixture',providerDisplayName:'Fixture account',model:'fixture-model',effort:'low',basis:'provider-fast',configured:true},
+ revision:'boot-config',
+},rejectSetup=false;
 state.modelCatalogs={'global-fixture-key':{phase:'ready',supported:true,provenance:'provider-api',sharedCatalogKey:'global-fixture-key',loadedAt:100,models:['fixture-model','haiku-fixture','sonnet-fixture','fourth-model'],metadata:catalogMetadata}};
 const shell=createShellHttpFixture(()=>state),calls=[],errors=[],external=[],reads=[];
 const shells=new Map();
 const snapshot=(target=page)=>{const next=(shells.get(target)||shell).state();return {...next,client:{...next.client,historyScope,...(artifact?{build:{serverVersion:artifact.built.version,frontend:artifact.built}}:{})}}};
 const catalogResponse=()=>supportsSuggestions?suggestionCatalog:[{name:'settings.update'}];
-const suggestionCalls=()=>calls.filter(row=>row.action==='settings.update'?Object.hasOwn(row.args.patch||{},'suggestedMessages'):suggestionCatalog.some(entry=>entry.name===row.action));
+const suggestionCalls=()=>calls.filter(row=>suggestionCatalog.some(entry=>entry.name!=='settings.update'&&entry.name===row.action));
 const suggestionActions=()=>calls.filter(row=>row.action.startsWith('session.suggestion.'));
-const writes=()=>calls.filter(row=>['conversation.send','session.create','session.draft','providers.configureSuggestions','conversation.configure'].includes(row.action));
+const writes=()=>calls.filter(row=>['conversation.send','session.create','session.draft','conversation.configure'].includes(row.action));
 let browser,vite,staticFixture,page,heldAttach,attempt,holdSelection=false,attached=false,modelCalls=0,rejectPreference=false,holdPreference=false;
 const heldPreferences=[];
 // Host-side durable-result adapter lives outside browser documents. This does
@@ -81,24 +87,34 @@ try{
   }
   if(url.pathname!=='/api/actions')return route.fulfill({json:{ok:true}});
   const body=route.request().postDataJSON();calls.push(body);
-  if(body.action==='settings.update'){
-   if(holdPreference&&body.args.patch?.suggestedMessages===true){await new Promise(done=>heldPreferences.push({body,release:done}));}
-   if(rejectPreference)return route.fulfill({json:{accepted:false,error:'Fixture synced save rejected',state:snapshot(owner)}});
-   if(body.args.expectedSuggestedMessagesRevision!==state.settings.suggestedMessagesRevision)return route.fulfill({status:409,json:{error:'Settings changed. Review the current setting.',state:snapshot(owner)}});
-   state.settings={...state.settings,...body.args.patch,suggestedMessagesRevision:state.settings.suggestedMessagesRevision+1};state.revision++;
-   await route.fulfill({json:{accepted:true,result:{settings:{suggestedMessages:state.settings.suggestedMessages,suggestedMessagesRevision:state.settings.suggestedMessagesRevision},scope:'installation-owner'},state:snapshot(owner)}});
-   await Promise.all(context.pages().map(p=>p.evaluate(next=>window.emitFixtureState?.(next),snapshot(p)).catch(()=>{})));return;
-  }
-  if(body.action==='providers.suggestionModels'){
+  const helperProviders=[{id:'fixture',displayName:'Fixture account',module:'provider-fixture',enabled:true,sharedCatalogKey:'global-fixture-key'}];
+  if(body.action==='providers.chatHelpers'){
    if(failedSettingsReads>0){failedSettingsReads--;return route.fulfill({json:{accepted:false,error:'Fixture settings read failed'}})}
-   return route.fulfill({json:{accepted:true,result:{suggestionModels:suggestionConfig,providers:[{id:'fixture',displayName:'Fixture account',module:'provider-fixture',sharedCatalogKey:'global-fixture-key'}]}}});
+   return route.fulfill({json:{accepted:true,result:{chatHelpers:suggestionConfig,providers:helperProviders}}});
   }
-  if(body.action==='providers.configureSuggestions'){
-   assert.equal(Object.hasOwn(body.args,'transcriptMode'),false);assert.equal(Object.hasOwn(body.args,'humanTurns'),false);
+  if(body.action==='providers.configureChatHelpers'){
+   if(holdPreference&&body.args.suggestedMessages===true){await new Promise(done=>heldPreferences.push({body,release:done}));}
+   if(rejectPreference)return route.fulfill({json:{accepted:false,error:'Fixture synced save rejected'}});
    if(rejectSetup)return route.fulfill({json:{accepted:false,error:'Fixture setup rejected'}});
    if(nextSetupChange){suggestionConfig={...suggestionConfig,...nextSetupChange};nextSetupChange=null}
-   if(body.args.expectedSuggestionModelsRevision!==suggestionConfig.revision)return route.fulfill({status:409,json:{accepted:false,code:'suggestion_configuration_changed',error:'Suggestion setup changed. Review the current sharing choice.'}});
-   suggestionConfig={...suggestionConfig,...body.args,revision:'consumer-config-'+state.revision};return route.fulfill({json:{accepted:true,result:{suggestionModels:suggestionConfig,configurationChanged:true}}});
+   if(body.args.expectedRevision&&body.args.expectedRevision!==suggestionConfig.revision)return route.fulfill({json:{accepted:false,code:'chat_helpers_changed',error:'Chat helper settings changed elsewhere. Review the current settings before saving again.'}});
+   const next={...suggestionConfig};
+   for(const key of ['autoName','continuousRenaming','suggestedMessages','mode','provider','model','effort','suggestionPrompt']){
+    if(Object.hasOwn(body.args,key))next[key]=body.args[key];
+   }
+   if(next.mode==='auto'){
+    next.provider=null;next.model=null;
+    next.resolved={provider:'fixture',providerDisplayName:'Fixture account',model:'fixture-model',effort:next.effort||null,basis:'provider-fast',configured:true};
+   }else if(next.mode==='custom'&&next.provider&&next.model){
+    next.resolved={provider:next.provider,providerDisplayName:'Fixture account',model:next.model,effort:next.effort||null,basis:'custom',configured:true};
+   }
+   next.revision='consumer-config-'+(++configSeq);
+   suggestionConfig=next;
+   state.settings={...state.settings,chatHelpers:suggestionConfig};
+   state.revision++;
+   await route.fulfill({json:{accepted:true,result:{chatHelpers:suggestionConfig,providers:helperProviders,configurationRevision:state.configurationRevision||0}}});
+   await Promise.all(context.pages().map(p=>p.evaluate(nextState=>window.emitFixtureState?.(nextState),snapshot(p)).catch(()=>{})));
+   return;
   }
   if(body.action.startsWith('session.suggestion.')){
    assert.equal(Object.hasOwn(body.args,'regenerate'),false,'Automatic-only wire never sends a regeneration mode');
@@ -166,16 +182,18 @@ try{
  await page.waitForFunction(()=>window.amplifier.getActions().some(row=>row.name==='settings.update'));
  await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsExpanded:['chat-input']}}));
  await expect(page.getByRole('combobox',{name:'Enter / Return key'})).toBeVisible();
- await expect(page.getByLabel('Show suggested messages',{exact:true})).toHaveCount(0);
+ await expect(page.locator('[data-part="chat-helpers-settings"]')).toHaveCount(0);
+ await expect(page.getByLabel('Suggested next messages',{exact:true})).toHaveCount(0);
  await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsExpanded:['advanced']}}));
+ await page.locator('.a-advanced-group summary').filter({hasText:'AI configuration'}).click();
  await expect(page.getByRole('button',{name:/provider configuration/i})).toBeVisible();
  await expect(page.getByRole('button',{name:/suggested messages: host setup/i})).toHaveCount(0);
  await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:null,settingsExpanded:[]}}));
  assert.deepEqual(calls.filter(row=>suggestionCatalog.some(({name})=>name!=='settings.update'&&name===row.action)),[]);
  supportsSuggestions=true;
+ state.settings={...state.settings,chatHelpers:suggestionConfig};
  await page.reload();
  await expect(composer).toBeVisible();
- await expect.poll(()=>calls.filter(row=>row.action==='providers.suggestionModels').length).toBe(1);
  assert.equal(await page.evaluate(()=>window.amplifier.getState().selectedSessionId),null);
  assert.equal(await page.evaluate(()=>window.amplifier.getState().view?.panel??null),null,'Normal chat boot is not masked by a settings panel');
  assert.deepEqual(suggestionActions(),[]);assert.deepEqual(writes(),[]);
@@ -257,50 +275,55 @@ try{
  state.selectedSessionId=null;state.revision++;await page.evaluate(next=>window.emitFixtureState(next),snapshot());
  await page.waitForFunction(()=>window.amplifier.getState().selectedSessionId===null);await expect(composer).toBeVisible();
  assert.equal(await composer.evaluate(node=>node.textContent),'');assert.deepEqual(suggestionActions(),[]);assert.deepEqual(writes(),[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
- await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsSection:'privacy',settingsExpanded:['privacy']}}));
- await expect(page.getByLabel('Show suggested messages',{exact:true})).toHaveCount(0);
- await page.getByRole('button',{name:'Suggested messages & conversation text'}).click();
- await expect(page.getByLabel('Show suggested messages',{exact:true})).toBeVisible();
+ await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsSection:'general',settingsExpanded:['chat-input']}}));
+ const personal=page.getByLabel('Suggested next messages',{exact:true});
+ await expect(personal).toBeVisible();
  await expect(page.getByLabel('Enter / Return key',{exact:true})).toBeVisible();
- await expect(page.getByLabel('Model',{exact:true})).toHaveCount(0);
- const configWrites=calls.filter(row=>row.action==='providers.configureSuggestions').length;
- await page.getByLabel('Show suggested messages',{exact:true}).click();await expect(page.getByLabel('Show suggested messages',{exact:true})).not.toBeChecked();
- await page.getByLabel('Show suggested messages',{exact:true}).click();await expect(page.getByLabel('Show suggested messages',{exact:true})).toBeChecked();
- assert.equal(calls.filter(row=>row.action==='providers.configureSuggestions').length,configWrites,'Configured everyday switch never saves host setup');
+ await expect.poll(()=>calls.filter(row=>row.action==='providers.chatHelpers').length).toBeGreaterThanOrEqual(1);
+ await expect(personal).toBeChecked();
+ await personal.click();await expect(personal).not.toBeChecked();
+ await personal.click();await expect(personal).toBeChecked();
  const peerPage=await context.newPage();await peerPage.goto(origin);
- await expect(peerPage.getByLabel('Show suggested messages',{exact:true})).toBeChecked();
- await peerPage.getByLabel('Show suggested messages',{exact:true}).click();
- await expect(page.getByLabel('Show suggested messages',{exact:true})).not.toBeChecked();
- await peerPage.reload();await expect(peerPage.getByLabel('Show suggested messages',{exact:true})).not.toBeChecked();
+ const peerToggle=peerPage.getByLabel('Suggested next messages',{exact:true});
+ await expect(peerToggle).toBeChecked();
+ await peerToggle.click();
+ await expect(personal).not.toBeChecked();
+ await peerPage.reload();await expect(peerToggle).not.toBeChecked();
  assert.equal(await peerPage.evaluate(()=>localStorage.getItem('amplifier.transcript-suggestions.v2:'+'b'.repeat(64))),'true','Old local ON never promotes to synced ON');
- rejectPreference=true;await peerPage.getByLabel('Show suggested messages',{exact:true}).click();await expect(peerPage.getByRole('alert').filter({hasText:'Fixture synced save rejected'})).toBeVisible();await expect(peerPage.getByLabel('Show suggested messages',{exact:true})).not.toBeChecked();
- rejectPreference=false;await peerPage.getByLabel('Show suggested messages',{exact:true}).click();
- await expect(page.getByLabel('Show suggested messages',{exact:true})).toBeChecked();
+ rejectPreference=true;await peerToggle.click();await expect(peerPage.getByRole('alert').filter({hasText:'Fixture synced save rejected'})).toBeVisible();await expect(peerToggle).not.toBeChecked();
+ rejectPreference=false;await peerToggle.click();
+ await expect(peerToggle).toBeChecked();
  // Hold an ON after capture; another client saves OFF at a newer revision.
- await peerPage.getByLabel('Show suggested messages',{exact:true}).click();
- await expect(page.getByLabel('Show suggested messages',{exact:true})).not.toBeChecked();
- holdPreference=true;const beforeRace=calls.filter(row=>row.action==='settings.update').length;
- await page.getByLabel('Show suggested messages',{exact:true}).click();await expect.poll(()=>heldPreferences.length).toBe(1);
- const captured=heldPreferences[0].body.args.expectedSuggestedMessagesRevision;
- await peerPage.evaluate(revision=>window.amplifier.dispatch('settings.update',{patch:{suggestedMessages:false},expectedSuggestedMessagesRevision:revision}),state.settings.suggestedMessagesRevision);
- assert.ok(state.settings.suggestedMessagesRevision>captured);holdPreference=false;heldPreferences.shift().release();
- await expect(page.getByRole('alert').filter({hasText:'Settings changed. Review the current setting.'})).toBeVisible();
- await expect(page.getByLabel('Show suggested messages',{exact:true})).not.toBeChecked();
- await expect(peerPage.getByLabel('Show suggested messages',{exact:true})).not.toBeChecked();
+ await peerToggle.click();
+ await expect(peerToggle).not.toBeChecked();
+ holdPreference=true;const beforeRace=calls.filter(row=>row.action==='providers.configureChatHelpers').length;
+ await personal.click();await expect.poll(()=>heldPreferences.length).toBe(1);
+ const captured=heldPreferences[0].body.args.expectedRevision;
+ await peerPage.evaluate(revision=>window.amplifier.dispatch('providers.configureChatHelpers',{suggestedMessages:false,expectedRevision:revision,scope:'global',configurationTarget:{kind:'global'}}),suggestionConfig.revision);
+ assert.notEqual(suggestionConfig.revision,captured);holdPreference=false;heldPreferences.shift().release();
+ await expect(page.getByRole('alert').filter({hasText:'Chat helper settings changed elsewhere.'})).toBeVisible();
+ await expect(personal).not.toBeChecked();
+ await expect(peerToggle).not.toBeChecked();
  await page.clock.fastForward(5000);
- assert.equal(calls.filter(row=>row.action==='settings.update').length,beforeRace+2,'No stale-ON retry during the bounded five-second observation');
- await page.reload();await expect(page.getByLabel('Show suggested messages',{exact:true})).not.toBeChecked();
- assert.equal(calls.filter(row=>row.action==='settings.update').length,beforeRace+2,'Reload does not replay stale ON');
- await page.getByLabel('Show suggested messages',{exact:true}).click();await expect(peerPage.getByLabel('Show suggested messages',{exact:true})).toBeChecked();
+ assert.equal(calls.filter(row=>row.action==='providers.configureChatHelpers').length,beforeRace+2,'No stale-ON retry during the bounded five-second observation');
+ await page.reload();await expect(personal).not.toBeChecked();
+ assert.equal(calls.filter(row=>row.action==='providers.configureChatHelpers').length,beforeRace+2,'Reload does not replay stale ON');
+ await personal.click();await expect(peerToggle).toBeChecked();
  report.staleOnRace={capturedRevision:captured,offWon:true,noRetryWithinMs:5000,reloadOff:true,reloadNoReplay:true};
  await peerPage.close();await page.bringToFront();
- await page.getByRole('button',{name:'Advanced settings',exact:true}).click();
- const model=page.getByRole('combobox',{name:'Model',exact:true});
- await expect(model).toBeVisible();await expect(model.locator('option[value="haiku-fixture"]')).toHaveCount(1);
- assert.equal((await model.locator('option').allTextContents()).length,5,'Four host-catalog options plus placeholder');
- await page.getByText('More options',{exact:true}).click();
- await expect(page.getByLabel('Suggestion reasoning effort')).toHaveValue('low');
- await expect(page.getByRole('textbox',{name:'Instruction for suggested messages'})).not.toBeVisible();
+ // Helper model popover and Advanced disclosure live directly inside Chat helpers.
+ const helperTrigger=page.locator('.a-helper-model-trigger');
+ await expect(helperTrigger).toBeVisible();
+ await helperTrigger.click();
+ const helperDialog=page.getByRole('dialog',{name:'Helper model',exact:true});
+ await expect(helperDialog).toBeVisible();
+ await expect(helperDialog.getByRole('combobox',{name:'Connection',exact:true})).toBeVisible();
+ await helperDialog.getByRole('button',{name:'Close helper model selector',exact:true}).click();
+ await expect(helperDialog).toHaveCount(0);
+ const helpersAdvanced=page.locator('.a-chat-helpers-advanced');
+ await helpersAdvanced.locator('summary').click();
+ await expect(page.getByLabel('Helper reasoning effort')).toHaveValue('low');
+ await expect(page.getByRole('textbox',{name:'Custom suggestion instruction'})).toBeVisible();
  assert.equal(calls.filter(row=>row.action==='providers.models').length,0,'Matching complete host projection needs no redundant discovery');
  assert.deepEqual(suggestionActions(),[]);assert.deepEqual(writes(),[]);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
  state.sessions=[{id:'one',title:'Synthetic response',sessionKind:'root',workspace:'/fixture',workspaceId:'project',status:'idle',historyManaged:true,historyLoaded:true,messages:[{id:'a',role:'assistant',text:'Complete.'}],workers:[]}];
@@ -368,85 +391,44 @@ try{
  await expect(page.getByRole('button',{name:/^(Suggest next message|Generate another suggestion)$/})).toHaveCount(0);
  assert.ok(suggestionActions().filter(row=>row.action==='session.suggestion.request').every(row=>Object.keys(row.args).sort().join(',')==='expectedLastMessageId,requestId,sessionId'));
  // Consumer configuration outcomes use the real retained Settings owner.
- await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsSection:'setup',settingsExpanded:['chat-input']}}));
- const personal=page.getByLabel('Show suggested messages',{exact:true});await personal.click();await expect(personal).not.toBeChecked();
- suggestionConfig={...suggestionConfig,enabled:false};state.configurationRevision=(state.configurationRevision||0)+1;state.revision++;
- await page.evaluate(next=>window.emitFixtureState(next),snapshot());await expect(personal).toHaveCount(0);
- const startSetup=page.getByRole('button',{name:'Set up suggested messages',exact:true});
- await startSetup.click();await expect(personal).toHaveCount(0);await expect(page.getByRole('group',{name:'Set up suggested messages'})).toBeVisible();
- const beforeSetup=calls.filter(row=>row.action==='providers.configureSuggestions').length;
- await page.getByRole('button',{name:'Cancel setup',exact:true}).click();assert.equal(calls.filter(row=>row.action==='providers.configureSuggestions').length,beforeSetup);
- await startSetup.click();const compactSetup=page.getByRole('group',{name:'Set up suggested messages'});
- await compactSetup.getByLabel('Model',{exact:true}).selectOption('haiku-fixture');
- async function verifyDraftOnTabReturn(field,value,saveButton){
-  const before=suggestionCalls().length;
-  holdCatalog=true;
-  await page.clock.fastForward(1100);
-  await page.evaluate(()=>{
-   Object.defineProperty(document,'hidden',{configurable:true,value:true});
-   document.dispatchEvent(new Event('visibilitychange'));
-   delete document.hidden;
-   document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await expect.poll(()=>!!heldCatalog).toBe(true);
-  await expect(saveButton).toBeDisabled();
-  await expect(field).toHaveValue(value);
-  assert.equal(suggestionCalls().length,before,'Verification cannot read or save suggestion settings or start model work');
-  holdCatalog=false;await heldCatalog.fulfill({json:catalogResponse()});heldCatalog=null;
-  await expect(saveButton).toBeEnabled();
-  await expect(field).toHaveValue(value);
- }
- await verifyDraftOnTabReturn(compactSetup.getByLabel('Model',{exact:true}),'haiku-fixture',
-  compactSetup.getByRole('button',{name:'Save setup and enable',exact:true}));
+ await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsSection:'general',settingsExpanded:['chat-input']}}));
+ await expect(personal).toBeVisible();
+ const advancedDisclosure=page.locator('.a-chat-helpers-advanced');
+ if(!await advancedDisclosure.evaluate(node=>node.open))await advancedDisclosure.locator('summary').click();
+ const instruction=page.getByRole('textbox',{name:'Custom suggestion instruction'});
+ await instruction.fill('Consumer custom instruction.');
  rejectSetup=true;
- await compactSetup.getByRole('button',{name:'Save setup and enable',exact:true}).click();await expect(page.getByRole('alert').filter({hasText:'Fixture setup rejected'})).toBeVisible();await expect(personal).toHaveCount(0);
- rejectSetup=false;await compactSetup.getByRole('button',{name:'Save setup and enable',exact:true}).click();await expect(personal).toBeChecked();await expect(compactSetup).toHaveCount(0);
- const setupArgs=calls.filter(row=>row.action==='providers.configureSuggestions').at(-1).args;
- assert.equal(setupArgs.enabled,true);assert.equal(setupArgs.model,'haiku-fixture');assert.equal(setupArgs.effort,null);assert.equal(setupArgs.transcriptMode,undefined);assert.equal(setupArgs.prompt,undefined);assert.deepEqual(setupArgs.configurationTarget,{kind:'global'});
- await page.getByRole('button',{name:'Advanced settings',exact:true}).click();
- await page.getByText('Custom instruction',{exact:true}).click();
- const instruction=page.getByRole('textbox',{name:'Instruction for suggested messages'});await instruction.fill('Consumer custom instruction.');
- await page.getByRole('button',{name:'Save instruction',exact:true}).click();await expect(page.getByText('Custom active',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Restore default',exact:true}).click();await expect(instruction).toHaveValue('Default fixture instruction.');
- assert.equal(suggestionConfig.prompt,'Consumer custom instruction.','Restore default stages; it never silently saves');
- await page.getByRole('button',{name:'Discard instruction changes'}).click();await expect(instruction).toHaveValue('Consumer custom instruction.');
- await instruction.fill('Unsaved instruction remains private.');
- await verifyDraftOnTabReturn(instruction,'Unsaved instruction remains private.',page.getByRole('button',{name:'Save instruction',exact:true}));
- await page.getByRole('button',{name:'Close panel',exact:true}).click();await expect(page.getByRole('alertdialog',{name:'Unsaved settings changes'})).toBeVisible();
- await page.getByRole('button',{name:'Review and save',exact:true}).click();await expect(instruction).toBeFocused();await expect(instruction).toHaveValue('Unsaved instruction remains private.');
- await page.getByRole('button',{name:'Discard instruction changes'}).click();
- await page.setViewportSize({width:390,height:844});
- await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsSection:'setup',settingsExpanded:['chat-input']}}));
- await expect(personal).toBeVisible();assert.ok(await page.locator('[data-part="settings-experience"]').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
- await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsSection:'setup',settingsExpanded:['advanced']}}));
- await expect(page.getByRole('textbox',{name:'Instruction for suggested messages'})).not.toBeVisible();
- await page.getByRole('button',{name:'AI configuration',exact:false}).click();await expect(page.getByRole('combobox',{name:'Model',exact:true})).toBeVisible();
- assert.equal(await page.locator('[data-part="suggestion-host-setup"]').count(),1,'Both entry links share one retained host setup editor');
+ await page.getByRole('button',{name:'Save instruction',exact:true}).click();
+ await expect(page.getByRole('alert').filter({hasText:'Fixture setup rejected'})).toBeVisible();
+ await expect(instruction).toHaveValue('Consumer custom instruction.');
+ rejectSetup=false;
+ await page.getByRole('button',{name:'Save instruction',exact:true}).click();
+ await expect(page.getByText('Instruction saved.',{exact:true})).toBeVisible();
+ const setupArgs=calls.filter(row=>row.action==='providers.configureChatHelpers').at(-1).args;
+ assert.equal(setupArgs.suggestionPrompt,'Consumer custom instruction.');
+ assert.deepEqual(setupArgs.configurationTarget,{kind:'global'});
+ await page.getByRole('button',{name:'Reset to default',exact:true}).click();
+ await expect(page.getByText('Reset to default instruction.',{exact:true})).toBeVisible();
+ await expect(instruction).toHaveValue('');
  report.settingsGeometry=[];
  for(const sample of [{name:'desktop',width:1280,font:14},{name:'narrow',width:390,font:14},{name:'narrow-200pct',width:390,font:28}]){
   await page.setViewportSize({width:sample.width,height:900});
-  for(const destination of ['chat-input','suggestion-advanced']){
-   await page.evaluate(destination=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsExpanded:[destination]}}),destination);
-   const content=page.locator('.a-settings-page-content:visible');await expect(content).toBeVisible();
-   await content.evaluate(node=>{for(const details of node.querySelectorAll('details'))details.open=false});
-   if(sample.font===28)await content.evaluate(node=>{for(const el of [node,...node.querySelectorAll('p,label,select,summary,button,input,textarea,h4')]){el.dataset.syntheticFontStyle=el.getAttribute('style')||'';el.style.setProperty('font-size','28px','important')}});
-   if(destination==='suggestion-advanced'){
-    await expect(content.getByRole('searchbox')).toHaveCount(0);
-    await expect(content.getByRole('button',{name:'Enter an exact model ID',exact:true})).not.toBeVisible();
-   }
-   await page.screenshot({path:output+'/'+sample.name+'-'+destination+'.png'});
-   if(destination==='suggestion-advanced')await content.getByText('More options',{exact:true}).click();
-   const geometry=await content.evaluate(node=>{
-    const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom}};
-    return {content:rect(node),client:node.clientWidth,scroll:node.scrollWidth,fields:[...node.querySelectorAll('.a-suggestion-field')].filter(el=>el.getClientRects().length).map(field=>({field:rect(field),label:rect(field.querySelector('label')),control:rect(field.querySelector('select,input,.a-model-select')),gap:getComputedStyle(field).rowGap})),selectFonts:[...node.querySelectorAll('select')].filter(el=>el.getClientRects().length).map(el=>parseFloat(getComputedStyle(el).fontSize))};
-   });
-   assert.ok(geometry.scroll<=geometry.client+2,JSON.stringify({sample:sample.name,destination,geometry}));
-   for(const row of geometry.fields){const {label,control}=row;assert.ok(label.bottom<=control.y+1||label.right<=control.x+1,'Labels and controls do not overlap');assert.ok(control.right<=geometry.content.right+2)}
-   if(sample.font===28)assert.ok(geometry.selectFonts.every(size=>size>=28),'Controls respect enlarged font');
-   if(destination==='suggestion-advanced')await page.screenshot({path:output+'/'+sample.name+'-'+destination+'-expanded.png'});
-   report.settingsGeometry.push({sample:sample.name,destination,...geometry});
-   if(sample.font===28)await content.evaluate(node=>{for(const el of [node,...node.querySelectorAll('[data-synthetic-font-style]')]){el.setAttribute('style',el.dataset.syntheticFontStyle||'');delete el.dataset.syntheticFontStyle}});
-  }
+  await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsExpanded:['chat-input']}}));
+  const content=page.locator('.a-settings-page-content:visible');await expect(content).toBeVisible();
+  await content.evaluate(node=>{for(const details of node.querySelectorAll('details'))details.open=false});
+  if(sample.font===28)await content.evaluate(node=>{for(const el of [node,...node.querySelectorAll('p,label,select,summary,button,input,textarea,h4')]){el.dataset.syntheticFontStyle=el.getAttribute('style')||'';el.style.setProperty('font-size','28px','important')}});
+  await page.screenshot({path:output+'/'+sample.name+'-chat-input.png'});
+  await content.locator('.a-chat-helpers-advanced summary').click();
+  const geometry=await content.evaluate(node=>{
+   const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom}};
+   return {content:rect(node),client:node.clientWidth,scroll:node.scrollWidth,fields:[...node.querySelectorAll('.a-suggestion-field')].filter(el=>el.getClientRects().length).map(field=>({field:rect(field),label:rect(field.querySelector('label')),control:rect(field.querySelector('select,input,.a-model-select')),gap:getComputedStyle(field).rowGap})),selectFonts:[...node.querySelectorAll('select')].filter(el=>el.getClientRects().length).map(el=>parseFloat(getComputedStyle(el).fontSize))};
+  });
+  assert.ok(geometry.scroll<=geometry.client+2,JSON.stringify({sample:sample.name,destination:'chat-input',geometry}));
+  for(const row of geometry.fields){const {label,control}=row;assert.ok(label.bottom<=control.y+1||label.right<=control.x+1,'Labels and controls do not overlap');assert.ok(control.right<=geometry.content.right+2)}
+  if(sample.font===28)assert.ok(geometry.selectFonts.every(size=>size>=28),'Controls respect enlarged font');
+  await page.screenshot({path:output+'/'+sample.name+'-chat-input-expanded.png'});
+  report.settingsGeometry.push({sample:sample.name,destination:'chat-input',...geometry});
+  if(sample.font===28)await content.evaluate(node=>{for(const el of [node,...node.querySelectorAll('[data-synthetic-font-style]')]){el.setAttribute('style',el.dataset.syntheticFontStyle||'');delete el.dataset.syntheticFontStyle}});
  }
  await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:null}}));
  // The same compiled App must retain main's chat picker, not the suggestion
@@ -495,17 +477,15 @@ try{
   assert.equal(await composer.evaluate(node=>node.textContent),'');assert.equal(state.canvas.content,'Fixed synthetic canvas document');
  }
  await page.setViewportSize({width:1280,height:900});
- await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsExpanded:['suggestion-advanced']}}));
- const disclosure=page.locator('[data-part="suggestion-prompt-settings"] details');
+ await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsExpanded:['chat-input']}}));
+ const disclosure=page.locator('.a-chat-helpers-advanced');
  if(!await disclosure.evaluate(node=>node.open))await disclosure.locator('summary').click();
  await instruction.fill('Private draft from the previous owner');
- await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'settings',settingsExpanded:['chat-input']}}));
- await expect(page.locator('[data-part="suggestion-prompt-settings"] textarea')).toHaveValue('Private draft from the previous owner');
  const beforeReplacement=suggestionCalls().length;
- holdCatalog=true;supportsSuggestions=false;historyScope='c'.repeat(64);state.revision++;
+ holdCatalog=true;supportsSuggestions=false;historyScope='c'.repeat(64);delete state.settings.chatHelpers;state.revision++;
  await page.evaluate(next=>window.emitFixtureState(next),snapshot());
  await expect.poll(()=>!!heldCatalog).toBe(true);
- const suggestionEditors=page.locator('[data-part="suggestion-settings"], [data-part="suggestion-prompt-settings"], [data-part="suggestion-host-setup"]');
+ const suggestionEditors=page.locator('[data-part="chat-helpers-settings"]');
  await expect(suggestionEditors).toHaveCount(0);
  holdCatalog=false;await heldCatalog.fulfill({json:catalogResponse()});heldCatalog=null;
  await page.waitForFunction(()=>window.amplifier.getActions().some(row=>row.name==='settings.update'));

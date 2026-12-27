@@ -42,7 +42,9 @@ export async function openSettingsSection(page,id,options={}){
 }
 export async function openSettingsPage(page,destination,options={}){
  if(destination==='overview')destination='ai-connections';
- const section=settingsSections.find(section=>section.pages.some(([id])=>id===destination));
+ if(!settingsSections.some(section=>section.pages.some(([id])=>id===destination)))throw new Error('Unknown settings test destination: '+destination);
+ const root=settingsParent(destination)||destination;
+ const section=settingsSections.find(section=>section.pages.some(([id])=>id===root));
  if(!section)throw new Error('Unknown settings test destination: '+destination);
  const activate=options.activate||click;
  await openSettingsSection(page,section.id,options);

@@ -74,20 +74,26 @@ try{
   });
   try{
    await page.goto(origin);
-   const picker=page.locator('.a-computer-picker'),composer=page.getByRole('textbox',{name:'Message Amplifier'}),dialog=page.getByRole('dialog',{name:'Where should I work?'});
-   await expect(picker).toBeVisible();await expect(page.getByRole('button',{name:'Browser & computer',exact:true})).toHaveCount(0);
+   const picker=page.getByRole('button',{name:'Add attachments',exact:true}),addMenu=page.getByRole('dialog',{name:'Add to your message',exact:true}),chooseComputer=addMenu.getByRole('button',{name:'Choose computer\u2026',exact:true});
+   const composer=page.getByRole('textbox',{name:'Message Amplifier'}),dialog=page.getByRole('dialog',{name:'Where should I work?'});
+   await expect(picker).toBeVisible();await expect(page.locator('.a-computer-picker')).toHaveCount(0);await expect(page.getByRole('button',{name:'Browser & computer',exact:true})).toHaveCount(0);
    const tabTo=async target=>{for(let i=0;i<80;i++){if(await target.evaluate(n=>n===document.activeElement))return;await page.keyboard.press('Tab')}assert.fail('Tab did not reach target')};
+   const openChooser=async()=>{
+    await picker.focus();await page.keyboard.press('Enter');await expect(addMenu).toBeVisible();
+    await expect(chooseComputer).toBeVisible();await tabTo(chooseComputer);await page.keyboard.press('Enter');
+    await expect(addMenu).toHaveCount(0);await expect(dialog).toBeVisible();
+   };
    // Determine the real composer's next tab target before the dialog exists.
    await picker.focus();await page.keyboard.press('Tab');const next=await page.evaluateHandle(()=>document.activeElement);assert.ok(await next.evaluate(n=>n.tagName!=='BODY'));
    for(const closeKey of ['Enter','Escape']){
-    await picker.focus();await page.keyboard.press('Enter');await expect(dialog).toBeVisible();await expect(dialog.getByRole('button',{name:'Close computer chooser'})).toBeFocused();
+    await openChooser();await expect(dialog.getByRole('button',{name:'Close computer chooser'})).toBeFocused();
     await page.keyboard.press(closeKey);await expect(dialog).toHaveCount(0);await expect(picker).toBeFocused();
     const outline=await picker.evaluate(n=>{const s=getComputedStyle(n),r=n.getBoundingClientRect();return {visible:n.matches(':focus-visible'),style:s.outlineStyle,width:parseFloat(s.outlineWidth),hit:n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}});
     assert.ok(outline.visible&&outline.style!=='none'&&outline.width>0&&outline.hit);
     await page.keyboard.press('Tab');assert.ok(await next.evaluate(n=>n===document.activeElement),'Next Tab stays in the actual composer order');
     assert.equal(await readComposerDraft(composer),draft);report.cases.push({width,name:'picker-close-'+closeKey,outline});
    }
-   await picker.focus();await page.keyboard.press('Enter');await expect(dialog).toBeVisible();
+   await openChooser();
    const windows=dialog.getByRole('button',{name:'Choose a window or tab'});await tabTo(windows);await page.keyboard.press('Enter');await expect.poll(()=>!!targetsRelease).toBe(true);
    await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await composer.focus();targetsRelease();targetsRelease=null;
    await expect(composer).toBeFocused();await expect(page.getByRole('button',{name:'Late tab'})).toHaveCount(0);assert.equal(await readComposerDraft(composer),draft);report.cases.push({width,name:'late-target-read-does-not-steal-newer-focus'});

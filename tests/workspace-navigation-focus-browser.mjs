@@ -243,6 +243,7 @@ async function journey(row,theme){
   page.on('response',r=>{if(r.status()>=400)row.httpErrors.push({path:new URL(r.url()).pathname,status:r.status()})});
   await page.goto(fixture.origin);
   const get=name=>page.getByRole('button',{name,exact:true});
+  const tab=name=>page.getByRole('tab',{name,exact:true});
   const heading=name=>page.getByRole('heading',{name,level:1,exact:true});
   const reach=async loc=>{
    await expect(loc).toBeVisible();
@@ -253,6 +254,24 @@ async function journey(row,theme){
    assert.fail('Not reachable using native Tab: '+loc);
   };
   const activate=async (loc,key='Enter')=>{await reach(loc);assert.ok(visibleFocus(await active(page)),String(loc));await page.keyboard.press(key)};
+  const selectTab=async name=>{
+   const target=tab(name);
+   await expect(target).toBeVisible();
+   const activeTab=page.locator('[role="tablist"][aria-label="Workspace sections"] [role="tab"][tabindex="0"]');
+   await reach(activeTab);
+   assert.ok(visibleFocus(await active(page)),'Active workspace tab has visible focus');
+   if(await target.evaluate(el=>el===document.activeElement))return;
+   if(name==='Chats'){await page.keyboard.press('Home');await expect(target).toBeFocused();return}
+   const names=await page.locator('[role="tablist"][aria-label="Workspace sections"] [role="tab"]').allInnerTexts();
+   const from=names.indexOf(await activeTab.innerText()),to=names.indexOf(name);
+   if(to===names.length-1){await page.keyboard.press('End');await expect(target).toBeFocused();return}
+   const key=to>=0&&from>=0&&to<from?'ArrowLeft':'ArrowRight';
+   for(let i=0;i<6;i++){
+    if(await target.evaluate(el=>el===document.activeElement))return;
+    await page.keyboard.press(key);
+   }
+   assert.fail(key+' did not reach workspace tab: '+name);
+  };
   const record=async (id,target,next,settled=async()=>{})=>{
    const step={id,beforeTab:await active(page)};row.steps.push(step);
    if(baseline&&target===null)assert.equal(step.beforeTab.tag,'BODY',id);
@@ -280,7 +299,7 @@ async function journey(row,theme){
    const refreshError='Could not refresh external resource records. Access to these records was denied. Showing the last loaded records. Select “Refresh resource records” to try again.';
    const openDetails=async(workspaceId,path)=>{
     update({view:{...state.view,workSurface:'workspace',workWorkspaceId:workspaceId,workWorkspaceTab:'details'}});
-    await seen();await expect(get('Settings')).toHaveAttribute('aria-selected','true');
+    await seen();await expect(tab('Settings')).toHaveAttribute('aria-selected','true');
     await expect(page.locator('.a-work-details code')).toHaveText(path);
    };
    const releaseResource=async records=>{
@@ -334,7 +353,7 @@ async function journey(row,theme){
    const recoveredFocus=await active(page);assert.ok(visibleFocus(recoveredFocus));
    await expect(note).toHaveValue('Synthetic unsaved resource note');
    update({view:{...state.view,workWorkspaceTab:'chats'}});
-   await expect(get('Chats')).toHaveAttribute('aria-selected','true');await seen();
+   await expect(tab('Chats')).toHaveAttribute('aria-selected','true');await seen();
    await expect(resources).toHaveCount(0);
    await openDetails('north',north);
    await expect(note).toHaveValue('Synthetic unsaved resource note');
@@ -364,20 +383,20 @@ async function journey(row,theme){
   const open=get('Open chats in '+north),other=get('Open chats in '+south);
   try{await expect(other).toBeVisible()}catch(error){row.pageText=await page.locator('.a-work-browser-host').ariaSnapshot();throw error}
   await activate(open);
-  await expect(heading('Audit Project')).toBeVisible();await expect(get('Chats')).toHaveAttribute('aria-selected','true');
+  await expect(heading('Audit Project')).toBeVisible();await expect(tab('Chats')).toHaveAttribute('aria-selected','true');
   await seen();
   assert.equal((await projection()).view.workWorkspaceId,'north');
   await record('workspace-entry',baseline?null:'Audit Project','Chats');
   const filesRegion=page.getByRole('region',{name:'Workspace files',exact:true});
-  const parent=get('Parent folder'),folder=get('child'),inside=get('Copy path for inside.txt'),rootFile=get('north-only.txt');
+  const parent=get('Parent folder'),folder=get('child'),inside=get('Copy path for inside.txt'),rootFile=get('north-only.txt Read-only preview');
   const path=value=>filesRegion.locator('code').filter({hasText:value});
-  await activate(get('Files'),'Space');await expect(rootFile).toBeVisible();await expect(rootFile).toBeDisabled();
-  await expect(parent).toBeDisabled();await expect(path(north)).toHaveText(north);await expect(get('south-only.txt')).toHaveCount(0);
-  await record('files-tab','Files','Settings');
+  await selectTab('Files');await expect(rootFile).toBeVisible();await expect(rootFile).toBeEnabled();
+  await expect(parent).toBeDisabled();await expect(path(north)).toHaveText(north);await expect(get('south-only.txt Read-only preview')).toHaveCount(0);
+  await record('files-tab','Files',null);
   heldPath=child;
   await activate(folder);
   await expect(path(child)).toHaveText(child);await expect.poll(()=>!!heldReply).toBe(true);
-  await record('folder-open',baseline?null:child,'Copy path for inside.txt',async()=>{
+  await record('folder-open',baseline?null:child,'inside.txt\nRead-only preview',async()=>{
    const release=heldReply;heldReply=null;await release();await expect(inside).toBeVisible();await seen();
   });
   await expect(parent).toBeEnabled();
@@ -395,15 +414,17 @@ async function journey(row,theme){
   });
   assert.deepEqual(row.listings,[north,child,deep,child,north]);
   await page.keyboard.press('Shift+Tab');
+  if(await page.evaluate(()=>document.activeElement?.getAttribute('role')==='tabpanel'))await page.keyboard.press('Shift+Tab');
   row.reverse=await active(page);
-  assert.equal(row.reverse.name,'Settings','Reverse Tab leaves file content without a trap');
-  await activate(get('Chats'));
-  await expect(get('Chats')).toHaveAttribute('aria-selected','true');
-  await record('chats-tab','Chats','Files');
-  update({});await seen();await expect(get('Files')).toBeFocused();
+  assert.equal(row.reverse.name,'Files','Reverse Tab leaves file content without a trap');
+  await selectTab('Chats');
+  await expect(tab('Chats')).toHaveAttribute('aria-selected','true');
+  await record('chats-tab','Chats',null);
+  const afterChatsTab=await active(page);
+  update({});await seen();assert.equal((await active(page)).name,afterChatsTab.name,'Passive refresh preserves focus');
   row.passiveRefresh=await active(page);
   if(!baseline){
-   const details=get('Settings'),chats=get('Chats'),readiness=page.getByRole('region',{name:'Workspace readiness'});
+   const details=tab('Settings'),chats=tab('Chats'),readiness=page.getByRole('region',{name:'Workspace readiness'});
    const tabs=page.getByRole('tablist',{name:'Workspace sections',exact:true});
    await expect(tabs.getByRole('tab')).toHaveCount(3);
    await expect(tabs.getByRole('tab',{name:'Work',exact:true})).toHaveCount(0);
@@ -416,14 +437,14 @@ async function journey(row,theme){
     assert.ok(tabsBefore&&after&&['x','y','width','height'].every(key=>Math.abs(tabsBefore[key]-after[key])<1),
      JSON.stringify({before:tabsBefore,after}));
    }
-   async function readDetails(path,key){
-    await activate(details,key);await expect(details).toHaveAttribute('aria-selected','true');
+   async function readDetails(path){
+    await selectTab('Settings');await expect(details).toHaveAttribute('aria-selected','true');
     await expect(page.locator('.a-work-details code')).toHaveText(path);await seen();
     await expect(page.getByRole('region',{name:'Workspace resources'})).toContainText('No external resources recorded.');
     return active(page);
    }
    async function returnToChats(label){
-    await activate(chats);await expect(chats).toHaveAttribute('aria-selected','true');await seen();
+    await selectTab('Chats');await expect(chats).toHaveAttribute('aria-selected','true');await seen();
     await expect(chats).toBeFocused();
     const focus=await active(page);
     assert.ok(visibleFocus(focus),JSON.stringify(focus));
@@ -431,7 +452,7 @@ async function journey(row,theme){
     assert.deepEqual(preserved(await projection()),before);
     (row.chatsReturns??={})[label]={focus,selectionAndDraftPreserved:true};
    }
-   row.populatedDetails=await readDetails(north,'Enter');
+   row.populatedDetails=await readDetails(north);
    assert.equal(row.populatedDetails.name,'Settings');
    assert.equal(row.populatedDetails.focusVisible,true);
    if(detailsBaseline){
@@ -455,29 +476,30 @@ async function journey(row,theme){
    await expect(readiness).toContainText('fixture-9.txt: created');
    await expect(get('Inspect retained imports')).toBeEnabled();
    await expect(get('Retry unfinished setup')).toBeEnabled();
-   await page.keyboard.press('Shift+Tab');
+   await page.keyboard.press('ArrowLeft');
    row.detailsReverse=await active(page);
    assert.equal(row.detailsReverse.name,'Files');assert.ok(visibleFocus(row.detailsReverse));
-   await page.keyboard.press('Tab');await expect(details).toBeFocused();
+   await page.keyboard.press('ArrowRight');await expect(details).toBeFocused();
    await page.keyboard.press('Tab');
+   if(await page.evaluate(()=>document.activeElement?.getAttribute('role')==='tabpanel'))await page.keyboard.press('Tab');
    row.detailsForward=await active(page);
    assert.equal(row.detailsForward.name,'Copy folder');assert.ok(visibleFocus(row.detailsForward));
    await returnToChats('populated');
    const work=page.getByRole('region',{name:'Shared work'});
    if(!detailsBaseline){await expect(detailsPanel).toHaveCount(0);await assertStableTabs()}
    update({view:{...state.view,workWorkspaceTab:'work'}});await seen();
-   await activate(get('Work'));await expect(work).toContainText(workRecord.title);await seen();
+   await selectTab('Work');await expect(work).toContainText(workRecord.title);await seen();
    if(!detailsBaseline){
     await expect(detailsPanel).toHaveCount(0);await assertStableTabs();
-    await activate(get('Files'));await expect(filesRegion).toContainText('north-only.txt');await seen();
+    await selectTab('Files');await expect(filesRegion).toContainText('north-only.txt');await seen();
     await expect(detailsPanel).toHaveCount(0);await assertStableTabs();
    }
-   await activate(chats);await expect(chats).toHaveAttribute('aria-selected','true');await seen();
+   await selectTab('Chats');await expect(chats).toHaveAttribute('aria-selected','true');await seen();
    if(!await all.isVisible())await activate(get('Open navigation'));
    await activate(all);await expect(other).toBeVisible();await activate(other);
    await expect(chats).toHaveAttribute('aria-selected','true');await seen();
    assert.equal((await projection()).view.workWorkspaceId,'south');
-   row.emptyDetails=await readDetails(south,'Space');
+   row.emptyDetails=await readDetails(south);
    assert.equal(row.emptyDetails.name,'Settings');
    if(!detailsBaseline)assert.ok(visibleFocus(row.emptyDetails),JSON.stringify(row.emptyDetails));
    if(theme)await verifyAppearance(page,row,theme,'emptyDetails');
@@ -486,9 +508,9 @@ async function journey(row,theme){
    await expect(page.getByText('No saved chats in this workspace yet.',{exact:true})).toBeVisible();
    await returnToChats('empty');
    update({view:{...state.view,workWorkspaceTab:'work'}});await seen();
-   await activate(get('Work'));await expect(work).toContainText('No matching recorded work.');
+   await selectTab('Work');await expect(work).toContainText('No matching recorded work.');
    await expect(work).not.toContainText(workRecord.title);await expect(get('Next work')).toBeDisabled();await seen();
-   await activate(chats);await expect(chats).toHaveAttribute('aria-selected','true');await seen();
+   await selectTab('Chats');await expect(chats).toHaveAttribute('aria-selected','true');await seen();
    const scroller=page.locator('.a-work-browser');
    const readingTop=()=>scroller.evaluate(el=>el.scrollTop);
    const revealCount=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(window.testDetailsReveals)))));
@@ -509,17 +531,15 @@ async function journey(row,theme){
     addedReveals:await revealCount()-initialReveals};
    assert.equal(row.pointerDetails.addedReveals,0);
    await returnPassively();
-   // Deliberately leave keyboard focus on Details, but let the projection open
-   // it. Focus-visible on its own must not be mistaken for activation intent.
-   await page.keyboard.press('Shift+Tab');
-   await reach(details);
+   // Keep keyboard focus on Chats while the projection opens Settings passively:
+   // passive projection changes must not emit view.update or reveal scrolls.
+   await reach(chats);
    assert.ok(visibleFocus(await active(page)));
    const writesBefore=row.actions.filter(a=>a.action==='view.update').length;
    update({view:{...state.view,workWorkspaceTab:'details'}});
    await detailState();
    row.passiveDetails={readingTop:await readingTop(),focus:await active(page),addedReveals:await revealCount()-initialReveals};
    assert.equal(row.passiveDetails.addedReveals,0);
-   assert.equal(row.passiveDetails.focus.name,'Settings');assert.equal(row.passiveDetails.focus.focusVisible,true);
    assert.equal(row.actions.filter(a=>a.action==='view.update').length,writesBefore);
    await returnPassively();
    // Shift focus before the app's post-layout frame, even though the Details
@@ -530,7 +550,7 @@ async function journey(row,theme){
      button.focus({preventScroll:true});
     });
    },{once:true,capture:true}));
-   await reach(details);await page.keyboard.press('Enter');await detailState();
+   await selectTab('Settings');await detailState();
    row.supersededDetails={focus:await active(page),addedReveals:await revealCount()-initialReveals};
    assert.equal(row.supersededDetails.focus.name,'Settings');
    assert.equal(row.supersededDetails.addedReveals,0);
@@ -558,12 +578,12 @@ async function journey(row,theme){
    await expect(heading('Audit Project')).not.toBeFocused();
 
    // A delayed listing is presentation data only, not a second focus event.
-   await activate(get('Files'));
+   await selectTab('Files');
    await expect(folder).toBeVisible();
    heldPath=child;await activate(folder);await expect.poll(()=>!!heldReply).toBe(true);
-   await activate(get('Chats'));await expect(get('Chats')).toHaveAttribute('aria-selected','true');
+   await selectTab('Chats');await expect(tab('Chats')).toHaveAttribute('aria-selected','true');
    const release=heldReply;heldReply=null;await release();await seen();
-   await expect(filesRegion).toHaveCount(0);await expect(get('Chats')).toBeFocused();
+   await expect(filesRegion).toHaveCount(0);await expect(tab('Chats')).toBeFocused();
    row.lateListingAfterChats=await active(page);
    update({view:{...state.view,workSurface:'chat',workWorkspaceId:null}});
    await expect(composer).toHaveText(draft);await seen();

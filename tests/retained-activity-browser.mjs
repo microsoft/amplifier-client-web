@@ -8,10 +8,10 @@ import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.
 
 const artifacts=process.env.AMPLIFIER_TEST_ARTIFACTS||'output/retained-activity';
 const answer={kind:'attention',label:'Answer requested'},working={kind:'working',label:'Working'};
-const rows=Array.from({length:24},(_,i)=>({id:i===10?'a':'pin-'+i,title:i===10?'Question owner':'Pinned '+i,
- sessionKind:'root',workspaceId:'project',workspace:'/fixture',status:'working',activity:i===10?answer:working,
+const rows=Array.from({length:24},(_,i)=>({id:i===18?'a':'pin-'+i,title:i===18?'Question owner':'Pinned '+i,
+ sessionKind:'root',workspaceId:'project',workspace:'/fixture',status:'working',activity:i===18?answer:working,
  historyManaged:true,historyLoaded:true,messages:[],recentActivityAt:1000}));
-const a=rows[10],b={...a,id:'b',title:'Selected chat',activity:working};
+const a=rows[18],b={...a,id:'b',title:'Selected chat',activity:working};
 let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},
  view:{navPinned:true,navExpanded:true,navWidth:240,navAge:'all',navMode:'browse',workSurface:'chat'},
  sessions:[...rows,b],selectedSessionId:'a',selectedWorkspaceId:'project',

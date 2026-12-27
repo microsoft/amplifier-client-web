@@ -403,13 +403,13 @@ export function createChatScroll(pane,following={current:true},optionsOrOnAway={
     const saved=positions.get(id);
     if(sendingPin){
      state=sendingPin;
-    }else if(isLiveCall()){
-     state={kind:'follow-tail',call:true};
     }else if(saved&&(saved.mode==='pinned-anchor'||saved.submittedId)){
      const msgId=saved.messageId||saved.submittedId;
      state={kind:'pinned-anchor',messageId:msgId,inputId:saved.inputId||msgId,edge:saved.edge||'bottom',resuming:true};
     }else if(saved&&(saved.mode==='manual-reading'||(!saved.mode&&saved.messageId))){
      state={kind:'manual-reading',messageId:saved.messageId||null,offset:saved.offset||0,top:saved.top||0,reference:saved.reference,restoring:true};
+    }else if(isLiveCall()){
+     state={kind:'follow-tail',call:true};
     }else{
      pendingReturnTailId=saved?.mode==='follow-tail'?saved.tailId||null:null;
      state={kind:'follow-tail',call:false};
