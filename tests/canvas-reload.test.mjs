@@ -364,7 +364,15 @@ test('CanvasAppViewer routes view.reload through mount() bridge reset and defers
    });
    assert.equal(calls.filter(([a])=>a==='canvas.apps.state').length,1);
 
-   // Trigger clean view.reload -> must call mount(), rotate channel, clear seen, and update iframe src
+   // Advance editVersion to 3 before reload to verify mount() resets editVersion back to 0.
+   await act(async()=>{
+    for(const fn of msgHandlers){
+     await fn({source:frameWindow,data:{type:'canvas-app',id:'app-1',channel:initialChannel,op:'editing',editVersion:3}});
+     await fn({source:frameWindow,data:{type:'canvas-app',id:'app-1',channel:initialChannel,op:'dirty',requestId:'d1',revision:1,stateRevision:0,editVersion:3,args:{dirty:false}}});
+    }
+   });
+
+   // Trigger clean view.reload -> must call mount(), rotate channel, clear seen, reset editVersion, and update iframe src
    await act(async()=>{
     appTree.update(React.createElement(CanvasAppViewer,{canvas:makeAppCanvas(4321),dispatch}));
    });
@@ -385,7 +393,7 @@ test('CanvasAppViewer routes view.reload through mount() bridge reset and defers
    });
    assert.equal(calls.filter(([a])=>a==='canvas.apps.state').length,2,'Cleared seen cache must execute requestId 1 after reload');
 
-   // Now mark dirty via editing op (editVersion: 1) and send another view.reload -> MUST defer remount!
+   // Verify editVersion reset to 0: a fresh editing message with editVersion:1 (< old 3) MUST mark dirty!
    await act(async()=>{
     for(const fn of msgHandlers){
      await fn({source:frameWindow,data:{type:'canvas-app',id:'app-1',channel:reloadedChannel,op:'editing',editVersion:1}});
@@ -398,6 +406,42 @@ test('CanvasAppViewer routes view.reload through mount() bridge reset and defers
    assert.match(frameWhileDirty.props.src,/reload=4321/,'Dirty CanvasAppViewer must defer reload without remounting iframe');
    const statusNotices=appTree.root.findAll(n=>n.props?.role==='status').map(n=>n.children.filter(c=>typeof c==='string').join('')).join(' ');
    assert.match(statusNotices,/A preview reload is ready/);
+
+   // Clear dirty, then verify an in-flight busy request ALSO defers reload until settled!
+   await act(async()=>{
+    for(const fn of msgHandlers){
+     await fn({source:frameWindow,data:{type:'canvas-app',id:'app-1',channel:reloadedChannel,op:'dirty',requestId:'d2',revision:1,stateRevision:1,editVersion:1,args:{dirty:false}}});
+    }
+   });
+   const frameAfterClean=appTree.root.findByType('iframe');
+   assert.match(frameAfterClean.props.src,/reload=9999/,'Settling dirty state must apply deferred reload');
+   await act(async()=>{frameAfterClean.props.onLoad()});
+   const busyChannel=posted.at(-1)?.channel;
+   let resolvePendingState;
+   const slowDispatch=(action,args)=>{
+    calls.push([action,args]);
+    if(action==='canvas.apps.state')return new Promise(resolve=>{resolvePendingState=()=>resolve({accepted:true,result:{app:{revision:1,stateRevision:2,state:{ok:true},manifest:{},versions:[],requests:[]}}})});
+    return Promise.resolve({accepted:true});
+   };
+   await act(async()=>{
+    appTree.update(React.createElement(CanvasAppViewer,{canvas:makeAppCanvas(9999),dispatch:slowDispatch}));
+   });
+   // Start an in-flight state request (busy.current === 1)
+   let pendingMsgPromise;
+   await act(async()=>{
+    pendingMsgPromise=Promise.all([...msgHandlers].map(fn=>fn({source:frameWindow,data:{type:'canvas-app',id:'app-1',channel:busyChannel,op:'state',requestId:'busy-1',revision:1,stateRevision:1,editVersion:0,args:{patch:{b:1}}}})));
+   });
+   // Send reload 11111 while busy -> must defer remount!
+   await act(async()=>{
+    appTree.update(React.createElement(CanvasAppViewer,{canvas:makeAppCanvas(11111),dispatch:slowDispatch}));
+   });
+   assert.match(appTree.root.findByType('iframe').props.src,/reload=9999/,'Busy CanvasAppViewer must defer reload until request settles');
+   // Settle the in-flight request -> finally block must mount reload 11111!
+   await act(async()=>{
+    resolvePendingState();
+    await pendingMsgPromise;
+   });
+   assert.match(appTree.root.findByType('iframe').props.src,/reload=11111/,'Settled busy request must trigger deferred reload');
   }finally{
    if(appTree)await act(async()=>{appTree.unmount()});
   }
@@ -432,6 +476,29 @@ test('CanvasViewer standalone reacts to view.reload without remounting on genera
  assert.ok(dispatched,'Standalone CanvasViewer Reload button dispatches canvas.view reload');
  assert.equal(dispatched[1].id,'doc-markdown');
 
+ // Generation-only update on HTML preview without renderIdentity must keep iframe src unchanged (no remount).
+ const prevWin=globalThis.window;
+ globalThis.window={addEventListener(){},removeEventListener(){}};
+ let htmlTree;
+ try{
+  await act(async()=>{
+   htmlTree=create(React.createElement(CanvasViewer,{canvas:makeCanvas('html',0,1),act:actFn}));
+  });
+  const initialHtmlSrc=htmlTree.root.findByType('iframe').props.src;
+  await act(async()=>{
+   htmlTree.update(React.createElement(CanvasViewer,{canvas:makeCanvas('html',0,2),act:actFn}));
+  });
+  assert.equal(htmlTree.root.findByType('iframe').props.src,initialHtmlSrc,'Generation-only update without renderIdentity must not remount HtmlPreview iframe');
+  await act(async()=>{
+   htmlTree.update(React.createElement(CanvasViewer,{canvas:makeCanvas('html',7654,2),act:actFn}));
+  });
+  assert.match(htmlTree.root.findByType('iframe').props.src,/reload=7654/,'Explicit reload token must remount HtmlPreview iframe');
+  await act(async()=>{htmlTree.unmount()});
+ }finally{
+  globalThis.window=prevWin;
+ }
+
+ // Explicit reload token advances epoch on Markdown preview cleanly.
  await act(async()=>{
   tree.update(React.createElement(CanvasViewer,{canvas:makeCanvas('markdown',dispatched[1].patch.reload,2),act:actFn}));
  });

@@ -234,7 +234,7 @@ try{
   window.canvasReloadFixture.clearCalls();
   window.canvasReloadFixture.setDirty(true);
  });
- await page.waitForTimeout(50);
+ await page.waitForFunction(()=>window.canvasReloadFixture.getState().canvasWorkspace.views.some(v=>v.dirty));
  const dirtyServeBefore=htmlServeCount;
  await reloadBtn.click();
  await page.waitForSelector('.a-resource-view [role="alert"]');
