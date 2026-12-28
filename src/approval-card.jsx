@@ -1,8 +1,10 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
 import {isValidRedactedPath} from './setup-proxy-viewer';
 import {BrowserHandoffCard,isTerminalBrowserHandoffState,resolveBrowserHandoffState,safeHandoffOrigin} from './browser-handoff-card.jsx';
-import {Check} from 'lucide-react';
+import {AlertTriangle,Check,ChevronDown,ChevronUp,Copy} from 'lucide-react';
 import {InteractionCard,InteractionNote} from './interaction-card.jsx';
+import {writeClipboardText,clipboardNotice} from './clipboard-copy.js';
+import {analyzeApprovalRequest,formatTruncationSummary} from './approval-request-text.js';
 
 const SCOPE_LABELS={global:'Global settings',project:'Project settings',local:'Workspace settings',session:'This chat'};
 const formatScopes=scopes=>(scopes||[]).map(scope=>SCOPE_LABELS[scope]||scope).join(', ');
@@ -428,6 +430,84 @@ function ProviderHandoffApprovalCard({approval,sessionId,act,eyebrow,onOpenAcces
  </InteractionCard>;
 }
 
+function ApprovalRequestBody({approval,scopeLines}){
+ const [expanded,setExpanded]=useState(false);
+ const [copyState,setCopyState]=useState(null);
+ const mounted=useRef(true);
+ const copyTimer=useRef(null);
+ const copyScope=useRef(null);
+ const panelId=useId();
+ useEffect(()=>{
+  mounted.current=true;
+  return()=>{mounted.current=false;if(copyTimer.current)clearTimeout(copyTimer.current)};
+ },[]);
+ const analysis=analyzeApprovalRequest(approval,{scopeLines});
+ if(!copyScope.current||copyScope.current.text!==analysis.copyText){
+  copyScope.current={text:analysis.copyText};
+ }
+ const currentCopyScope=copyScope.current;
+ const activeCopyState=copyState?.scope===currentCopyScope?copyState:null;
+ const showControls=analysis.needsFullRequestControls;
+ const truncationSummary=showControls?formatTruncationSummary(analysis):'';
+
+ const handleCopy=async()=>{
+  const target=currentCopyScope;
+  if(!target.text)return;
+  if(copyTimer.current){clearTimeout(copyTimer.current);copyTimer.current=null}
+  try{
+   await writeClipboardText(target.text);
+   if(!mounted.current||copyScope.current!==target)return;
+   setCopyState({scope:target,ok:true,message:'Copied full request.'});
+   copyTimer.current=setTimeout(()=>{if(mounted.current&&copyScope.current===target)setCopyState(null)},2500);
+  }catch(err){
+   if(!mounted.current||copyScope.current!==target)return;
+   setCopyState({scope:target,ok:false,message:clipboardNotice(err).replace('the block text','the request text')});
+  }
+ };
+
+ if(!showControls){
+  return <>
+   {analysis.prompt&&<p className="a-interaction-body">{analysis.prompt}</p>}
+   {approval.details!=null&&<pre className="a-approval-request-details">{analysis.details}</pre>}
+  </>;
+ }
+
+ const showFullPanel=expanded;
+ const hasDetails=!!analysis.details;
+ const hasExtraFields=!!analysis.extraFields;
+ const showAdditionalRequestText=!!analysis.requestText&&analysis.requestText.trim()!==analysis.prompt.trim()&&analysis.requestText.trim()!==analysis.details.trim();
+
+ return <div className="a-approval-request" data-part="approval-request" data-truncated="true" data-expanded={showFullPanel?'true':'false'} data-upstream-unavailable={analysis.upstreamUnavailable?'true':undefined}>
+  <div className={`a-approval-truncation-banner${analysis.upstreamUnavailable?' is-unavailable':''}`} data-part="approval-truncation-notice" role="status">
+   <AlertTriangle aria-hidden="true"/>
+   <span>{truncationSummary}</span>
+  </div>
+  <div id={panelId} className={showFullPanel?'a-approval-full-request':'a-approval-preview-request'} data-part={showFullPanel?'approval-full-request':'approval-preview-request'}>
+   {!showFullPanel?<>
+    {analysis.prompt&&<p className="a-interaction-body a-approval-preview-body" data-part="approval-prompt-preview">{analysis.promptPreview}</p>}
+    {hasDetails&&<pre className="a-approval-preview-details" data-part="approval-details-preview">{analysis.detailsPreview}</pre>}
+   </>:<>
+    {analysis.prompt&&<p className="a-interaction-body a-approval-full-body" data-part="approval-full-prompt">{analysis.prompt}</p>}
+    {hasDetails&&<pre className="a-approval-full-details" data-part="approval-full-details">{analysis.details}</pre>}
+    {hasExtraFields&&<pre className="a-approval-full-details" data-part="approval-full-extra">{analysis.extraFields}</pre>}
+    {showAdditionalRequestText&&<pre className="a-approval-full-details" data-part="approval-full-request-text">{analysis.requestText}</pre>}
+   </>}
+  </div>
+  <div className="a-approval-request-controls" data-part="approval-request-controls">
+   <button type="button" className="a-soft a-approval-request-btn" data-part="approval-toggle-full"
+    aria-expanded={showFullPanel} aria-controls={panelId}
+    onClick={()=>setExpanded(value=>!value)}>
+    {showFullPanel?<><ChevronUp aria-hidden="true"/>Hide full request</>:<><ChevronDown aria-hidden="true"/>Show full request</>}
+   </button>
+   {analysis.copyText&&<button type="button" className="a-soft a-approval-request-btn" data-part="approval-copy-request"
+    onClick={handleCopy}>
+    {activeCopyState?.ok?<><Check aria-hidden="true"/>Copied</>:<><Copy aria-hidden="true"/>Copy request</>}
+   </button>}
+   {activeCopyState&&<span className={`a-approval-copy-status${activeCopyState.ok?' is-copied':' is-error'}`} role="status" aria-live="polite" data-part="approval-copy-status">{activeCopyState.message}</span>}
+  </div>
+ </div>;
+}
+
 function ExternalApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
  const [busy,setBusy]=useState(false),[submitted,setSubmitted]=useState(false),[error,setError]=useState('');
  const mounted=useRef(true),locked=useRef(false),current=useRef(null);
@@ -449,6 +529,12 @@ function ExternalApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
   finally{if(mounted.current)setBusy(false)}
  };
  const remembered=valid&&options.some(option=>option.kind.endsWith('_always'));
+ const scopeLines=[
+  remembered?(approval.policyDescription
+   ?'Always choices apply to matching requests for this agent across chats. Review or revoke them in the agent’s approval settings.'
+   :'The agent controls how an Always choice is remembered.'):'',
+  approval.authorityLifetime==='conversation'?'An allowed operation remains subject to this conversation’s Stop, revocation and expiry.':'',
+ ].filter(Boolean);
  const primaryActions=valid&&options.map(option=><button key={option.optionId} type="button"
   className={option.kind==='allow_once'?'a-primary':'a-soft'} data-action="approval.respond"
   disabled={!pending||busy||submitted} onClick={()=>respond(option)}>{option.name}</button>);
@@ -458,8 +544,7 @@ function ExternalApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
   badge={`Requested by ${approval.agentLabel||'the external agent'}`}
   title={approval.title||'Approval requested'}
   actions={primaryActions} secondaryActions={secondaryActions}>
-  <p className="a-interaction-body">{approval.prompt||approval.message||approval.description}</p>
-  {approval.details!=null&&<pre>{typeof approval.details==='string'?approval.details:JSON.stringify(approval.details,null,2)}</pre>}
+  <ApprovalRequestBody approval={approval} scopeLines={scopeLines}/>
   {approval.policyDescription&&<p className="a-interaction-meta">{approval.policyDescription}</p>}
   {remembered&&<p className="a-interaction-meta">{approval.policyDescription
    ?'Always choices apply to matching requests for this agent across chats. Review or revoke them in the agent’s approval settings.'
@@ -493,9 +578,8 @@ function NativeApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
   kind={eyebrow} kindHeading={!!eyebrow}
   title={approval.title||approval.tool||'Approval requested'}
   actions={primaryActions} secondaryActions={secondaryActions}>
-  <p className="a-interaction-body">{approval.prompt||approval.message||approval.description}</p>
+  <ApprovalRequestBody approval={approval}/>
   {approval.deliveryError&&<p className="a-interaction-status" role="status">{approval.deliveryError}</p>}
-  {approval.details&&<pre>{typeof approval.details==='string'?approval.details:JSON.stringify(approval.details,null,2)}</pre>}
   <InteractionNote value={comment} onChange={setComment} disabled={busy||submitted} placeholder="Add a note or suggest a different approach (optional)…"/>
   {error&&<p className="a-interaction-error" role="alert">{error}</p>}
   {!awaiting&&<p className="a-interaction-status" role="status">This request is no longer awaiting a decision.</p>}
