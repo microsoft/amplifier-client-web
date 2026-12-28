@@ -168,6 +168,17 @@
   color: var(--a-ink);
 }
 
+#amp-one .a-approvals .a-interaction-card pre.a-approval-request-details,
+#amp-one .a-interaction-card pre.a-approval-request-details {
+  max-height: none;
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+  color: var(--a-ink);
+}
+
 #amp-one .a-approvals .a-interaction-card pre.a-approval-full-details,
 #amp-one .a-interaction-card pre.a-approval-full-details {
   margin: 0;

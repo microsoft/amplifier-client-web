@@ -22,30 +22,35 @@ export function formatApprovalDetails(details) {
   }
 }
 
-export function formatApprovalExtraFields(approval) {
-  const sections = [];
-  if (approval?.rawInput != null) {
-    const formatted = formatApprovalDetails(approval.rawInput);
-    if (formatted.trim()) sections.push(`Raw input:\n${formatted}`);
-  }
-  if (Array.isArray(approval?.locations) && approval.locations.length > 0) {
-    const items = approval.locations
-      .map(loc => {
-        if (typeof loc === 'string') return loc.trim();
-        if (loc && typeof loc === 'object') {
-          const path = asNonEmptyString(loc.path || loc.uri || loc.file);
-          if (path) {
-            const line = asNonNegativeInt(loc.line);
-            return line != null ? `${path}:${line}` : path;
-          }
-          return formatApprovalDetails(loc);
+export function formatApprovalRawInput(approval) {
+  if (approval?.rawInput == null) return '';
+  const formatted = formatApprovalDetails(approval.rawInput);
+  return formatted.trim() ? `Raw input:\n${formatted}` : '';
+}
+
+export function formatApprovalLocations(approval) {
+  if (!Array.isArray(approval?.locations) || approval.locations.length === 0) return '';
+  const items = approval.locations
+    .map(loc => {
+      if (typeof loc === 'string') return loc.trim();
+      if (loc && typeof loc === 'object') {
+        const path = asNonEmptyString(loc.path || loc.uri || loc.file);
+        if (path) {
+          const line = asNonNegativeInt(loc.line);
+          return line != null ? `${path}:${line}` : path;
         }
-        return '';
-      })
-      .filter(Boolean);
-    if (items.length > 0) sections.push(`Locations:\n${items.join('\n')}`);
-  }
-  return sections.join('\n\n');
+        return formatApprovalDetails(loc);
+      }
+      return '';
+    })
+    .filter(Boolean);
+  return items.length > 0 ? `Locations:\n${items.join('\n')}` : '';
+}
+
+export function formatApprovalExtraFields(approval) {
+  return [formatApprovalRawInput(approval), formatApprovalLocations(approval)]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 export function countLines(text) {
@@ -108,20 +113,45 @@ export function normalizeApprovalTruncation(truncation) {
 }
 
 export function buildCopyableApprovalRequest(approval, { promptText, detailsText, scopeLines } = {}) {
+  const details =
+    typeof detailsText === 'string' ? detailsText : formatApprovalDetails(approval?.details);
+  const rawInputSection = formatApprovalRawInput(approval);
+  const locationsSection = formatApprovalLocations(approval);
+  const scopeParts = [];
+  if (asNonEmptyString(approval?.policyDescription)) {
+    scopeParts.push(approval.policyDescription.trim());
+  }
+  if (Array.isArray(scopeLines)) {
+    for (const line of scopeLines) {
+      if (asNonEmptyString(line)) scopeParts.push(line.trim());
+    }
+  }
+
+  const appendIfMissing = (sections, candidate, rawSubstring) => {
+    if (!candidate) return;
+    const joined = sections.join('\n\n');
+    const needle = (rawSubstring || candidate).trim();
+    if (!needle || !joined.includes(needle)) {
+      sections.push(candidate);
+    }
+  };
+
   if (asNonEmptyString(approval?.requestText)) {
-    const requestText = approval.requestText;
-    const extras = [];
-    if (asNonEmptyString(approval?.policyDescription) && !requestText.includes(approval.policyDescription)) {
-      extras.push(`Permission scope:\n${approval.policyDescription}`);
+    const sections = [approval.requestText];
+    if (details) appendIfMissing(sections, details, details);
+    if (rawInputSection) {
+      const rawValue = formatApprovalDetails(approval?.rawInput);
+      appendIfMissing(sections, rawInputSection, rawValue);
     }
-    if (Array.isArray(scopeLines)) {
-      for (const line of scopeLines) {
-        if (asNonEmptyString(line) && !requestText.includes(line)) {
-          extras.push(line);
-        }
-      }
+    if (locationsSection) {
+      const locLines = locationsSection.replace(/^Locations:\n/, '');
+      appendIfMissing(sections, locationsSection, locLines);
     }
-    return extras.length ? `${requestText}\n\n${extras.join('\n')}` : requestText;
+    const missingScope = scopeParts.filter(part => !sections.join('\n\n').includes(part));
+    if (missingScope.length > 0) {
+      sections.push(`Permission scope:\n${missingScope.join('\n')}`);
+    }
+    return sections.join('\n\n');
   }
 
   const sections = [];
@@ -135,28 +165,20 @@ export function buildCopyableApprovalRequest(approval, { promptText, detailsText
         asNonEmptyString(approval?.message) ||
         asNonEmptyString(approval?.description);
   if (prompt) sections.push(prompt);
-
-  const details =
-    typeof detailsText === 'string' ? detailsText : formatApprovalDetails(approval?.details);
-  if (details) sections.push(details);
-
-  const extraFields = formatApprovalExtraFields(approval);
-  if (extraFields) {
-    const combinedAlready = `${prompt}\n${details}`;
-    if (!combinedAlready.includes(extraFields)) sections.push(extraFields);
+  if (details) appendIfMissing(sections, details, details);
+  if (rawInputSection) {
+    const rawValue = formatApprovalDetails(approval?.rawInput);
+    appendIfMissing(sections, rawInputSection, rawValue);
   }
-
-  const scopeParts = [];
-  if (asNonEmptyString(approval?.policyDescription)) {
-    scopeParts.push(approval.policyDescription.trim());
-  }
-  if (Array.isArray(scopeLines)) {
-    for (const line of scopeLines) {
-      if (asNonEmptyString(line)) scopeParts.push(line.trim());
-    }
+  if (locationsSection) {
+    const locLines = locationsSection.replace(/^Locations:\n/, '');
+    appendIfMissing(sections, locationsSection, locLines);
   }
   if (scopeParts.length > 0) {
-    sections.push(`Permission scope:\n${scopeParts.join('\n')}`);
+    const missingScope = scopeParts.filter(part => !sections.join('\n\n').includes(part));
+    if (missingScope.length > 0) {
+      sections.push(`Permission scope:\n${missingScope.join('\n')}`);
+    }
   }
 
   return sections.join('\n\n');
@@ -190,7 +212,7 @@ export function analyzeApprovalRequest(approval, { promptText, detailsText, scop
     prompt.length > PROMPT_PREVIEW_CHARS;
   const isDetailsLongOrMultiline =
     detailsPreview.truncated ||
-    detailsLineCount > DETAILS_PREVIEW_LINES ||
+    detailsLineCount >= 2 ||
     details.length > DETAILS_PREVIEW_CHARS;
   const isCombinedLong =
     combinedLength > COMBINED_PREVIEW_CHARS || combinedLines > COMBINED_PREVIEW_LINES;

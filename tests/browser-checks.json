@@ -469,9 +469,9 @@
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/retry-and-work-sync-boundary"}
     },
     {
-      "id": "approval-request-truncation",
-      "command": ["node", "tests/approval-request-truncation-browser.mjs"],
-      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/approval-request-truncation"}
+      "id": "approval-truncation",
+      "command": ["node", "tests/approval-truncation-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/approval-truncation"}
     }
   ]
 }

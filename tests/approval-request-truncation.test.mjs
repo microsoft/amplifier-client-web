@@ -112,6 +112,25 @@ test('helper detects short single-line vs long/multiline approval requests accur
   assert.equal(multilineShort.needsFullRequestControls, true);
   assert.equal(multilineShort.promptLineCount, 2);
 
+  // Short prompt with 2-6 line multiline details (<=320 chars) must also expose full-request controls
+  const multilineShortDetails = analyzeApprovalRequest({
+    title: 'Execute deployment helper',
+    prompt: 'Execute deployment helper',
+    details: 'echo step1\necho step2\necho step3\necho step4\necho step5\necho step6 --END_HIDDEN_LINE',
+  });
+  assert.equal(multilineShortDetails.needsFullRequestControls, true);
+  assert.equal(multilineShortDetails.isTruncated, true);
+  assert.equal(multilineShortDetails.detailsLineCount, 6);
+  assert.ok(multilineShortDetails.copyText.includes('--END_HIDDEN_LINE'));
+
+  const multilineJsonDetails = analyzeApprovalRequest({
+    title: 'Update settings',
+    prompt: 'Apply change',
+    details: { mode: 'strict' },
+  });
+  assert.equal(multilineJsonDetails.needsFullRequestControls, true);
+  assert.equal(multilineJsonDetails.detailsLineCount, 3);
+
   const clipped = truncatePreviewText('a'.repeat(400), 200, 4);
   assert.equal(clipped.truncated, true);
   assert.ok(clipped.text.endsWith('\u2026'));
@@ -168,6 +187,32 @@ test('helper normalizes upstream truncation metadata and distinguishes unavailab
   assert.match(copyPayload, /\/work\/b\.json/);
   assert.match(copyPayload, /\+enabled=true/);
   assert.match(copyPayload, /Write access for \/work/);
+
+  // When approval.requestText is provided as a summary, copy payload still includes details, rawInput, locations, and scope
+  const copyWithSummaryRequestText = buildCopyableApprovalRequest({
+    title: 'Run command',
+    requestText: 'Normalized summary without rawInput',
+    details: 'python3 deploy.py --dry-run',
+    rawInput: { command: 'python3 deploy.py --dry-run', strict: true },
+    locations: [{ path: '/srv/deploy.yaml', line: 9 }],
+    policyDescription: 'Workspace scope',
+  });
+  assert.match(copyWithSummaryRequestText, /Normalized summary without rawInput/);
+  assert.match(copyWithSummaryRequestText, /python3 deploy\.py --dry-run/);
+  assert.match(copyWithSummaryRequestText, /"strict": true/);
+  assert.match(copyWithSummaryRequestText, /\/srv\/deploy\.yaml:9/);
+  assert.match(copyWithSummaryRequestText, /Workspace scope/);
+
+  // When approval.requestText already embeds those fields, avoid duplicating them
+  const embeddedRaw = JSON.stringify({ command: 'ls -la' }, null, 2);
+  const copyEmbedded = buildCopyableApprovalRequest({
+    requestText: `Run tool\n\n${embeddedRaw}\n\n/srv/app.js:3\n\nWorkspace scope`,
+    rawInput: { command: 'ls -la' },
+    locations: [{ path: '/srv/app.js', line: 3 }],
+    policyDescription: 'Workspace scope',
+  });
+  assert.equal(copyEmbedded.split('/srv/app.js:3').length - 1, 1);
+  assert.equal(copyEmbedded.split('Workspace scope').length - 1, 1);
 });
 
 test('ExternalApprovalCard discloses truncation, expands full request, and copies without deciding', async () => {

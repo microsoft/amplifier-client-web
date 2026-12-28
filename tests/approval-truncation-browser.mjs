@@ -7,11 +7,15 @@ import { createServer } from 'vite';
 import { chromium, expect } from '@playwright/test';
 import { createShellHttpFixture, installFixtureEvents } from './shell-http-fixture.mjs';
 
-const out = process.env.AMPLIFIER_TEST_ARTIFACTS || 'output/browser-checks/approval-request-truncation';
+const out = process.env.AMPLIFIER_TEST_ARTIFACTS || 'output/browser-checks/approval-truncation';
 await mkdir(out, { recursive: true });
 
 const TAIL_MARKER = 'TAIL_MARKER_VERIFY_49102 --apply-target=prod-cluster-west-2 /srv/deploy/release-manifest.yaml';
 const DETAILS_TAIL_MARKER = 'DETAILS_SENTINEL_88412_END_OF_ARGS';
+const RAW_INPUT_MARKER = 'RAW_INPUT_TOKEN_55129';
+const SHORT_DETAILS_TAIL_MARKER = 'END_SIX_LINE_DETAILS_71044';
+const UPSTREAM_REQUEST_TEXT_MARKER = 'UPSTREAM_PARTIAL_PAYLOAD_MARKER_33018';
+
 const LONG_PROMPT = [
   'Run multi-step release verification script across staging and production manifests prior to rollout.',
   'Step 1: Verify etcd backup checksums and snapshot retention metadata on /var/backups/cluster-state.',
@@ -35,6 +39,24 @@ const LONG_DETAILS = {
     `Item 7: ${DETAILS_TAIL_MARKER}`,
   ],
 };
+
+const LONG_RAW_INPUT = {
+  tool: 'shell_exec',
+  args: {
+    script: 'scripts/verify_release.py',
+    marker: RAW_INPUT_MARKER,
+    dryRun: true,
+  },
+};
+
+const SIX_LINE_DETAILS = [
+  'echo step1 --check-cluster-config --namespace=release-prod-west',
+  'echo step2 --verify-backup-checksum /var/backups/release-2026',
+  'echo step3 --diff-manifests /srv/deploy/manifests/2026-q4',
+  'echo step4 --validate-ingress-tls --strict-expiry-window',
+  'echo step5 --audit-network-egress-policy --dry-run',
+  `echo step6 --${SHORT_DETAILS_TAIL_MARKER}`,
+].join('\n');
 
 const NATIVE_TAIL_MARKER = 'NATIVE_TAIL_SENTINEL_60319 --dry-run-only';
 const LONG_NATIVE_PROMPT = [
@@ -80,6 +102,7 @@ function buildState({ colorScheme = 'light' } = {}) {
         title: 'Run release preflight verification?',
         prompt: LONG_PROMPT,
         details: LONG_DETAILS,
+        rawInput: LONG_RAW_INPUT,
         locations: [{ path: '/srv/deploy/release-manifest.yaml', line: 128 }],
         requestHash: 'hash-ext-long-1',
         policyDescription: 'Shell execution inside /srv/workspace/release-ops',
@@ -97,8 +120,11 @@ function buildState({ colorScheme = 'light' } = {}) {
         agentId: 'acp-remote',
         agentLabel: 'Remote ACP Agent',
         title: 'Run remote cluster inspection?',
-        prompt: 'Inspect remote cluster workloads and capture diagnostics summary...',
+        prompt: `Inspect remote cluster workloads and capture diagnostics summary (${UPSTREAM_REQUEST_TEXT_MARKER})...`,
+        rawInput: { command: 'kubectl describe pods --all-namespaces', truncatedPreview: true },
+        locations: [{ path: '/etc/kubernetes/audit-policy.yaml', line: 14 }],
         requestHash: 'hash-ext-upstream-1',
+        policyDescription: 'Read-only cluster diagnostics in prod-west',
         truncation: {
           truncated: true,
           source: 'upstream',
@@ -113,11 +139,19 @@ function buildState({ colorScheme = 'light' } = {}) {
         ],
       },
       {
+        id: 'native-short-multiline-details',
+        status: 'pending',
+        title: 'Execute deployment helper',
+        prompt: 'Execute deployment helper',
+        details: SIX_LINE_DETAILS,
+      },
+      {
         id: 'native-long-1',
         status: 'pending',
         title: 'Run database migration dry-run',
         prompt: LONG_NATIVE_PROMPT,
-        details: 'python3 scripts/migrate.py --check --verbose --format=table\n# line 2\n# line 3\n# line 4\n# line 5\n# line 6\n# line 7 NATIVE_DETAILS_END',
+        details:
+          'python3 scripts/migrate.py --check --verbose --format=table\n# line 2\n# line 3\n# line 4\n# line 5\n# line 6\n# line 7 NATIVE_DETAILS_END',
       },
     ],
   };
@@ -163,7 +197,7 @@ const launchOptions = {
 
 const report = {
   schemaVersion: 1,
-  check: 'approval-request-truncation',
+  check: 'approval-truncation',
   launchOptions,
   chromiumVersion: null,
   cases: [],
@@ -189,6 +223,8 @@ try {
 
   const runs = [
     { name: 'desktop-light', viewport: { width: 1280, height: 900 }, colorScheme: 'light' },
+    { name: 'desktop-dark', viewport: { width: 1280, height: 900 }, colorScheme: 'dark' },
+    { name: 'mobile-light', viewport: { width: 360, height: 800 }, colorScheme: 'light' },
     { name: 'mobile-dark', viewport: { width: 390, height: 844 }, colorScheme: 'dark' },
   ];
 
@@ -256,7 +292,6 @@ try {
       await page.goto(vite.resolvedUrls.local[0]);
       await expect(page.locator('#amp-one')).toBeVisible({ timeout: 30000 });
 
-      // Apply explicit dark theme attribute if running dark mode check
       if (run.colorScheme === 'dark') {
         await page.evaluate(() => {
           document.documentElement.dataset.theme = 'dark';
@@ -267,13 +302,15 @@ try {
 
       const extCard = page.locator('[data-approval-id="ext-long-1"]');
       const upstreamCard = page.locator('[data-approval-id="ext-upstream-trunc"]');
+      const shortMultilineCard = page.locator('[data-approval-id="native-short-multiline-details"]');
       const nativeCard = page.locator('[data-approval-id="native-long-1"]');
 
       await expect(extCard).toBeVisible({ timeout: 15000 });
       await expect(upstreamCard).toBeVisible();
+      await expect(shortMultilineCard).toBeVisible();
       await expect(nativeCard).toBeVisible();
 
-      // 1. Verify visible truncation disclosure before expansion
+      // 1. Verify visible truncation disclosure before expansion on long external request
       const extNotice = extCard.locator('[data-part="approval-truncation-notice"]');
       await expect(extNotice).toBeVisible();
       await expect(extNotice).toContainText('Show full request before deciding');
@@ -283,14 +320,6 @@ try {
       const previewText = await previewBlock.innerText();
       assert.ok(!previewText.includes(TAIL_MARKER), 'Collapsed preview should omit the tail marker');
 
-      // 2. Verify upstream unavailable truncation disclosure
-      const upstreamRequest = upstreamCard.locator('[data-part="approval-request"]');
-      await expect(upstreamRequest).toHaveAttribute('data-upstream-unavailable', 'true');
-      const upstreamNotice = upstreamCard.locator('[data-part="approval-truncation-notice"]');
-      await expect(upstreamNotice).toContainText('Truncated by the upstream agent');
-      await expect(upstreamNotice).toContainText('original full text is unavailable');
-      await expect(upstreamNotice).toContainText('Showing 67 of 940 characters');
-
       if (run.name === 'desktop-light') {
         const shotCollapsed = `${run.name}-collapsed.png`;
         await extCard.scrollIntoViewIfNeeded();
@@ -298,7 +327,60 @@ try {
         row.screenshots.push(shotCollapsed);
       }
 
-      // 3. Keyboard expand via focus + Enter on Show full request button
+      // 2. Verify 6-line multiline details (short prompt) is NEVER silently clipped and exposes full controls
+      await expect(shortMultilineCard.locator('[data-part="approval-truncation-notice"]')).toBeVisible();
+      const shortMultiToggle = shortMultilineCard.locator('[data-part="approval-toggle-full"]');
+      await expect(shortMultiToggle).toHaveAttribute('aria-expanded', 'false');
+      await shortMultiToggle.click();
+      await expect(shortMultiToggle).toHaveAttribute('aria-expanded', 'true');
+      const shortMultiFull = shortMultilineCard.locator('[data-part="approval-full-request"]');
+      await expect(shortMultiFull).toContainText(SHORT_DETAILS_TAIL_MARKER);
+      const shortMultiClipCheck = await page.evaluate(() => {
+        const pre = document.querySelector(
+          '[data-approval-id="native-short-multiline-details"] [data-part="approval-full-details"]'
+        );
+        return pre
+          ? {
+              maxHeight: getComputedStyle(pre).maxHeight,
+              scrollHeight: pre.scrollHeight,
+              clientHeight: pre.clientHeight,
+            }
+          : null;
+      });
+      assert.ok(shortMultiClipCheck, '6-line multiline details full <pre> must exist');
+      assert.equal(shortMultiClipCheck.maxHeight, 'none');
+      assert.ok(
+        shortMultiClipCheck.scrollHeight <= shortMultiClipCheck.clientHeight + 2,
+        `Expanded 6-line details must not vertically clip (${shortMultiClipCheck.scrollHeight} > ${shortMultiClipCheck.clientHeight})`
+      );
+
+      // 3. Verify upstream unavailable truncation disclosure + expand/collapse + copy
+      const upstreamRequest = upstreamCard.locator('[data-part="approval-request"]');
+      await expect(upstreamRequest).toHaveAttribute('data-upstream-unavailable', 'true');
+      const upstreamNotice = upstreamCard.locator('[data-part="approval-truncation-notice"]');
+      await expect(upstreamNotice).toContainText('Truncated by the upstream agent');
+      await expect(upstreamNotice).toContainText('original full text is unavailable');
+      await expect(upstreamNotice).toContainText('Showing 67 of 940 characters');
+
+      const upstreamToggle = upstreamCard.locator('[data-part="approval-toggle-full"]');
+      await expect(upstreamToggle).toHaveAttribute('aria-expanded', 'false');
+      await upstreamToggle.click();
+      await expect(upstreamToggle).toHaveAttribute('aria-expanded', 'true');
+      const upstreamFull = upstreamCard.locator('[data-part="approval-full-request"]');
+      await expect(upstreamFull).toContainText(UPSTREAM_REQUEST_TEXT_MARKER);
+      await expect(upstreamFull).toContainText('kubectl describe pods --all-namespaces');
+      await expect(upstreamFull).toContainText('/etc/kubernetes/audit-policy.yaml:14');
+
+      await upstreamCard.locator('[data-part="approval-copy-request"]').click();
+      await expect(upstreamCard.locator('[data-part="approval-copy-status"]')).toContainText('Copied full request.');
+      const upstreamCopied = await page.evaluate(() => window.__copiedApprovalTexts.at(-1) || '');
+      assert.ok(upstreamCopied.includes(UPSTREAM_REQUEST_TEXT_MARKER), 'Upstream copy must include prompt');
+      assert.ok(upstreamCopied.includes('kubectl describe pods --all-namespaces'), 'Upstream copy must include rawInput');
+      assert.ok(upstreamCopied.includes('/etc/kubernetes/audit-policy.yaml:14'), 'Upstream copy must include locations');
+      assert.ok(upstreamCopied.includes('Read-only cluster diagnostics in prod-west'), 'Upstream copy must include scope');
+      assert.equal(actions.filter(a => a.action === 'approval.respond').length, 0);
+
+      // 4. Keyboard expand via focus + Enter on long external request (including JSON rawInput + locations)
       const toggleBtn = extCard.locator('[data-part="approval-toggle-full"]');
       await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
       await toggleBtn.focus();
@@ -312,7 +394,14 @@ try {
         const bannerStyle = banner ? getComputedStyle(banner) : null;
         return {
           activeTag: document.activeElement?.getAttribute('data-part') || null,
-          btnVisibleInCard: !!(btnRect && cardRect && btnRect.left >= cardRect.left - 1 && btnRect.right <= cardRect.right + 1 && btnRect.width > 40 && btnRect.height >= 28),
+          btnVisibleInCard: !!(
+            btnRect &&
+            cardRect &&
+            btnRect.left >= cardRect.left - 1 &&
+            btnRect.right <= cardRect.right + 1 &&
+            btnRect.width > 40 &&
+            btnRect.height >= 28
+          ),
           btnColor: btnStyle?.color || null,
           btnBackground: btnStyle?.backgroundColor || null,
           bannerColor: bannerStyle?.color || null,
@@ -330,12 +419,12 @@ try {
       await expect(fullBlock).toBeVisible();
       await expect(fullBlock).toContainText(TAIL_MARKER);
       await expect(fullBlock).toContainText(DETAILS_TAIL_MARKER);
+      await expect(fullBlock).toContainText(RAW_INPUT_MARKER);
       await expect(fullBlock).toContainText('/srv/deploy/release-manifest.yaml:128');
 
-      // Verify zero approval.respond calls after expanding
       assert.equal(actions.filter(a => a.action === 'approval.respond').length, 0);
 
-      // 4. Verify selectability and no horizontal overflow / clipping
+      // 5. Verify selectability and zero horizontal overflow / clipping
       const layoutMetrics = await page.evaluate(() => {
         const card = document.querySelector('[data-approval-id="ext-long-1"]');
         const fullPre = card?.querySelector('[data-part="approval-full-details"]');
@@ -366,7 +455,7 @@ try {
         };
       });
 
-      row.metrics = { ...layoutMetrics, ...focusMetrics };
+      row.metrics = { ...layoutMetrics, ...focusMetrics, shortMultiClipCheck };
       assert.ok(
         layoutMetrics.docScrollWidth <= layoutMetrics.innerWidth + 1,
         `Page should not horizontally overflow (${layoutMetrics.docScrollWidth} > ${layoutMetrics.innerWidth})`
@@ -380,21 +469,21 @@ try {
       assert.equal(layoutMetrics.promptUserSelect, 'text');
       assert.ok(layoutMetrics.selectedLength >= LONG_PROMPT.length - 5, 'Full prompt text must be selectable');
 
-      // 5. Copy full request and assert exact untruncated clipboard content + zero decision triggers
+      // 6. Copy full request and assert exact untruncated clipboard content (including rawInput) + zero decision triggers
       const copyBtn = extCard.locator('[data-part="approval-copy-request"]');
       await copyBtn.click();
       const copyStatus = extCard.locator('[data-part="approval-copy-status"]');
       await expect(copyStatus).toContainText('Copied full request.');
 
-      const copiedTexts = await page.evaluate(() => window.__copiedApprovalTexts);
-      assert.equal(copiedTexts.length, 1);
-      assert.ok(copiedTexts[0].includes(TAIL_MARKER), 'Copied text must contain full prompt tail');
-      assert.ok(copiedTexts[0].includes(DETAILS_TAIL_MARKER), 'Copied text must contain full details tail');
-      assert.ok(copiedTexts[0].includes('/srv/deploy/release-manifest.yaml:128'), 'Copied text must contain locations');
-      assert.ok(copiedTexts[0].includes('Shell execution inside /srv/workspace/release-ops'), 'Copied text must contain scope');
+      const extCopiedText = await page.evaluate(() => window.__copiedApprovalTexts.at(-1) || '');
+      assert.ok(extCopiedText.includes(TAIL_MARKER), 'Copied text must contain full prompt tail');
+      assert.ok(extCopiedText.includes(DETAILS_TAIL_MARKER), 'Copied text must contain full details tail');
+      assert.ok(extCopiedText.includes(RAW_INPUT_MARKER), 'Copied text must contain rawInput');
+      assert.ok(extCopiedText.includes('/srv/deploy/release-manifest.yaml:128'), 'Copied text must contain locations');
+      assert.ok(extCopiedText.includes('Shell execution inside /srv/workspace/release-ops'), 'Copied text must contain scope');
       assert.equal(actions.filter(a => a.action === 'approval.respond').length, 0);
 
-      // Expand native card too before taking expanded screenshot
+      // Expand native long card too before taking expanded screenshot
       const nativeToggle = nativeCard.locator('[data-part="approval-toggle-full"]');
       await nativeToggle.click();
       await expect(nativeCard.locator('[data-part="approval-full-request"]')).toContainText(NATIVE_TAIL_MARKER);
@@ -405,12 +494,12 @@ try {
       await page.screenshot({ path: `${out}/${shotExpanded}`, fullPage: false, animations: 'disabled' });
       row.screenshots.push(shotExpanded);
 
-      // 6. Collapse back and confirm zero decision triggers
+      // 7. Collapse back and confirm zero decision triggers
       await toggleBtn.click();
       await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
       assert.equal(actions.filter(a => a.action === 'approval.respond').length, 0);
 
-      // 7. Submit explicit decision and confirm approval.respond fires once while copy remains usable
+      // 8. Submit explicit decision and confirm approval.respond fires once while copy remains usable
       await extCard.getByRole('button', { name: 'Allow this time', exact: true }).click();
       await expect(extCard).toContainText('Decision sent');
       const responds = actions.filter(a => a.action === 'approval.respond');
@@ -419,10 +508,10 @@ try {
       assert.equal(responds[0].args.optionId, 'allow-once');
       assert.equal(responds[0].args.expectedRequestHash, 'hash-ext-long-1');
 
-      // Copy still works after decision without resending decision
+      const copiedBefore = await page.evaluate(() => window.__copiedApprovalTexts.length);
       await copyBtn.click();
       const copiedAfter = await page.evaluate(() => window.__copiedApprovalTexts.length);
-      assert.equal(copiedAfter, 2);
+      assert.equal(copiedAfter, copiedBefore + 1);
       assert.equal(actions.filter(a => a.action === 'approval.respond').length, 1);
 
       row.status = 'PASS';
