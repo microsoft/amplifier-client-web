@@ -158,7 +158,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   let href='';view.state.doc.nodesBetween(view.state.selection.from,view.state.selection.to,node=>{const mark=node.marks.find(mark=>mark.type.name==='link');if(mark)href=mark.attrs.href;});
   setLink(href);setLinkError('');setLinkOpen(true);
  };
- latest.current={value,onChange,onSend,onFiles,onReveal,onQuoteRemoved,disabled,readOnly,pasteDisabled,returnMode,suggestion,draftSuggestion,onSuggestionSupersede,onComposing,coarsePointer,positionStore,positionKey};
+ latest.current={value,documentValue,onChange,onSend,onFiles,onReveal,onQuoteRemoved,disabled,readOnly,pasteDisabled,returnMode,suggestion,draftSuggestion,onSuggestionSupersede,onComposing,coarsePointer,positionStore,positionKey};
  useLayoutEffect(()=>{
   const editable=()=>!latest.current.disabled&&!latest.current.readOnly;
   const returnEvents=composerReturnEvents({editable,mode:()=>latest.current.returnMode,onSend:()=>latest.current.onSend()});
@@ -279,13 +279,28 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     input(view,event){modifiedKeyDown.current=false;returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
     blur(view,event){modifiedKeyDown.current=false;plainPasteUntil.current=0;view.domObserver?.flush?.();savePosition(view);if(!toolbar.current?.contains(event.relatedTarget)&&!listBar.current?.contains(event.relatedTarget))setCaretList(null);latest.current.onSuggestionSupersede?.('editor-input-end');return returnEvents.release(view,event);},
     compositionstart(){modifiedKeyDown.current=false;returnEvents.release();composing.current=true;latest.current.onComposing?.(true);invalidateSuggestion('composition-start');return false},
-    compositionend(){
+    compositionend(view){
      composing.current=false;
      latest.current.onComposing?.(false);
      const queued=pendingComposingAction.current;
      if(queued){
       pendingComposingAction.current=null;
       setTimeout(()=>queued(),0);
+     }else{
+      // If the controlled draft was cleared or updated while IME was composing
+      // (for example, tapping Send on Android Gboard), reconcile once PM clears composing.
+      setTimeout(()=>{
+       if(!alive||view.composing)return;
+       const nextValue=latest.current.value,nextDoc=latest.current.documentValue;
+       if(nextValue!==published.current||JSON.stringify(nextDoc??null)!==JSON.stringify(publishedDocument.current??null)){
+        setDraftUndo(null);
+        published.current=nextValue;publishedDocument.current=nextDoc;
+        view.updateState(composerState(nextValue,nextDoc));refreshQuoteControls(view);
+        view.dom.dataset.empty=String(!nextValue);
+        if(isEmptyDoc(view.state.doc))latest.current.positionStore?.clear(latest.current.positionKey);
+        resizeComposer(view.dom);refresh.current();
+       }
+      },0);
      }
      return false;
     },
@@ -364,6 +379,15 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    focus:()=>{if(!alive||!editable())return false;view.focus();return true;},
    armPlainPaste:(active=true)=>{if(!alive)return false;plainPasteUntil.current=active?Date.now()+1000:0;return true;},
    paste:(clipboardData,options)=>{if(!alive)return false;return applyPaste(view,clipboardData,options);},
+   flush:({commitComposition=false}={})=>{
+    if(!alive)return null;
+    view.domObserver?.flush?.();
+    if(commitComposition&&(composing.current||view.composing))view.dom.blur();
+    return {
+     text:composerMarkdown(view.state.doc),
+     document:composerSendDocument(view.state.doc,!!publishedDocument.current),
+    };
+   },
   };
   if(quoteApi)quoteApi.current={
    capture:()=>({doc:view.state.doc,mode:insertionMode.current,pos:usedCaret&&insertionMode.current==='caret'?view.state.selection.to:view.state.doc.content.size}),

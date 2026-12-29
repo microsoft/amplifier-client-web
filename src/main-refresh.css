@@ -151,3 +151,19 @@
 #amp-one .a-workspace-work button,#amp-one .a-integration-work button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #amp-one .a-workspace-work pre,#amp-one .a-integration-work pre{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:600px){#amp-one .a-workspace-work .a-coordination-related{padding:.5rem}#amp-one .a-integration-work fieldset{padding:.5rem}}
+
+/* Visual-viewport alignment: keep the shell, composer and dialogs above mobile
+   virtual keyboards while falling back to 100dvh when the visual viewport matches. */
+#amp-one[data-viewport-active="true"].a-chat-shell,
+#amp-one[data-viewport-active="true"].a-approachable-shell{position:relative;top:var(--a-viewport-top,0px);height:var(--a-viewport-height,100dvh)}
+#amp-one[data-viewport-active="true"] .a-overlay:not(.a-settings-redesign-overlay:has(.a-settings-experience[data-compact=true])),
+#amp-one[data-viewport-active="true"].a-approachable-shell .a-work-dialog-backdrop{top:var(--a-viewport-top,0px);height:var(--a-viewport-height,100dvh);bottom:auto}
+#amp-one[data-viewport-active="true"] .a-overlay:not(.a-settings-redesign-overlay:has(.a-settings-experience[data-compact=true]))>.a-dialog,
+#amp-one[data-viewport-active="true"].a-approachable-shell .a-work-dialog{max-height:calc(var(--a-viewport-height,100dvh) - 32px)}
+#amp-one.a-chat-shell[data-keyboard-open="true"] .a-composer{margin-bottom:8px}
+@media(max-width:760px){
+ #amp-one[data-viewport-active="true"] .a-overlay:not(.a-settings-redesign-overlay:has(.a-settings-experience[data-compact=true]))>.a-dialog:has(.a-feedback){height:var(--a-viewport-height,100dvh);max-height:var(--a-viewport-height,100dvh)}
+}
+@media(max-width:640px){
+ #amp-one[data-viewport-active="true"].a-approachable-shell .a-layout[data-pane-layout][data-navigation-narrow="true"]>.a-nav-slot[data-docked]{top:calc(var(--a-viewport-top,0px) + var(--a-navigation-top,56px));height:calc(var(--a-viewport-height,100dvh) - var(--a-navigation-top,56px))}
+}

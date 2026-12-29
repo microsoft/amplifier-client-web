@@ -16,6 +16,7 @@ import {VoiceWorkMessage} from './voice-work-message.jsx';
 import {isVoiceWorkMessage} from './voice-work-message.js';
 import {Markdown} from './markdown';
 import {externalAgentLabel,externalMessageAttribution,externalParticipants,isSharedExternalConversation} from './external-participants';
+import {createTouchSubmitController} from './mobile-viewport.js';
 
 export function newestMessageIds(messages){
  const latest=new Map();
@@ -153,12 +154,17 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  const participantAttribution=externalMessageAttribution(m,session);
  const label=m.role==='user'?(attribution||(external||m.nativeInputId?'Message':'Your message')):session.externalAgent?`${participantAttribution} message`:'Amplifier message';
  const submit=async e=>{
-  e.preventDefault();if(submitting.current||pendingEdit.isPending()||editLocked||!text.trim())return;
+  e?.preventDefault();if(submitting.current||pendingEdit.isPending()||editLocked||!text.trim())return;
   submitting.current=true;setSaving(true);
   try{setDetailError('');await pendingEdit.run(id=>localDelivery?retry(m,text):dispatch('message.edit',{sessionId:session.id,messageId:m.id,text,mode:edit?.fork?'fork':'current'},{id}),localDelivery?null:{host:state.client?.hostInstanceId,client:state.client?.id,historyScope:state.client?.historyScope||state.client?.hostInstanceId,sessionId:session.id,workspace:session.workspace||null,locationKind:session.location?.kind||'workspace',nativeIdentity:session.runtimeSessionId||session.nativeIdentity||session.id,messageId:m.id,mode:edit?.fork?'fork':'current',revision:state.revision})}
   catch(error){setDetailError(error.message)}
   finally{submitting.current=false;setSaving(false)}
  };
+ const editTouchState=useRef({canSubmit:false,submit:()=>{}});
+ editTouchState.current={canSubmit:!editLocked&&!submitting.current&&!pendingEdit.isPending()&&!!text.trim(),submit:()=>submit()};
+ const editTouchSubmit=useRef(null);
+ if(!editTouchSubmit.current)editTouchSubmit.current=createTouchSubmitController({canSubmit:()=>editTouchState.current.canSubmit,onSubmit:()=>editTouchState.current.submit()});
+ useEffect(()=>()=>editTouchSubmit.current?.dispose(),[]);
  const retryFailed=async event=>{
   if(!retryable||retryConfirmation!==retrySource||retryWitness.current!==retrySource||editLocked||submitting.current||pendingEdit.isPending())return;
   const revision=state.revision,restoreFocus=captureRetryFocus?.(event.currentTarget);
@@ -186,7 +192,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
    <textarea data-private="true" data-view-label="Edit message" autoFocus aria-label="Edit your message" value={text} readOnly={editLocked} aria-busy={saving||undefined} data-action="view.update" onChange={e=>{if(editLocked||submitting.current||pendingEdit.isPending())return;setText(e.target.value);pendingText.current=e.target.value;patch({...edit,text:e.target.value})}} onKeyDown={e=>{if(e.key==='Escape'||e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();if(e.key==='Escape')cancelEdit(e.currentTarget,true);else if(!editLocked&&!submitting.current&&!pendingEdit.isPending())e.currentTarget.form.requestSubmit()}}}/>
    <p className="a-caption">{localDelivery?'Update this unsent message and try again.':edit?.fork?'Create and open a separate edited chat. This original chat and its pin stay unchanged.':'Continue in this chat, keeping its name, workspace and pin. Later messages leave the active conversation; saved event history and earlier tool effects remain.'}</p>
    {!localDelivery&&<label className="a-inline-checkbox"><input type="checkbox" checked={!!edit?.fork} disabled={editLocked} aria-busy={saving||undefined} data-action="view.update" onChange={e=>{if(editLocked||submitting.current||pendingEdit.isPending())return;patch({...edit,text,fork:e.target.checked})}}/>Create a separate chat (fork)</label>}
-   <div className="a-message-edit-actions"><button className="a-soft" type="button" disabled={editLocked} data-action="view.update" onClick={e=>cancelEdit(e.currentTarget,e.detail===0)}>Cancel</button><button className="a-primary" type="submit" disabled={editLocked||!text.trim()} data-action="message.edit" data-operation-pending={saving||undefined} aria-busy={saving||undefined}><ArrowUp/>{pendingEdit.unconfirmed?'Delivery unconfirmed':saving?'Starting…':!localDelivery&&edit?.fork?'Create edited chat':'Save & regenerate'}</button></div>
+   <div className="a-message-edit-actions"><button className="a-soft" type="button" disabled={editLocked} data-action="view.update" onClick={e=>cancelEdit(e.currentTarget,e.detail===0)}>Cancel</button><button className="a-primary" type="submit" disabled={editLocked||!text.trim()} data-action="message.edit" data-operation-pending={saving||undefined} aria-busy={saving||undefined} onPointerDown={editTouchSubmit.current.onPointerDown} onMouseDown={editTouchSubmit.current.onMouseDown} onClick={event=>{editTouchSubmit.current.onClick(event);}}><ArrowUp/>{pendingEdit.unconfirmed?'Delivery unconfirmed':saving?'Starting…':!localDelivery&&edit?.fork?'Create edited chat':'Save & regenerate'}</button></div>
   </form>:m.replyTo?.version===2?<QuotedDocument document={m.replyTo} sessionId={session.id} dispatch={dispatch}/>:<MessageText text={m.text|| (working?'…':'')} role={m.role} sessionId={session.id} messageId={m.id} workspace={session.workspace} act={act} displayOnly={m.displayOnly}/>}
   {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!m.ephemeral&&!localDelivery&&!editing&&!!m.id&&<ChatReferences key={`${session.id}:${m.id}`} sessionId={session.id} messageId={m.id} revision={session.chatReferenceRevision||''} available={session.linkedChatReferencesAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
   {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!editing&&!omitMedia&&<InlineMedia sessionId={session.id} messageId={m.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}

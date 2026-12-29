@@ -130,6 +130,7 @@ import {executionData,turnPlacements,splitWork,conversationWorkRows,withModelCha
 import {ModelChange} from './model-change';
 import {LiveActivity} from './live-activity';
 import {resizeComposer,composerPrimaryAction,composerExpanded,focusComposerFromSurface} from './composer';
+import {bindMobileViewport,createTouchSubmitController} from './mobile-viewport.js';
 import {composerFocusAction,createComposerPositionStore,hasCollapsedSelection,isComposerEligible,isDesktopFocusPointer,shouldDefaultFocusComposer} from './composer-focus.js';
 import {ComposerOwnership} from './composer-ownership';
 import {retainedExecution} from './conversation-execution.js';
@@ -1361,9 +1362,12 @@ function App(){
  }
  async function send(e,deliveryMode='now'){
   dictationControl.current?.cancel();
-  e?.preventDefault();if(referenceDraftLock.current)return;if((!draft.trim()&&!availableAttachments.length)||uploadCount.current||busy||newChatPending||historyPending||executionUnavailable)return;
+  e?.preventDefault();if(referenceDraftLock.current)return;
+  const flushed=typeof composerControl!=='undefined'?composerControl.current?.flush?.({commitComposition:true}):null;
+  const currentDraft=flushed&&typeof flushed.text==='string'?flushed.text:draft;
+  if((!currentDraft.trim()&&!availableAttachments.length)||uploadCount.current||busy||newChatPending||historyPending||executionUnavailable)return;
   preserveOtherDraft(session?.id??null);
-  const submittedText=draft,editorDocument=quoteApi.current?.document(),id=crypto.randomUUID(),attachments=availableAttachments;
+  const submittedText=currentDraft,editorDocument=flushed?.document??quoteApi.current?.document(),id=crypto.randomUUID(),attachments=availableAttachments;
   const submittedDocument=editorDocument?.segments.some(part=>part.type==='quote')?editorDocument:null;
   if(externalConversation&&!session&&!creationSetup().workspace){setError('Choose an existing workspace before starting a chat with an external agent.');return;}
   const queueError=afterTurnMessageError(deliveryMode,session,sharedConversation,granted);
@@ -1453,10 +1457,16 @@ function App(){
  const instanceAccent=useInstanceAccent({root,rootNode:overlayRoot,ready:shell.ready&&!!state&&hasAppearanceIdentity(state.appearance)&&state.appearance.availability!=='failed',namespace:hasAppearanceIdentity(state?.appearance)?state.appearance.namespace:undefined,confirmed:appearanceCacheConfirmed,preview:preview||!!shell.data?.preview,css:activeCss,scheme:themeScheme,accent:accentTokens['--a-accent']||presentation.accent,compositionId:composedAppearance.id});
  useLayoutEffect(()=>{updateInstanceHead(state?.instanceBranding,document,instanceAccent.committed)},[state?.instanceBranding?.name,state?.instanceBranding?.revision,state?.instanceBranding?.colorMode,state?.instanceBranding?.customIcon,instanceAccent.committed]);
  useLayoutEffect(()=>bindWindowControlsOverlay(overlayRoot),[overlayRoot]);
+ useLayoutEffect(()=>bindMobileViewport(overlayRoot),[overlayRoot]);
  const newChatPending=!session&&outbox.entries.some(row=>!row.closed&&outboxMatches(row,outboxSource)&&row.sessionId===null&&['sending','unknown'].includes(row.status));
  const responseActive=working||retainedExecution(session)||(session?.workers||[]).some(worker=>['queued','starting','working','running','stopping'].includes(worker.status));
  const sendingHere=outbox.entries.some(row=>outboxMatches(row,outboxSource)&&row.sessionId===(session?.id??null)&&row.status==='sending');
  const primaryAction=composerPrimaryAction({draft,attachments:availableAttachments,uploading,working,responseActive,stopping:session?.status==='stopping',voiceStatus:voice.status,voiceStarting,voiceAvailable:!externalConversation,busy,newChatPending,sending:sendingHere,historyPending,executionUnavailable});
+ const sendTouchState=useRef({canSubmit:false,submit:()=>{}});
+ sendTouchState.current={canSubmit:primaryAction.action==='conversation.send'&&!primaryAction.disabled&&!referencingDraft,submit:()=>send()};
+ const sendTouchSubmit=useRef(null);
+ if(!sendTouchSubmit.current)sendTouchSubmit.current=createTouchSubmitController({canSubmit:()=>sendTouchState.current.canSubmit,onSubmit:()=>sendTouchState.current.submit()});
+ useEffect(()=>()=>sendTouchSubmit.current?.dispose(),[]);
  pttStartRef.current=(opts={})=>{
   const current=latest.current||state;
   if(!current)return 'busy';
@@ -1801,7 +1811,7 @@ function App(){
      {session&&responseActive&&!callActive&&primaryAction.action!=='conversation.stop'&&<button type="button" className="a-compose-stop" aria-label={session.status==='stopping'?'Cancelling response…':'Cancel response'} data-action="conversation.stop" disabled={session.status==='stopping'||executionUnavailable} onClick={()=>act('conversation.stop',{sessionId:session.id})}>{session.status==='stopping'?'Cancelling…':'Cancel'}</button>}
      <ShellSlot name="composer.actions">{!(panel==='chat-models'&&session?.failure?.code==='transition_intent_required')&&<ComposerOptions state={state} session={session} act={act} working={working} detail={presentation.interfaceDetail||presentation.executionDetail} recipientAgentId={recipientAgentId} onRecipientChange={id=>setRecipientChoices(current=>({...current,[recipientKey]:id}))} attachmentSupport={attachmentSupport}/>}</ShellSlot>
     </div>
-    <div className="a-compose-end"><SuggestionButton button={suggestion.button} onTrigger={suggestion.trigger} onFocusEditor={focusComposerEditor}/><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.suspend();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onClick={primaryAction.action==='call.start'?()=>startCall():primaryAction.action==='call.end'?()=>act('call.end'):primaryAction.action==='conversation.stop'?()=>act('conversation.stop',{sessionId:session.id}):undefined}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send}/>}</div>
+    <div className="a-compose-end"><SuggestionButton button={suggestion.button} onTrigger={suggestion.trigger} onFocusEditor={focusComposerEditor}/><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.suspend();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onPointerDown={sendTouchSubmit.current.onPointerDown} onMouseDown={sendTouchSubmit.current.onMouseDown} onClick={event=>{if(sendTouchSubmit.current.onClick(event))return;if(primaryAction.action==='call.start')startCall();else if(primaryAction.action==='call.end')act('call.end');else if(primaryAction.action==='conversation.stop')act('conversation.stop',{sessionId:session.id});}}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send}/>}</div>
     </div>
     <ComposerReturnHelp id={composerReturnHelpId}/>
     </ComposerOwnership>
