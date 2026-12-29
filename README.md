@@ -299,9 +299,10 @@ always a separate action. Typing or pasting hides the placeholder. Clearing the
 message box, including Undo after acceptance, can restore the same valid
 suggestion after a status-only check, without another model call. Escape dismisses
 it for that source; Stop, attachments, quotes and source/configuration changes
-invalidate it. Explicit desktop chat selection focuses an editable composer once
-after navigation commits, unless newer user interaction or a blocked surface
-takes priority. Touch-capable environments do not automatically focus it. The mounted browser check
+invalidate it. On desktop (fine-pointer) environments, loading or returning to an
+eligible chat surface focuses the editable composer automatically when no other
+control owns focus and no text is selected. Touch-only/coarse-pointer environments
+do not automatically focus it. The mounted browser check
 `node tests/transcript-suggestion-mounted-browser.mjs` uses synthetic action
 responses. It does not qualify a provider, installed host, or LAN deployment.
 

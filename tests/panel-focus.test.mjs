@@ -161,11 +161,17 @@ test('fallback runs when opener was body/documentElement or became unusable, and
  f.close();
  assert.deepEqual(f.focused,['composer','composer']);
 
- // Unfocused window never steals focus via fallback.
+ // Unfocused window never steals focus via fallback, while still restoring a usable captured opener.
  f.doc.hasFocus=()=>false;
  f.doc.activeElement=f.doc.body;
  f.owner.capture(f.root,undefined,()=>composer);
  f.dialog=f.node('dialog');f.heading.parent=f.dialog;f.doc.activeElement=f.heading;f.commit('settings');
  f.close();
  assert.deepEqual(f.focused,['composer','composer']);
+
+ f.doc.activeElement=f.add;
+ f.owner.capture(f.root,undefined,()=>composer);
+ f.dialog=f.node('dialog');f.heading.parent=f.dialog;f.doc.activeElement=f.heading;f.commit('settings');
+ f.close();
+ assert.deepEqual(f.focused,['composer','composer','add']);
 });

@@ -751,7 +751,7 @@ test('list boundary Backspace and forward Delete preserve nested structures, mar
  assert.equal(pressKey(tableView,'Backspace'),true,'consumed so baseKeymap cannot wrap After into a new bullet');
  assert.ok(tableView.state.doc.eq(beforeTableDoc),'isolating table boundary remains intact');
 
- // Forward Delete still works normally at end of list item.
+ // Forward Delete at end of list item joins following paragraph instead of creating a new bullet.
  const fwd=editor();
  fwd.state=composerState('- One\n\nTwo');
  let oneEnd=0;
@@ -760,4 +760,96 @@ test('list boundary Backspace and forward Delete preserve nested structures, mar
  assert.equal(pressKey(fwd,'Delete'),true);
  assert.equal(fwd.state.doc.childCount,1);
  assert.equal(composerMarkdown(fwd.state.doc),'* OneTwo');
+
+ // Forward Delete across a nested list boundary joins following paragraph into innermost last item (no extra outer bullet).
+ const nestedFwd=editor();
+ nestedFwd.state=composerState('- One\n  - Inner\n\nTwo');
+ let innerEnd=0;
+ nestedFwd.state.doc.descendants((node,p)=>{if(node.isText&&node.text==='Inner')innerEnd=p+node.text.length;});
+ nestedFwd.dispatch(nestedFwd.state.tr.setSelection(TextSelection.create(nestedFwd.state.doc,innerEnd)));
+ assert.equal(pressKey(nestedFwd,'Delete'),true);
+ assert.equal(nestedFwd.state.doc.childCount,1);
+ assert.equal(nestedFwd.state.doc.firstChild.childCount,1);
+ assert.equal(composerMarkdown(nestedFwd.state.doc),'* One\n  * InnerTwo');
+
+ // Isolating markdown_source after a list is preserved (never dissolved/escaped into list) on both Delete and Backspace.
+ const rawSource='---\nx: 1\n---\n';
+ const srcAfterList=nodes.doc.create(null,[
+  nodes.bullet_list.create({tight:true},[nodes.list_item.create(null,[nodes.paragraph.create(null,composerSchema.text('Item'))])]),
+  nodes.markdown_source.create(null,composerSchema.text(rawSource)),
+ ]);
+ const fwdSrc=editor();
+ fwdSrc.state=EditorState.create({schema:composerSchema,doc:srcAfterList,plugins:fwdSrc.state.plugins});
+ let itemEnd=0;
+ fwdSrc.state.doc.descendants((node,p)=>{if(node.isText&&node.text==='Item')itemEnd=p+node.text.length;});
+ fwdSrc.dispatch(fwdSrc.state.tr.setSelection(TextSelection.create(fwdSrc.state.doc,itemEnd)));
+ pressKey(fwdSrc,'Delete');
+ assert.equal(fwdSrc.state.doc.childCount,2,'forward Delete must not dissolve isolating markdown_source into list');
+ assert.equal(fwdSrc.state.doc.lastChild.type.name,'markdown_source');
+ assert.equal(fwdSrc.state.doc.lastChild.textContent,rawSource);
+
+ const bwdSrc=editor();
+ bwdSrc.state=EditorState.create({schema:composerSchema,doc:srcAfterList,plugins:bwdSrc.state.plugins});
+ let srcStart=0;
+ bwdSrc.state.doc.descendants((node,p)=>{if(node.isText&&node.text===rawSource)srcStart=p;});
+ bwdSrc.dispatch(bwdSrc.state.tr.setSelection(TextSelection.create(bwdSrc.state.doc,srcStart)));
+ pressKey(bwdSrc,'Backspace');
+ assert.equal(bwdSrc.state.doc.childCount,2,'Backspace at start of markdown_source after list must keep it intact');
+ assert.equal(bwdSrc.state.doc.lastChild.type.name,'markdown_source');
+ assert.equal(bwdSrc.state.doc.lastChild.textContent,rawSource);
+
+ // Isolating markdown_source at end of list is preserved when Backspacing from following paragraph.
+ const srcInsideList=nodes.doc.create(null,[
+  nodes.bullet_list.create({tight:true},[nodes.list_item.create(null,[nodes.paragraph.create(null,composerSchema.text('Top')),nodes.markdown_source.create(null,composerSchema.text(rawSource))])]),
+  nodes.paragraph.create(null,composerSchema.text('After')),
+ ]);
+ const bwdSrcInList=editor();
+ bwdSrcInList.state=EditorState.create({schema:composerSchema,doc:srcInsideList,plugins:bwdSrcInList.state.plugins});
+ let afterSrcPos=0;
+ bwdSrcInList.state.doc.descendants((node,p)=>{if(node.isText&&node.text==='After')afterSrcPos=p;});
+ bwdSrcInList.dispatch(bwdSrcInList.state.tr.setSelection(TextSelection.create(bwdSrcInList.state.doc,afterSrcPos)));
+ assert.equal(pressKey(bwdSrcInList,'Backspace'),true);
+ assert.ok(bwdSrcInList.state.doc.eq(srcInsideList),'isolating markdown_source inside list remains intact');
+
+ // Forward Delete before a table after a list leaves the table intact (falls through to baseKeymap selection).
+ const tableAfterList=nodes.doc.create(null,[
+  nodes.bullet_list.create({tight:true},[nodes.list_item.create(null,[nodes.paragraph.create(null,composerSchema.text('Item'))])]),
+  table,
+ ]);
+ const fwdTable=editor();
+ fwdTable.state=EditorState.create({schema:composerSchema,doc:tableAfterList,plugins:fwdTable.state.plugins});
+ let itemBeforeTable=0;
+ fwdTable.state.doc.descendants((node,p)=>{if(node.isText&&node.text==='Item')itemBeforeTable=p+node.text.length;});
+ fwdTable.dispatch(fwdTable.state.tr.setSelection(TextSelection.create(fwdTable.state.doc,itemBeforeTable)));
+ pressKey(fwdTable,'Delete');
+ assert.equal(fwdTable.state.doc.childCount,2);
+ assert.equal(fwdTable.state.doc.lastChild.type.name,'table');
+
+ // Independently numbered ordered lists are NOT merged on Backspace or Delete (preserving custom start order).
+ for(const [src,expectedBefore,expectedOrder] of [
+  ['1. One\n\nTwo\n\n5. Three',1,5],
+  ['5. One\n\nTwo\n\n1. Three',5,1],
+ ]){
+  const bwdNum=editor();
+  bwdNum.state=composerState(src);
+  let twoPos=0;
+  bwdNum.state.doc.descendants((node,p)=>{if(node.isText&&node.text==='Two')twoPos=p;});
+  bwdNum.dispatch(bwdNum.state.tr.setSelection(TextSelection.create(bwdNum.state.doc,twoPos)));
+  assert.equal(pressKey(bwdNum,'Backspace'),true);
+  assert.equal(bwdNum.state.doc.childCount,2,'distinctly numbered ordered lists stay separate on Backspace');
+  assert.equal(bwdNum.state.doc.firstChild.attrs.order,expectedBefore);
+  assert.equal(bwdNum.state.doc.lastChild.attrs.order,expectedOrder);
+  assert.equal(bwdNum.state.doc.firstChild.textContent,'OneTwo');
+
+  const fwdNum=editor();
+  fwdNum.state=composerState(src);
+  let onePosEnd=0;
+  fwdNum.state.doc.descendants((node,p)=>{if(node.isText&&node.text==='One')onePosEnd=p+node.text.length;});
+  fwdNum.dispatch(fwdNum.state.tr.setSelection(TextSelection.create(fwdNum.state.doc,onePosEnd)));
+  assert.equal(pressKey(fwdNum,'Delete'),true);
+  assert.equal(fwdNum.state.doc.childCount,2,'distinctly numbered ordered lists stay separate on Delete');
+  assert.equal(fwdNum.state.doc.firstChild.attrs.order,expectedBefore);
+  assert.equal(fwdNum.state.doc.lastChild.attrs.order,expectedOrder);
+  assert.equal(fwdNum.state.doc.firstChild.textContent,'OneTwo');
+ }
 });

@@ -54,10 +54,12 @@ export function createPanelFocus(){
    const closing=visit;visit=null;pending=null;
    if(!previous.panel||!closing||closing.scope!==scope||!ready||closing.cancelled)return;
    const doc=closing.root?.ownerDocument??closing.target?.ownerDocument;
-   if(!doc||closing.fallback&&!doc.hasFocus())return;
+   if(!doc)return;
    const active=doc.activeElement;
    if(active&&active!==doc.body&&active!==doc.documentElement&&active!==closing.target&&active.isConnected&&!inModal(active,closing))return;
-   const target=usable(closing.target)?closing.target:closing.fallback?.();
+   const hasTarget=usable(closing.target);
+   if(!hasTarget&&closing.fallback&&typeof doc.hasFocus==='function'&&!doc.hasFocus())return;
+   const target=hasTarget?closing.target:closing.fallback?.();
    if(usable(target))target.focus();
   },
   observeFocus(target){

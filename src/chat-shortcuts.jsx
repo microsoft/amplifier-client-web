@@ -41,10 +41,14 @@ export function ChatShortcutScope({navigation,enabled,scope,children}){
   const snapshot=()=>{
    const nav=navigation.current;
    if(!nav)return [];
-   return [...nav.querySelectorAll('.a-nav-chat[data-session-id]')]
-    .filter(row=>visibleInSidebar(row,nav)&&row.querySelector('.a-nav-chat-select:not(:disabled)'))
-    .slice(0,9)
-    .map(element=>({element,id:element.dataset.sessionId}));
+   const out=[];
+   for(const row of nav.querySelectorAll('.a-nav-chat[data-session-id]')){
+    if(visibleInSidebar(row,nav)&&row.querySelector('.a-nav-chat-select:not(:disabled)')){
+     out.push({element:row,id:row.dataset.sessionId});
+     if(out.length===9)break;
+    }
+   }
+   return out;
   };
   const down=e=>{
    if(e.key==='Escape'){if(held){e.preventDefault();disarmed=true;cancel()}return}
@@ -80,7 +84,7 @@ export function ChatShortcutScope({navigation,enabled,scope,children}){
    if(!primaryOnly(e))cancel();
   };
   const dismiss=()=>{disarmed=false;cancel()};
-  const interrupt=e=>{if(held||primaryDown(e)){disarmed=true;cancel()}};
+  const interrupt=()=>{if(held){disarmed=true;cancel()}};
   const focus=()=>{if(blocked()){if(held)disarmed=true;cancel()}};
   const hidden=()=>{if(document.hidden)dismiss()};
   window.addEventListener('keydown',down,true);window.addEventListener('keyup',up,true);

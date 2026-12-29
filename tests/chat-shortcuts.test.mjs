@@ -251,6 +251,7 @@ test('strict modifier guard hides badges, never re-arms on extra modifier releas
   env.rowElements[0].isConnected=false;
   await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'1',code:'Digit1',metaKey:true}))});
   assert.deepEqual(env.rowElements[0]._clicks,[]);
+  env.rowElements[0].isConnected=true;
   await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
 
   // Visible modal dialog blocks shortcuts.
@@ -258,6 +259,54 @@ test('strict modifier guard hides badges, never re-arms on extra modifier releas
   await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
   await act(async()=>{t.mock.timers.tick(400)});
   assert.equal(root.root.findAllByType('kbd').length,0);
+  await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
+  overlays.pop();
+
+  // Escape, blur, visibilitychange, IME composition, and non-digit keys cancel cleanly.
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(400)});
+  assert.equal(root.root.findAllByType('kbd').length,2);
+  const esc=env.keyEvent({key:'Escape'});
+  await act(async()=>{env.emitWin('keydown',esc)});
+  assert.equal(esc._state.prevented,true);
+  assert.equal(root.root.findAllByType('kbd').length,0);
+  await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
+
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(400)});
+  assert.equal(root.root.findAllByType('kbd').length,2);
+  await act(async()=>{env.emitWin('blur',{})});
+  assert.equal(root.root.findAllByType('kbd').length,0);
+
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(400)});
+  assert.equal(root.root.findAllByType('kbd').length,2);
+  env.doc.hidden=true;
+  await act(async()=>{env.emitDoc('visibilitychange',{})});
+  assert.equal(root.root.findAllByType('kbd').length,0);
+  env.doc.hidden=false;
+
+  // IME composition cancels without switching.
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(400)});
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'1',code:'Digit1',metaKey:true,isComposing:true}))});
+  assert.equal(root.root.findAllByType('kbd').length,0);
+  await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
+
+  // Non-digit shortcut (e.g. Cmd+C) cancels pending reveal without flashing.
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'c',code:'KeyC',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(500)});
+  assert.equal(root.root.findAllByType('kbd').length,0);
+  await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
+
+  // Synthetic wheel with modifier (e.g. pinch-zoom when not holding primary) must NOT disarm next hold.
+  await act(async()=>{env.emitWin('wheel',{metaKey:true,ctrlKey:true})});
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(400)});
+  assert.equal(root.root.findAllByType('kbd').length,2);
+  await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
+
   await act(async()=>{root.unmount()});root=null;
  }finally{
   if(root)await act(async()=>root.unmount());

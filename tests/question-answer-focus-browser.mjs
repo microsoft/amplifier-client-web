@@ -149,25 +149,37 @@ async function journey(row){
   };
   const focusAfter=async (id,next)=>{
    await expect(card(id)).toHaveCount(0);
-   if(!baseline)await expect.poll(async()=>(await active(page)).part).toBe(next?'questions':'composer');
+   if(!baseline){
+    if(next)await expect.poll(async()=>(await active(page)).part).toBe('questions');
+    else await expect(ordinary).toBeFocused();
+   }
    const sample=await active(page);row.focus.push(sample);
    if(baseline)assert.equal(sample.tag,'BODY');
-   else{
+   else if(next){
     assertOutline(sample);
-    if(next)assert.equal(sample.question,next);
-    else assert.equal(sample.name,'Message composer');
+    assert.equal(sample.question,next);
+   }else{
+    assert.equal(sample.editable,true);
+    assert.equal(sample.name,'Message Amplifier');
+    assert.ok(sample.hits>0,JSON.stringify(sample));
    }
    await preserved();
-   if(next||!baseline){
+   if(next){
     await page.keyboard.press('Tab');
-    await expect(next?editor(next):ordinary).toBeFocused();
+    await expect(editor(next)).toBeFocused();
     if(!baseline){
      // No extra sequential stop: Shift+Tab goes past the programmatic target.
      await page.keyboard.press('Shift+Tab');
      assert.notEqual((await active(page)).part,sample.part);
      await page.keyboard.press('Tab');
-     await expect(next?editor(next):ordinary).toBeFocused();
+     await expect(editor(next)).toBeFocused();
     }
+   }else if(!baseline){
+    // Direct editor landing leaves no intermediate composer-form wrapper stop.
+    await page.keyboard.press('Shift+Tab');
+    assert.notEqual((await active(page)).part,'composer');
+    await page.keyboard.press('Tab');
+    await expect(ordinary).toBeFocused();
    }
   };
   await expect(ordinary).toHaveText(draft);

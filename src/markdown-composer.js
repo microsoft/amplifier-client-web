@@ -502,14 +502,32 @@ export function emptyComposerCode(state,dispatch){
  if(!empty||$from.parent.content.size||!$from.parent.type.spec.code)return false;
  return setBlockType(composerSchema.nodes.paragraph)(state,tr=>dispatch?.(closeHistory(tr)));
 }
+const isListType=type=>type===composerSchema.nodes.bullet_list||type===composerSchema.nodes.ordered_list;
+function canMergeSplitLists(beforeList,afterList,listType){
+ if(!beforeList||!afterList||beforeList.type!==listType||afterList.type!==listType)return false;
+ if(listType!==composerSchema.nodes.ordered_list)return true;
+ const beforeOrder=beforeList.attrs.order??1,afterOrder=afterList.attrs.order??1;
+ return afterOrder===beforeOrder||afterOrder===beforeOrder+beforeList.childCount;
+}
+function hasIsolatingEdge(node,fromEnd){
+ if(!node)return false;
+ if(node.type.spec.isolating)return true;
+ let cursor=node;
+ while(cursor&&!cursor.isTextblock){
+  cursor=fromEnd?cursor.lastChild:cursor.firstChild;
+  if(cursor?.type.spec.isolating)return true;
+ }
+ return false;
+}
 function joinBlockAfterList(state,dispatch,view){
  const {$from,empty}=state.selection;
  if(!empty||$from.parentOffset||!$from.depth)return false;
  const before=state.doc.resolve($from.before()).nodeBefore;
- if(before?.type!==composerSchema.nodes.bullet_list&&before?.type!==composerSchema.nodes.ordered_list)return false;
+ if(!before||!isListType(before.type))return false;
+ if($from.parent.type.spec.isolating||hasIsolatingEdge(before,true))return true;
  const joined=joinTextblockBackward(state,dispatch&&(tr=>{
   const pos=tr.mapping.map($from.after()),$p=tr.doc.resolve(pos);
-  if($p.nodeBefore&&$p.nodeAfter&&$p.nodeBefore.type===$p.nodeAfter.type&&$p.nodeBefore.type===before.type)tr.join(pos);
+  if(canMergeSplitLists($p.nodeBefore,$p.nodeAfter,before.type))tr.join(pos);
   dispatch(tr);
  }),view);
  return joined||true;
@@ -517,22 +535,22 @@ function joinBlockAfterList(state,dispatch,view){
 function joinBlockForwardAfterList(state,dispatch,view){
  const {$from,empty}=state.selection;
  if(!empty||$from.parentOffset!==$from.parent.content.size)return false;
- let listDepth=0;
+ if($from.parent.type.spec.isolating)return false;
+ let listDepth=0,after=null;
  for(let d=$from.depth;d>0;d--){
-  const type=$from.node(d).type;
-  if(type===composerSchema.nodes.bullet_list||type===composerSchema.nodes.ordered_list){listDepth=d;break;}
- }
- if(!listDepth)return false;
- for(let d=$from.depth;d>listDepth;d--){
+  if(isListType($from.node(d).type)){
+   const next=state.doc.resolve($from.after(d)).nodeAfter;
+   if(next){listDepth=d;after=next;break;}
+  }
   if($from.index(d-1)!==$from.node(d-1).childCount-1)return false;
  }
- const listAfter=$from.after(listDepth),after=state.doc.resolve(listAfter).nodeAfter;
- if(!after||after.type===composerSchema.nodes.bullet_list||after.type===composerSchema.nodes.ordered_list)return false;
+ if(!listDepth||isListType(after.type))return false;
  if(after.type.name==='reference')return true;
- const listType=$from.node(listDepth).type;
+ if(hasIsolatingEdge(after,false))return false;
+ const listAfter=$from.after(listDepth),listType=$from.node(listDepth).type;
  const joined=joinTextblockForward(state,dispatch&&(tr=>{
   const pos=tr.mapping.map(listAfter+after.nodeSize),$p=tr.doc.resolve(pos);
-  if($p.nodeBefore&&$p.nodeAfter&&$p.nodeBefore.type===$p.nodeAfter.type&&$p.nodeBefore.type===listType)tr.join(pos);
+  if(canMergeSplitLists($p.nodeBefore,$p.nodeAfter,listType))tr.join(pos);
   dispatch(tr);
  }),view);
  return joined||true;
