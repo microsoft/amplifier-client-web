@@ -225,26 +225,53 @@ try{
  assert.equal(sent[0],'Mobile first tap survives blur resize');
  await expect.poll(async()=>await editor.textContent()).toBe('');
 
- // 5. Normal touch tap (pointerdown + pointerup + compatibility click) sends ONCE and never launches Voice call!
+ // 5. Delayed compat click (>500ms later!) after Send flips to Voice/Stop is STILL suppressed
+ //    and NEVER invokes call.start, while an immediate keyboard activation (Enter/Space) is NOT swallowed!
  await editor.click();
  await page.evaluate(()=>window.__setVisualViewport({height:440,offsetTop:0}));
  await settle(page);
  await page.keyboard.insertText('Single send no voice leak');
  await expect(submit).toHaveAttribute('data-action','conversation.send');
  await expect(submit).toBeEnabled();
- await page.evaluate(()=>{
+ const tap5Coords=await page.evaluate(()=>{
   const btn=document.querySelector('[data-part="composer-primary-action"]');
   const rect=btn.getBoundingClientRect();
   const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
   btn.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'touch',isPrimary:true,pointerId:12,clientX:x,clientY:y}));
   window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'touch',isPrimary:true,pointerId:12,clientX:x,clientY:y}));
-  // Browser compatibility click arriving right after pointerup (even after draft cleared!).
-  btn.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,clientX:x,clientY:y}));
+  return {x,y};
  });
- await sleep(150);
- assert.equal(sent.length,2,'Must send exactly once on touch tap + compat click');
+ // Wait > 500ms (past the old 400ms timer window!) and confirm button flipped to Voice (call.start).
+ await expect.poll(()=>sent.length).toBe(2);
+ await expect(submit).toHaveAttribute('data-action','call.start');
+ await sleep(550);
+ // Now deliver the delayed compatibility click (detail: 1) — must STILL be suppressed!
+ await page.evaluate(({x,y})=>{
+  const btn=document.querySelector('[data-part="composer-primary-action"]');
+  btn.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1,clientX:x,clientY:y}));
+ },tap5Coords);
+ await sleep(100);
+ assert.equal(sent.length,2,'Must send exactly once on touch tap + delayed compat click');
  assert.equal(sent[1],'Single send no voice leak');
- assert.equal(calls.filter(c=>c.action==='call.start').length,0,'Compatibility click must never accidentally start a voice call');
+ assert.equal(calls.filter(c=>c.action==='call.start').length,0,'Delayed (>500ms) compatibility click must never accidentally start a voice call');
+
+ // 5b. Immediate keyboard activation (Enter/Space) right after touch submit (when NO compat click arrived) is NOT swallowed!
+ await editor.click();
+ await page.keyboard.insertText('Keyboard activation after touch submit');
+ await expect(submit).toHaveAttribute('data-action','conversation.send');
+ await page.evaluate(()=>{
+  const btn=document.querySelector('[data-part="composer-primary-action"]');
+  const rect=btn.getBoundingClientRect();
+  const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+  btn.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,pointerType:'touch',isPrimary:true,pointerId:14,clientX:x,clientY:y}));
+  window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'touch',isPrimary:true,pointerId:14,clientX:x,clientY:y}));
+ });
+ await expect.poll(()=>sent.length).toBe(3);
+ await expect(submit).toHaveAttribute('data-action','call.start');
+ // Immediately focus and activate via keyboard Space — must NOT be swallowed by stale touch suppression!
+ await submit.focus();
+ await page.keyboard.press('Space');
+ await expect.poll(()=>calls.filter(c=>c.action==='call.start').length).toBe(1);
 
  // 6. Touch drag > 16px off Submit cancels tap cleanly.
  await editor.click();
@@ -258,14 +285,25 @@ try{
   window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerType:'touch',isPrimary:true,pointerId:13,clientX:x,clientY:y-35}));
  });
  await sleep(100);
- assert.equal(sent.length,2,'Dragging away from Send must not submit');
+ assert.equal(sent.length,3,'Dragging away from Send must not submit');
  assert.equal(await editor.textContent(),'Draft kept on drag');
 
- // 7. Modal dialog (Worker) fits inside shrunk visualViewport above keyboard.
+ // 6b. Normal IME compositionend without pending external sync preserves ProseMirror undo history.
+ await page.evaluate(()=>{
+  const box=document.querySelector('.a-markdown-composer');
+  box.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:''}));
+  box.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:''}));
+ });
+ await sleep(50);
+ await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');
+ await expect.poll(async()=>await editor.textContent()).toBe('');
+
+ // 7. Modal dialog (Worker) fits inside shrunk visualViewport above keyboard,
+ //    and pinch-zoom (scale = 2) suppresses auto-reveal scrolling.
  await page.evaluate(()=>window.amplifier.dispatch('view.update',{patch:{panel:'worker'}}));
  await page.locator('#worker-instruction').waitFor();
  await page.locator('#worker-instruction').focus();
- await page.evaluate(()=>window.__setVisualViewport({height:420,offsetTop:0}));
+ await page.evaluate(()=>window.__setVisualViewport({height:420,offsetTop:0,scale:1}));
  await settle(page);
  const modalGeom=await page.evaluate(()=>{
   const overlay=document.querySelector('.a-overlay');
@@ -280,6 +318,10 @@ try{
  assert.ok(modalGeom.overlayRect.bottom<=420.5,`Modal overlay (${modalGeom.overlayRect.bottom}) fits above keyboard`);
  assert.ok(modalGeom.dialogRect.bottom<=420.5,`Modal dialog (${modalGeom.dialogRect.bottom}) fits above keyboard`);
  assert.ok(modalGeom.inputRect.top>=0&&modalGeom.inputRect.bottom<=420.5,`Modal textarea (${modalGeom.inputRect.top}..${modalGeom.inputRect.bottom}) stays visible above keyboard`);
+ // Pinch-zoom disables viewportActive override and does not auto-scroll.
+ await page.evaluate(()=>window.__setVisualViewport({height:420,offsetTop:80,scale:2}));
+ await settle(page);
+ assert.equal(await page.evaluate(()=>document.getElementById('amp-one').dataset.viewportActive||null),null,'Pinch-zoom disables viewport override');
  assert.deepEqual(errors,[],'No page errors during mobile scenarios');
  await mobile.context.close();
 
@@ -304,7 +346,7 @@ try{
 
  console.log(JSON.stringify({
   ok:true,
-  scenarios:8,
+  scenarios:10,
   mobileSent:sent.length,
   desktopSent:desktop.sent.length,
   blurShiftPx:Math.round(tapResult.shift),

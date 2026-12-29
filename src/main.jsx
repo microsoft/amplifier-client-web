@@ -1362,10 +1362,10 @@ function App(){
  }
  async function send(e,deliveryMode='now'){
   dictationControl.current?.cancel();
-  e?.preventDefault();if(referenceDraftLock.current)return;
-  const flushed=typeof composerControl!=='undefined'?composerControl.current?.flush?.({commitComposition:true}):null;
+  e?.preventDefault();if(referenceDraftLock.current||uploadCount.current||busy||newChatPending||historyPending||executionUnavailable)return;
+  const flushed=composerControl.current?.flush?.({commitComposition:true});
   const currentDraft=flushed&&typeof flushed.text==='string'?flushed.text:draft;
-  if((!currentDraft.trim()&&!availableAttachments.length)||uploadCount.current||busy||newChatPending||historyPending||executionUnavailable)return;
+  if(!currentDraft.trim()&&!availableAttachments.length)return;
   preserveOtherDraft(session?.id??null);
   const submittedText=currentDraft,editorDocument=flushed?.document??quoteApi.current?.document(),id=crypto.randomUUID(),attachments=availableAttachments;
   const submittedDocument=editorDocument?.segments.some(part=>part.type==='quote')?editorDocument:null;

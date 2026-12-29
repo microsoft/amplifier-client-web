@@ -31,7 +31,7 @@ export function useQuestionAuthentication(){
  return authenticationBoundary();
 }
 
-export function QuestionCompose({label,text,document,onChange,onSend,busy,locked,unavailable=false,media}){
+export function QuestionCompose({label,text,document,onChange,onSend,busy,locked,unavailable=false,media,flushRef}){
  const editorRef=useRef(null),composerControl=useRef(null),inputRef=useRef(null),dictationControl=useRef(null),submitButton=useRef(null);
  const [fileNotice,setFileNotice]=useState('');
  // A null media binding is the explicit external-agent text-only path, not a
@@ -40,12 +40,15 @@ export function QuestionCompose({label,text,document,onChange,onSend,busy,locked
  const length=questionTextLength(text);
  const canSubmit=!unavailable&&!busy&&(locked||!pending&&(!!text.trim()||media?.items.length>0)&&length<=QUESTION_TEXT_LIMIT);
  const disabled=busy||locked||unavailable;
+ const flushAnswer=()=>composerControl.current?.flush?.({commitComposition:true})??null;
+ if(flushRef)flushRef.current=flushAnswer;
+ useEffect(()=>()=>{if(flushRef)flushRef.current=null;},[flushRef]);
  const touchState=useRef({canSubmit:false,submit:()=>{}});
  touchState.current={canSubmit,submit:()=>{
-  composerControl.current?.flush?.({commitComposition:true});
-  const form=submitButton.current?.form;
-  if(form?.requestSubmit)form.requestSubmit();
-  else onSend?.();
+  const flushed=flushAnswer();
+  const flushedText=flushed&&typeof flushed.text==='string'?flushed.text:undefined;
+  if(onSend)onSend(flushedText);
+  else submitButton.current?.form?.requestSubmit?.();
  }};
  const touchSubmit=useRef(null);
  if(!touchSubmit.current)touchSubmit.current=createTouchSubmitController({canSubmit:()=>touchState.current.canSubmit,onSubmit:()=>touchState.current.submit()});
@@ -63,7 +66,7 @@ export function QuestionCompose({label,text,document,onChange,onSend,busy,locked
   <div className="a-compose-surface" data-part="question-composer-surface">
    <div className="a-compose-writing">
     {media&&<AttachmentStrip privateDraft items={media.previewItems} remove={disabled||pending?undefined:media.controller.remove}/>}
-    <MarkdownComposer value={text} document={document} onChange={onChange} onSend={()=>{if(canSubmit&&!locked)onSend();}} onFiles={files=>{if(!disabled){if(media)media.controller.add(files);else refuseFiles()}}}
+    <MarkdownComposer value={text} document={document} onChange={onChange} onSend={()=>{if(canSubmit&&!locked){const flushed=flushAnswer();onSend(flushed&&typeof flushed.text==='string'?flushed.text:undefined);}}} onFiles={files=>{if(!disabled){if(media)media.controller.add(files);else refuseFiles()}}}
      editorRef={editorRef} controlRef={composerControl} ariaLabel={label} readOnly={disabled} pasteDisabled={!!media&&(!media.ready||media.loading)}/>
    </div>
    {media&&<div className="a-compose-add">

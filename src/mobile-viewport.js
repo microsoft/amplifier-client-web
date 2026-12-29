@@ -71,8 +71,49 @@ function findScrollContainer(element, root, win) {
  return null;
 }
 
+const ZOOM_SCALE_TOLERANCE = 0.02;
+
+function isViewportZoomed(viewport) {
+ const scale = viewport?.scale ?? 1;
+ return Number.isFinite(scale) && Math.abs(scale - 1) > ZOOM_SCALE_TOLERANCE;
+}
+
+function isCoarsePointer(win) {
+ try {
+  return !!win?.matchMedia?.('(pointer: coarse)')?.matches;
+ } catch {
+  return false;
+ }
+}
+
+function isTouchCompatClick(event) {
+ if (!event) return false;
+ const native = event.nativeEvent || event;
+ const pointerType = event.pointerType !== undefined ? event.pointerType : native.pointerType;
+ if (pointerType === 'touch' || pointerType === 'pen') return true;
+ if (pointerType !== undefined) return false;
+ const detail = typeof event.detail === 'number' ? event.detail : native.detail;
+ return typeof detail === 'number' && detail > 0;
+}
+
 export function revealFocusedInput(root, win) {
  if (!root || !win) return false;
+ const viewport = win.visualViewport;
+ if (isViewportZoomed(viewport)) return false;
+ const coarsePointer = isCoarsePointer(win);
+ const keyboardOrViewportActive = root.dataset?.keyboardOpen === 'true'
+  || root.dataset?.viewportActive === 'true'
+  || (viewport
+   ? computeViewportMetrics({
+    innerHeight: win.innerHeight,
+    visualHeight: viewport.height,
+    offsetTop: viewport.offsetTop,
+    scale: viewport.scale ?? 1,
+    parentHeight: root.parentElement?.clientHeight || win.innerHeight,
+    editableFocused: true,
+   }).active
+   : false);
+ if (!keyboardOrViewportActive && !coarsePointer) return false;
  const doc = root.ownerDocument;
  const active = doc?.activeElement;
  if (!active || !root.contains(active) || !isEditableElement(active)) return false;
@@ -83,7 +124,6 @@ export function revealFocusedInput(root, win) {
  const scroller = findScrollContainer(active, root, win);
  if (!scroller) return false;
  const box = scroller.getBoundingClientRect();
- const viewport = win.visualViewport;
  const vpTop = viewport?.offsetTop || 0;
  const vpBottom = vpTop + (viewport?.height || win.innerHeight || box.bottom);
  const visibleTop = Math.max(box.top, vpTop);
@@ -122,9 +162,16 @@ export function bindMobileViewport(root) {
   delete root.dataset.keyboardOpen;
  };
 
+ const cancelReveal = () => {
+  if (revealFrame !== null) {
+   win.cancelAnimationFrame?.(revealFrame);
+   revealFrame = null;
+  }
+ };
+
  const scheduleReveal = () => {
   if (disposed || !win.requestAnimationFrame) return;
-  if (revealFrame !== null) win.cancelAnimationFrame?.(revealFrame);
+  cancelReveal();
   revealFrame = win.requestAnimationFrame(() => {
    revealFrame = null;
    if (!disposed) revealFocusedInput(root, win);
@@ -133,6 +180,9 @@ export function bindMobileViewport(root) {
 
  const sync = ({ reveal = false } = {}) => {
   if (disposed) return;
+  const zoomed = isViewportZoomed(viewport);
+  let viewportActive = false;
+  let keyboardOpen = false;
   if (viewport) {
    const editableFocused = isEditableElement(doc.activeElement) && root.contains(doc.activeElement);
    const metrics = computeViewportMetrics({
@@ -143,6 +193,8 @@ export function bindMobileViewport(root) {
     parentHeight: root.parentElement?.clientHeight || win.innerHeight,
     editableFocused,
    });
+   viewportActive = metrics.active;
+   keyboardOpen = metrics.keyboardOpen;
    if (metrics.active) {
     root.style.setProperty('--a-viewport-height', `${metrics.height}px`);
     root.style.setProperty('--a-viewport-top', `${metrics.top}px`);
@@ -157,7 +209,11 @@ export function bindMobileViewport(root) {
    if (metrics.keyboardOpen) root.dataset.keyboardOpen = 'true';
    else delete root.dataset.keyboardOpen;
   }
-  if (reveal) scheduleReveal();
+  if (zoomed) {
+   cancelReveal();
+   return;
+  }
+  if (reveal && (viewportActive || keyboardOpen || isCoarsePointer(win))) scheduleReveal();
  };
 
  const onViewportChange = () => sync({ reveal: true });
@@ -178,7 +234,7 @@ export function bindMobileViewport(root) {
 
  return () => {
   disposed = true;
-  if (revealFrame !== null) win.cancelAnimationFrame?.(revealFrame);
+  cancelReveal();
   win.removeEventListener('resize', onViewportChange);
   viewport?.removeEventListener('resize', onViewportChange);
   viewport?.removeEventListener('scroll', onViewportChange);
@@ -197,16 +253,37 @@ export function createTouchSubmitController({
  onSubmit,
  canSubmit = () => true,
  tapSlop = 16,
- clickSuppressMs = 400,
- now = () => Date.now(),
 } = {}) {
  let activePress = null;
- let suppressClickUntil = 0;
+ let pendingTouchClickSuppression = false;
  let detachWindow = null;
+ let detachSuppression = null;
 
  const clearWindow = () => {
   detachWindow?.();
   detachWindow = null;
+ };
+
+ const clearSuppression = () => {
+  pendingTouchClickSuppression = false;
+  detachSuppression?.();
+  detachSuppression = null;
+ };
+
+ const armSuppression = win => {
+  clearSuppression();
+  pendingTouchClickSuppression = true;
+  if (win?.addEventListener) {
+   const handleNextInteraction = () => {
+    clearSuppression();
+   };
+   win.addEventListener('pointerdown', handleNextInteraction, true);
+   win.addEventListener('keydown', handleNextInteraction, true);
+   detachSuppression = () => {
+    win.removeEventListener('pointerdown', handleNextInteraction, true);
+    win.removeEventListener('keydown', handleNextInteraction, true);
+   };
+  }
  };
 
  const cancel = () => {
@@ -215,7 +292,7 @@ export function createTouchSubmitController({
  };
 
  const onPointerDown = event => {
-  suppressClickUntil = 0;
+  clearSuppression();
   cancel();
   if (!event || (event.pointerType !== 'touch' && event.pointerType !== 'pen')) return false;
   if (event.isPrimary === false) return false;
@@ -239,7 +316,7 @@ export function createTouchSubmitController({
     const dy = (upEvent.clientY ?? press.startY) - press.startY;
     if (Math.hypot(dx, dy) > tapSlop) return;
     if (press.button?.disabled || !canSubmit()) return;
-    suppressClickUntil = now() + clickSuppressMs;
+    armSuppression(win);
     onSubmit?.(upEvent);
    };
    const handleCancel = cancelEvent => {
@@ -263,19 +340,17 @@ export function createTouchSubmitController({
  };
 
  const onClick = event => {
-  if (suppressClickUntil && now() <= suppressClickUntil) {
-   suppressClickUntil = 0;
-   event?.preventDefault?.();
-   event?.stopPropagation?.();
-   return true;
-  }
-  suppressClickUntil = 0;
-  return false;
+  if (!pendingTouchClickSuppression) return false;
+  clearSuppression();
+  if (!isTouchCompatClick(event)) return false;
+  event?.preventDefault?.();
+  event?.stopPropagation?.();
+  return true;
  };
 
  const dispose = () => {
   cancel();
-  suppressClickUntil = 0;
+  clearSuppression();
  };
 
  return { onPointerDown, onMouseDown, onClick, cancel, dispose };
