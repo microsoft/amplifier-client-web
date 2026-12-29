@@ -1,9 +1,10 @@
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Link,Bold,Italic,Code,Strikethrough,Lightbulb,IndentIncrease,IndentDecrease,Square,SquareCheck} from 'lucide-react';
+import {Link,Bold,Italic,Code,Strikethrough,Lightbulb,X,IndentIncrease,IndentDecrease,Square,SquareCheck} from 'lucide-react';
 import 'prosemirror-view/style/prosemirror.css';
 import {EditorView} from 'prosemirror-view';
 import {Selection,TextSelection} from 'prosemirror-state';
+import {undo} from 'prosemirror-history';
 import {composerState,composerMarkdown,composerDocument,composerSendDocument,insertQuote,pasteMarkdown,pastePlainText,isPlainPasteSelection,composerClipboard,composerFormat,composerListState,composerMarkAvailable,formatComposerBlock,setComposerLink,moveComposerBoundary,composerSelectionEditable,toggleComposerMark,indentComposerList,outdentComposerList,toggleComposerTask} from './markdown-composer.js';
 import {composerReturnEvents,composingReturn} from './composer-return.js';
 import {ComposerReturnHelp,useComposerReturn} from './composer-return-preference.jsx';
@@ -12,14 +13,30 @@ import {clipboardPaste,isPlainPasteShortcut} from './clipboard-paste';
 import {htmlToMarkdown} from './html-to-markdown';
 import {resizeComposer,observeComposerLayout,observeComposerToolbar,focusComposerFromSurface,updateComposerOverflow} from './composer';
 import './composer-formatting.css';
-import {insertComposerSuggestion} from './markdown-composer.js';
-import {suggestionText,suggestionEditorEmpty,plainSuggestionTab,plainSuggestionSpace,plainSuggestionDismiss,plainSuggestionSpaceInput} from './transcript-suggestion.js';
+import {insertComposerSuggestion,replaceComposerDraft,restoreComposerDraft,docHasReferenceNodes} from './markdown-composer.js';
+import {suggestionText,draftSuggestionText,suggestionEditorEmpty,plainSuggestionTab,plainSuggestionSpace,plainSuggestionDismiss,plainSuggestionSpaceInput} from './transcript-suggestion.js';
 import './transcript-suggestion.css';
 
-/** Subtle footer indicator shown only while a suggested message is actively generating. */
-export function SuggestionPendingIndicator({active=false}){
- if(!active)return null;
- return <span className="a-suggestion-pending" data-part="suggestion-pending" data-private="true" title="Thinking of a suggested message…" aria-hidden="true"><Lightbulb/></span>;
+/** Persistent interactive lightbulb trigger for restoring, cycling, or drafting suggestions. */
+export function SuggestionButton({button=null,onTrigger,onFocusEditor}){
+ if(!button?.visible)return null;
+ return <button
+  type="button"
+  className="a-suggestion-trigger"
+  data-part="suggestion-trigger"
+  data-pending={String(!!button.pending)}
+  data-mode={button.mode||'suggest'}
+  data-private="true"
+  aria-label={button.label||'Suggest a message'}
+  title={button.title||button.label||'Suggest a message'}
+  aria-busy={button.pending||undefined}
+  disabled={!!button.disabled}
+  onMouseDown={event=>event.preventDefault()}
+  onClick={()=>{
+   onTrigger?.();
+   if(!button.pending&&onFocusEditor&&!window.matchMedia?.('(pointer: coarse)')?.matches)onFocusEditor();
+  }}
+ ><Lightbulb/></button>;
 }
 
 const quoteCount=doc=>{let count=0;doc.forEach(node=>{if(node.type.name==='reference')count++;});return count;};
@@ -44,13 +61,23 @@ function restoreComposerSelection(doc,saved){
  catch{return Selection.atEnd(doc);}
 }
 
-export function MarkdownComposer({value,document:documentValue,onChange,onSend,onFiles,onReveal,onQuoteRemoved,quoteApi,controlRef,positionStore,positionKey,disabled=false,readOnly=false,pasteDisabled=false,editorRef,returnHelpId:providedReturnHelpId,ariaLabel='Message Amplifier',suggestion=null,onSuggestionSupersede,onComposing}){
+export function MarkdownComposer({value,document:documentValue,onChange,onSend,onFiles,onReveal,onQuoteRemoved,quoteApi,controlRef,positionStore,positionKey,disabled=false,readOnly=false,pasteDisabled=false,editorRef,returnHelpId:providedReturnHelpId,ariaLabel='Message Amplifier',suggestion=null,draftSuggestion=null,suggestionNotice=null,onSuggestionSupersede,onComposing}){
  const host=useRef(null),editor=useRef(null),latest=useRef(null),published=useRef(value),publishedDocument=useRef(documentValue);
  const toolbar=useRef(null),listBar=useRef(null),refresh=useRef(()=>{}),dismissed=useRef(null),toolbarFocusRequested=useRef(null);
  const pendingRestore=useRef(null),restoreFrame=useRef(null),applyingRestore=useRef(false),applySavedPosition=useRef(()=>{});
- const insertionMode=useRef('caret');
- const composing=useRef(false),modifiedKeyDown=useRef(false),plainPasteUntil=useRef(0),previewId=useId(),suggestionHelpId=useId(),suggestionPreview=useRef(null);
+ const insertionMode=useRef('caret'),applyingDraftAccept=useRef(false),pendingComposingAction=useRef(null);
+ const [draftUndo,setDraftUndo]=useState(null);
+ const [inList,setInList]=useState(false);
+ const composing=useRef(false),modifiedKeyDown=useRef(false),plainPasteUntil=useRef(0),previewId=useId(),suggestionHelpId=useId(),draftPreviewId=useId(),draftHelpId=useId(),suggestionPreview=useRef(null);
  const invalidateSuggestion=reason=>{latest.current.onSuggestionSupersede?.(reason)};
+ const runAfterComposition=(view,action)=>{
+  if(composing.current||view.composing){
+   pendingComposingAction.current=action;
+   view.dom.blur();
+   return true;
+  }
+  return action();
+ };
  const acceptSuggestion=candidate=>{
   const view=editor.current;
   if(!view||!candidate||composing.current||view.composing||latest.current.disabled||latest.current.readOnly)return false;
@@ -58,6 +85,49 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const inserted=insertComposerSuggestion(view,candidate.text);
   if(inserted)candidate.accept?.();
   return inserted;
+ };
+ const applyDraftSuggestionNow=candidate=>{
+  const view=editor.current;
+  if(!view||!candidate||composing.current||view.composing||latest.current.disabled||latest.current.readOnly)return false;
+  if(!draftSuggestionText(candidate.text)||docHasReferenceNodes(view.state.doc))return false;
+  const original=candidate.baseDraft;
+  applyingDraftAccept.current=true;
+  let replaced=false;
+  try{
+   replaced=replaceComposerDraft(view,candidate.text,original,published.current);
+  }finally{
+   applyingDraftAccept.current=false;
+  }
+  if(replaced){
+   const applied=composerMarkdown(view.state.doc);
+   candidate.accept?.();
+   setDraftUndo({original,applied,edited:false});
+  }
+  return replaced;
+ };
+ const acceptDraftSuggestion=(candidate,{allowCommitComposition=false}={})=>{
+  const view=editor.current;
+  if(!view||!candidate||latest.current.disabled||latest.current.readOnly)return false;
+  if(allowCommitComposition&&(composing.current||view.composing))return runAfterComposition(view,()=>applyDraftSuggestionNow(candidate));
+  return applyDraftSuggestionNow(candidate);
+ };
+ const undoDraftSuggestionNow=saved=>{
+  const view=editor.current;
+  if(!view||!saved||composing.current||view.composing||latest.current.disabled||latest.current.readOnly)return false;
+  let ok=false;
+  if(!saved.edited&&published.current===saved.applied){
+   ok=undo(view.state,view.dispatch);
+   if(ok)view.focus();
+  }else{
+   ok=restoreComposerDraft(view,saved.original);
+  }
+  if(ok)setDraftUndo(null);
+  return ok;
+ };
+ const undoDraftSuggestion=()=>{
+  const view=editor.current,saved=draftUndo;
+  if(!view||!saved||latest.current.disabled||latest.current.readOnly)return false;
+  return runAfterComposition(view,()=>undoDraftSuggestionNow(saved));
  };
  const {mode:returnMode}=useComposerReturn(),ownReturnHelpId=useId(),returnHelpId=providedReturnHelpId??ownReturnHelpId;
  const [coarsePointer,setCoarsePointer]=useState(()=>{try{return !!window.matchMedia?.('(pointer: coarse)')?.matches;}catch{return false;}});
@@ -88,7 +158,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   let href='';view.state.doc.nodesBetween(view.state.selection.from,view.state.selection.to,node=>{const mark=node.marks.find(mark=>mark.type.name==='link');if(mark)href=mark.attrs.href;});
   setLink(href);setLinkError('');setLinkOpen(true);
  };
- latest.current={value,onChange,onSend,onFiles,onReveal,onQuoteRemoved,disabled,readOnly,pasteDisabled,returnMode,suggestion,onSuggestionSupersede,onComposing,coarsePointer,positionStore,positionKey};
+ latest.current={value,onChange,onSend,onFiles,onReveal,onQuoteRemoved,disabled,readOnly,pasteDisabled,returnMode,suggestion,draftSuggestion,onSuggestionSupersede,onComposing,coarsePointer,positionStore,positionKey};
  useLayoutEffect(()=>{
   const editable=()=>!latest.current.disabled&&!latest.current.readOnly;
   const returnEvents=composerReturnEvents({editable,mode:()=>latest.current.returnMode,onSend:()=>latest.current.onSend()});
@@ -132,7 +202,12 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     cancelRestoreFrame();
     pendingRestore.current=null;
     const before=view.state.doc;view.updateState(view.state.apply(transaction));
-    if(transaction.docChanged){invalidateSuggestion('editor-change');published.current=composerMarkdown(view.state.doc);publishedDocument.current=composerDocument(view.state.doc,!!publishedDocument.current);latest.current.onChange(published.current,publishedDocument.current);
+    if(transaction.docChanged){
+     if(!applyingDraftAccept.current){
+      if(isEmptyDoc(view.state.doc))setDraftUndo(null);
+      else setDraftUndo(prev=>prev&&!prev.edited?{...prev,edited:true}:prev);
+     }
+     invalidateSuggestion('editor-change');published.current=composerMarkdown(view.state.doc);publishedDocument.current=composerDocument(view.state.doc,!!publishedDocument.current);latest.current.onChange(published.current,publishedDocument.current);
      // The Remove quote control, keyboard deletion and undo all land here; report how many remain.
      const left=quoteCount(view.state.doc);if(left<quoteCount(before))latest.current.onQuoteRemoved?.(left);}
     refreshQuoteControls(view);
@@ -151,6 +226,12 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
      if((plainSuggestionTab(event)||(latest.current.coarsePointer&&plainSuggestionSpace(event)))&&view.hasFocus()&&acceptSuggestion(candidate)){event.preventDefault();return true}
      if(plainSuggestionDismiss(event)){event.preventDefault();candidate.dismiss?.();invalidateSuggestion('dismiss');return true}
      if(event.repeat&&(event.key==='Backspace'||event.key==='Delete'||event.key==='Escape')&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey&&!event.isComposing){event.preventDefault();return true}
+    }
+    const draftCandidate=latest.current.draftSuggestion;
+    if(draftCandidate&&!suggestionEditorEmpty(view.state.doc)&&!docHasReferenceNodes(view.state.doc)&&draftSuggestionText(draftCandidate.text)&&published.current===draftCandidate.baseDraft){
+     if(plainSuggestionTab(event)&&view.hasFocus()&&view.state.selection.empty&&!composerListState(view.state).inList&&acceptDraftSuggestion(draftCandidate)){event.preventDefault();return true}
+     if(latest.current.coarsePointer&&plainSuggestionSpace(event)&&view.hasFocus()&&acceptDraftSuggestion(draftCandidate)){event.preventDefault();return true}
+     if(!event.repeat&&event.key==='Escape'&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.isComposing&&event.keyCode!==229&&event.cancelable!==false){event.preventDefault();draftCandidate.dismiss?.();return true}
     }
     if(moveComposerBoundary(view,event)){event.preventDefault();return true;}
     if(event.key==='Escape'&&!view.state.selection.empty){dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);return true;}
@@ -180,9 +261,15 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
      return returnEvents.observeKeyDown(view,event);
     },
     beforeinput(view,event){
-     if(latest.current.coarsePointer&&!modifiedKeyDown.current&&plainSuggestionSpaceInput(event)&&view.hasFocus()&&acceptSuggestion(latest.current.suggestion)){
-      event.preventDefault();
-      return true;
+     if(latest.current.coarsePointer&&!modifiedKeyDown.current&&plainSuggestionSpaceInput(event)&&view.hasFocus()){
+      if(acceptSuggestion(latest.current.suggestion)){
+       event.preventDefault();
+       return true;
+      }
+      if(acceptDraftSuggestion(latest.current.draftSuggestion)){
+       event.preventDefault();
+       return true;
+      }
      }
      invalidateSuggestion('editor-input');
      // Bare editing events are never consent to send, even on desktop.
@@ -191,8 +278,17 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     keyup(view,event){modifiedKeyDown.current=false;view.domObserver?.flush?.();savePosition(view);returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
     input(view,event){modifiedKeyDown.current=false;returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
     blur(view,event){modifiedKeyDown.current=false;plainPasteUntil.current=0;view.domObserver?.flush?.();savePosition(view);if(!toolbar.current?.contains(event.relatedTarget)&&!listBar.current?.contains(event.relatedTarget))setCaretList(null);latest.current.onSuggestionSupersede?.('editor-input-end');return returnEvents.release(view,event);},
-    compositionstart(){modifiedKeyDown.current=false;returnEvents.release();composing.current=true;latest.current.onComposing?.(true);invalidateSuggestion('editor-change');return false},
-    compositionend(){composing.current=false;invalidateSuggestion('editor-change');latest.current.onComposing?.(false);return false},
+    compositionstart(){modifiedKeyDown.current=false;returnEvents.release();composing.current=true;latest.current.onComposing?.(true);invalidateSuggestion('composition-start');return false},
+    compositionend(){
+     composing.current=false;
+     latest.current.onComposing?.(false);
+     const queued=pendingComposingAction.current;
+     if(queued){
+      pendingComposingAction.current=null;
+      setTimeout(()=>queued(),0);
+     }
+     return false;
+    },
     contextmenu(){
      // Keep native copy/paste/spelling. Our same selection toolbar remains
      // available after the native menu closes; Alt+F10 focuses it directly.
@@ -280,7 +376,9 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const update=()=>{
    const {from,to,empty}=view.state.selection,key=from+':'+to;
    const focused=view.hasFocus()||toolbar.current?.contains(document.activeElement)||listBar.current?.contains(document.activeElement);
-   const list=latest.current.coarsePointer&&editable()&&focused&&empty?composerListState(view.state):null;
+   const listState=editable()&&focused&&empty?composerListState(view.state):null;
+   setInList(!!listState?.inList);
+   const list=latest.current.coarsePointer?listState:null;
    let nextCaret=null;
    if(list?.inList){
     const anchor=(view.dom.closest('.a-composer')||view.dom).getBoundingClientRect();
@@ -330,10 +428,14 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    resizeComposer(view.dom);
   }
   const stopLayout=observeComposerLayout(view.dom);
-  return()=>{alive=false;const settling=restoreFrame.current!==null;cancelRestoreFrame();if(!settling)savePosition(view);pendingRestore.current=null;applySavedPosition.current=()=>{};latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);view.dom.removeEventListener('scroll',onScroll);view.dom.removeEventListener('wheel',userInteract);view.dom.removeEventListener('pointerdown',userInteract);view.dom.removeEventListener('keydown',userInteract);if(controlRef)controlRef.current=null;if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();viewportObserver?.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('selectionchange',onSelectionChange);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
+  return()=>{alive=false;pendingComposingAction.current=null;const settling=restoreFrame.current!==null;cancelRestoreFrame();if(!settling)savePosition(view);pendingRestore.current=null;applySavedPosition.current=()=>{};latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);view.dom.removeEventListener('scroll',onScroll);view.dom.removeEventListener('wheel',userInteract);view.dom.removeEventListener('pointerdown',userInteract);view.dom.removeEventListener('keydown',userInteract);if(controlRef)controlRef.current=null;if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();viewportObserver?.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('selectionchange',onSelectionChange);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
  },[]);
  const ghost=suggestion&&!disabled&&!readOnly&&!composing.current&&(editor.current?suggestionEditorEmpty(editor.current.state.doc):!value)&&suggestionText(suggestion.text)?suggestion:null;
- const describedBy=ghost?[returnHelpId,suggestionHelpId].filter(Boolean).join(' '):returnHelpId;
+ // Do not hide draftPreview during IME composition (Android Gboard keeps the last word composing).
+ const draftPreview=draftSuggestion&&!disabled&&!readOnly&&!(editor.current?suggestionEditorEmpty(editor.current.state.doc):!value)&&!(editor.current?docHasReferenceNodes(editor.current.state.doc):documentValue?.segments?.some(part=>part.type==='quote'))&&value===draftSuggestion.baseDraft&&draftSuggestionText(draftSuggestion.text)?draftSuggestion:null;
+ const draftShortcut=coarsePointer?'Space':(!inList&&!selection?'Tab':null);
+ const draftUndoEdited=!!(draftUndo&&(draftUndo.edited||value!==draftUndo.applied));
+ const describedBy=[returnHelpId,ghost?suggestionHelpId:null,draftPreview?draftHelpId:null].filter(Boolean).join(' ');
  useLayoutEffect(()=>{
   const view=editor.current;if(!view)return;
   if(disabled||readOnly)invalidateSuggestion('editor-uneditable');
@@ -349,6 +451,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   const view=editor.current;if(!view)return;
   // Do not rebuild selection or undo history for our own autosave echoes.
   if((value!==published.current||JSON.stringify(documentValue??null)!==JSON.stringify(publishedDocument.current??null))&&!view.composing){
+   setDraftUndo(null);
    published.current=value;publishedDocument.current=documentValue;view.updateState(composerState(value,documentValue));refreshQuoteControls(view);
    view.dom.dataset.empty=String(!value);
    if(pendingRestore.current&&(!isEmptyDoc(view.state.doc)||pendingRestore.current.docSize<=2)){
@@ -366,7 +469,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  },[value,documentValue]);
  const dismiss=()=>{const view=editor.current;dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);view.focus();};
  const mark=name=>toggleComposerMark(editor.current,name);
- return <><div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom,()=>editor.current?.focus())}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span>{' '}<button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} aria-keyshortcuts={coarsePointer?'Space':'Tab'} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>{coarsePointer?'Space':'Tab'}</kbd></button></div>}</div>{ghost&&<span className="a-sr-only" id={suggestionHelpId} data-private="true">{`Suggested message: ${ghost.text}. Press ${coarsePointer?'Space':'Tab'} to use.`}</span>}{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{coarsePointer&&caretList&&!selection&&!disabled&&!readOnly&&host.current&&createPortal(
+ return <>{draftPreview&&<div className="a-draft-suggestion-preview" data-part="draft-suggestion-preview" data-private="true" role="region" aria-label="Suggested message"><div className="a-draft-suggestion-body" id={draftPreviewId}>{draftPreview.text}</div><div className="a-draft-suggestion-actions"><button type="button" className="a-draft-suggestion-accept" aria-label="Use suggested message" aria-describedby={draftPreviewId} aria-keyshortcuts={draftShortcut||undefined} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptDraftSuggestion(draftPreview,{allowCommitComposition:true})}><span>Use</span>{draftShortcut&&<kbd>{draftShortcut}</kbd>}</button><button type="button" className="a-draft-suggestion-dismiss" aria-label="Dismiss suggested message" title="Dismiss (Esc)" onMouseDown={event=>event.preventDefault()} onClick={()=>{draftPreview.dismiss?.();editor.current?.focus();}}><X/></button></div></div>}{draftUndo&&!draftPreview&&!disabled&&!readOnly&&<div className="a-draft-suggestion-undo" data-part="draft-suggestion-undo" data-private="true"><span>{draftUndoEdited?'Draft replaced':'Suggestion applied'}</span><button type="button" onMouseDown={event=>event.preventDefault()} onClick={undoDraftSuggestion}>{draftUndoEdited?'Restore my draft':'Undo'}</button></div>}{suggestionNotice&&<p className="a-suggestion-notice" data-part="suggestion-notice" data-private="true" role="status">{suggestionNotice}</p>}<div className="a-suggestion-editor" data-suggestion-visible={!!ghost} onMouseDown={event=>focusComposerFromSurface(event,editor.current?.dom,()=>editor.current?.focus())}><div className="a-markdown-composer-host" ref={host}/>{ghost&&<div className="a-composer-suggestion" data-private="true" ref={suggestionPreview}><span className="a-composer-suggestion-text" id={previewId}>{ghost.text}</span><span className="a-composer-suggestion-controls"><button type="button" className="a-composer-suggestion-accept" aria-label="Use suggested message" aria-describedby={previewId} aria-keyshortcuts={coarsePointer?'Space':'Tab'} onMouseDown={event=>event.preventDefault()} onClick={()=>acceptSuggestion(ghost)}><kbd>{coarsePointer?'Space':'Tab'}</kbd></button><button type="button" className="a-composer-suggestion-dismiss" aria-label="Dismiss suggested message" title="Dismiss (Esc)" onMouseDown={event=>event.preventDefault()} onClick={()=>{ghost.dismiss?.();invalidateSuggestion('dismiss');editor.current?.focus();}}><X/></button></span></div>}</div>{ghost&&<span className="a-sr-only" id={suggestionHelpId} data-private="true">{`Suggested message: ${ghost.text}. Press ${coarsePointer?'Space':'Tab'} to use.`}</span>}{draftPreview&&<span className="a-sr-only" id={draftHelpId} data-private="true">{draftShortcut?`Suggested message ready. Press ${draftShortcut} to use or Escape to dismiss.`:'Suggested message ready. Activate Use to apply or Escape to dismiss.'}</span>}<span className="a-sr-only" data-private="true" role="status" aria-live="polite" aria-atomic="true">{draftPreview?'Suggested message ready.':''}</span>{providedReturnHelpId==null&&<ComposerReturnHelp id={returnHelpId}/>}{documentValue?.segments?.some(part=>part.type==='quote')&&<label className="a-caption">Add quotes <select aria-label="Quote insertion" defaultValue="caret" onChange={event=>{insertionMode.current=event.target.value;}}><option value="caret">At remembered caret</option><option value="append">At end</option></select></label>}{coarsePointer&&caretList&&!selection&&!disabled&&!readOnly&&host.current&&createPortal(
   <div ref={listBar} role="toolbar" aria-label="List controls" className="a-composer-list-bar" style={{left:caretList.left,top:caretList.top}} onMouseDown={e=>e.preventDefault()} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();editor.current?.focus();}}}>
    <button type="button" aria-label="Outdent list item" disabled={!caretList.canOutdent} onClick={()=>outdentComposerList(editor.current)}><IndentDecrease size={18}/><span>Outdent</span></button>
    <button type="button" aria-label="Indent list item" disabled={!caretList.canIndent} onClick={()=>indentComposerList(editor.current)}><IndentIncrease size={18}/><span>Indent</span></button>

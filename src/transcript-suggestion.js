@@ -10,10 +10,27 @@ export function chatHelpersSupported(state,catalog){
 
 export const suggestionsEnabled=state=>state?.settings?.chatHelpers?.suggestedMessages!==false;
 
+export const MAX_DRAFT_SUGGESTION_CHARS=6000;
+export const MAX_DECLINED_ITEMS=5;
+export const MAX_DECLINED_ITEM_CHARS=1000;
+
 // Suggestions are private assistance, not draft content or execution commands.
 export function suggestionText(value){
  if(typeof value!=='string'||/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(value))return null;
  return value.trim()||null;
+}
+
+// Multi-line validator for explicit draft assistance: preserves paragraphs, Markdown indentation,
+// and emoji joiners while rejecting C0/C1 controls (other than \n/\t) and bidi overrides/isolates.
+export function draftSuggestionText(value){
+ if(typeof value!=='string')return null;
+ const normalized=value.replace(/\r\n?/g,'\n');
+ if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f]/u.test(normalized))return null;
+ return normalized.trim()||null;
+}
+
+export function hasInlineQuotes(document){
+ return Boolean(document?.segments?.some(part=>part?.type==='quote'));
 }
 
 export const suggestionEditorEmpty=doc=>doc?.childCount===1&&doc.firstChild.type.name==='paragraph'&&doc.firstChild.content.size===0;
@@ -55,6 +72,17 @@ export function suggestionEligible(state){
   session.workspaceAvailable!==false&&!ownershipState(session).blocked&&
   !['starting','working','running','busy','stopping','stopped','error','failed'].includes(session.status)&&
   !(session.workers||[]).some(row=>['queued','starting','working','running','stopping'].includes(row.status));
+}
+
+export function draftAssistEligible(state){
+ const view=state?.view||{};
+ if((view.workSurface&&view.workSurface!=='chat')||state?.navigationPending||state?.draftNavigationPending||
+  view.panel||view.settingsCanvas||view.messageEdit)return false;
+ const sid=state?.selectedSessionId??null;
+ if(!sid)return true;
+ const session=state?.sessions?.find(row=>row.id===sid);
+ return !!session&&!session.parentSessionId&&!session.archived&&!Object.hasOwn(state.conversationOrganization?.archived||{},session.id)&&
+  !session.historyLoading&&!session.historyReadOnlyReason&&session.workspaceAvailable!==false&&!ownershipState(session).blocked;
 }
 
 export function lastAssistantMessageId(state){

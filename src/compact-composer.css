@@ -46,6 +46,7 @@
 #amp-one .a-compact-composer .a-markdown-composer[data-empty=true]::before{content:'Ask Amplifier…';white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 #amp-one.a-chat-shell .a-compact-composer .a-compose-add>.a-icon,
 #amp-one.a-chat-shell .a-compact-composer .a-compose-end>.a-send,
+#amp-one.a-chat-shell .a-compact-composer .a-compose-end>.a-suggestion-trigger,
 #amp-one.a-chat-shell .a-compact-composer .a-compose-end>.a-dictation>button{
  width:44px;min-width:44px;height:44px;min-height:44px;flex:none;padding:10px;
 }
@@ -128,7 +129,7 @@
 
 #amp-one .a-compact-composer .a-compose-end>.a-send svg{width:20px;height:20px}
 @media(pointer:fine){
- #amp-one.a-chat-shell .a-compact-composer :is(.a-compose-add>.a-icon,.a-compose-end>.a-send,.a-compose-end>.a-dictation>button){width:32px;min-width:32px;height:32px;min-height:32px;padding:6px}
+ #amp-one.a-chat-shell .a-compact-composer :is(.a-compose-add>.a-icon,.a-compose-end>.a-send,.a-compose-end>.a-suggestion-trigger,.a-compose-end>.a-dictation>button){width:32px;min-width:32px;height:32px;min-height:32px;padding:6px}
  #amp-one.a-chat-shell .a-compact-composer :is(.a-model-trigger,.a-compose-stop){min-height:32px}
  #amp-one.a-chat-shell .a-compact-composer .a-model-trigger{min-width:32px}
 }

@@ -8,20 +8,65 @@
 #amp-one .a-composer-suggestion{position:relative;z-index:2;pointer-events:none;box-sizing:border-box;padding:8px 2px;align-self:start;font-family:var(--a-font-chat);font-size:var(--a-text-lg,16px);line-height:1.5;color:var(--a-muted);overflow-wrap:anywhere;white-space:pre-wrap}
 #amp-one .a-compact-composer .a-composer-suggestion{padding:5px 7px}
 #amp-one .a-composer-suggestion-text{display:inline}
-#amp-one .a-composer-suggestion-accept{pointer-events:auto;display:inline-flex;align-items:center;vertical-align:baseline;margin-left:6px;min-height:0;padding:0;border:0;background:transparent;color:var(--a-muted);font-family:var(--a-font-ui,inherit);font-size:var(--a-text-xs,12px);line-height:1.2;cursor:pointer}
+#amp-one .a-composer-suggestion-controls{display:inline;white-space:nowrap;margin-left:6px;pointer-events:none}
+#amp-one .a-composer-suggestion-accept{pointer-events:auto;display:inline-flex;align-items:center;vertical-align:baseline;min-height:0;min-width:0;padding:0;border:0;background:transparent;color:var(--a-muted);font-family:var(--a-font-ui,inherit);font-size:var(--a-text-xs,12px);line-height:1.2;cursor:pointer}
 #amp-one .a-composer-suggestion-accept kbd{font:inherit;border:1px solid var(--a-line);border-radius:4px;padding:1px 5px;background:var(--a-soft,transparent)}
-#amp-one .a-composer-suggestion-accept:focus-visible{outline:2px solid var(--a-accent);outline-offset:2px}
+#amp-one .a-composer-suggestion-accept:focus-visible,
+#amp-one .a-composer-suggestion-dismiss:focus-visible{outline:2px solid var(--a-accent);outline-offset:2px}
+#amp-one .a-composer-suggestion-dismiss{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;margin-left:6px;min-height:0;min-width:0;width:20px;height:20px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--a-muted);cursor:pointer}
+#amp-one .a-composer-suggestion-dismiss:hover{color:var(--a-ink);background:var(--a-tint,transparent)}
+#amp-one .a-composer-suggestion-dismiss svg{width:13px;height:13px}
 @media(pointer:coarse){
- #amp-one .a-composer-suggestion-accept{position:relative}
- #amp-one .a-composer-suggestion-accept::after{content:'';position:absolute;inset:-10px -8px -5px}
+ #amp-one .a-composer-suggestion-accept{position:relative;min-height:0}
+ #amp-one .a-composer-suggestion-accept::after{content:'';position:absolute;inset:-10px -6px -5px}
+ #amp-one .a-composer-suggestion-dismiss{position:relative;margin-left:14px;min-height:0;min-width:0}
+ #amp-one .a-composer-suggestion-dismiss::after{content:'';position:absolute;inset:-10px -8px -5px -6px}
 }
-@keyframes ampSuggestionPulse{0%,100%{opacity:.26;transform:scale(.95)}50%{opacity:.82;transform:scale(1.03)}}
-#amp-one .a-suggestion-pending{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;flex:none;color:var(--a-accent);cursor:default;user-select:none}
-#amp-one .a-suggestion-pending svg{width:15px;height:15px;animation:ampSuggestionPulse 1.85s ease-in-out infinite}
+
+/* Non-destructive State 3 preview bar above the composer editor. */
+#amp-one .a-draft-suggestion-preview{display:flex;align-items:flex-start;gap:8px;margin:0 0 6px;padding:8px 10px;border:1px solid var(--a-line);border-radius:var(--a-radius-sm,10px);background:var(--a-tint,var(--a-soft,transparent));color:var(--a-ink);font-family:var(--a-font-chat);font-size:var(--a-text-md,15px);line-height:1.45;cursor:default}
+#amp-one .a-draft-suggestion-body{flex:1 1 auto;min-width:0;max-height:min(10rem,30dvh);overflow-y:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere}
+#amp-one .a-draft-suggestion-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
+#amp-one .a-draft-suggestion-accept{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:3px 8px;border:1px solid var(--a-line);border-radius:6px;background:var(--a-surface,transparent);color:var(--a-ink);font-family:var(--a-font-ui,inherit);font-size:var(--a-text-xs,12px);font-weight:500;line-height:1.2;cursor:pointer}
+#amp-one .a-draft-suggestion-accept:hover{border-color:var(--a-accent);color:var(--a-accent)}
+#amp-one .a-draft-suggestion-accept kbd{font:inherit;border:1px solid var(--a-line);border-radius:4px;padding:1px 4px;background:var(--a-soft,transparent);color:var(--a-muted)}
+#amp-one .a-draft-suggestion-dismiss{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--a-muted);cursor:pointer}
+#amp-one .a-draft-suggestion-dismiss:hover{color:var(--a-ink);background:var(--a-surface,transparent)}
+#amp-one .a-draft-suggestion-dismiss svg{width:15px;height:15px}
+#amp-one .a-draft-suggestion-accept:focus-visible,
+#amp-one .a-draft-suggestion-dismiss:focus-visible,
+#amp-one .a-draft-suggestion-undo>button:focus-visible{outline:2px solid var(--a-accent);outline-offset:2px}
+@media(pointer:coarse){
+ #amp-one .a-draft-suggestion-accept{min-height:44px;padding:6px 10px}
+ #amp-one .a-draft-suggestion-dismiss{width:44px;height:44px;min-width:44px;min-height:44px}
+}
+@media(max-width:480px){
+ #amp-one .a-draft-suggestion-preview{flex-direction:column;gap:6px}
+ #amp-one .a-draft-suggestion-actions{align-self:flex-end}
+}
+
+/* One-tap Undo bar after accepting a State 3 rewrite (essential on mobile). */
+#amp-one .a-draft-suggestion-undo{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 4px;padding:4px 8px;border-radius:var(--a-radius-sm,8px);background:var(--a-tint,var(--a-soft,transparent));color:var(--a-muted);font-family:var(--a-font-ui,inherit);font-size:var(--a-text-xs,12px);cursor:default}
+#amp-one .a-draft-suggestion-undo>button{min-height:28px;padding:2px 8px;border:1px solid var(--a-line);border-radius:6px;background:var(--a-surface,transparent);color:var(--a-accent);font:inherit;font-weight:500;cursor:pointer}
+@media(pointer:coarse){
+ #amp-one .a-draft-suggestion-undo>button{min-height:44px;padding:6px 12px}
+}
+
+#amp-one .a-suggestion-notice{margin:0 0 4px;padding:2px 7px;color:var(--a-muted);font-family:var(--a-font-ui,inherit);font-size:var(--a-text-xs,12px);line-height:1.35}
+
+/* Persistent lightbulb action button in the composer footer. */
+@keyframes ampSuggestionPulse{0%,100%{opacity:.26;transform:scale(.95)}50%{opacity:.88;transform:scale(1.04)}}
+#amp-one .a-suggestion-trigger{display:inline-flex;align-items:center;justify-content:center;flex:none;border:0;border-radius:var(--a-radius-sm,8px);background:transparent;color:var(--a-muted);cursor:pointer;padding:6px}
+#amp-one .a-suggestion-trigger:hover:not(:disabled){color:var(--a-ink);background:var(--a-tint,transparent)}
+#amp-one .a-suggestion-trigger:focus-visible{outline:2px solid var(--a-accent);outline-offset:-2px}
+#amp-one .a-suggestion-trigger:disabled{opacity:.38;cursor:default}
+#amp-one .a-suggestion-trigger[data-pending=true]{color:var(--a-accent)}
+#amp-one .a-suggestion-trigger svg{width:18px;height:18px}
+#amp-one .a-suggestion-trigger[data-pending=true] svg{animation:ampSuggestionPulse 1.85s ease-in-out infinite}
 @media(prefers-reduced-motion:reduce){
- #amp-one .a-suggestion-pending svg{animation:none;opacity:.65}
+ #amp-one .a-suggestion-trigger[data-pending=true] svg{animation:none;opacity:.65}
 }
 @media(forced-colors:active){
- #amp-one .a-composer-suggestion,#amp-one .a-composer-suggestion-accept,#amp-one .a-suggestion-pending{color:CanvasText}
- #amp-one .a-suggestion-pending svg{animation:none;opacity:1}
+ #amp-one .a-composer-suggestion,#amp-one .a-composer-suggestion-accept,#amp-one .a-composer-suggestion-dismiss,#amp-one .a-draft-suggestion-preview,#amp-one .a-suggestion-trigger{color:CanvasText}
+ #amp-one .a-suggestion-trigger[data-pending=true] svg{animation:none;opacity:1}
 }
