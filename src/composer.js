@@ -172,6 +172,9 @@ function composerPanelBudget(element,lineHeight,editorInsets,blockHeight=0){
 /** Re-measure after any draft update, including agent-origin updates. */
 export function resizeComposer(element,{revealCaret=true}={}){
  if(!element)return;
+ const form=element.closest?.('.a-composer');
+ const prevFormMax=form?.style.maxHeight??'';
+ const prevMin=element.style.minHeight,prevMax=element.style.maxHeight;
  const style=element.ownerDocument?.defaultView?.getComputedStyle(element);
  const lineHeight=number(style?.lineHeight)||number(style?.fontSize)*1.5||24;
  const editorInsets=style?number(style.paddingTop)+number(style.paddingBottom)+number(style.borderTopWidth)+number(style.borderBottomWidth):20;
@@ -190,7 +193,8 @@ export function resizeComposer(element,{revealCaret=true}={}){
   element.style.height=`${Math.max(minimum,Math.min(maximum,element.scrollHeight+editorInsets-(style?number(style.paddingTop)+number(style.paddingBottom):20)))}px`;
   element.style.resize='none';
  }
- if(revealCaret)revealComposerCaret(element);
+ const boundsChanged=(form?.style.maxHeight??'')!==prevFormMax||element.style.minHeight!==prevMin||element.style.maxHeight!==prevMax;
+ if(revealCaret===true||(revealCaret==='if-bounds-changed'&&boundsChanged))revealComposerCaret(element);
  updateComposerOverflow(element);
 }
 
@@ -202,7 +206,7 @@ export function observeComposerLayout(element){
  let frame=null,disposed=false;
  const schedule=()=>{
   if(disposed||frame!==null)return;
-  frame=win.requestAnimationFrame(()=>{frame=null;if(!disposed)resizeComposer(element)});
+  frame=win.requestAnimationFrame(()=>{frame=null;if(!disposed)resizeComposer(element,{revealCaret:'if-bounds-changed'})});
  };
  const resize=new win.ResizeObserver(schedule),children=new Set();
  if(conversation){
@@ -211,7 +215,7 @@ export function observeComposerLayout(element){
   // --a-composer-visible-panel-height still caps .a-conversation itself.
   if(conversation.parentElement)resize.observe(conversation.parentElement);
  }
- resize.observe(element);
+ resize.observe(element,{box:'border-box'});
  const sync=()=>{
   const next=new Set([...(conversation?.children||[]),...(form?.querySelectorAll('*')||[])].filter(child=>child!==element&&!element.contains(child)));
   for(const child of children)if(!next.has(child)){resize.unobserve(child);children.delete(child)}
