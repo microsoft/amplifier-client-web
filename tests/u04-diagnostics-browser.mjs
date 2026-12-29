@@ -12,9 +12,9 @@ const compiled=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',content
  import {DiagnosticsSettings} from './src/diagnostics';
  import {stateFor,createInertPeer} from './tests/u04-diagnostics-fixture.mjs';
  const root=createRoot(document.getElementById('amp-one'));let generation=0;
- window.scene=options=>{const peer=createInertPeer(stateFor(options));window.peer=peer;generation++;
-  const render=()=>root.render(<DiagnosticsSettings key={generation} state={peer.state} act={peer.dispatch}/>);
-  peer.notify=render;render();
+ window.scene=options=>{const peer=createInertPeer(stateFor(options));window.peer=peer;const gen=++generation;
+  const render=()=>root.render(<div data-scene-generation={String(gen)}><DiagnosticsSettings key={gen} state={peer.state} act={peer.dispatch}/></div>);
+  peer.notify=render;render();return gen;
  };
  window.holdReplacementPage=()=>{
   const peer=window.peer,dispatch=peer.dispatch;
@@ -45,12 +45,12 @@ const report={kind:'U04-inert-production-component-DOM',sourceCommit:process.env
  'Real receiver delivery, Microsoft Entra account, environment secrets and provider capture/new runtime are BLOCKED, not N/A.',
 ]};let browser,context;
 try{
- browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--disable-dev-shm-usage']});
+ browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||undefined,args:['--disable-dev-shm-usage']});
  context=await browser.newContext({viewport:{width:1440,height:1000}});await context.route('**/*',async route=>{
   if(new URL(route.request().url()).origin!==origin){forbidden.push({method:route.request().method(),path:'external-origin'});await route.abort()}else await route.continue();
  });const page=await context.newPage();page.on('pageerror',e=>report.pageErrors.push(e.message));await page.goto(origin);await page.waitForFunction(()=>window.fixtureReady);
  const b=name=>page.getByRole('button',{name,exact:true}),field=name=>name==='Authentication'?page.getByRole('combobox',{name:/^Authentication/}):page.getByLabel(name,{exact:true});
- async function scene(options={}){await page.evaluate(options=>window.scene(options),options);await expect(field(options.draft?.destinationId?'Name':'Index days')).toBeVisible()}
+ async function scene(options={}){const gen=await page.evaluate(options=>window.scene(options),options);await page.locator(`[data-scene-generation="${gen}"]`).waitFor();await expect(field(options.draft?.destinationId?'Name':'Index days')).toBeVisible()}
  const project=()=>page.evaluate(()=>window.project());
  async function check(id,options,expected,run){const row={id,options,expected,status:'running'};report.cases.push(row);try{row.observed=await run();row.status='passed'}catch(error){row.status='failed';row.error=error.message;throw error}finally{row.producer=await project()}}
  for(const width of [1440,390]){
