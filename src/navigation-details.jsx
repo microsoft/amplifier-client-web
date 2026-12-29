@@ -44,9 +44,9 @@ export function navigationDetailsContext(state){
 
 // Portals stay inside the rail's outer slot, outside its scroll/clip container.
 // Peeking is local presentation only: it never selects a chat or changes recency.
-export function NavigationRow({className='',label,children,details,expanded=false,contextKey,...props}){
+export function NavigationRow({className='',label,children,details,expanded=false,contextKey,rowRef,...props}){
  const narrow=useNarrowScreen(),navigationOpen=useContext(NavigationOpen),selection=useContext(NavigationSelection)??contextKey;
- const row=useRef(null),panel=useRef(null),scrim=useRef(null),trigger=useRef(null),opening=useRef(null),closing=useRef(null),focusRequested=useRef(false),returnIntent=useRef(null),id=useId();
+ const ownRow=useRef(null),row=rowRef&&typeof rowRef==='object'?rowRef:ownRow,panel=useRef(null),scrim=useRef(null),trigger=useRef(null),opening=useRef(null),closing=useRef(null),focusRequested=useRef(false),returnIntent=useRef(null),id=useId();
  const [opened,setOpen]=useState(false),[openedFor,setOpenedFor]=useState(selection),[locked,setLocked]=useState(false),[position,setPosition]=useState({left:0,top:0});
  // A peek belongs to the selection it was opened in. Under another selection
  // it is closed in the same render, so the commit that shows a newly chosen

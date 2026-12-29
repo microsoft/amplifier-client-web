@@ -3,7 +3,7 @@ import {EditorState,TextSelection,Plugin} from 'prosemirror-state';
 import {schema as markdownSchema,MarkdownParser,MarkdownSerializer,defaultMarkdownParser,defaultMarkdownSerializer} from 'prosemirror-markdown';
 import {InputRule,inputRules,wrappingInputRule,textblockTypeInputRule,undoInputRule} from 'prosemirror-inputrules';
 import {keymap} from 'prosemirror-keymap';
-import {baseKeymap,chainCommands,newlineInCode,exitCode,createParagraphNear,liftEmptyBlock,splitBlock,toggleMark,setBlockType,wrapIn,lift} from 'prosemirror-commands';
+import {baseKeymap,chainCommands,newlineInCode,exitCode,createParagraphNear,liftEmptyBlock,splitBlock,toggleMark,setBlockType,wrapIn,lift,joinTextblockBackward,joinTextblockForward} from 'prosemirror-commands';
 import {history,undo,redo,closeHistory} from 'prosemirror-history';
 import {splitListItem,liftListItem,sinkListItem,wrapInList} from 'prosemirror-schema-list';
 import {unified} from 'unified';
@@ -502,6 +502,41 @@ export function emptyComposerCode(state,dispatch){
  if(!empty||$from.parent.content.size||!$from.parent.type.spec.code)return false;
  return setBlockType(composerSchema.nodes.paragraph)(state,tr=>dispatch?.(closeHistory(tr)));
 }
+function joinBlockAfterList(state,dispatch,view){
+ const {$from,empty}=state.selection;
+ if(!empty||$from.parentOffset||!$from.depth)return false;
+ const before=state.doc.resolve($from.before()).nodeBefore;
+ if(before?.type!==composerSchema.nodes.bullet_list&&before?.type!==composerSchema.nodes.ordered_list)return false;
+ const joined=joinTextblockBackward(state,dispatch&&(tr=>{
+  const pos=tr.mapping.map($from.after()),$p=tr.doc.resolve(pos);
+  if($p.nodeBefore&&$p.nodeAfter&&$p.nodeBefore.type===$p.nodeAfter.type&&$p.nodeBefore.type===before.type)tr.join(pos);
+  dispatch(tr);
+ }),view);
+ return joined||true;
+}
+function joinBlockForwardAfterList(state,dispatch,view){
+ const {$from,empty}=state.selection;
+ if(!empty||$from.parentOffset!==$from.parent.content.size)return false;
+ let listDepth=0;
+ for(let d=$from.depth;d>0;d--){
+  const type=$from.node(d).type;
+  if(type===composerSchema.nodes.bullet_list||type===composerSchema.nodes.ordered_list){listDepth=d;break;}
+ }
+ if(!listDepth)return false;
+ for(let d=$from.depth;d>listDepth;d--){
+  if($from.index(d-1)!==$from.node(d-1).childCount-1)return false;
+ }
+ const listAfter=$from.after(listDepth),after=state.doc.resolve(listAfter).nodeAfter;
+ if(!after||after.type===composerSchema.nodes.bullet_list||after.type===composerSchema.nodes.ordered_list)return false;
+ if(after.type.name==='reference')return true;
+ const listType=$from.node(listDepth).type;
+ const joined=joinTextblockForward(state,dispatch&&(tr=>{
+  const pos=tr.mapping.map(listAfter+after.nodeSize),$p=tr.doc.resolve(pos);
+  if($p.nodeBefore&&$p.nodeAfter&&$p.nodeBefore.type===$p.nodeAfter.type&&$p.nodeBefore.type===listType)tr.join(pos);
+  dispatch(tr);
+ }),view);
+ return joined||true;
+}
 export function composerState(text,document){
  const {marks,nodes}=composerSchema;
  return EditorState.create({schema:composerSchema,doc:parseDocument(text,document),plugins:[
@@ -524,8 +559,8 @@ export function composerState(text,document){
    'Mod-z':undo,'Shift-Mod-z':redo,'Mod-y':redo,
    'Mod-b':(state,dispatch,view)=>toggleComposerMark(view,'strong'),'Mod-i':(state,dispatch,view)=>toggleComposerMark(view,'em'),
    'Mod-Shift-x':(state,dispatch,view)=>toggleComposerMark(view,'strike'),
-   'Backspace':chainCommands(state=>besideQuote(state,-1),undoInputRule,emptyComposerCode,(state,dispatch)=>state.selection.empty&&state.selection.$from.parentOffset===0&&liftListItem(nodes.list_item)(state,dispatch)),
-   'Delete':state=>besideQuote(state,1),
+   'Backspace':chainCommands(state=>besideQuote(state,-1),undoInputRule,emptyComposerCode,(state,dispatch)=>state.selection.empty&&state.selection.$from.parentOffset===0&&liftListItem(nodes.list_item)(state,dispatch),joinBlockAfterList),
+   'Delete':chainCommands(state=>besideQuote(state,1),joinBlockForwardAfterList),
    'Tab':sinkListItem(nodes.list_item),'Shift-Tab':liftListItem(nodes.list_item),
    'Mod-]':runListShortcut(sinkListItem(nodes.list_item)),
    'Mod-[':runListShortcut(liftListItem(nodes.list_item)),

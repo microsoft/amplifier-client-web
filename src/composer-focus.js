@@ -51,8 +51,35 @@ export function isComposerEligible(editor,{visible=true,allowPaste=false,pasteDi
  return true;
 }
 
-function hasNoFocusTarget(active,doc){
+export function hasNoFocusTarget(active,doc){
  return !active||active.isConnected===false||active===doc?.body||active===doc?.documentElement;
+}
+
+export function hasCollapsedSelection(doc){
+ const selection=doc?.defaultView?.getSelection?.();
+ return !selection||selection.isCollapsed!==false;
+}
+
+export function isDesktopFocusPointer(win){
+ if(!win?.matchMedia)return true;
+ return !win.matchMedia('(hover: none), (pointer: coarse)').matches;
+}
+
+/** Decide whether an eligible desktop chat view should default focus into the
+ * main composer when no meaningful control owns focus.
+ */
+export function shouldDefaultFocusComposer({editor,active,visible=true,desktop,hasFocus,hidden,tabWrapping=false,selectionCollapsed}={}){
+ if(!editor||tabWrapping)return false;
+ const doc=editor.ownerDocument;
+ const win=doc?.defaultView;
+ const isHidden=hidden??Boolean(doc?.hidden);
+ const isFocused=hasFocus??(typeof doc?.hasFocus==='function'?doc.hasFocus():true);
+ const isDesktop=desktop??isDesktopFocusPointer(win);
+ const isCollapsed=selectionCollapsed??hasCollapsedSelection(doc);
+ if(isHidden||!isFocused||!isDesktop||!isCollapsed)return false;
+ const current=asElement(active??doc?.activeElement);
+ if(!hasNoFocusTarget(current,doc))return false;
+ return isComposerEligible(editor,{visible});
 }
 
 function isPasteKey(event){

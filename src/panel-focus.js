@@ -7,6 +7,7 @@ export function panelFocusScope(state,authenticationGeneration){
 }
 function usable(node){
  if(!node?.isConnected||!node.focus||node.ownerDocument.hidden
+  ||node===node.ownerDocument.body||node===node.ownerDocument.documentElement
   ||node.matches(':disabled,[aria-disabled="true"]')||node.closest('[hidden],[inert],[aria-hidden="true"]')
   ||!node.getClientRects().length)return false;
  const style=node.ownerDocument.defaultView.getComputedStyle(node);

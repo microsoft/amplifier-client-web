@@ -140,3 +140,32 @@ test('each displayed visit owns its target; a later opening never uses the previ
  f.dialog=f.node('new-dialog');f.heading.parent=f.dialog;f.doc.activeElement=f.heading;f.commit('settings');
  f.close();assert.deepEqual(f.focused,['add','second-trigger']);
 });
+
+test('fallback runs when opener was body/documentElement or became unusable, and respects document focus',()=>{
+ const f=fixture();
+ f.doc.hasFocus=()=>true;
+ const composer=f.node('composer');
+ // Opened from BODY (e.g. keyboard shortcut when unfocused): fallback receives focus on close.
+ f.doc.activeElement=f.doc.body;
+ f.owner.capture(f.root,undefined,()=>composer);
+ f.dialog=f.node('dialog');f.heading.parent=f.dialog;f.doc.activeElement=f.heading;f.commit('settings');
+ f.close();
+ assert.deepEqual(f.focused,['composer']);
+
+ // Opened from a real button that later disappears: fallback receives focus on close.
+ const transient=f.node('transient');
+ f.doc.activeElement=transient;
+ f.owner.capture(f.root,undefined,()=>composer);
+ f.dialog=f.node('dialog');f.heading.parent=f.dialog;f.doc.activeElement=f.heading;f.commit('settings');
+ transient.isConnected=false;
+ f.close();
+ assert.deepEqual(f.focused,['composer','composer']);
+
+ // Unfocused window never steals focus via fallback.
+ f.doc.hasFocus=()=>false;
+ f.doc.activeElement=f.doc.body;
+ f.owner.capture(f.root,undefined,()=>composer);
+ f.dialog=f.node('dialog');f.heading.parent=f.dialog;f.doc.activeElement=f.heading;f.commit('settings');
+ f.close();
+ assert.deepEqual(f.focused,['composer','composer']);
+});

@@ -12,9 +12,11 @@ const rules=[...css.replace(/\/\*[^]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]*)\}/
 function declarations(rule){return Object.fromEntries(rule.body.split(';').filter(part=>part.includes(':')).map(part=>{const index=part.indexOf(':');return [part.slice(0,index).trim(),part.slice(index+1).trim()]}))}
 const headingRule=()=>{const rule=rules.find(rule=>rule.selector===selector);assert.ok(rule,'The full session title has an explicit scoped reading rule');return rule};
 
-test('session heading enters ordinary keyboard navigation without changing its heading/focus identity',()=>{
+test('session heading enters keyboard navigation only when overflowing without changing its heading/focus identity',()=>{
  const strong=header.match(/<strong\b[^]*?<\/strong>/)?.[0];assert.ok(strong);
- assert.match(strong,/role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session\.id,tabIndex:0/);
+ assert.match(strong,/role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session\.id,tabIndex:headingOverflow\?0:-1/);
+ assert.match(header,/node\.scrollHeight>node\.clientHeight\+1\|\|node\.scrollWidth>node\.clientWidth\+1/);
+ assert.match(header,/\[title,surface,session\?\.id\]/);
  assert.match(strong,/>\{title\}<\/strong>$/,'Render the entire title, including long, unbroken and Unicode values');
  assert.doesNotMatch(strong,/slice\(|substring\(|onClick|onKeyDown|data-action/,'No shortening, new action or custom keyboard protocol');
 });
