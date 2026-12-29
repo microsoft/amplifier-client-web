@@ -17,6 +17,7 @@ const {
   buildApprovalPreview,
   buildApprovalCopyText,
   compactApprovalTitle,
+  isApprovalTitleTruncated,
   readApprovalTruncation,
 } = await server.ssrLoadModule('/src/approval-card.jsx');
 test.after(() => server.close());
@@ -188,11 +189,241 @@ test('upstream and host truncation metadata render explicit unavailability discl
   }));
   assert.match(hostHtml, /Truncated by host · Original text unavailable/);
   assert.match(hostHtml, /Showing 65,536 of 70,000 characters/);
+  assert.match(hostHtml, /Show available text/);
+  assert.doesNotMatch(hostHtml, /Show full request/);
+
+  const availableOrigHtml = renderToStaticMarkup(React.createElement(ApprovalCard, {
+    approval: externalRequest({
+      title: 'Run command',
+      prompt: 'Short prompt',
+      details: undefined,
+      locations: [],
+      truncated: true,
+      upstreamTruncated: true,
+      truncation: {
+        source: 'upstream',
+        originalUnavailable: false,
+        reason: 'Truncated upstream summary.',
+      },
+    }),
+    sessionId: 'chat-orig-avail',
+    act: async () => ({accepted: true}),
+  }));
+  assert.match(availableOrigHtml, /Truncated upstream/);
+  assert.doesNotMatch(availableOrigHtml, /Original text unavailable/);
 });
 
-test('helpers compact multiline titles, preview long text cleanly, and compose copyable text with scope', () => {
+test('long or multiline title with short prompt shows truncation controls and reveals full title on expand', async () => {
+  const longTitle = 'Deploy production stack across regions:\n- us-east-1 (primary)\n- eu-west-1 (secondary)\n- ap-southeast-1 (failover-tail-marker)';
+  let copiedText = '';
+  const originalClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator || {}, 'clipboard');
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    configurable: true,
+    value: {writeText: async value => {copiedText = value;}},
+  });
+  let root;
+  try {
+    await act(async () => {
+      root = create(React.createElement(ApprovalCard, {
+        approval: externalRequest({
+          id: 'external:long-title-only',
+          title: longTitle,
+          prompt: 'Confirm deployment action.',
+          details: undefined,
+          locations: [],
+        }),
+        sessionId: 'chat-long-title',
+        act: async () => ({accepted: true}),
+      }));
+    });
+    const collapsed = textOf(root.toJSON());
+    assert.match(collapsed, /Preview truncated/);
+    assert.match(collapsed, /Show full request/);
+    assert.doesNotMatch(collapsed, /failover-tail-marker/);
+
+    await act(async () => root.root.findByProps({'data-part': 'approval-expand-toggle'}).props.onClick());
+    const fullTitleNode = root.root.findByProps({'data-part': 'approval-full-title'});
+    assert.equal(textOf(fullTitleNode), longTitle);
+    assert.match(textOf(root.toJSON()), /failover-tail-marker/);
+
+    await act(async () => root.root.findByProps({'data-part': 'approval-copy'}).props.onClick());
+    assert.match(copiedText, /failover-tail-marker/);
+    assert.match(copiedText, /Confirm deployment action\./);
+  } finally {
+    if (root) await act(async () => root.unmount());
+    if (originalClipboard) Object.defineProperty(globalThis.navigator, 'clipboard', originalClipboard);
+    else delete globalThis.navigator.clipboard;
+  }
+});
+
+test('upstream-truncated card with preview clipping uses honest available-text labels for expand and copy', async () => {
+  let copiedText = '';
+  const originalClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator || {}, 'clipboard');
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    configurable: true,
+    value: {writeText: async value => {copiedText = value;}},
+  });
+  let root;
+  try {
+    await act(async () => {
+      root = create(React.createElement(ApprovalCard, {
+        approval: externalRequest({
+          id: 'external:upstream-and-long',
+          title: 'Run partial command',
+          prompt: 'Partial command text:\n' + multilineCommand,
+          details: undefined,
+          locations: [],
+          truncated: true,
+          upstreamTruncated: true,
+          truncation: {
+            source: 'upstream',
+            originalUnavailable: true,
+            reason: 'Upstream sent a truncated payload.',
+          },
+        }),
+        sessionId: 'chat-honest',
+        act: async () => ({accepted: true}),
+      }));
+    });
+    const toggle = root.root.findByProps({'data-part': 'approval-expand-toggle'});
+    assert.equal(textOf(toggle), 'Show available text');
+    await act(async () => toggle.props.onClick());
+    const expanded = textOf(root.toJSON());
+    assert.match(expanded, /Available request text/);
+    assert.doesNotMatch(expanded, /Full request \(/);
+    await act(async () => root.root.findByProps({'data-part': 'approval-copy'}).props.onClick());
+    assert.match(copiedText, /step_16/);
+    assert.match(textOf(root.toJSON()), /Available request copied\./);
+    assert.doesNotMatch(textOf(root.toJSON()), /Full request copied\./);
+  } finally {
+    if (root) await act(async () => root.unmount());
+    if (originalClipboard) Object.defineProperty(globalThis.navigator, 'clipboard', originalClipboard);
+    else delete globalThis.navigator.clipboard;
+  }
+});
+
+test('capability approval copy payload includes all displayed requested effects', async () => {
+  let copiedText = '';
+  const originalClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator || {}, 'clipboard');
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    configurable: true,
+    value: {writeText: async value => {copiedText = value;}},
+  });
+  const dispatch = async action => {
+    if (action === 'capability.read') {
+      return {
+        accepted: true,
+        result: {
+          accessMode: 'ask',
+          effects: {
+            model_defaults: 'Change saved model and routing defaults',
+            provider_settings: 'Update provider credentials and endpoints',
+          },
+          grants: [],
+          request: {
+            id: 'capability:long-effects',
+            status: 'pending',
+            canDecide: true,
+            canDismiss: false,
+            reason: 'Apply multi-step configuration update:\n' + multilineCommand,
+            detail: 'Awaiting decision.',
+            effects: ['model_defaults', 'provider_settings'],
+            scopes: ['global'],
+            requestHash: 'cap-hash-1',
+            revision: 1,
+            expiresAt: null,
+            scopeCovered: false,
+          },
+        },
+      };
+    }
+    return {accepted: true};
+  };
+  let root;
+  try {
+    await act(async () => {
+      root = create(React.createElement(ApprovalCard, {
+        approval: {id: 'capability:long-effects', status: 'pending', prompt: 'Pending'},
+        sessionId: 'chat-cap-copy',
+        dispatch,
+      }));
+    });
+    await act(async () => root.root.findByProps({'data-part': 'approval-copy'}).props.onClick());
+    assert.match(copiedText, /Requested effects:/);
+    assert.match(copiedText, /Change saved model and routing defaults/);
+    assert.match(copiedText, /Update provider credentials and endpoints/);
+    assert.match(copiedText, /Permission scope: Global settings/);
+  } finally {
+    if (root) await act(async () => root.unmount());
+    if (originalClipboard) Object.defineProperty(globalThis.navigator, 'clipboard', originalClipboard);
+    else delete globalThis.navigator.clipboard;
+  }
+});
+
+test('invalid external card still allows expanding and copying truncated request without showing decision buttons', async () => {
+  let root;
+  await act(async () => {
+    root = create(React.createElement(ApprovalCard, {
+      approval: externalRequest({
+        id: 'external:invalid-long',
+        requestHash: undefined,
+        options: [],
+      }),
+      sessionId: 'chat-invalid-long',
+      act: async () => {throw Error('No decision expected');},
+    }));
+  });
+  try {
+    assert.equal(root.root.findAllByProps({'data-action': 'approval.respond'}).length, 0);
+    assert.match(textOf(root.toJSON()), /approval choices are unavailable/);
+    const toggle = root.root.findByProps({'data-part': 'approval-expand-toggle'});
+    assert.equal(textOf(toggle), 'Show full request');
+    await act(async () => toggle.props.onClick());
+    assert.match(textOf(root.toJSON()), /step_16/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('clipboard copy failure auto-expands collapsed preview so selectable full text is visible', async () => {
+  const originalClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator || {}, 'clipboard');
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    configurable: true,
+    value: {writeText: async () => {throw Error('Permission denied');}},
+  });
+  let root;
+  try {
+    await act(async () => {
+      root = create(React.createElement(ApprovalCard, {
+        approval: externalRequest({id: 'external:clip-fail'}),
+        sessionId: 'chat-clip-fail',
+        act: async () => ({accepted: true}),
+      }));
+    });
+    assert.doesNotMatch(textOf(root.toJSON()), /step_16/);
+    await act(async () => root.root.findByProps({'data-part': 'approval-copy'}).props.onClick());
+    const rendered = textOf(root.toJSON());
+    assert.match(rendered, /step_16/, 'Clipboard failure must auto-expand full text for manual selection');
+    assert.match(rendered, /Clipboard unavailable\. Select the text above to copy it\./);
+  } finally {
+    if (root) await act(async () => root.unmount());
+    if (originalClipboard) Object.defineProperty(globalThis.navigator, 'clipboard', originalClipboard);
+    else delete globalThis.navigator.clipboard;
+  }
+});
+
+test('helpers compact multiline titles, preview long text cleanly, slice surrogate pairs safely, and compose copyable text with effects and scope', () => {
   const title = compactApprovalTitle('line one\nline two\nline three');
   assert.equal(title, 'line one\u2026');
+  assert.equal(isApprovalTitleTruncated('line one\nline two'), true);
+  assert.equal(isApprovalTitleTruncated('short title'), false);
+  const emojiTitle = compactApprovalTitle('🚀'.repeat(170));
+  assert.equal(Array.from(emojiTitle).length, 120);
+  assert.ok(!/[\uD800-\uDFFF]/.test(emojiTitle.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), 'No lone surrogates in title');
+  const emojiPreview = buildApprovalPreview('🚀'.repeat(400), 6, 320);
+  assert.equal(emojiPreview.truncated, true);
+  assert.equal(Array.from(emojiPreview.preview).length, 320);
+  assert.ok(!/[\uD800-\uDFFF]/.test(emojiPreview.preview.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), 'No lone surrogates in preview');
   const preview = buildApprovalPreview(multilineCommand);
   assert.equal(preview.truncated, true);
   assert.equal(preview.lineCount, 16);
@@ -203,12 +434,14 @@ test('helpers compact multiline titles, preview long text cleanly, and compose c
     title: 'Run bash',
     prompt: 'Execute script',
     details: 'echo hi',
+    effects: ['Write config'],
     locations: ['/tmp/a.sh:3'],
     scopeText: 'This chat',
   });
   assert.match(copied, /Run bash/);
   assert.match(copied, /Execute script/);
   assert.match(copied, /echo hi/);
+  assert.match(copied, /Requested effects:\n- Write config/);
   assert.match(copied, /Locations:\n\/tmp\/a\.sh:3/);
   assert.match(copied, /Permission scope: This chat/);
 });

@@ -112,14 +112,25 @@
 
 #amp-one .a-interaction-card pre[data-expanded="true"],
 #amp-one .a-approvals pre[data-expanded="true"] {
-  max-height: none;
-  overflow: visible;
-  overflow-x: auto;
+  max-height: 60vh;
+  overflow: auto;
 }
 
 #amp-one .a-approval-request-content {
   min-width: 0;
   max-width: 100%;
+  user-select: text;
+}
+
+#amp-one .a-approval-full-title {
+  margin: 0 0 6px;
+  font-size: var(--a-text-base, 14px);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--a-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   user-select: text;
 }
 

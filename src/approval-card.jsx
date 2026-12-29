@@ -11,25 +11,44 @@ export const APPROVAL_PREVIEW_MAX_LINES=6;
 export const APPROVAL_PREVIEW_MAX_CHARS=320;
 export const APPROVAL_PREVIEW_MAX_LOCATIONS=4;
 
+function codePointLength(text){
+ return Array.from(text).length;
+}
+
+function sliceCodePoints(text,maxChars){
+ const chars=Array.from(text);
+ if(chars.length<=maxChars)return text;
+ return chars.slice(0,maxChars).join('');
+}
+
+export function isApprovalTitleTruncated(value){
+ if(typeof value!=='string'||!value.trim())return false;
+ const trimmed=value.trim();
+ if(trimmed.includes('\n'))return true;
+ return codePointLength(trimmed)>160;
+}
+
 export function compactApprovalTitle(value,fallback='Approval requested'){
  if(typeof value!=='string'||!value.trim())return fallback;
- const firstLine=value.split('\n')[0].trim();
+ const trimmed=value.trim();
+ const firstLine=trimmed.split('\n')[0].trim();
  if(!firstLine)return fallback;
- const multiline=value.includes('\n');
- if(!multiline&&firstLine.length<=160)return firstLine;
- return (firstLine.length>120?firstLine.slice(0,119).trimEnd():firstLine)+'\u2026';
+ const multiline=trimmed.includes('\n');
+ if(!multiline&&codePointLength(firstLine)<=160)return firstLine;
+ return (codePointLength(firstLine)>120?sliceCodePoints(firstLine,119).trimEnd():firstLine)+'\u2026';
 }
 
 export function buildApprovalPreview(value,maxLines=APPROVAL_PREVIEW_MAX_LINES,maxChars=APPROVAL_PREVIEW_MAX_CHARS){
  const text=typeof value==='string'?value:'';
  if(!text)return {text:'',preview:'',truncated:false,lineCount:0,charCount:0};
  const lines=text.split('\n');
- if(lines.length<=maxLines&&text.length<=maxChars){
-  return {text,preview:text,truncated:false,lineCount:lines.length,charCount:text.length};
+ const charCount=codePointLength(text);
+ if(lines.length<=maxLines&&charCount<=maxChars){
+  return {text,preview:text,truncated:false,lineCount:lines.length,charCount};
  }
  let clipped=lines.slice(0,maxLines).join('\n');
- if(clipped.length>maxChars)clipped=clipped.slice(0,maxChars).trimEnd();
- return {text,preview:clipped,truncated:true,lineCount:lines.length,charCount:text.length};
+ if(codePointLength(clipped)>maxChars)clipped=sliceCodePoints(clipped,maxChars).trimEnd();
+ return {text,preview:clipped,truncated:true,lineCount:lines.length,charCount};
 }
 
 export function formatApprovalLocations(approval){
@@ -55,13 +74,18 @@ export function readApprovalTruncation(approval){
  const host=info?.source==='host'||(!upstream&&approval.truncated===true);
  if(!upstream&&!host&&info?.originalUnavailable!==true)return null;
  const source=upstream?'upstream':(info?.source||'host');
+ const originalUnavailable=info?.originalUnavailable!==false;
  const reason=typeof info?.reason==='string'&&info.reason.trim()?info.reason.trim()
   :(source==='upstream'
-   ?'This approval prompt was already truncated before it reached Amplifier. The full original text is unavailable.'
-   :'This approval request exceeded the host display limit and was truncated. The full original text is unavailable.');
+   ?(originalUnavailable
+    ?'This approval prompt was already truncated before it reached Amplifier. The full original text is unavailable.'
+    :'This approval prompt was truncated before it reached Amplifier.')
+   :(originalUnavailable
+    ?'This approval request exceeded the host display limit and was truncated. The full original text is unavailable.'
+    :'This approval request exceeded the host display limit and was truncated.'));
  const originalChars=Number.isInteger(info?.originalChars)&&info.originalChars>0?info.originalChars:null;
  const shownChars=Number.isInteger(info?.shownChars)&&info.shownChars>0?info.shownChars:null;
- return {source,originalUnavailable:info?.originalUnavailable!==false,reason,originalChars,shownChars};
+ return {source,originalUnavailable,reason,originalChars,shownChars};
 }
 
 export function formatApprovalDetails(details){
@@ -70,36 +94,44 @@ export function formatApprovalDetails(details){
  try{return JSON.stringify(details,null,2)}catch{return String(details)}
 }
 
-export function buildApprovalCopyText({title='',prompt='',details='',locations=[],scopeText=''}){
+export function buildApprovalCopyText({title='',prompt='',details='',effects=[],locations=[],scopeText=''}){
  const parts=[];
  const cleanTitle=typeof title==='string'?title.trim():'';
  const cleanPrompt=typeof prompt==='string'?prompt:'';
  if(cleanTitle&&cleanTitle!==cleanPrompt.trim())parts.push(cleanTitle);
  if(cleanPrompt)parts.push(cleanPrompt);
  if(details)parts.push(details);
+ const cleanEffects=Array.isArray(effects)?effects.map(item=>typeof item==='string'?item.trim():'').filter(Boolean):[];
+ if(cleanEffects.length)parts.push('Requested effects:\n'+cleanEffects.map(effect=>`- ${effect}`).join('\n'));
  if(Array.isArray(locations)&&locations.length)parts.push('Locations:\n'+locations.join('\n'));
  if(typeof scopeText==='string'&&scopeText.trim())parts.push('Permission scope: '+scopeText.trim());
  return parts.join('\n\n');
 }
 
-function ApprovalRequestBody({approval,title,prompt,details,locations=[],scopeText='',allowControls=true}){
+function ApprovalRequestBody({approval,title,prompt,details,effects=[],locations=[],scopeText=''}){
  const [expanded,setExpanded]=useState(false),[copyStatus,setCopyStatus]=useState('');
  const regionId=useId();
+ const fullTitle=typeof title==='string'?title.trim():'';
  const promptText=typeof prompt==='string'?prompt:'';
  const detailsText=formatApprovalDetails(details);
+ const titleTruncated=isApprovalTitleTruncated(fullTitle);
+ const titleDistinct=titleTruncated&&fullTitle!==promptText.trim();
+ const titleInfo=buildApprovalPreview(fullTitle);
  const promptInfo=buildApprovalPreview(promptText);
  const detailsInfo=buildApprovalPreview(detailsText);
  const locationsTruncated=locations.length>APPROVAL_PREVIEW_MAX_LOCATIONS;
- const hasPreviewTruncation=promptInfo.truncated||detailsInfo.truncated||locationsTruncated;
+ const hasPreviewTruncation=titleDistinct||promptInfo.truncated||detailsInfo.truncated||locationsTruncated;
  const truncation=readApprovalTruncation(approval);
- const totalLines=promptInfo.lineCount+detailsInfo.lineCount;
- const totalChars=promptInfo.charCount+detailsInfo.charCount;
+ const originalUnavailable=truncation?.originalUnavailable===true;
+ const totalLines=(titleDistinct?titleInfo.lineCount:0)+promptInfo.lineCount+detailsInfo.lineCount;
+ const totalChars=(titleDistinct?titleInfo.charCount:0)+promptInfo.charCount+detailsInfo.charCount;
  const visiblePrompt=expanded||!promptInfo.truncated?promptText:`${promptInfo.preview}\u2026`;
  const visibleDetails=expanded||!detailsInfo.truncated?detailsText:`${detailsInfo.preview}\n\u2026`;
  const visibleLocations=expanded||!locationsTruncated?locations:locations.slice(0,APPROVAL_PREVIEW_MAX_LOCATIONS);
- const fullCopyText=buildApprovalCopyText({title,prompt:promptText,details:detailsText,locations,scopeText});
+ const fullCopyText=buildApprovalCopyText({title,prompt:promptText,details:detailsText,effects,locations,scopeText});
+ const effectsKey=Array.isArray(effects)?effects.join('\n'):'';
 
- useEffect(()=>{setExpanded(false);setCopyStatus('')},[approval?.id,approval?.requestHash,promptText,detailsText]);
+ useEffect(()=>{setExpanded(false);setCopyStatus('')},[approval?.id,approval?.requestHash,fullTitle,promptText,detailsText,effectsKey]);
 
  const copyRequest=async()=>{
   try{
@@ -107,19 +139,29 @@ function ApprovalRequestBody({approval,title,prompt,details,locations=[],scopeTe
    await navigator.clipboard.writeText(fullCopyText);
    setCopyStatus('copied');
   }catch{
+   if(hasPreviewTruncation)setExpanded(true);
    setCopyStatus('manual');
   }
  };
 
- const showExpandBar=allowControls&&hasPreviewTruncation;
- const showStandaloneCopy=allowControls&&!hasPreviewTruncation&&!!truncation&&!!fullCopyText;
+ const showExpandBar=hasPreviewTruncation;
+ const showStandaloneCopy=!hasPreviewTruncation&&!!truncation&&!!fullCopyText;
  const statsParts=[];
  if(totalLines>1)statsParts.push(`${totalLines} lines`);
  if(totalChars>0)statsParts.push(`${totalChars.toLocaleString()} characters`);
+ const expandedMetaPrefix=originalUnavailable?'Available request text':'Full request';
+ const expandButtonLabel=expanded?'Show less':(originalUnavailable?'Show available text':'Show full request');
+ const copyAriaLabel=originalUnavailable?'Copy available request text':'Copy full request';
+ const copyButtonLabel=copyStatus==='copied'?'Copied':(originalUnavailable?'Copy available text':'Copy');
+ const copiedAnnouncement=originalUnavailable?'Available request copied.':'Full request copied.';
+ const noticeBadgeText=truncation?(truncation.source==='upstream'
+  ?(truncation.originalUnavailable?'Truncated upstream \u00b7 Original text unavailable':'Truncated upstream')
+  :(truncation.originalUnavailable?'Truncated by host \u00b7 Original text unavailable':'Truncated by host')):'';
 
  return <div className="a-approval-request-content" id={regionId} data-part="approval-request-content"
   data-truncated={hasPreviewTruncation||truncation?'true':undefined}
   data-expanded={expanded?'true':undefined}>
+  {expanded&&titleDistinct&&<p className="a-approval-full-title" data-part="approval-full-title">{fullTitle}</p>}
   {promptText&&<p className="a-interaction-body a-approval-prompt" data-part="approval-prompt">{visiblePrompt}</p>}
   {detailsText&&<pre className="a-approval-details" data-part="approval-details"
    data-expanded={expanded||!detailsInfo.truncated?'true':undefined}>{visibleDetails}</pre>}
@@ -132,24 +174,24 @@ function ApprovalRequestBody({approval,title,prompt,details,locations=[],scopeTe
   </div>}
   {showExpandBar&&<div className="a-approval-truncation-bar" data-part="approval-truncation-bar">
    {!expanded&&<span className="a-approval-truncation-badge" data-part="approval-truncation-badge">Preview truncated</span>}
-   {statsParts.length>0&&<span className="a-approval-truncation-meta">{expanded?`Full request (${statsParts.join(' \u00b7 ')})`:statsParts.join(' \u00b7 ')}</span>}
+   {statsParts.length>0&&<span className="a-approval-truncation-meta">{expanded?`${expandedMetaPrefix} (${statsParts.join(' \u00b7 ')})`:statsParts.join(' \u00b7 ')}</span>}
    <div className="a-approval-truncation-controls">
     <button type="button" className="a-link a-approval-expand" data-part="approval-expand-toggle"
      aria-expanded={expanded} aria-controls={regionId} onClick={()=>setExpanded(value=>!value)}>
-     {expanded?'Show less':'Show full request'}
+     {expandButtonLabel}
     </button>
     {fullCopyText&&<button type="button" className="a-link a-approval-copy" data-part="approval-copy"
-     aria-label="Copy full request" onClick={copyRequest}>
-     <Copy aria-hidden="true"/>{copyStatus==='copied'?'Copied':'Copy'}
+     aria-label={copyAriaLabel} onClick={copyRequest}>
+     <Copy aria-hidden="true"/>{copyButtonLabel}
     </button>}
    </div>
    {copyStatus==='manual'&&<span className="a-approval-copy-status" role="status">Clipboard unavailable. Select the text above to copy it.</span>}
-   {copyStatus==='copied'&&<span className="a-approval-copy-status a-sr-only" role="status">Full request copied.</span>}
+   {copyStatus==='copied'&&<span className="a-approval-copy-status a-sr-only" role="status">{copiedAnnouncement}</span>}
   </div>}
   {truncation&&<div className="a-approval-truncation-notice" data-part="approval-upstream-truncation"
    data-truncation-source={truncation.source} role="note">
    <span className="a-approval-truncation-badge" data-part="approval-unavailable-badge">
-    {truncation.source==='upstream'?'Truncated upstream \u00b7 Original text unavailable':'Truncated by host \u00b7 Original text unavailable'}
+    {noticeBadgeText}
    </span>
    <p className="a-approval-truncation-reason">
     {truncation.reason}
@@ -157,10 +199,11 @@ function ApprovalRequestBody({approval,title,prompt,details,locations=[],scopeTe
    </p>
    {showStandaloneCopy&&<div className="a-approval-truncation-controls">
     <button type="button" className="a-link a-approval-copy" data-part="approval-copy"
-     aria-label="Copy available request text" onClick={copyRequest}>
-     <Copy aria-hidden="true"/>{copyStatus==='copied'?'Copied':'Copy available text'}
+     aria-label={copyAriaLabel} onClick={copyRequest}>
+     <Copy aria-hidden="true"/>{copyStatus==='copied'?'Copied':(originalUnavailable?'Copy available text':'Copy')}
     </button>
     {copyStatus==='manual'&&<span className="a-approval-copy-status" role="status">Clipboard unavailable. Select the text above to copy it.</span>}
+    {copyStatus==='copied'&&<span className="a-approval-copy-status a-sr-only" role="status">{copiedAnnouncement}</span>}
    </div>}
   </div>}
  </div>;
@@ -310,6 +353,7 @@ function CapabilityApprovalCard({approval,sessionId,dispatch,freshnessKey,eyebro
   {snapshot.truncated&&<p>Showing the newest {snapshot.limit} saved grants. Coverage checks current applicable grants separately; an incomplete check stays unconfirmed.</p>}
   <button type="button" className="a-link" onClick={()=>setReview(false)}>Close scope review</button>
  </section>;
+ const displayedEffects=request?.effects?.length>0?request.effects.map(effect=>snapshot?.effects?.[effect]||effect):[];
  return <InteractionCard as="div" data-approval-id={approval.id} attention={request?.canDecide?'pending':undefined}
   kind={eyebrow} kindHeading={!!eyebrow} badge={badge}
   title={request?.canDecide?'Allow configuration changes?':'Configuration request'}
@@ -318,6 +362,7 @@ function CapabilityApprovalCard({approval,sessionId,dispatch,freshnessKey,eyebro
    title={request?.canDecide?'Allow configuration changes?':'Configuration request'}
    prompt={request?.reason||approval.prompt||approval.description}
    details={request?.effects?.length>0?undefined:approval.details}
+   effects={displayedEffects}
    scopeText={badge}/>
   {request?.effects?.length>0&&<ul className="a-interaction-effects">{request.effects.map(effect=><li key={effect}>{snapshot.effects[effect]||effect}</li>)}</ul>}
   {request?.expiresAt&&<p className="a-interaction-meta">Expires {new Date(request.expiresAt*1000).toLocaleString()}</p>}
@@ -625,8 +670,7 @@ function ExternalApprovalCard({approval,sessionId,act,eyebrow,onOpenAccess}){
   actions={primaryActions} secondaryActions={secondaryActions}>
   <ApprovalRequestBody approval={approval} title={approval.title||'Approval requested'}
    prompt={approval.prompt||approval.message||approval.description}
-   details={approval.details} locations={locations} scopeText={approval.policyDescription}
-   allowControls={valid}/>
+   details={approval.details} locations={locations} scopeText={approval.policyDescription}/>
   {approval.policyDescription&&<p className="a-interaction-meta">{approval.policyDescription}</p>}
   {remembered&&<p className="a-interaction-meta">{approval.policyDescription
    ?'Always choices apply to matching requests for this agent across chats. Review or revoke them in the agent’s approval settings.'

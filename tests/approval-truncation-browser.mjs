@@ -88,17 +88,24 @@ try {
         docOverflow: document.documentElement.scrollWidth - window.innerWidth,
         cardOverflow: cardEl.scrollWidth - cardEl.clientWidth,
         maxHeight: preStyle.maxHeight,
+        overflowY: preStyle.overflowY,
         whiteSpace: preStyle.whiteSpace,
         userSelect: preStyle.userSelect,
         selectedHasFirst: selected.includes('set -euo pipefail'),
         selectedHasLast: selected.includes('step 20 verifying checksum and staging target-20'),
         buttons,
         viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
       };
     });
     assert.ok(expandedMetrics.docOverflow <= 1, `${viewport.name} expanded docOverflow=${expandedMetrics.docOverflow}`);
     assert.ok(expandedMetrics.cardOverflow <= 1, `${viewport.name} expanded cardOverflow=${expandedMetrics.cardOverflow}`);
-    assert.equal(expandedMetrics.maxHeight, 'none', `${viewport.name} expanded <pre> must not clip at 160px`);
+    const expandedMaxHeightPx = Number.parseFloat(expandedMetrics.maxHeight);
+    assert.ok(
+      Number.isFinite(expandedMaxHeightPx) && expandedMaxHeightPx > 300 && expandedMaxHeightPx <= Math.ceil(expandedMetrics.viewportHeight * 0.65),
+      `${viewport.name} expanded <pre> must have generous scrollable 60vh maxHeight (got ${expandedMetrics.maxHeight})`,
+    );
+    assert.equal(expandedMetrics.overflowY, 'auto');
     assert.equal(expandedMetrics.whiteSpace, 'pre-wrap');
     assert.equal(expandedMetrics.userSelect, 'text');
     assert.ok(expandedMetrics.selectedHasFirst && expandedMetrics.selectedHasLast, `${viewport.name} full multiline text must be selectable`);
@@ -118,6 +125,20 @@ try {
     const upstreamCard = page.locator('[data-approval-id="external:upstream-truncated-2"]');
     await expect(upstreamCard.locator('[data-part="approval-unavailable-badge"]')).toContainText('Original text unavailable');
     await expect(upstreamCard.locator('[data-part="approval-upstream-truncation"]')).toContainText('already-truncated request without full details');
+
+    // Verify long-title-only card shows truncation controls and reveals full untruncated title on expand.
+    const longTitleCard = page.locator('[data-approval-id="external:long-title-3"]');
+    await expect(longTitleCard.locator('[data-part="approval-truncation-badge"]')).toHaveText('Preview truncated');
+    await expect(longTitleCard).not.toContainText('ap-southeast-1 failover-tail');
+    await longTitleCard.locator('[data-part="approval-expand-toggle"]').click();
+    await expect(longTitleCard.locator('[data-part="approval-full-title"]')).toContainText('ap-southeast-1 failover-tail');
+
+    // Verify host-truncated + preview-clipped card uses honest "Show available text" wording.
+    const hostTruncatedCard = page.locator('[data-approval-id="external:host-truncated-long-4"]');
+    const hostToggle = hostTruncatedCard.locator('[data-part="approval-expand-toggle"]');
+    await expect(hostToggle).toHaveText('Show available text');
+    await hostToggle.click();
+    await expect(hostTruncatedCard.locator('.a-approval-truncation-meta')).toContainText('Available request text');
 
     // Approve button still works cleanly after expanding/copying.
     await card.getByRole('button', {name: 'Allow once', exact: true}).click();

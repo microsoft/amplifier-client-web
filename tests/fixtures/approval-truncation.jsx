@@ -59,6 +59,42 @@ const approvals = [
       {optionId: 'deny-once', name: 'Deny', kind: 'reject_once'},
     ],
   },
+  {
+    source: 'external',
+    id: 'external:long-title-3',
+    status: 'pending',
+    agentId: 'copilot-cli',
+    agentLabel: 'GitHub Copilot CLI',
+    title: 'Deploy service stack across regions:\n- us-east-1 primary\n- eu-west-1 secondary\n- ap-southeast-1 failover-tail',
+    prompt: 'Confirm multi-region rollout.',
+    requestHash: 'hash-title-03',
+    options: [
+      {optionId: 'allow-once', name: 'Allow once', kind: 'allow_once'},
+      {optionId: 'deny-once', name: 'Deny', kind: 'reject_once'},
+    ],
+  },
+  {
+    source: 'external',
+    id: 'external:host-truncated-long-4',
+    status: 'pending',
+    agentId: 'copilot-cli',
+    agentLabel: 'GitHub Copilot CLI',
+    title: 'Run oversized build script',
+    prompt: 'Execute partial build script:\n' + multilineScript,
+    truncated: true,
+    truncation: {
+      source: 'host',
+      originalUnavailable: true,
+      reason: 'This approval request exceeded the host display limit and was truncated before reaching the client.',
+      originalChars: 70000,
+      shownChars: 65536,
+    },
+    requestHash: 'hash-host-04',
+    options: [
+      {optionId: 'allow-once', name: 'Allow once', kind: 'allow_once'},
+      {optionId: 'deny-once', name: 'Deny', kind: 'reject_once'},
+    ],
+  },
 ];
 
 const decisions = [];
