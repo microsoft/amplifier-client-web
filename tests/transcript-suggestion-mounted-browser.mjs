@@ -199,13 +199,12 @@ if(process.argv.includes('--preflight')){
   await expect(page.locator('[data-part="draft-suggestion-undo"]')).toHaveCount(0);
   assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'polish my not');
 
-  // Normalized Markdown draft loaded on remount (- foo) must still show and accept the preview.
+  // Normalized Markdown draft loaded on remount (- foo) must still show and accept the preview,
+  // and while caret is inside a desktop list item, Tab badge is hidden so Tab indents the list.
   await page.evaluate(()=>window.suggestionFixture.select('two','- foo'));
   await bulbBtn.click();
   await expect(preview).toBeVisible();
   await editor.focus();
-  await editor.press('ControlOrMeta+a');
-  // When text is selected, Tab shortcut badge is hidden so hints reflect real availability.
   await expect(preview.locator('.a-draft-suggestion-accept kbd')).toHaveCount(0);
   await preview.locator('.a-draft-suggestion-accept').click();
   await expect(preview).toHaveCount(0);
@@ -412,9 +411,27 @@ if(process.argv.includes('--preflight')){
    await expect(touchPage.locator('[data-part="draft-suggestion-undo"]')).toHaveCount(0);
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'hello');
 
-   // Remounted trailing-space draft ('tighten this up ') still shows the preview on tap.
-   await touchPage.evaluate(()=>window.suggestionFixture.select('one','tighten this up '));
+   // Type a character then delete it after accepting: button stays "Restore my draft" and restores original (never undoes just the backspace).
+   await touchPage.evaluate(()=>window.suggestionFixture.select('two','keep my original'));
    await touchBulb.click();
+   await expect(touchPreview).toBeVisible();
+   await touchEditor.focus();
+   await touchEditor.press('Space');
+   await expect(touchUndo).toHaveText('Undo');
+   await touchEditor.press('w');
+   await touchEditor.press('Backspace');
+   await expect(touchUndo).toHaveText('Restore my draft');
+   await touchUndo.click();
+   await expect(touchPage.locator('[data-part="draft-suggestion-undo"]')).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'keep my original');
+
+   // Android IME: compositionstart -> tap bulb -> preview renders immediately even during composition -> compositionend without changing draft keeps preview visible!
+   await touchPage.evaluate(()=>window.suggestionFixture.select('one','tighten this up '));
+   await touchEditor.focus();
+   await touchEditor.evaluate(node=>{node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));});
+   await touchBulb.click();
+   await expect(touchPreview).toBeVisible();
+   await touchEditor.evaluate(node=>{node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));});
    await expect(touchPreview).toBeVisible();
   }finally{
    await touchContext.close();

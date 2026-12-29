@@ -494,7 +494,7 @@ test('cancelling an automatic pending request via lightbulb suppresses immediate
 });
 
 test('State 3 draft assistance works on Turn 0 and busy chats, retries from unchanged baseDraft, enforces length limit and inline quote guard',async()=>{
- const responses=['First rewrite:\n- Point A\n- Point B','Second rewrite:\n- Better angle'];
+ const responses=['First rewrite:\n- Point A\n- Point B','Second rewrite:\n- Better angle','Third rewrite','Fourth rewrite'];
  let idx=0;
  const newChat=makeState({selectedSessionId:null,view:{draft:'make this clearer'},settings:{chatHelpers:{suggestedMessages:false,revision:'rev-1'}}});
  const h=await mountHook(newChat,async(action,args)=>{
@@ -531,10 +531,21 @@ test('State 3 draft assistance works on Turn 0 and busy chats, retries from unch
   await renderAct(async()=>{h.current.trigger();});
   assert.deepEqual(h.calls[2].args.declined,['First rewrite:\n- Point A\n- Point B','Second rewrite:\n- Better angle']);
 
-  // Active IME composition (Android Gboard) must NOT disable the lightbulb for State 3 draft requests.
+  // Session-addressed invalidate clears declined draft history for that session.
+  const chatDraft=makeState({selectedSessionId:'s1',view:{draft:'draft on s1'},settings:{chatHelpers:{suggestedMessages:false,revision:'rev-1'}}});
+  await h.render(chatDraft,{draft:'draft on s1'});
+  await renderAct(async()=>{h.current.trigger();});
+  await renderAct(async()=>{h.current.draftSuggestion.dismiss();});
+  await renderAct(async()=>{h.current.owner.invalidate('s1');});
+  await renderAct(async()=>{h.current.trigger();});
+  assert.equal(h.calls.at(-1).args.declined,undefined,'invalidate(sid) clears declined draft history for that session');
+
+  // Active IME composition (Android Gboard) must NOT disable the lightbulb or cancel in-flight draft requests.
   await h.render({...newChat,view:{draft:'gboard word'}},{draft:'gboard word',composing:true});
   assert.equal(h.current.button.disabled,false);
   assert.equal(h.current.button.mode,'assist-draft');
+  await renderAct(async()=>{h.current.supersede('composition-start');});
+  assert.equal(h.current.button.disabled,false);
 
   // Editing the draft immediately hides the stale preview.
   await h.render({...newChat,view:{draft:'make this clearer please'}},{draft:'make this clearer please'});

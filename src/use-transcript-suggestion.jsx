@@ -91,7 +91,7 @@ export function useTranscriptSuggestion({
  const cache=useRef(new Map());
  const dismissed=useRef(new Set());
  const failures=useRef(new Map());
- const draftHistory=useRef({key:null,items:[]});
+ const draftHistory=useRef({key:null,sessionId:null,items:[]});
  const inFlight=useRef(null);
  const prevScope=useRef(scope);
  const prevSession=useRef(sessionId);
@@ -118,7 +118,7 @@ export function useTranscriptSuggestion({
   cache.current.clear();
   dismissed.current.clear();
   failures.current.clear();
-  draftHistory.current={key:null,items:[]};
+  draftHistory.current={key:null,sessionId:null,items:[]};
  }
 
  const cancelInFlight=useCallback(()=>{
@@ -137,7 +137,7 @@ export function useTranscriptSuggestion({
    setPendingState(null);
    setDraftPreview(null);
    setNoticeState(null);
-   draftHistory.current={key:null,items:[]};
+   draftHistory.current={key:null,sessionId:null,items:[]};
   }
  },[sessionId,cancelInFlight]);
 
@@ -387,7 +387,7 @@ export function useTranscriptSuggestion({
    cache.current.clear();
    dismissed.current.clear();
    failures.current.clear();
-   draftHistory.current={key:null,items:[]};
+   draftHistory.current={key:null,sessionId:null,items:[]};
    bump();
    rearm();
   };
@@ -401,7 +401,7 @@ export function useTranscriptSuggestion({
    deleteSessionKeys(cache.current,sid);
    deleteSessionKeys(dismissed.current,sid);
    deleteSessionKeys(failures.current,sid);
-   if(draftHistory.current.key&&keySessionId(draftHistory.current.key)===sid)draftHistory.current={key:null,items:[]};
+   if(draftHistory.current.sessionId===sid)draftHistory.current={key:null,sessionId:null,items:[]};
    bump();
    if(shouldRearm&&sid===prevSession.current)rearm();
   };
@@ -433,6 +433,8 @@ export function useTranscriptSuggestion({
    setEditing(true);
   }else if(reason==='editor-input-end'){
    setEditing(false);
+  }else if(reason==='composition-start'){
+   if(inFlight.current?.mode==='ghost')cancelInFlight();
   }else{
    cancelInFlight();
    setEditing(false);
@@ -473,10 +475,10 @@ export function useTranscriptSuggestion({
    accept(){
     setDraftPreview(null);
     setNoticeState(null);
-    draftHistory.current={key:null,items:[]};
+    draftHistory.current={key:null,sessionId:null,items:[]};
    },
    dismiss(){
-    if(draftHistory.current.key!==draftKey)draftHistory.current={key:draftKey,items:[]};
+    if(draftHistory.current.key!==draftKey)draftHistory.current={key:draftKey,sessionId:sessionId??null,items:[]};
     draftHistory.current.items=appendUnique(draftHistory.current.items,draftPreview.text);
     setDraftPreview(null);
     setNoticeState(null);
@@ -512,7 +514,7 @@ export function useTranscriptSuggestion({
     });
     return;
    }
-   if(draftHistory.current.key!==draftKey)draftHistory.current={key:draftKey,items:[]};
+   if(draftHistory.current.key!==draftKey)draftHistory.current={key:draftKey,sessionId:sessionId??null,items:[]};
    if(visibleDraftSuggestion){
     draftHistory.current.items=appendUnique(draftHistory.current.items,visibleDraftSuggestion.text);
    }

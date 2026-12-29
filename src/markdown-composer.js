@@ -130,8 +130,8 @@ export function replaceComposerDraft(view,value,expectedDraft,currentDraft){
  view.focus();return true;
 }
 // Restores the user's original draft after State 3 acceptance (even if they
-// kept typing afterwards on mobile). Skips suggestion-text validation so user
-// drafts are always restored verbatim.
+// kept typing afterwards on mobile) via parseComposer without suggestion-text
+// validation so user drafts remain recoverable.
 export function restoreComposerDraft(view,originalDraft){
  if(typeof originalDraft!=='string'||view.composing||docHasReferenceNodes(view.state.doc))return false;
  const nextDoc=parseComposer(originalDraft);
