@@ -134,6 +134,7 @@ import {composerFocusAction,createComposerPositionStore} from './composer-focus.
 import {ComposerOwnership} from './composer-ownership';
 import {retainedExecution} from './conversation-execution.js';
 import {Questions} from './questions';
+import {PrivateSecrets} from './private-secrets.jsx';
 import {McpOperations} from './mcp-tasks.jsx';
 import {McpSubscriptions} from './mcp-events.jsx';
 import {NewChatHandoffs} from './new-chat-handoffs.jsx';
@@ -1681,7 +1682,7 @@ function App(){
  const noticeRows=historyDisplayPending?[]:conversationRows;
  const decisionScope=JSON.stringify([state?.client?.hostInstanceId,state?.client?.id,session?.id]);
  if(decisionPlacements.current.scope!==decisionScope)decisionPlacements.current={scope:decisionScope,rows:new Map()};
- const decisionAnchor=(kind,row)=>stableNoticeAnchor(decisionPlacements.current.rows,JSON.stringify([kind,row.id,kind==='question'?row.contentRevision:row.requestHash]),noticeRowId(noticeRows,row,execution.turns));
+ const decisionAnchor=(kind,row)=>stableNoticeAnchor(decisionPlacements.current.rows,JSON.stringify([kind,row.id,kind==='question'?row.contentRevision:kind==='secret'?row.id:row.requestHash]),noticeRowId(noticeRows,row,execution.turns));
  const permissions=approvalGroups(session);
  const notice=(id,after,content)=>({kind:'notice',id:'notice:'+id,after,content});
  const timelineEntries=interleaveNotices([
@@ -1693,6 +1694,7 @@ function App(){
   ...[...permissions.pending,...permissions.retired].map(approval=>notice(`approval:${session.id}:${approval.id}`,decisionAnchor('approval',approval),<ApprovalPanel session={{...session,approvals:[approval]}} act={act} dispatch={dispatch} canvasDraft={state.view?.canvasDraft} freshnessKey={`${connected}:${session?.interruptionRevision}:${session?.executionRevision}`} onOpenAccess={!browsing&&!externalConversation?()=>open('chat-write-files'):undefined}/>)),
   notice('permission-history',null,permissions.history.length>0&&<ApprovalPanel key={session?.id} session={{...session,approvals:permissions.history}} act={act} dispatch={dispatch} canvasDraft={state.view?.canvasDraft}/>),
   ...(!historyDisplayPending?session?.questions||[]:[]).map(question=>notice(`question:${session.id}:${question.id}`,decisionAnchor('question',question),<Questions session={{...session,questions:[question]}} state={state} dispatch={dispatch} reviewState={questionReviewState} onAnswerStart={beginAnswerFocus}/>)),
+  ...(!historyDisplayPending?session?.secretRequests||[]:[]).map(secretReq=>notice(`secret:${session.id}:${secretReq.id}`,decisionAnchor('secret',secretReq),<PrivateSecrets sessionId={session.id} requests={[secretReq]}/>)),
   notice('tool-input',liveRow,!browsing&&!historyDisplayPending&&session&&<McpOperations key={`${state.client?.hostInstanceId}:${state.client?.historyScope}:${session.id}`} operations={state.smartTools?.operations||[]} servers={state.smartTools?.servers||[]} sessionId={session.id} act={dispatch}/>),
   notice('tool-events',liveRow,!browsing&&!historyDisplayPending&&session&&<McpSubscriptions key={`${state.client?.hostInstanceId}:${state.client?.historyScope}:${session.id}`} subscriptions={state.smartTools?.subscriptions} operations={state.smartTools?.operations} sessionId={session.id} act={dispatch}/>),
   notice('failure',failureRow,!browsing&&<ConversationError state={state} session={session} act={act} onWriteMessage={()=>focusComposerEditor()}/>),
@@ -1717,7 +1719,7 @@ function App(){
   <WorkspaceLayout appearanceScheme={themeScheme} appearanceCss={activeCss} state={layoutState} act={act} presentation={presentation}><WorkspaceRail footer={<AppFooter state={state} act={act} connected={connected} open={open}/>} shell={shell} state={state} session={session} act={act} selectSession={id=>act('session.select',{id})} newSession={newChat}/><section ref={setConversationElement} data-chat-width={layoutPreference.value.widthMode} className={`a-conversation ${messages.length||historyDisplayPending||session?.historyError||executionUnavailable?'has-messages':'is-empty'}`} data-part="conversation" aria-label="Shared conversation" {...chatDrop.handlers}>{chatDrop.active&&<div className="a-chat-file-overlay" data-part="chat-file-drop" role="status"><div><strong>Drop to attach to {session?.title||'this draft'}</strong><p>Files join this draft. Nothing is sent.</p></div></div>}<WorkSurface shell={shell} state={state} act={act} dispatch={dispatch} navigationRef={workspaceSettingsNavigation}/>
    <MessageFocus session={session} scope={state.client?.historyScope||state.client?.hostInstanceId} focus={state.view?.messageFocus} detail={detail} ensureVisible={ensureMessageVisible}/>
    <ReadingSettleBoundary scroll={chatScroll} sessionId={session?.id} status={session?.workProjection?.status}/>
-   <TranscriptViewport pane={messagesPaneNode} focused={detail.focused} pendingQuestions={session?.questions?.filter(row=>row.status==='pending').length||0} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()} onJumpTop={top=>chatScroll.current?.restoreTop(top)}
+   <TranscriptViewport pane={messagesPaneNode} focused={detail.focused} pendingQuestions={session?.questions?.filter(row=>row.status==='pending').length||0} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')||session?.secretRequests?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()} onJumpTop={top=>chatScroll.current?.restoreTop(top)}
     navigation={session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={messages} liveTail={selectedSession?.messages?.at(-1)?.id} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}>
     <div className="a-messages" ref={setMessagesPane} data-part="messages" data-view-source={session?"conversation":undefined} data-session-id={session?.id??undefined} data-host-instance-id={state.client?.hostInstanceId} data-work-projection={workProjectionReceipt(session,state.client?.hostInstanceId)} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={historyDisplayPending||!!detail.busy}>
      {historyDisplayPending?<SessionHistoryControls session={{...session,historyLoading:!session?.historyError,messages:[],sharedHistoryOffset:0,historyActivity:null}} act={act}/>:<>
