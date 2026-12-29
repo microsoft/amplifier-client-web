@@ -160,10 +160,12 @@
   user-select: text;
 }
 
+/* The preview is already line and character capped; no nested scroller. */
+#amp-one .a-approvals .a-interaction-card pre.a-approval-preview-details,
 #amp-one .a-interaction-card pre.a-approval-preview-details {
   margin: 0;
-  max-height: 180px;
-  overflow: auto;
+  max-height: none;
+  overflow: visible;
   user-select: text;
   color: var(--a-ink);
 }
@@ -226,6 +228,15 @@
   line-height: 1.4;
   color: var(--a-muted);
   overflow-wrap: anywhere;
+}
+
+/* The live region stays mounted while empty without taking a flex slot. */
+#amp-one .a-approval-copy-status:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 #amp-one .a-approval-copy-status.is-error {

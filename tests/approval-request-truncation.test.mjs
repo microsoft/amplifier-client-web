@@ -16,8 +16,10 @@ const { ApprovalCard } = await server.ssrLoadModule('/src/approval-card.jsx');
 const {
   analyzeApprovalRequest,
   buildCopyableApprovalRequest,
+  formatCopySuccess,
   formatTruncationSummary,
   normalizeApprovalTruncation,
+  safeStringify,
   truncatePreviewText,
 } = await server.ssrLoadModule('/src/approval-request-text.js');
 test.after(() => server.close());
@@ -333,6 +335,18 @@ test('ExternalApprovalCard surfaces upstream unavailable truncation explicitly',
     assert.match(noticeText, /Truncated by the upstream agent/);
     assert.match(noticeText, /original full text is unavailable/);
     assert.match(noticeText, /Showing 45 of 920 characters/);
+
+    const copied = [];
+    await withMockClipboard(async text => { copied.push(text); }, async () => {
+      const status = () => root.root.findByProps({ 'data-part': 'approval-copy-status' });
+      assert.equal(status().props.role, 'status');
+      assert.equal(nodeText(status()), '', 'Live region is mounted before anything is announced');
+      await act(async () => root.root.findByProps({ 'data-part': 'approval-copy-request' }).props.onClick());
+      assert.equal(copied.length, 1);
+      assert.equal(nodeText(status()), 'Copied available request text. Original full text is unavailable.');
+    });
+    await act(async () => root.root.findByProps({ 'data-part': 'approval-toggle-full' }).props.onClick());
+    assert.equal(nodeText(root.root.findByProps({ 'data-part': 'approval-truncation-notice' })), noticeText);
   } finally {
     await act(async () => root.unmount());
   }
@@ -386,4 +400,238 @@ test('NativeApprovalCard supports expand/collapse, clipboard failure notice, and
       await act(async () => root.unmount());
     }
   });
+});
+
+const render = async element => {
+  let root;
+  await act(async () => { root = create(element); });
+  return root;
+};
+const card = approval =>
+  React.createElement(ApprovalCard, {
+    key: approval.id,
+    approval,
+    sessionId: 'chat-regression',
+    act: async () => ({ accepted: true }),
+  });
+const part = (node, name) => node.root.findByProps({ 'data-part': name });
+const click = (node, name) => act(async () => part(node, name).props.onClick());
+
+test('Copy keeps title, prompt and distinct requestText together', async () => {
+  const approval = {
+    source: 'external',
+    id: 'external:all-parts',
+    status: 'pending',
+    title: 'TITLE_MARKER',
+    prompt: 'PROMPT_MARKER',
+    requestText: 'REQUEST_TEXT_MARKER',
+    details: 'DETAILS_MARKER',
+    rawInput: { value: 'RAW_MARKER' },
+    locations: ['/srv/LOCATION_MARKER'],
+    policyDescription: 'SCOPE_MARKER',
+    requestHash: 'hash-all-parts',
+    options: externalChoices,
+  };
+  const markers = [
+    'TITLE_MARKER', 'PROMPT_MARKER', 'REQUEST_TEXT_MARKER', 'DETAILS_MARKER',
+    'RAW_MARKER', '/srv/LOCATION_MARKER', 'SCOPE_MARKER',
+  ];
+  const copied = [];
+  await withMockClipboard(async text => { copied.push(text); }, async () => {
+    const root = await render(card(approval));
+    await click(root, 'approval-copy-request');
+    await act(async () => root.unmount());
+  });
+  for (const text of [buildCopyableApprovalRequest(approval), copied[0]]) {
+    for (const marker of markers) assert.ok(text.includes(marker), `${marker} missing from copy`);
+    assert.equal(text.split('PROMPT_MARKER').length - 1, 1);
+  }
+});
+
+test('Copy dedupes only whole lines, never substrings', () => {
+  const shortDetails = buildCopyableApprovalRequest({ prompt: 'List the "tools" folder', details: 'ls' });
+  assert.ok(shortDetails.split('\n').includes('ls'), shortDetails);
+
+  const location = buildCopyableApprovalRequest({
+    prompt: 'Compare against\n/srv/app.js:30',
+    locations: [{ path: '/srv/app.js', line: 3 }],
+  });
+  assert.ok(location.split('\n').includes('/srv/app.js:3'), location);
+
+  const embedded = buildCopyableApprovalRequest({
+    requestText: 'Run\r\nls\r\ndone',
+    details: 'ls',
+  });
+  assert.equal(embedded, 'Run\r\nls\r\ndone');
+});
+
+test('fullTextAvailable is tri-state and only literal true promises the full text', () => {
+  const summaryFor = truncation => {
+    const analysis = analyzeApprovalRequest({ prompt: 'Preview', truncation });
+    return { analysis, summary: formatTruncationSummary(analysis), copy: formatCopySuccess(analysis) };
+  };
+  for (const value of [undefined, null, 'false', 'true', 0, 1]) {
+    const truncation = { truncated: true, source: 'upstream' };
+    if (value !== undefined) truncation.fullTextAvailable = value;
+    assert.equal(normalizeApprovalTruncation(truncation).fullTextAvailable, null);
+    const { analysis, summary, copy } = summaryFor(truncation);
+    assert.equal(analysis.upstreamUnavailable, false);
+    assert.match(summary, /by the upstream agent .* original completeness could not be confirmed/);
+    assert.doesNotMatch(summary, /available below/);
+    assert.equal(copy, 'Copied available request text. Whether original full text is complete could not be confirmed.');
+  }
+  for (const source of [undefined, 'host', 'something-else']) {
+    for (const fullTextAvailable of [false, null, true]) {
+      const { summary } = summaryFor({ truncated: true, source, fullTextAvailable });
+      assert.doesNotMatch(summary, /upstream agent/);
+    }
+  }
+  assert.equal(summaryFor({ truncated: true, fullTextAvailable: true }).copy, 'Copied full request.');
+  assert.match(summaryFor({ truncated: true, fullTextAvailable: true }).summary, /full text is available below/);
+  assert.equal(summaryFor(undefined).copy, 'Copied full request.');
+});
+
+test('invalid truncation lengths are ignored and long reasons are capped', () => {
+  const lengths = (previewLength, originalLength) => {
+    const result = normalizeApprovalTruncation({ truncated: true, previewLength, originalLength });
+    return [result.previewLength, result.originalLength];
+  };
+  assert.deepEqual(lengths(900, 45), [null, null]);
+  assert.deepEqual(lengths(-1, 45), [null, 45]);
+  assert.deepEqual(lengths(4.5, 45), [null, 45]);
+  assert.deepEqual(lengths(10, Number.POSITIVE_INFINITY), [10, null]);
+  assert.deepEqual(lengths('10', NaN), [null, null]);
+  assert.deepEqual(lengths(45, 45), [45, 45]);
+
+  const { reason } = normalizeApprovalTruncation({ truncated: true, reason: 'r'.repeat(5000) });
+  assert.ok(reason.length <= 241);
+  assert.ok(reason.endsWith('\u2026'));
+
+  const banner = formatTruncationSummary(analyzeApprovalRequest({
+    prompt: 'p', truncation: { truncated: true, previewLength: 900, originalLength: 45 },
+  }));
+  assert.doesNotMatch(banner, /characters/);
+});
+
+test('safeStringify always returns a bounded string', () => {
+  const cycle = { name: 'loop' };
+  cycle.self = cycle;
+  const shared = { n: 1 };
+  const throwing = { toJSON() { throw new Error('nope'); } };
+  const getter = { get secret() { throw new Error('nope'); }, ok: 'kept' };
+  let deep = {};
+  for (let index = 0; index < 20_000; index += 1) deep = { deep };
+  const cases = [
+    cycle, throwing, getter, deep, 10n, { big: 10n }, () => 1, Symbol('s'),
+    { toJSON: () => undefined }, new Array(10_000_000), { huge: 'x'.repeat(3_000_000) },
+  ];
+  for (const value of cases) {
+    const text = safeStringify(value);
+    assert.equal(typeof text, 'string');
+    assert.ok(text.length > 0);
+    assert.ok(!text.includes('[object Object]'));
+    assert.ok(text.length < 3_000_000);
+  }
+  assert.match(safeStringify(cycle), /"name": "loop"[\s\S]*\[Circular\]/);
+  assert.doesNotMatch(safeStringify({ a: shared, b: shared }), /Circular/);
+  assert.match(safeStringify(getter), /Unreadable[\s\S]*kept/);
+  assert.match(safeStringify(deep), /too large to display/);
+  assert.match(safeStringify(new Array(10_000_000)), /too large to display/);
+  assert.match(safeStringify({ huge: 'x'.repeat(3_000_000) }), /truncated: too large to display/);
+});
+
+test('cards survive circular, throwing and unserializable details and disclose omissions', async () => {
+  const cycle = { marker: 'CYCLE_MARKER' };
+  cycle.self = cycle;
+  const throwing = { toJSON() { throw new Error('nope'); } };
+  for (const [index, value] of [cycle, throwing, () => 1, { huge: 'x'.repeat(1_100_000) }].entries()) {
+    for (const field of ['details', 'rawInput']) {
+      const approval = { id: `native:odd-${field}-${index}`, status: 'pending', prompt: 'Odd input', [field]: value };
+      const copied = [];
+      await withMockClipboard(async text => { copied.push(text); }, async () => {
+        const root = await render(card(approval));
+        await click(root, 'approval-toggle-full');
+        await click(root, 'approval-copy-request');
+        const status = nodeText(part(root, 'approval-copy-status'));
+        const notice = nodeText(part(root, 'approval-truncation-notice'));
+        assert.equal(typeof copied[0], 'string');
+        assert.ok(!copied[0].includes('[object Object]'));
+        if (value === cycle) {
+          assert.ok(copied[0].includes('CYCLE_MARKER'));
+          assert.equal(status, 'Copied full request.');
+        } else {
+          assert.match(status, /too large or unreadable/);
+          assert.match(notice, /too large or unreadable/);
+        }
+        await act(async () => root.unmount());
+      });
+    }
+  }
+});
+
+test('rawInput is formatted once per approval, not on every render', async () => {
+  let conversions = 0;
+  const approval = {
+    id: 'native:memo',
+    status: 'pending',
+    prompt: 'Memo check',
+    rawInput: { toJSON() { conversions += 1; return { value: 'ONCE' }; } },
+  };
+  const root = await render(card(approval));
+  await click(root, 'approval-toggle-full');
+  await click(root, 'approval-toggle-full');
+  assert.equal(conversions, 1);
+  await act(async () => root.unmount());
+});
+
+test('simultaneous cards have unique toggle targets', async () => {
+  const root = await render(React.createElement(
+    'div',
+    null,
+    card({ id: 'native:one', status: 'pending', prompt: LONG_PROMPT }),
+    card({ id: 'native:two', status: 'pending', prompt: LONG_PROMPT }),
+  ));
+  const toggles = root.root.findAllByProps({ 'data-part': 'approval-toggle-full' });
+  const notices = root.root.findAllByProps({ 'data-part': 'approval-truncation-notice' });
+  assert.equal(toggles.length, 2);
+  const ids = toggles.flatMap(toggle => [toggle.props['aria-controls'], toggle.props['aria-describedby']]);
+  assert.equal(new Set(ids).size, 4);
+  toggles.forEach((toggle, index) => {
+    assert.equal(toggle.props['aria-describedby'], notices[index].props.id);
+    assert.equal(root.root.findAllByProps({ id: toggle.props['aria-controls'] }).length, 1);
+  });
+  await act(async () => root.unmount());
+});
+
+test('unavailable clipboard expands the request and names it correctly', async () => {
+  const approval = { id: 'native:no-clipboard', status: 'pending', prompt: LONG_PROMPT };
+  for (const [write, expected] of [
+    [null, 'Clipboard is unavailable in this browser. Select the request text to copy it.'],
+    [async () => { throw new Error('boom'); }, 'The request could not be copied. Select the request text to copy it.'],
+  ]) {
+    await withMockClipboard(write, async () => {
+      const root = await render(card(approval));
+      assert.equal(part(root, 'approval-toggle-full').props['aria-expanded'], false);
+      await click(root, 'approval-copy-request');
+      assert.equal(part(root, 'approval-toggle-full').props['aria-expanded'], true);
+      assert.ok(nodeText(part(root, 'approval-full-request')).includes(LONG_TAIL_MARKER));
+      assert.equal(nodeText(part(root, 'approval-copy-status')), expected);
+      await act(async () => root.unmount());
+    });
+  }
+});
+
+test('local banner follows expanded state and empty details render no <pre>', async () => {
+  const long = await render(card({ id: 'native:banner', status: 'pending', prompt: LONG_PROMPT, details: '' }));
+  assert.match(nodeText(part(long, 'approval-truncation-notice')), /Show full request before deciding/);
+  assert.equal(long.root.findAllByType('pre').length, 0);
+  await click(long, 'approval-toggle-full');
+  assert.match(nodeText(part(long, 'approval-truncation-notice')), /full request shown below/);
+  assert.doesNotMatch(nodeText(part(long, 'approval-truncation-notice')), /preview shown below|Show full request/);
+  assert.equal(long.root.findAllByType('pre').length, 0);
+  await act(async () => long.unmount());
+
+  const short = await render(card({ id: 'native:empty', status: 'pending', prompt: 'Short', details: '' }));
+  assert.equal(short.root.findAllByType('pre').length, 0);
+  await act(async () => short.unmount());
 });

@@ -1,10 +1,10 @@
-import React,{useEffect,useId,useRef,useState} from 'react';
+import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {isValidRedactedPath} from './setup-proxy-viewer';
 import {BrowserHandoffCard,isTerminalBrowserHandoffState,resolveBrowserHandoffState,safeHandoffOrigin} from './browser-handoff-card.jsx';
 import {AlertTriangle,Check,ChevronDown,ChevronUp,Copy} from 'lucide-react';
 import {InteractionCard,InteractionNote} from './interaction-card.jsx';
 import {writeClipboardText,clipboardNotice} from './clipboard-copy.js';
-import {analyzeApprovalRequest,formatTruncationSummary} from './approval-request-text.js';
+import {analyzeApprovalRequest,formatCopySuccess,formatTruncationSummary} from './approval-request-text.js';
 
 const SCOPE_LABELS={global:'Global settings',project:'Project settings',local:'Workspace settings',session:'This chat'};
 const formatScopes=scopes=>(scopes||[]).map(scope=>SCOPE_LABELS[scope]||scope).join(', ');
@@ -436,19 +436,23 @@ function ApprovalRequestBody({approval,scopeLines}){
  const mounted=useRef(true);
  const copyTimer=useRef(null);
  const copyScope=useRef(null);
- const panelId=useId();
+ const panelId=useId(),noticeId=useId();
  useEffect(()=>{
   mounted.current=true;
   return()=>{mounted.current=false;if(copyTimer.current)clearTimeout(copyTimer.current)};
  },[]);
- const analysis=analyzeApprovalRequest(approval,{scopeLines});
- if(!copyScope.current||copyScope.current.text!==analysis.copyText){
-  copyScope.current={text:analysis.copyText};
+ // The scope array is rebuilt on every render, so memoize on its contents.
+ const scopeKey=scopeLines?.join('\n')??'';
+ const analysis=useMemo(()=>analyzeApprovalRequest(approval,{scopeLines}),[approval,scopeKey]);
+ const successMessage=formatCopySuccess(analysis);
+ if(!copyScope.current||copyScope.current.text!==analysis.copyText||copyScope.current.success!==successMessage){
+  copyScope.current={text:analysis.copyText,success:successMessage};
  }
  const currentCopyScope=copyScope.current;
  const activeCopyState=copyState?.scope===currentCopyScope?copyState:null;
  const showControls=analysis.needsFullRequestControls;
- const truncationSummary=showControls?formatTruncationSummary(analysis):'';
+ const truncationSummary=showControls?formatTruncationSummary(analysis,{expanded}):'';
+ const hasDetails=!!analysis.details.trim();
 
  const handleCopy=async()=>{
   const target=currentCopyScope;
@@ -457,28 +461,28 @@ function ApprovalRequestBody({approval,scopeLines}){
   try{
    await writeClipboardText(target.text);
    if(!mounted.current||copyScope.current!==target)return;
-   setCopyState({scope:target,ok:true,message:'Copied full request.'});
+   setCopyState({scope:target,ok:true,message:target.success});
    copyTimer.current=setTimeout(()=>{if(mounted.current&&copyScope.current===target)setCopyState(null)},2500);
   }catch(err){
    if(!mounted.current||copyScope.current!==target)return;
-   setCopyState({scope:target,ok:false,message:clipboardNotice(err).replace('the block text','the request text')});
+   // Show the whole request so it can be selected by hand.
+   setExpanded(true);
+   setCopyState({scope:target,ok:false,message:clipboardNotice(err,'request')});
   }
  };
 
  if(!showControls){
   return <>
    {analysis.prompt&&<p className="a-interaction-body">{analysis.prompt}</p>}
-   {approval.details!=null&&<pre className="a-approval-request-details">{analysis.details}</pre>}
+   {hasDetails&&<pre className="a-approval-request-details">{analysis.details}</pre>}
   </>;
  }
 
  const showFullPanel=expanded;
- const hasDetails=!!analysis.details;
  const hasExtraFields=!!analysis.extraFields;
- const showAdditionalRequestText=!!analysis.requestText&&analysis.requestText.trim()!==analysis.prompt.trim()&&analysis.requestText.trim()!==analysis.details.trim();
 
  return <div className="a-approval-request" data-part="approval-request" data-truncated="true" data-expanded={showFullPanel?'true':'false'} data-upstream-unavailable={analysis.upstreamUnavailable?'true':undefined}>
-  <div className={`a-approval-truncation-banner${analysis.upstreamUnavailable?' is-unavailable':''}`} data-part="approval-truncation-notice" role="status">
+  <div className={`a-approval-truncation-banner${analysis.upstreamUnavailable?' is-unavailable':''}`} id={noticeId} data-part="approval-truncation-notice" role="status">
    <AlertTriangle aria-hidden="true"/>
    <span>{truncationSummary}</span>
   </div>
@@ -490,12 +494,12 @@ function ApprovalRequestBody({approval,scopeLines}){
     {analysis.prompt&&<p className="a-interaction-body a-approval-full-body" data-part="approval-full-prompt">{analysis.prompt}</p>}
     {hasDetails&&<pre className="a-approval-full-details" data-part="approval-full-details">{analysis.details}</pre>}
     {hasExtraFields&&<pre className="a-approval-full-details" data-part="approval-full-extra">{analysis.extraFields}</pre>}
-    {showAdditionalRequestText&&<pre className="a-approval-full-details" data-part="approval-full-request-text">{analysis.requestText}</pre>}
+    {analysis.hasAdditionalRequestText&&<pre className="a-approval-full-details" data-part="approval-full-request-text">{analysis.requestText}</pre>}
    </>}
   </div>
   <div className="a-approval-request-controls" data-part="approval-request-controls">
    <button type="button" className="a-soft a-approval-request-btn" data-part="approval-toggle-full"
-    aria-expanded={showFullPanel} aria-controls={panelId}
+    aria-expanded={showFullPanel} aria-controls={panelId} aria-describedby={noticeId}
     onClick={()=>setExpanded(value=>!value)}>
     {showFullPanel?<><ChevronUp aria-hidden="true"/>Hide full request</>:<><ChevronDown aria-hidden="true"/>Show full request</>}
    </button>
@@ -503,7 +507,7 @@ function ApprovalRequestBody({approval,scopeLines}){
     onClick={handleCopy}>
     {activeCopyState?.ok?<><Check aria-hidden="true"/>Copied</>:<><Copy aria-hidden="true"/>Copy request</>}
    </button>}
-   {activeCopyState&&<span className={`a-approval-copy-status${activeCopyState.ok?' is-copied':' is-error'}`} role="status" aria-live="polite" data-part="approval-copy-status">{activeCopyState.message}</span>}
+   <span className={`a-approval-copy-status${activeCopyState?activeCopyState.ok?' is-copied':' is-error':''}`} role="status" aria-live="polite" data-part="approval-copy-status">{activeCopyState?.message}</span>
   </div>
  </div>;
 }

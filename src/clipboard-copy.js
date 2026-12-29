@@ -6,10 +6,10 @@ export function writeClipboardText(text,clipboard=globalThis.navigator?.clipboar
  return clipboard.writeText(text);
 }
 
-export function clipboardNotice(error){
+export function clipboardNotice(error,subject='block'){
  return error?.name==='ClipboardUnavailable'
-  ?'Clipboard is unavailable in this browser. Select the block text to copy it.'
+  ?`Clipboard is unavailable in this browser. Select the ${subject} text to copy it.`
   :error?.name==='NotAllowedError'||error?.name==='SecurityError'
-   ?'Clipboard access was denied. Select the block text to copy it.'
-   :'The block could not be copied. Select the block text to copy it.';
+   ?`Clipboard access was denied. Select the ${subject} text to copy it.`
+   :`The ${subject} could not be copied. Select the ${subject} text to copy it.`;
 }

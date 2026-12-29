@@ -315,6 +315,27 @@ try {
       await expect(extNotice).toBeVisible();
       await expect(extNotice).toContainText('Show full request before deciding');
 
+      const toggleTargets = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-part="approval-toggle-full"]')].map(button => ({
+          controls: button.getAttribute('aria-controls'),
+          describedBy: button.getAttribute('aria-describedby'),
+          resolved: ['aria-controls', 'aria-describedby'].every(name => {
+            const target = document.getElementById(button.getAttribute(name));
+            return !!target && button.closest('[data-approval-id]').contains(target);
+          }),
+        }))
+      );
+      assert.equal(toggleTargets.length, 4);
+      assert.ok(toggleTargets.every(row => row.resolved), 'Toggle references must stay within their card');
+      const targetIds = toggleTargets.flatMap(row => [row.controls, row.describedBy]);
+      assert.equal(new Set(targetIds).size, targetIds.length, 'Toggle reference ids must be unique');
+
+      const previewStyle = await extCard.locator('[data-part="approval-details-preview"]').evaluate(pre => ({
+        maxHeight: getComputedStyle(pre).maxHeight,
+        overflowY: getComputedStyle(pre).overflowY,
+      }));
+      assert.deepEqual(previewStyle, { maxHeight: 'none', overflowY: 'visible' });
+
       const previewBlock = extCard.locator('[data-part="approval-preview-request"]');
       await expect(previewBlock).toBeVisible();
       const previewText = await previewBlock.innerText();
@@ -371,8 +392,17 @@ try {
       await expect(upstreamFull).toContainText('kubectl describe pods --all-namespaces');
       await expect(upstreamFull).toContainText('/etc/kubernetes/audit-policy.yaml:14');
 
+      // The disclosure stays visible when expanded and describes the toggle.
+      await expect(upstreamNotice).toContainText('original full text is unavailable');
+      await expect(upstreamToggle).toHaveAccessibleDescription(/original full text is unavailable/);
+      const upstreamCopyStatus = upstreamCard.locator('[data-part="approval-copy-status"]');
+      await expect(upstreamCopyStatus).toBeAttached();
+      await expect(upstreamCopyStatus).toHaveText('');
+
       await upstreamCard.locator('[data-part="approval-copy-request"]').click();
-      await expect(upstreamCard.locator('[data-part="approval-copy-status"]')).toContainText('Copied full request.');
+      await expect(upstreamCopyStatus).toHaveText(
+        'Copied available request text. Original full text is unavailable.'
+      );
       const upstreamCopied = await page.evaluate(() => window.__copiedApprovalTexts.at(-1) || '');
       assert.ok(upstreamCopied.includes(UPSTREAM_REQUEST_TEXT_MARKER), 'Upstream copy must include prompt');
       assert.ok(upstreamCopied.includes('kubectl describe pods --all-namespaces'), 'Upstream copy must include rawInput');
@@ -414,6 +444,8 @@ try {
 
       await expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
       await expect(toggleBtn).toContainText('Hide full request');
+      await expect(extNotice).toContainText('full request shown below');
+      await expect(extNotice).not.toContainText('Show full request before deciding');
 
       const fullBlock = extCard.locator('[data-part="approval-full-request"]');
       await expect(fullBlock).toBeVisible();
