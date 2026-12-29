@@ -23,10 +23,10 @@ const asNonNegativeInt = value =>
 
 // Structured values are copied into a bounded plain tree before JSON.stringify,
 // so cycles, throwing accessors and huge structures cannot break the card.
+// Strings and object keys share one character budget.
 // `incomplete` means some content is missing from `text`.
 function formatValue(value) {
   if (value == null) return { text: '', incomplete: false };
-  if (typeof value === 'string') return { text: value, incomplete: false };
   let nodes = 0;
   let chars = 0;
   let incomplete = false;
@@ -41,6 +41,10 @@ function formatValue(value) {
     chars += text.length;
     return text.length <= room ? text : lose(`${text.slice(0, room)}${TRUNCATED_MARK}`);
   };
+  if (typeof value === 'string') {
+    const text = spend(value);
+    return { text, incomplete };
+  }
   const walk = (input, key, depth) => {
     if (exhausted()) return lose(OMITTED_MARK);
     nodes += 1;
@@ -71,14 +75,14 @@ function formatValue(value) {
           entries.push([isArray ? childKey : '[omitted]', lose(OMITTED_MARK)]);
           break;
         }
-        if (!isArray) chars += childKey.length;
+        const entryKey = isArray ? childKey : spend(childKey);
         let child;
         try {
           child = walk(current[childKey], childKey, depth + 1);
         } catch {
           child = lose(UNREADABLE_MARK);
         }
-        entries.push([childKey, child]);
+        entries.push([entryKey, child]);
       }
       return isArray ? entries.map(entry => entry[1]) : Object.fromEntries(entries);
     } catch {
@@ -289,8 +293,10 @@ const INCOMPLETE_NOTE = 'Some content was too large or unreadable to include in 
 
 export function formatTruncationSummary(analysis, { expanded = false } = {}) {
   const { truncation, formatIncomplete, locallyCollapsed } = analysis;
+  // Once the full text is on screen, the host's preview count no longer applies.
+  const revealed = expanded && truncation.fullTextAvailable === true;
   const lengthDetail =
-    truncation.originalLength != null && truncation.previewLength != null
+    !revealed && truncation.originalLength != null && truncation.previewLength != null
       ? `Showing ${truncation.previewLength} of ${truncation.originalLength} characters.`
       : truncation.originalLength != null
         ? `Original request length: ${truncation.originalLength} characters.`
@@ -313,7 +319,9 @@ export function formatTruncationSummary(analysis, { expanded = false } = {}) {
           : truncation.source === 'host'
             ? 'Preview shortened before display'
             : 'Preview shortened';
-      base = `${shortened} \u2014 full text is available below.`;
+      base = revealed
+        ? `Full request shown below. ${shortened}.`
+        : `${shortened} \u2014 full text is available below.`;
     }
     return [base, formatIncomplete && INCOMPLETE_NOTE, truncation.reason, lengthDetail]
       .filter(Boolean)

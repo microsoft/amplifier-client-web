@@ -14,6 +14,7 @@ const server = await createServer({
 });
 const { ApprovalCard } = await server.ssrLoadModule('/src/approval-card.jsx');
 const {
+  FORMAT_MAX_CHARS,
   analyzeApprovalRequest,
   buildCopyableApprovalRequest,
   formatCopySuccess,
@@ -634,4 +635,89 @@ test('local banner follows expanded state and empty details render no <pre>', as
   const short = await render(card({ id: 'native:empty', status: 'pending', prompt: 'Short', details: '' }));
   assert.equal(short.root.findAllByType('pre').length, 0);
   await act(async () => short.unmount());
+});
+
+// Room for the truncation marker and JSON punctuation on top of the content budget.
+const BOUNDED_CHARS = FORMAT_MAX_CHARS + 500;
+
+test('oversized top-level strings are cut to the character budget and disclosed', () => {
+  const huge = `${'x'.repeat(3_000_000)}TOP_LEVEL_TAIL`;
+  const text = safeStringify(huge);
+  assert.ok(text.length <= BOUNDED_CHARS, `${text.length}`);
+  assert.ok(!text.includes('TOP_LEVEL_TAIL'));
+  assert.match(text, /truncated: too large to display/);
+
+  for (const field of ['details', 'rawInput']) {
+    const analysis = analyzeApprovalRequest({ prompt: 'Odd input', [field]: huge });
+    assert.equal(analysis.formatIncomplete, true, field);
+    assert.ok(analysis.copyText.length <= BOUNDED_CHARS, field);
+    assert.match(formatTruncationSummary(analysis), /too large or unreadable/);
+    assert.match(formatCopySuccess(analysis), /too large or unreadable/);
+  }
+
+  const exact = 'y'.repeat(FORMAT_MAX_CHARS);
+  assert.equal(safeStringify(exact), exact);
+  assert.equal(analyzeApprovalRequest({ details: exact }).formatIncomplete, false);
+});
+
+test('oversized object keys are cut to the character budget and disclosed', () => {
+  const hugeKey = letter => `${letter.repeat(3_000_000)}KEY_TAIL_${letter}`;
+  const cases = {
+    single: { [hugeKey('k')]: 'v' },
+    several: { [hugeKey('k')]: 'v', [hugeKey('z')]: 'w' },
+    nested: { outer: { [hugeKey('k')]: 1 } },
+    afterBudget: { big: 'x'.repeat(FORMAT_MAX_CHARS), [hugeKey('k')]: 1 },
+    manyLargeKeys: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${i}${'m'.repeat(100_000)}`, i])),
+  };
+  for (const [name, value] of Object.entries(cases)) {
+    const text = safeStringify(value);
+    assert.ok(text.length <= BOUNDED_CHARS + 2_000, `${name}: ${text.length}`);
+    assert.ok(!text.includes('KEY_TAIL_'), name);
+    const analysis = analyzeApprovalRequest({ prompt: 'Odd keys', rawInput: value });
+    assert.equal(analysis.formatIncomplete, true, name);
+    assert.match(formatCopySuccess(analysis), /too large or unreadable/);
+  }
+});
+
+test('host-shortened banner drops preview counts once the full request is shown', async () => {
+  const truncation = {
+    truncated: true,
+    source: 'host',
+    fullTextAvailable: true,
+    previewLength: 67,
+    originalLength: 940,
+  };
+  for (const [source, shortenedBy] of [
+    ['upstream', /shortened by the upstream agent/],
+    ['host', /shortened before display/],
+    [undefined, /Preview shortened\./],
+  ]) {
+    const analysis = analyzeApprovalRequest({ prompt: 'Full text', truncation: { ...truncation, source } });
+    const collapsed = formatTruncationSummary(analysis, { expanded: false });
+    assert.match(collapsed, /full text is available below/);
+    assert.match(collapsed, /Showing 67 of 940 characters/);
+    const expanded = formatTruncationSummary(analysis, { expanded: true });
+    assert.match(expanded, /^Full request shown below/);
+    assert.match(expanded, shortenedBy);
+    assert.match(expanded, /Original request length: 940 characters/);
+    assert.doesNotMatch(expanded, /Showing|67|available below/);
+  }
+
+  // Never claim the full request is shown when formatting had to drop content.
+  const incomplete = analyzeApprovalRequest({
+    prompt: 'Full text', truncation, details: 'x'.repeat(FORMAT_MAX_CHARS + 1),
+  });
+  const partial = formatTruncationSummary(incomplete, { expanded: true });
+  assert.match(partial, /too large or unreadable/);
+  assert.doesNotMatch(partial, /Full request shown|Showing 67/);
+
+  const root = await render(card({ id: 'native:host-cut', status: 'pending', prompt: 'Full text', truncation }));
+  const notice = () => nodeText(part(root, 'approval-truncation-notice'));
+  assert.match(notice(), /Showing 67 of 940 characters/);
+  await click(root, 'approval-toggle-full');
+  assert.match(notice(), /Full request shown below/);
+  assert.doesNotMatch(notice(), /Showing 67/);
+  await click(root, 'approval-toggle-full');
+  assert.match(notice(), /Showing 67 of 940 characters/);
+  await act(async () => root.unmount());
 });
