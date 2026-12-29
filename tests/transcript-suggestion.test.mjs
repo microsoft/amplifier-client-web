@@ -22,7 +22,7 @@ import {
  suggestionOutboxPending,
  suggestionSettingsState,
 } from '../src/transcript-suggestion.js';
-import {composerState,insertComposerSuggestion,replaceComposerDraft,composerMarkdown,insertQuote} from '../src/markdown-composer.js';
+import {composerState,insertComposerSuggestion,replaceComposerDraft,restoreComposerDraft,composerMarkdown,insertQuote} from '../src/markdown-composer.js';
 import {focusComposerFromSurface} from '../src/composer.js';
 import {undo,redo} from 'prosemirror-history';
 
@@ -225,6 +225,17 @@ test('replaceComposerDraft parses multiline Markdown in one undoable step, verif
  const before=composerMarkdown(quoted.doc);
  assert.equal(replaceComposerDraft(qView,'Replaced text',before),false);
  assert.equal(composerMarkdown(quoted.doc),before);
+
+ // Normalized externally-loaded Markdown (- foo, __hi__, trailing newline) still replaces when caller's currentDraft matches expectedDraft.
+ for(const raw of ['- foo','__hi__','foo\n']){
+  let normState=composerState(raw);
+  const normView={composing:false,get state(){return normState;},dispatch(tr){normState=normState.apply(tr);},focus(){}};
+  assert.equal(replaceComposerDraft(normView,'Rewritten clean draft',raw,raw),true,`expected normalized draft ${JSON.stringify(raw)} to replace`);
+  assert.equal(composerMarkdown(normState.doc),'Rewritten clean draft');
+  // restoreComposerDraft restores the original user draft even if further edits occurred.
+  assert.equal(restoreComposerDraft(normView,raw),true);
+  assert.equal(composerMarkdown(normState.doc),composerMarkdown(composerState(raw).doc));
+ }
 });
 
 test('MarkdownComposer renders ghost suggestion with Tab/dismiss controls, State 3 preview bar, and persistent SuggestionButton',()=>{
@@ -245,6 +256,18 @@ test('MarkdownComposer renders ghost suggestion with Tab/dismiss controls, State
  assert.match(htmlWithGhost,/class="a-composer-suggestion-dismiss"[^>]*aria-label="Dismiss suggested message"/);
  assert.match(htmlWithGhost,/class="a-sr-only"[^>]*data-private="true"[^>]*>Suggested message: Check the test results\. Press Tab to use\.<\/span>/);
  assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-touch-label/);
+
+ // Notice stays visible alongside a retained ghost or draft preview (e.g. after a retry repeats or returns empty).
+ const htmlNoticeWithGhost=renderToStaticMarkup(React.createElement(MarkdownComposer,{
+  value:'',
+  onChange:()=>{},
+  onSend:()=>{},
+  editorRef:{current:null},
+  suggestion:{text:'Check the test results',accept(){},dismiss(){}},
+  suggestionNotice:'No different suggestion available right now.',
+ }));
+ assert.match(htmlNoticeWithGhost,/data-part="suggestion-notice"/);
+ assert.match(htmlNoticeWithGhost,/No different suggestion available right now\./);
 
  // Non-empty draft hides the ghost placeholder immediately, and renders State 3 preview bar when draftSuggestion matches baseDraft.
  const htmlWithDraft=renderToStaticMarkup(React.createElement(MarkdownComposer,{

@@ -9,7 +9,7 @@ import {splitListItem,liftListItem,sinkListItem,wrapInList} from 'prosemirror-sc
 import {unified} from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
-import {suggestionText,draftSuggestionText,suggestionEditorEmpty} from './transcript-suggestion.js';
+import {suggestionText,suggestionEditorEmpty} from './transcript-suggestion.js';
 
 // Markdown image references remain editable without fetching remote images.
 // Actual images use the existing attachment upload path.
@@ -108,14 +108,33 @@ export function docHasReferenceNodes(doc){
  doc?.forEach(node=>{if(node.type.name==='reference')found=true;});
  return found;
 }
+function sanitizeDraftSuggestion(value){
+ if(typeof value!=='string')return null;
+ const normalized=value.replace(/\r\n?/g,'\n');
+ if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f]/u.test(normalized))return null;
+ return normalized.trim()||null;
+}
 // One undoable Markdown replacement for explicit State 3 draft assistance.
-// Verifies the exact expected draft and refuses inline quote-bearing documents
-// so structured references are never duplicated or moved.
-export function replaceComposerDraft(view,value,expectedDraft){
- const text=draftSuggestionText(value);
+// Verifies the exact expected draft against the caller's live draft snapshot
+// (avoiding false mismatches when ProseMirror normalizes externally loaded
+// Markdown) and refuses inline quote-bearing documents.
+export function replaceComposerDraft(view,value,expectedDraft,currentDraft){
+ const text=sanitizeDraftSuggestion(value);
  if(!text||view.composing||docHasReferenceNodes(view.state.doc))return false;
- if(expectedDraft!==undefined&&composerMarkdown(view.state.doc)!==expectedDraft)return false;
+ const observed=currentDraft!==undefined?currentDraft:composerMarkdown(view.state.doc);
+ if(expectedDraft!==undefined&&observed!==expectedDraft)return false;
  const nextDoc=parseComposer(text);
+ const tr=closeHistory(view.state.tr).setStoredMarks([]).replaceWith(0,view.state.doc.content.size,nextDoc.content);
+ view.dispatch(tr.setSelection(TextSelection.atEnd(tr.doc)).scrollIntoView());
+ view.dispatch(closeHistory(view.state.tr));
+ view.focus();return true;
+}
+// Restores the user's original draft after State 3 acceptance (even if they
+// kept typing afterwards on mobile). Skips suggestion-text validation so user
+// drafts are always restored verbatim.
+export function restoreComposerDraft(view,originalDraft){
+ if(typeof originalDraft!=='string'||view.composing||docHasReferenceNodes(view.state.doc))return false;
+ const nextDoc=parseComposer(originalDraft);
  const tr=closeHistory(view.state.tr).setStoredMarks([]).replaceWith(0,view.state.doc.content.size,nextDoc.content);
  view.dispatch(tr.setSelection(TextSelection.atEnd(tr.doc)).scrollIntoView());
  view.dispatch(closeHistory(view.state.tr));

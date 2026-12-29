@@ -87,7 +87,9 @@ function App(){
      const declined=Array.isArray(args.declined)?args.declined:[];
      const text=declined.length===0
       ?'Refined draft:\n\n- Keep tests green\n- Add [docs](https://example.com)'
-      :'Alternative draft:\n\nPlease tighten the API and keep tests green.';
+      :declined.length===1
+       ?'Alternative draft:\n\nPlease tighten the API and keep tests green.'
+       :'Alternative draft:\n\nPlease tighten the API and keep tests green.';
      return {accepted:true,result:{sessionId:args.sessionId??null,requestId:args.requestId,status:'ready',suggestion:text,sourceKey:null,error:null,reused:false}};
     }
     const declined=Array.isArray(args.declined)?args.declined:[];
@@ -106,7 +108,7 @@ function App(){
  const suggestion=useTranscriptSuggestion({state:live.current,supported:true,act,blocked:false,draftBlocked:false,draft,connected:true,composing,pollMs:40});
  window.suggestionFixture={
   snapshot:()=>({draft,calls:calls.current,selectedSessionId:live.current.selectedSessionId,chatHelpers:live.current.settings.chatHelpers,pending:suggestion.pending}),
-  select:id=>{setDraft('');setState(current=>({...current,selectedSessionId:id}));},
+  select:(id,initialDraft='')=>{setDraft(initialDraft);setState(current=>({...current,selectedSessionId:id}));},
   resolveSlow:(status,suggestionTextValue=null)=>{slowOutcome.current=status?{status,suggestion:suggestionTextValue}:null;},
   visibleView:(options={})=>visibleView(document.getElementById('amp-one'),'fixture',options),
  };

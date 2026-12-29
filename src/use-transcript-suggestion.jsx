@@ -106,8 +106,10 @@ export function useTranscriptSuggestion({
  const canShowGhost=canUseHelper&&connected&&!blocked&&!composing&&!editing&&!!sessionId&&!!lastMessageId&&suggestionEligible(state);
  const autoEligible=canShowGhost&&suggestionsEnabled(state);
  const turnKey=canShowGhost?JSON.stringify([scope,sessionId,lastMessageId,helpersRevision]):null;
- const canAssistDraft=canUseHelper&&connected&&!draftBlocked&&!composing&&hasDraft&&!inlineQuotes&&draftAssistEligible(state);
- const draftKey=canAssistDraft?JSON.stringify([scope,sessionId??null,helpersRevision,currentDraft]):null;
+ // Do not block draft-assist requests on IME composition: Android keyboards keep the last
+ // word in composition when tapping footer controls. Acceptance remains composition-guarded.
+ const canAssistDraft=canUseHelper&&connected&&!draftBlocked&&hasDraft&&!inlineQuotes&&draftAssistEligible(state);
+ const draftKey=canAssistDraft?`${scope??''}\0${sessionId??''}\0${helpersRevision}\0${currentDraft}`:null;
 
  liveRef.current={scope,sessionId,lastMessageId,helpersRevision,currentDraft,turnKey,draftKey,canShowGhost,canAssistDraft,pollMs,timeoutMs,draftTimeoutMs,failureCooldownMs};
 
@@ -197,8 +199,8 @@ export function useTranscriptSuggestion({
    },
   };
   inFlight.current=entry;
-  // Mark pending immediately for manual clicks; auto requests mark pending once host reports pending.
-  if(isManual)setPendingState({mode,key,requestId:activeRequestId,manual:true});
+  // Mark pending immediately so lightbulb label/state always matches click-to-cancel behavior.
+  setPendingState({mode,key,sessionId:reqSessionId??null,requestId:activeRequestId,manual:isManual});
 
   const isCurrent=()=>!settled&&inFlight.current===entry;
   const finish=()=>{
@@ -298,7 +300,7 @@ export function useTranscriptSuggestion({
      entry.cancel();
      return;
     }
-    setPendingState({mode,key,requestId:activeRequestId,manual:isManual});
+    setPendingState({mode,key,sessionId:reqSessionId??null,requestId:activeRequestId,manual:isManual});
     timer=setTimeout(()=>void poll(activeRequestId),liveRef.current.pollMs);
     return;
    }
@@ -474,6 +476,8 @@ export function useTranscriptSuggestion({
     draftHistory.current={key:null,items:[]};
    },
    dismiss(){
+    if(draftHistory.current.key!==draftKey)draftHistory.current={key:draftKey,items:[]};
+    draftHistory.current.items=appendUnique(draftHistory.current.items,draftPreview.text);
     setDraftPreview(null);
     setNoticeState(null);
    },

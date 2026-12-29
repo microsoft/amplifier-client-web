@@ -40,6 +40,10 @@
  #amp-one .a-draft-suggestion-accept{min-height:44px;padding:6px 10px}
  #amp-one .a-draft-suggestion-dismiss{width:44px;height:44px;min-width:44px;min-height:44px}
 }
+@media(max-width:480px){
+ #amp-one .a-draft-suggestion-preview{flex-direction:column;gap:6px}
+ #amp-one .a-draft-suggestion-actions{align-self:flex-end}
+}
 
 /* One-tap Undo bar after accepting a State 3 rewrite (essential on mobile). */
 #amp-one .a-draft-suggestion-undo{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 4px;padding:4px 8px;border-radius:var(--a-radius-sm,8px);background:var(--a-tint,var(--a-soft,transparent));color:var(--a-muted);font-family:var(--a-font-ui,inherit);font-size:var(--a-text-xs,12px);cursor:default}

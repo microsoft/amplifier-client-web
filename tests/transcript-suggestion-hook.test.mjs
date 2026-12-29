@@ -525,6 +525,17 @@ test('State 3 draft assistance works on Turn 0 and busy chats, retries from unch
   assert.deepEqual(h.calls[1].args.declined,['First rewrite:\n- Point A\n- Point B']);
   assert.equal(h.current.draftSuggestion?.text,'Second rewrite:\n- Better angle');
 
+  // Dismissing preview with × records it as declined so next click avoids repeating it.
+  await renderAct(async()=>{h.current.draftSuggestion.dismiss();});
+  assert.equal(h.current.draftSuggestion,null);
+  await renderAct(async()=>{h.current.trigger();});
+  assert.deepEqual(h.calls[2].args.declined,['First rewrite:\n- Point A\n- Point B','Second rewrite:\n- Better angle']);
+
+  // Active IME composition (Android Gboard) must NOT disable the lightbulb for State 3 draft requests.
+  await h.render({...newChat,view:{draft:'gboard word'}},{draft:'gboard word',composing:true});
+  assert.equal(h.current.button.disabled,false);
+  assert.equal(h.current.button.mode,'assist-draft');
+
   // Editing the draft immediately hides the stale preview.
   await h.render({...newChat,view:{draft:'make this clearer please'}},{draft:'make this clearer please'});
   assert.equal(h.current.draftSuggestion,null);

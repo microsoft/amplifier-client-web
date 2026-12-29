@@ -176,9 +176,12 @@ if(process.argv.includes('--preflight')){
   await expect(preview).toHaveAttribute('data-private','true');
   await expect(preview.locator('.a-draft-suggestion-body')).toContainText('Refined draft:');
   assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'polish my note','draft stays untouched while previewing');
-  // Clicking bulb again retries from original draft with declined list.
+  // Clicking bulb again retries from original draft with declined list; a third click repeating the prior result keeps the preview AND surfaces a visible notice in the DOM.
   await bulbBtn.click();
   await expect(preview.locator('.a-draft-suggestion-body')).toContainText('Alternative draft:');
+  await bulbBtn.click();
+  await expect(preview.locator('.a-draft-suggestion-body')).toContainText('Alternative draft:');
+  await expect(page.locator('[data-part="suggestion-notice"]')).toContainText(/No different suggestion/i);
   // Backspace edits the draft normally and hides the preview instead of swallowing the key.
   await editor.focus();
   await editor.press('Backspace');
@@ -195,6 +198,18 @@ if(process.argv.includes('--preflight')){
   await page.locator('[data-part="draft-suggestion-undo"] button').click();
   await expect(page.locator('[data-part="draft-suggestion-undo"]')).toHaveCount(0);
   assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'polish my not');
+
+  // Normalized Markdown draft loaded on remount (- foo) must still show and accept the preview.
+  await page.evaluate(()=>window.suggestionFixture.select('two','- foo'));
+  await bulbBtn.click();
+  await expect(preview).toBeVisible();
+  await editor.focus();
+  await editor.press('ControlOrMeta+a');
+  // When text is selected, Tab shortcut badge is hidden so hints reflect real availability.
+  await expect(preview.locator('.a-draft-suggestion-accept kbd')).toHaveCount(0);
+  await preview.locator('.a-draft-suggestion-accept').click();
+  await expect(preview).toHaveCount(0);
+  assert.match((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,/Refined draft:/);
 
   // Clear draft and return to slow chat to verify helper settings change invalidation.
   await editor.press('ControlOrMeta+a');
@@ -387,11 +402,20 @@ if(process.argv.includes('--preflight')){
    await touchEditor.focus();
    await touchEditor.press('Space');
    await expect(touchPreview).toHaveCount(0);
-   await expect(touchPage.locator('[data-part="draft-suggestion-undo"]')).toBeVisible();
-   assert.match((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,/Refined draft:/);
-   await touchPage.locator('[data-part="draft-suggestion-undo"] button').click();
+   const touchUndo=touchPage.locator('[data-part="draft-suggestion-undo"] button');
+   await expect(touchUndo).toHaveText('Undo');
+   assert.match((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,/Alternative draft:/,'dismissing with × recorded the first rewrite as declined');
+   // Even if the user types after Space accidentally accepts on mobile, "Restore my draft" stays available and restores the original draft!
+   await touchPage.keyboard.insertText(' extra');
+   await expect(touchUndo).toHaveText('Restore my draft');
+   await touchUndo.click();
    await expect(touchPage.locator('[data-part="draft-suggestion-undo"]')).toHaveCount(0);
-   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'hello ');
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'hello');
+
+   // Remounted trailing-space draft ('tighten this up ') still shows the preview on tap.
+   await touchPage.evaluate(()=>window.suggestionFixture.select('one','tighten this up '));
+   await touchBulb.click();
+   await expect(touchPreview).toBeVisible();
   }finally{
    await touchContext.close();
   }

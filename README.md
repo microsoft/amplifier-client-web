@@ -237,10 +237,21 @@ remains available for explicit on-demand clicks:
 
 Private ghost suggestions, preview bars, and notices carry `data-private="true"`
 and stay outside `visibleView()` and conversation state. Sending is always a
-separate explicit user action. The mounted browser check
-`node tests/transcript-suggestion-mounted-browser.mjs` uses synthetic action
-responses and does not qualify a live provider, installed host, or LAN
-deployment.
+separate explicit user action.
+
+Writing offers Automatic with its actual platform outcome, explicit **Send
+message**, or **Start a new line**. Existing Automatic/newline preferences and
+the conservative touch default are preserved. Explicit Send uses the same
+guarded Enter handler; Shift+Enter continues writing and IME confirmation does
+not send. The keyboard preference remains browser-local, separate from the
+synced suggestion setting and from appearance profiles.
+
+Explicit desktop chat selection focuses an editable composer once after
+navigation commits, unless newer user interaction or a blocked surface takes
+priority. Touch-capable environments do not automatically focus it. The mounted
+browser check `node tests/transcript-suggestion-mounted-browser.mjs` uses
+synthetic action responses and does not qualify a live provider, installed host,
+or LAN deployment.
 
 ## Check and build
 
