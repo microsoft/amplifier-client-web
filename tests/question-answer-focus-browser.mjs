@@ -195,7 +195,7 @@ async function journey(row){
    await reach(confirm);await page.keyboard.press('Enter');
    await expect.poll(()=>held?.request.args.optionId).toBe('full');
    const reportAnswer=accept('sending',false); // stream before HTTP, with intermediate delivery
-   await expect(card('report').getByRole('status')).toContainText('Confirming delivery');
+   await expect(card('report').getByRole('status').filter({hasText:'Confirming delivery'})).toBeVisible();
    assert.equal((await active(page)).tag,'BODY');
    const accepted={...reportAnswer,revision:3,delivery:{...reportAnswer.delivery,status:'accepted'}};
    questionSnapshot(accepted);await expect(card('report')).toHaveCount(0);

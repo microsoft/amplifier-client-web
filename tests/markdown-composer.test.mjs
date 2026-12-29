@@ -840,6 +840,10 @@ test('list boundary Backspace and forward Delete preserve nested structures, mar
   assert.equal(bwdNum.state.doc.firstChild.attrs.order,expectedBefore);
   assert.equal(bwdNum.state.doc.lastChild.attrs.order,expectedOrder);
   assert.equal(bwdNum.state.doc.firstChild.textContent,'OneTwo');
+  const restoredBwd=composerState(composerMarkdown(bwdNum.state.doc),composerDocument(bwdNum.state.doc));
+  assert.equal(restoredBwd.doc.childCount,2,'draft restoration preserves separate numbered lists after Backspace');
+  assert.equal(restoredBwd.doc.firstChild.attrs.order,expectedBefore);
+  assert.equal(restoredBwd.doc.lastChild.attrs.order,expectedOrder);
 
   const fwdNum=editor();
   fwdNum.state=composerState(src);
@@ -851,5 +855,9 @@ test('list boundary Backspace and forward Delete preserve nested structures, mar
   assert.equal(fwdNum.state.doc.firstChild.attrs.order,expectedBefore);
   assert.equal(fwdNum.state.doc.lastChild.attrs.order,expectedOrder);
   assert.equal(fwdNum.state.doc.firstChild.textContent,'OneTwo');
+  const restoredFwd=composerState(composerMarkdown(fwdNum.state.doc),composerDocument(fwdNum.state.doc));
+  assert.equal(restoredFwd.doc.childCount,2,'draft restoration preserves separate numbered lists after Delete');
+  assert.equal(restoredFwd.doc.firstChild.attrs.order,expectedBefore);
+  assert.equal(restoredFwd.doc.lastChild.attrs.order,expectedOrder);
  }
 });

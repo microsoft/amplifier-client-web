@@ -291,6 +291,7 @@ test('strict modifier guard hides badges, never re-arms on extra modifier releas
   await act(async()=>{t.mock.timers.tick(400)});
   await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'1',code:'Digit1',metaKey:true,isComposing:true}))});
   assert.equal(root.root.findAllByType('kbd').length,0);
+  assert.deepEqual(env.rowElements[0]._clicks,[]);
   await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
 
   // Non-digit shortcut (e.g. Cmd+C) cancels pending reveal without flashing.
@@ -307,6 +308,32 @@ test('strict modifier guard hides badges, never re-arms on extra modifier releas
   assert.equal(root.root.findAllByType('kbd').length,2);
   await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
 
+  await act(async()=>{root.unmount()});root=null;
+ }finally{
+  if(root)await act(async()=>root.unmount());
+  env.restore();
+ }
+});
+
+test('snapshot caps shortcut badges at 9 visible rows',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const rows=Array.from({length:12},(_,i)=>({id:`chat-${i+1}`,rect:{top:i*30,bottom:(i+1)*30,height:30}}));
+ const env=createDomEnv({platform:'MacIntel',rows,scrollerRect:{top:0,bottom:500,height:500}});
+ const refs=env.rowElements.map(el=>({current:el}));
+ let root;
+ try{
+  await act(async()=>{
+   root=create(React.createElement(
+    ChatShortcutScope,
+    {enabled:true,navigation:{current:env.nav},scope:'s1'},
+    ...refs.map((rowRef,i)=>React.createElement(ChatShortcutBadge,{key:i,rowRef}))
+   ));
+  });
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(400)});
+  const kbds=root.root.findAllByType('kbd');
+  assert.equal(kbds.length,9);
+  assert.deepEqual(kbds.map(k=>k.children[0]),['1','2','3','4','5','6','7','8','9']);
   await act(async()=>{root.unmount()});root=null;
  }finally{
   if(root)await act(async()=>root.unmount());

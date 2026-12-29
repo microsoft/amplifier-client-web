@@ -43,14 +43,19 @@ if(process.argv.includes('--preflight')){
   await expect(editor).toBeVisible();
   await expect(acceptBtn).toBeVisible();
 
-  // Suggestion renders inline as the placeholder with no banner label.
+  // Suggestion renders inline as the placeholder with Tab capsule and compact dismiss ×, no banner label.
+  const dismissBtn=page.getByRole('button',{name:'Dismiss suggested message'});
+  const bulbBtn=page.locator('[data-part="suggestion-trigger"]');
   await expect(page.locator('.a-composer-suggestion-text')).toHaveText('**literal** follow-up');
   await expect(page.locator('.a-composer-suggestion-label')).toHaveCount(0);
   await expect(page.locator('.a-composer-suggestion-accept kbd')).toBeVisible();
   await expect(page.locator('.a-composer-suggestion-accept kbd')).toHaveText('Tab');
   await expect(acceptBtn).toHaveAttribute('aria-keyshortcuts','Tab');
   await expect(page.locator('.a-composer-suggestion-touch-label')).toHaveCount(0);
-  await expect(page.locator('.a-composer-suggestion-dismiss')).toHaveCount(0);
+  await expect(dismissBtn).toBeVisible();
+  await expect(bulbBtn).toBeVisible();
+  await expect(bulbBtn).toHaveAttribute('data-pending','false');
+  await expect(bulbBtn).toHaveAttribute('data-private','true');
   await expect(editor).toHaveAccessibleDescription(/Enter to send.*Suggested message: \*\*literal\*\* follow-up\. Press Tab to use\.|Return adds a new line.*Suggested message: \*\*literal\*\* follow-up\. Press Tab to use\./);
   // Private suggestion text (including its screen-reader description) must stay out of visibleView().
   const desktopViews=await page.evaluate(()=>({
@@ -126,18 +131,18 @@ if(process.argv.includes('--preflight')){
   await editor.press('Delete');
   await expect(acceptBtn).toHaveCount(0);
 
-  // Pending indicator: lightbulb appears only while generating, carries data-private="true", and disappears when ready or empty.
-  const pendingIndicator=page.locator('[data-part="suggestion-pending"]');
-  await expect(pendingIndicator).toHaveCount(0);
+  // Persistent lightbulb: solid when idle (data-pending="false"), pulsing when generating (data-pending="true"),
+  // restores dismissed suggestions without a new request, cycles with declined context, and assists drafts in a preview bar.
+  await expect(bulbBtn).toHaveAttribute('data-pending','false');
   await page.evaluate(()=>{window.suggestionFixture.resolveSlow(null);window.suggestionFixture.select('slow');});
-  await expect(pendingIndicator).toBeVisible();
-  await expect(pendingIndicator).toHaveAttribute('data-private','true');
+  await expect(bulbBtn).toHaveAttribute('data-pending','true');
+  await expect(bulbBtn).toHaveAttribute('data-private','true');
   await expect(acceptBtn).toHaveCount(0);
   await page.evaluate(()=>window.suggestionFixture.resolveSlow('ready','Slow suggestion landed'));
   await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Slow suggestion landed');
-  await expect(pendingIndicator).toHaveCount(0);
+  await expect(bulbBtn).toHaveAttribute('data-pending','false');
 
-  // Repeated Escape does NOT dismiss; fresh Escape DOES dismiss.
+  // Repeated Escape does NOT dismiss; fresh Escape DOES dismiss; clicking lightbulb restores it instantly.
   await editor.click();
   await editor.evaluate(node=>{
    node.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',repeat:true,bubbles:true,cancelable:true}));
@@ -145,8 +150,73 @@ if(process.argv.includes('--preflight')){
   await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Slow suggestion landed');
   await editor.press('Escape');
   await expect(acceptBtn).toHaveCount(0);
+  await expect(bulbBtn).toHaveAttribute('aria-label','Restore suggested message');
+  const slowCallsBeforeRestore=await page.evaluate(()=>window.suggestionFixture.snapshot().calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='slow').length);
+  await bulbBtn.click();
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Slow suggestion landed');
+  assert.equal(await page.evaluate(()=>window.suggestionFixture.snapshot().calls.filter(c=>c.action==='session.suggestion.request'&&c.args.sessionId==='slow').length),slowCallsBeforeRestore);
 
-  // Changing helper settings invalidates and allows re-verifying pending -> empty cleanly clears the indicator.
+  // Clicking dismiss × hides ghost; clicking lightbulb restores; clicking lightbulb while ghost visible asks for a different suggestion.
+  await page.evaluate(()=>window.suggestionFixture.select('one'));
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('**literal** follow-up');
+  await dismissBtn.click();
+  await expect(acceptBtn).toHaveCount(0);
+  await bulbBtn.click();
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('**literal** follow-up');
+  await bulbBtn.click();
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Alternative for one (#2)');
+
+  // State 3: typing a draft -> click lightbulb -> non-destructive preview bar -> retry from unchanged draft -> Tab applies -> Undo reverts.
+  await editor.click();
+  await editor.pressSequentially('polish my note');
+  await expect(bulbBtn).toHaveAttribute('aria-label','Improve or draft from your message');
+  await bulbBtn.click();
+  const preview=page.locator('[data-part="draft-suggestion-preview"]');
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveAttribute('data-private','true');
+  await expect(preview.locator('.a-draft-suggestion-body')).toContainText('Refined draft:');
+  assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'polish my note','draft stays untouched while previewing');
+  // Clicking bulb again retries from original draft with declined list; a third click repeating the prior result keeps the preview AND surfaces a visible notice in the DOM.
+  await bulbBtn.click();
+  await expect(preview.locator('.a-draft-suggestion-body')).toContainText('Alternative draft:');
+  await bulbBtn.click();
+  await expect(preview.locator('.a-draft-suggestion-body')).toContainText('Alternative draft:');
+  await expect(page.locator('[data-part="suggestion-notice"]')).toContainText(/No different suggestion/i);
+  // Backspace edits the draft normally and hides the preview instead of swallowing the key.
+  await editor.focus();
+  await editor.press('Backspace');
+  await expect(preview).toHaveCount(0);
+  assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'polish my not');
+  // Generate preview again, accept with Tab, then revert with the one-tap Undo bar.
+  await bulbBtn.click();
+  await expect(preview).toBeVisible();
+  await editor.focus();
+  await editor.press('Tab');
+  await expect(preview).toHaveCount(0);
+  await expect(page.locator('[data-part="draft-suggestion-undo"]')).toBeVisible();
+  assert.match((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,/Refined draft:/);
+  await page.locator('[data-part="draft-suggestion-undo"] button').click();
+  await expect(page.locator('[data-part="draft-suggestion-undo"]')).toHaveCount(0);
+  assert.equal((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,'polish my not');
+
+  // Normalized Markdown draft loaded on remount (- foo) must still show and accept the preview,
+  // and while caret is inside a desktop list item, Tab badge is hidden so Tab indents the list.
+  await page.evaluate(()=>window.suggestionFixture.select('two','- foo'));
+  await bulbBtn.click();
+  await expect(preview).toBeVisible();
+  await editor.focus();
+  await expect(preview.locator('.a-draft-suggestion-accept kbd')).toHaveCount(0);
+  await preview.locator('.a-draft-suggestion-accept').click();
+  await expect(preview).toHaveCount(0);
+  assert.match((await page.evaluate(()=>window.suggestionFixture.snapshot())).draft,/Refined draft:/);
+
+  // Clear draft and return to slow chat to verify helper settings change invalidation.
+  await editor.press('ControlOrMeta+a');
+  await editor.press('Backspace');
+  await page.evaluate(()=>{window.suggestionFixture.resolveSlow(null);window.suggestionFixture.select('slow');});
+  await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Slow suggestion landed');
+
+  // Changing helper settings invalidates and allows re-verifying pending -> empty cleanly clears the pulsing state.
   const trigger=page.locator('.a-helper-model-trigger');
   await expect(trigger).toContainText('Auto');
   await trigger.click();
@@ -158,9 +228,9 @@ if(process.argv.includes('--preflight')){
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toContainText('ChatGPT Plan');
   await expect(trigger).toContainText('gpt-5.4-mini');
-  await expect(pendingIndicator).toBeVisible();
+  await expect(bulbBtn).toHaveAttribute('data-pending','true');
   await page.evaluate(()=>window.suggestionFixture.resolveSlow('empty',null));
-  await expect(pendingIndicator).toHaveCount(0);
+  await expect(bulbBtn).toHaveAttribute('data-pending','false');
   await expect(acceptBtn).toHaveCount(0);
 
   // Coarse pointer (mobile/touch): same inline capsule UI as desktop, with Space instead of Tab.
@@ -180,7 +250,16 @@ if(process.argv.includes('--preflight')){
    await expect(touchKbd).toHaveText('Space');
    await expect(touchAccept).toHaveAttribute('aria-keyshortcuts','Space');
    await expect(touchPage.locator('.a-composer-suggestion-touch-label')).toHaveCount(0);
-   await expect(touchPage.locator('.a-composer-suggestion-dismiss')).toHaveCount(0);
+   await expect(touchPage.locator('.a-composer-suggestion-dismiss')).toBeVisible();
+   // Verify expanded touch hit targets for Space capsule and dismiss × do not overlap.
+   const hitSeparation=await touchPage.evaluate(()=>{
+    const accept=document.querySelector('.a-composer-suggestion-accept'),dismiss=document.querySelector('.a-composer-suggestion-dismiss');
+    const ar=accept.getBoundingClientRect(),dr=dismiss.getBoundingClientRect();
+    const ac=getComputedStyle(accept,'::after'),dc=getComputedStyle(dismiss,'::after');
+    const acceptRight=ar.right-(parseFloat(ac.right)||0),dismissLeft=dr.left+(parseFloat(dc.left)||0);
+    return {acceptRight,dismissLeft,gap:dismissLeft-acceptRight};
+   });
+   assert.ok(hitSeparation.gap>=0,`Ghost accept and dismiss touch targets must not overlap: ${JSON.stringify(hitSeparation)}`);
    await expect(touchEditor).toHaveAccessibleDescription(/Return adds a new line\. Use Send to send\. Suggested message: \*\*literal\*\* follow-up\. Press Space to use\./);
    const touchViews=await touchPage.evaluate(()=>({
     ordinary:window.suggestionFixture.visibleView().visibleText,
@@ -305,6 +384,55 @@ if(process.argv.includes('--preflight')){
    await touchPage.keyboard.insertText('hello ');
    await expect(touchAccept).toHaveCount(0);
    assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'hello ');
+
+   // Mobile State 3: tap lightbulb -> preview bar with Space badge & × -> dismiss × keeps draft -> tap lightbulb again -> Space accepts -> one-tap Undo restores!
+   const touchBulb=touchPage.locator('[data-part="suggestion-trigger"]');
+   await expect(touchBulb).toBeVisible();
+   await touchBulb.click();
+   const touchPreview=touchPage.locator('[data-part="draft-suggestion-preview"]');
+   await expect(touchPreview).toBeVisible();
+   await expect(touchPreview.locator('.a-draft-suggestion-accept kbd')).toHaveText('Space');
+   await touchPreview.locator('.a-draft-suggestion-dismiss').click();
+   await expect(touchPreview).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'hello ');
+
+   await touchBulb.click();
+   await expect(touchPreview).toBeVisible();
+   await touchEditor.focus();
+   await touchEditor.press('Space');
+   await expect(touchPreview).toHaveCount(0);
+   const touchUndo=touchPage.locator('[data-part="draft-suggestion-undo"] button');
+   await expect(touchUndo).toHaveText('Undo');
+   assert.match((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,/Alternative draft:/,'dismissing with × recorded the first rewrite as declined');
+   // Even if the user types after Space accidentally accepts on mobile, "Restore my draft" stays available and restores the original draft!
+   await touchPage.keyboard.insertText(' extra');
+   await expect(touchUndo).toHaveText('Restore my draft');
+   await touchUndo.click();
+   await expect(touchPage.locator('[data-part="draft-suggestion-undo"]')).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'hello');
+
+   // Type a character then delete it after accepting: button stays "Restore my draft" and restores original (never undoes just the backspace).
+   await touchPage.evaluate(()=>window.suggestionFixture.select('two','keep my original'));
+   await touchBulb.click();
+   await expect(touchPreview).toBeVisible();
+   await touchEditor.focus();
+   await touchEditor.press('Space');
+   await expect(touchUndo).toHaveText('Undo');
+   await touchEditor.press('w');
+   await touchEditor.press('Backspace');
+   await expect(touchUndo).toHaveText('Restore my draft');
+   await touchUndo.click();
+   await expect(touchPage.locator('[data-part="draft-suggestion-undo"]')).toHaveCount(0);
+   assert.equal((await touchPage.evaluate(()=>window.suggestionFixture.snapshot())).draft,'keep my original');
+
+   // Android IME: compositionstart -> tap bulb -> preview renders immediately even during composition -> compositionend without changing draft keeps preview visible!
+   await touchPage.evaluate(()=>window.suggestionFixture.select('one','tighten this up '));
+   await touchEditor.focus();
+   await touchEditor.evaluate(node=>{node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));});
+   await touchBulb.click();
+   await expect(touchPreview).toBeVisible();
+   await touchEditor.evaluate(node=>{node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));});
+   await expect(touchPreview).toBeVisible();
   }finally{
    await touchContext.close();
   }

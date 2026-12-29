@@ -94,12 +94,49 @@ const serializer=new MarkdownSerializer({...defaultMarkdownSerializer.nodes,
 },{...defaultMarkdownSerializer.marks,strike:{open:'~~',close:'~~',mixable:true,expelEnclosingWhitespace:true}});
 export const composerMarkdown=doc=>serializer.serialize(doc);
 // One undoable literal-text insertion. Never run Markdown, mention or command
-// parsing, draft replacement, or a send action when accepting assistance.
+// parsing, draft replacement, or a send action when accepting ghost assistance.
 export function insertComposerSuggestion(view,value){
  const text=suggestionText(value);
  if(!text||view.composing||!suggestionEditorEmpty(view.state.doc))return false;
  const tr=closeHistory(view.state.tr).setStoredMarks([]).insertText(text,1);
  view.dispatch(tr.setSelection(TextSelection.create(tr.doc,1+text.length)).scrollIntoView());
+ view.dispatch(closeHistory(view.state.tr));
+ view.focus();return true;
+}
+export function docHasReferenceNodes(doc){
+ let found=false;
+ doc?.forEach(node=>{if(node.type.name==='reference')found=true;});
+ return found;
+}
+function sanitizeDraftSuggestion(value){
+ if(typeof value!=='string')return null;
+ const normalized=value.replace(/\r\n?/g,'\n');
+ if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f]/u.test(normalized))return null;
+ return normalized.trim()||null;
+}
+// One undoable Markdown replacement for explicit State 3 draft assistance.
+// Verifies the exact expected draft against the caller's live draft snapshot
+// (avoiding false mismatches when ProseMirror normalizes externally loaded
+// Markdown) and refuses inline quote-bearing documents.
+export function replaceComposerDraft(view,value,expectedDraft,currentDraft){
+ const text=sanitizeDraftSuggestion(value);
+ if(!text||view.composing||docHasReferenceNodes(view.state.doc))return false;
+ const observed=currentDraft!==undefined?currentDraft:composerMarkdown(view.state.doc);
+ if(expectedDraft!==undefined&&observed!==expectedDraft)return false;
+ const nextDoc=parseComposer(text);
+ const tr=closeHistory(view.state.tr).setStoredMarks([]).replaceWith(0,view.state.doc.content.size,nextDoc.content);
+ view.dispatch(tr.setSelection(TextSelection.atEnd(tr.doc)).scrollIntoView());
+ view.dispatch(closeHistory(view.state.tr));
+ view.focus();return true;
+}
+// Restores the user's original draft after State 3 acceptance (even if they
+// kept typing afterwards on mobile) via parseComposer without suggestion-text
+// validation so user drafts remain recoverable.
+export function restoreComposerDraft(view,originalDraft){
+ if(typeof originalDraft!=='string'||view.composing||docHasReferenceNodes(view.state.doc))return false;
+ const nextDoc=parseComposer(originalDraft);
+ const tr=closeHistory(view.state.tr).setStoredMarks([]).replaceWith(0,view.state.doc.content.size,nextDoc.content);
+ view.dispatch(tr.setSelection(TextSelection.atEnd(tr.doc)).scrollIntoView());
  view.dispatch(closeHistory(view.state.tr));
  view.focus();return true;
 }
@@ -145,8 +182,18 @@ function commentaryContent(node){
  if(content?.some(child=>!child))return null;
  return {...node,...(node.attrs?{attrs}:{}),...(content?{content}:{})};
 }
+function hasAdjacentOrderedLists(container){
+ let prev=null,found=false;
+ container.forEach(node=>{
+  if(found)return;
+  if(prev?.type===composerSchema.nodes.ordered_list&&node.type===composerSchema.nodes.ordered_list){found=true;return;}
+  if(!node.isTextblock&&!node.isLeaf&&hasAdjacentOrderedLists(node)){found=true;return;}
+  prev=node;
+ });
+ return found;
+}
 export function composerDocument(doc,preserveCommentary=false){
- let checkpoint=false;
+ let checkpoint=hasAdjacentOrderedLists(doc);
  doc.forEach(node=>{if(node.type.name==='reference'||node.type.name==='markdown_source')checkpoint=true;});
  // Markdown is the readable projection, not an exact editor checkpoint. Keep
  // structured commentary even after the last quote is removed if reparsing
@@ -538,6 +585,7 @@ function joinBlockForwardAfterList(state,dispatch,view){
  if($from.parent.type.spec.isolating)return false;
  let listDepth=0,after=null;
  for(let d=$from.depth;d>0;d--){
+  if($from.node(d).type.spec.isolating)return false;
   if(isListType($from.node(d).type)){
    const next=state.doc.resolve($from.after(d)).nodeAfter;
    if(next){listDepth=d;after=next;break;}
