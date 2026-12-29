@@ -4,7 +4,7 @@ import React,{act} from 'react';
 import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
 
-const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
+const server=await createServer({server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ChatShortcutScope,ChatShortcutBadge}=await server.ssrLoadModule('/src/chat-shortcuts.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>server.close());
