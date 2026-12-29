@@ -34,7 +34,7 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
  const [document,setDocument]=useState(null),[choice,setChoice]=useState(null);
  const [alternativeOpen,setAlternativeOpen]=useState(()=>!!text);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[draftWarning,setDraftWarning]=useState(''),[deliveryNote,setDeliveryNote]=useState('');
- const pending=useRef(false),request=useRef(null),live=useRef(false),form=useRef(null);
+ const pending=useRef(false),request=useRef(null),live=useRef(false),form=useRef(null),answerFlush=useRef(null);
  const [locked,setLocked]=useState(false);
  // External-agent questions have an explicit text-only contract. Do not probe
  // the native attachment API or interpret its refusal as capability discovery.
@@ -81,7 +81,7 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
   catch{setDraftWarning('This browser could not retain the answer draft across reload. Keep this page open.')}
  };
  useEffect(()=>{if(q.status!=='pending')try{for(const key of [draftKey,legacyKey,draftKey+':fields',draftKey+':answer',...(!textOnly?[draftKey+':uploads']:[])])storage?.removeItem(key)}catch{}},[q.status,draftKey,legacyKey,textOnly]);
- async function submit(event,optionId='',confirmedChoice=false){
+ async function submit(event,optionId='',confirmedChoice=false,overrideText){
   event?.preventDefault();if(corruptRecovery||malformedFields||pending.current||!live.current||!authCurrent())return;
   let answer;
   if(!request.current){
@@ -93,9 +93,12 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
    }else{
     const files=media.controller.getSnapshot();
     if(!textOnly&&q.allowFreeText&&(files.corrupt||!files.ready||files.loading||files.rows.length))return;
-    if(optionId&&(text.trim()||!textOnly&&media.items.length)&&!confirmedChoice){setChoice(optionId);return;}
-    if(!optionId&&(!q.allowFreeText||questionTextLength(text)>QUESTION_TEXT_LIMIT||!text.trim()&&(textOnly||!media.items.length)))return;
-    answer=optionId?{optionId}:{text,...(!textOnly&&media.items.length?{attachmentIds:media.items.map(file=>file.id)}:{})};
+    const flushed=!optionId&&overrideText===undefined?answerFlush.current?.():null;
+    const currentText=typeof overrideText==='string'?overrideText:flushed&&typeof flushed.text==='string'?flushed.text:text;
+    if(optionId&&(currentText.trim()||!textOnly&&media.items.length)&&!confirmedChoice){setChoice(optionId);return;}
+    if(!optionId&&(!q.allowFreeText||questionTextLength(currentText)>QUESTION_TEXT_LIMIT||!currentText.trim()&&(textOnly||!media.items.length)))return;
+    if(!optionId&&currentText!==text)editText(currentText,document);
+    answer=optionId?{optionId}:{text:currentText,...(!textOnly&&media.items.length?{attachmentIds:media.items.map(file=>file.id)}:{})};
    }
   }
   // Keep the same command after a lost reply. Closed revisions also prevent
@@ -157,7 +160,7 @@ function QuestionCard({question,sessionId,textOnly,state,dispatch,onPreviewChang
   <Markdown text={q.prompt} className="a-question-prompt" userContent fileContext={fileContext}/>
   <Markdown text={q.dependency} className="a-caption a-question-dependency" userContent fileContext={fileContext}/>
  </>;
- const answerEditor=<QuestionCompose label={`Your answer: ${label} (${q.id})`} text={text} document={document} onChange={editText} onSend={()=>submit()} busy={busy} locked={locked} unavailable={!scope.authenticated||corruptRecovery} media={textOnly?null:media}/>;
+ const answerEditor=<QuestionCompose label={`Your answer: ${label} (${q.id})`} text={text} document={document} onChange={editText} onSend={flushedText=>submit(undefined,'',false,flushedText)} busy={busy} locked={locked} unavailable={!scope.authenticated||corruptRecovery} media={textOnly?null:media} flushRef={answerFlush}/>;
  return <details className="a-question-item" open={history?undefined:true}>
   <summary className="a-question-summary" hidden={!history} aria-label={`${q.status==='answered'?'Answered':'Closed'} question: ${label}`}>
    <strong>{q.status==='answered'?'Answered':'Closed question'}</strong>

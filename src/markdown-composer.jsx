@@ -40,6 +40,7 @@ export function SuggestionButton({button=null,onTrigger,onFocusEditor}){
 }
 
 const quoteCount=doc=>{let count=0;doc.forEach(node=>{if(node.type.name==='reference')count++;});return count;};
+const hasNonTextAtom=doc=>{let found=false;doc.descendants(node=>{if(node.isAtom&&!node.isText&&node.type.name!=='hard_break'){found=true;return false;}});return found;};
 const isEmptyDoc=doc=>doc.childCount===1&&doc.firstChild.type.name==='paragraph'&&doc.firstChild.content.size===0;
 const textOffsetAt=(doc,pos)=>doc.textBetween(0,Math.max(0,Math.min(doc.content.size,pos)),'\n','\n').length;
 function posFromTextOffset(doc,target){
@@ -68,7 +69,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  const insertionMode=useRef('caret'),applyingDraftAccept=useRef(false),pendingComposingAction=useRef(null);
  const [draftUndo,setDraftUndo]=useState(null);
  const [inList,setInList]=useState(false);
- const composing=useRef(false),modifiedKeyDown=useRef(false),plainPasteUntil=useRef(0),previewId=useId(),suggestionHelpId=useId(),draftPreviewId=useId(),draftHelpId=useId(),suggestionPreview=useRef(null);
+ const composing=useRef(false),pendingSync=useRef(false),modifiedKeyDown=useRef(false),plainPasteUntil=useRef(0),previewId=useId(),suggestionHelpId=useId(),draftPreviewId=useId(),draftHelpId=useId(),suggestionPreview=useRef(null);
  const invalidateSuggestion=reason=>{latest.current.onSuggestionSupersede?.(reason)};
  const runAfterComposition=(view,action)=>{
   if(composing.current||view.composing){
@@ -158,7 +159,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   let href='';view.state.doc.nodesBetween(view.state.selection.from,view.state.selection.to,node=>{const mark=node.marks.find(mark=>mark.type.name==='link');if(mark)href=mark.attrs.href;});
   setLink(href);setLinkError('');setLinkOpen(true);
  };
- latest.current={value,onChange,onSend,onFiles,onReveal,onQuoteRemoved,disabled,readOnly,pasteDisabled,returnMode,suggestion,draftSuggestion,onSuggestionSupersede,onComposing,coarsePointer,positionStore,positionKey};
+ latest.current={value,documentValue,onChange,onSend,onFiles,onReveal,onQuoteRemoved,disabled,readOnly,pasteDisabled,returnMode,suggestion,draftSuggestion,onSuggestionSupersede,onComposing,coarsePointer,positionStore,positionKey};
  useLayoutEffect(()=>{
   const editable=()=>!latest.current.disabled&&!latest.current.readOnly;
   const returnEvents=composerReturnEvents({editable,mode:()=>latest.current.returnMode,onSend:()=>latest.current.onSend()});
@@ -279,13 +280,29 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
     input(view,event){modifiedKeyDown.current=false;returnEvents.release(view,event);latest.current.onSuggestionSupersede?.('editor-input-end');return false},
     blur(view,event){modifiedKeyDown.current=false;plainPasteUntil.current=0;view.domObserver?.flush?.();savePosition(view);if(!toolbar.current?.contains(event.relatedTarget)&&!listBar.current?.contains(event.relatedTarget))setCaretList(null);latest.current.onSuggestionSupersede?.('editor-input-end');return returnEvents.release(view,event);},
     compositionstart(){modifiedKeyDown.current=false;returnEvents.release();composing.current=true;latest.current.onComposing?.(true);invalidateSuggestion('composition-start');return false},
-    compositionend(){
+    compositionend(view){
      composing.current=false;
      latest.current.onComposing?.(false);
      const queued=pendingComposingAction.current;
      if(queued){
       pendingComposingAction.current=null;
       setTimeout(()=>queued(),0);
+     }else if(pendingSync.current){
+      // Only reconcile when the controlled sync effect actually skipped an update
+      // while IME was composing (for example, tapping Send on Android Gboard).
+      setTimeout(()=>{
+       if(!alive||view.composing||!pendingSync.current)return;
+       pendingSync.current=false;
+       const nextValue=latest.current.value,nextDoc=latest.current.documentValue;
+       if(nextValue!==published.current||JSON.stringify(nextDoc??null)!==JSON.stringify(publishedDocument.current??null)){
+        setDraftUndo(null);
+        published.current=nextValue;publishedDocument.current=nextDoc;
+        view.updateState(composerState(nextValue,nextDoc));refreshQuoteControls(view);
+        view.dom.dataset.empty=String(!nextValue);
+        if(isEmptyDoc(view.state.doc))latest.current.positionStore?.clear(latest.current.positionKey);
+        resizeComposer(view.dom);refresh.current();
+       }
+      },0);
      }
      return false;
     },
@@ -364,6 +381,26 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    focus:()=>{if(!alive||!editable())return false;view.focus();return true;},
    armPlainPaste:(active=true)=>{if(!alive)return false;plainPasteUntil.current=active?Date.now()+1000:0;return true;},
    paste:(clipboardData,options)=>{if(!alive)return false;return applyPaste(view,clipboardData,options);},
+   flush:({commitComposition=false}={})=>{
+    if(!alive)return null;
+    const wasComposing=composing.current||view.composing;
+    if(commitComposition&&wasComposing)view.dom.blur();
+    view.domObserver?.forceFlush?.();
+    view.domObserver?.flush?.();
+    let text=composerMarkdown(view.state.doc);
+    const docSnapshot=composerSendDocument(view.state.doc,!!publishedDocument.current);
+    if(commitComposition&&(wasComposing||composing.current||view.composing)&&!hasNonTextAtom(view.state.doc)){
+     const domRaw=String(view.dom.textContent??'').replace(/\u200b/g,'');
+     const docRaw=view.state.doc.textContent;
+     if(domRaw!==docRaw){
+      const domText=String(view.dom.innerText??view.dom.textContent??'').replace(/\u200b/g,'').replace(/\r\n?/g,'\n').replace(/\n+$/,'');
+      if(docRaw==='')text=domText;
+      else if(domRaw.startsWith(docRaw))text=text+domRaw.slice(docRaw.length);
+      else if(text===docRaw)text=domText;
+     }
+    }
+    return {text,document:docSnapshot};
+   },
   };
   if(quoteApi)quoteApi.current={
    capture:()=>({doc:view.state.doc,mode:insertionMode.current,pos:usedCaret&&insertionMode.current==='caret'?view.state.selection.to:view.state.doc.content.size}),
@@ -428,7 +465,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
    resizeComposer(view.dom);
   }
   const stopLayout=observeComposerLayout(view.dom);
-  return()=>{alive=false;pendingComposingAction.current=null;const settling=restoreFrame.current!==null;cancelRestoreFrame();if(!settling)savePosition(view);pendingRestore.current=null;applySavedPosition.current=()=>{};latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);view.dom.removeEventListener('scroll',onScroll);view.dom.removeEventListener('wheel',userInteract);view.dom.removeEventListener('pointerdown',userInteract);view.dom.removeEventListener('keydown',userInteract);if(controlRef)controlRef.current=null;if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();viewportObserver?.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('selectionchange',onSelectionChange);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
+  return()=>{alive=false;pendingComposingAction.current=null;pendingSync.current=false;const settling=restoreFrame.current!==null;cancelRestoreFrame();if(!settling)savePosition(view);pendingRestore.current=null;applySavedPosition.current=()=>{};latest.current.onComposing?.(false);toolbarFocusRequested.current=null;stopLayout();view.dom.removeEventListener('focus',remember);view.dom.removeEventListener('scroll',onScroll);view.dom.removeEventListener('wheel',userInteract);view.dom.removeEventListener('pointerdown',userInteract);view.dom.removeEventListener('keydown',userInteract);if(controlRef)controlRef.current=null;if(quoteApi)quoteApi.current=null;resizeObserver.disconnect();viewportObserver?.disconnect();cancelAnimationFrame(frame);refresh.current=()=>{};document.removeEventListener('selectionchange',schedule);document.removeEventListener('selectionchange',onSelectionChange);document.removeEventListener('focusin',schedule);document.removeEventListener('pointerdown',cancelToolbarFocus,true);document.removeEventListener('keydown',cancelToolbarFocus,true);window.removeEventListener('resize',schedule);window.removeEventListener('scroll',schedule,true);view.destroy();editor.current=null;if(editorRef.current===view.dom)editorRef.current=null;};
  },[]);
  const ghost=suggestion&&!disabled&&!readOnly&&!composing.current&&(editor.current?suggestionEditorEmpty(editor.current.state.doc):!value)&&suggestionText(suggestion.text)?suggestion:null;
  // Do not hide draftPreview during IME composition (Android Gboard keeps the last word composing).
@@ -449,23 +486,25 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
  },[describedBy]);
  useLayoutEffect(()=>{
   const view=editor.current;if(!view)return;
+  const changed=value!==published.current||JSON.stringify(documentValue??null)!==JSON.stringify(publishedDocument.current??null);
+  if(!changed){pendingSync.current=false;return;}
+  if(view.composing||composing.current){pendingSync.current=true;return;}
+  pendingSync.current=false;
   // Do not rebuild selection or undo history for our own autosave echoes.
-  if((value!==published.current||JSON.stringify(documentValue??null)!==JSON.stringify(publishedDocument.current??null))&&!view.composing){
-   setDraftUndo(null);
-   published.current=value;publishedDocument.current=documentValue;view.updateState(composerState(value,documentValue));refreshQuoteControls(view);
-   view.dom.dataset.empty=String(!value);
-   if(pendingRestore.current&&(!isEmptyDoc(view.state.doc)||pendingRestore.current.docSize<=2)){
-    applySavedPosition.current(view,pendingRestore.current);
-   }else{
-    if(isEmptyDoc(view.state.doc)&&!pendingRestore.current)latest.current.positionStore?.clear(latest.current.positionKey);
-    else if(latest.current.positionStore&&!isEmptyDoc(view.state.doc)){
-     const end=Selection.atEnd(view.state.doc);
-     if(!end.eq(view.state.selection))view.updateState(view.state.apply(view.state.tr.setSelection(end)));
-    }
-    resizeComposer(view.dom);
+  setDraftUndo(null);
+  published.current=value;publishedDocument.current=documentValue;view.updateState(composerState(value,documentValue));refreshQuoteControls(view);
+  view.dom.dataset.empty=String(!value);
+  if(pendingRestore.current&&(!isEmptyDoc(view.state.doc)||pendingRestore.current.docSize<=2)){
+   applySavedPosition.current(view,pendingRestore.current);
+  }else{
+   if(isEmptyDoc(view.state.doc)&&!pendingRestore.current)latest.current.positionStore?.clear(latest.current.positionKey);
+   else if(latest.current.positionStore&&!isEmptyDoc(view.state.doc)){
+    const end=Selection.atEnd(view.state.doc);
+    if(!end.eq(view.state.selection))view.updateState(view.state.apply(view.state.tr.setSelection(end)));
    }
-   refresh.current();
+   resizeComposer(view.dom);
   }
+  refresh.current();
  },[value,documentValue]);
  const dismiss=()=>{const view=editor.current;dismissed.current=view.state.selection.from+':'+view.state.selection.to;setSelection(null);setLinkOpen(false);view.focus();};
  const mark=name=>toggleComposerMark(editor.current,name);
