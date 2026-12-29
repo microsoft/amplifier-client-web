@@ -214,6 +214,7 @@ export function ChatHelpersSettings({state,act}){
   <div className="a-settings-row">
    <div>
     <label htmlFor={id+'-suggestions'}>Suggested next messages</label>
+    <p className="a-caption">Suggest follow-ups automatically after replies. You can still click the lightbulb anytime for suggestions or draft help; clicking it with text sends your draft to the helper model.</p>
    </div>
    <label className="a-suggestion-switch">
     <span className="a-sr-only">Suggested next messages</span>

@@ -209,101 +209,38 @@ repair remains separate. Files still needed by active or resumable work stay kep
 
 ## Suggested messages
 
-On a host that supports app-level suggestions, Settings → Chat & input has one
-everyday **Show suggested messages** switch and the Enter / Return preference.
-Suggestions are off by default. The choice is synced in this authenticated
-installation owner's saved settings across clients, reloads and sign-ins.
-It is not a cloud or cross-host account preference. Old browser choices are
-not migrated or promoted into the synced setting.
-The suggestion provider/account and model are shown separately from the chat model.
-The same feature's **Advanced settings** holds explicit host setup across workspaces,
-model/effort choices and a deeper custom instruction.
-Global Advanced and Privacy link to this one feature destination rather than owning
-duplicate editors. If host setup is missing, **Set up suggested messages** opens a
-compact **Save setup and enable** confirmation; opening it alone changes neither
-host settings nor your choice.
-Host-setup success and a failed synced-preference save are reported separately.
-Preference saves use a setting-specific revision so another client's newer Off
-choice wins over a delayed setup-and-enable operation.
-Setup/model/instruction saves also carry the displayed suggestion-configuration
-revision. A concurrent configuration/account change rejects the save atomically,
-keeps staged edits and refreshes current setup for explicit review—never a
-silent account change or an automatic mutation retry. A failed setup read
-has a read-only retry and can recover on a fresh connection; neither runs a
-suggestion or discovers models.
-There is no automatic model selection or fallback; a configured connection is
-not a claim that every provider or model supports this feature.
-When the host confirms that a suggestion has not started because the conversation
-or its history is not ready, the client can try once per relevant readiness change.
-It keeps the same saved connection and model. Refreshes and timers do not repeat
-the request; failed, timed-out or uncertain model calls are never replayed.
-The saved connection/model card has a **Change** action. Optional recommendations
-come from the selected module's purpose ranking for that exact catalog, with its
-live/configured/static provenance; an unknown module is never guessed from its
-name or model-family substrings. Manual model IDs stay in Advanced. A newer
-recommendation does not replace a saved explicit choice.
+On a host that supports Chat helpers, Settings → Chat & input provides a synced
+**Suggested next messages** toggle (on by default), helper model selection
+(**Auto** or a custom enabled connection/model), and an **Advanced** disclosure
+for optional reasoning effort and custom suggestion instructions.
 
-The host sends recent conversation text from this chat to the selected AI—not
-messages relayed from other chats, an agent's private context or an unsent draft.
-This may include more of this conversation than before.
-There is no Recent/Full mode, message count or transcript-limit control.
-An explicit setup/model save with this disclosure visible confirms recent-text
-sharing; synced On/Off, passive reads and instruction-only saves do not grant it.
-Legacy setup without that confirmation stays inactive until explicitly saved.
-No usable conversation text produces a quiet empty outcome, not a model error.
-The client requests a suggestion only by conversation and committed
-message identifiers. The selected chat can request once when idle with an empty
-message box while the page is visible and focused, including when you visit an
-existing chat. No other chat or background page requests work. A source-bound
-READY response can remain in bounded private memory while its source and settings
-are unchanged; revisits still validate the original attempt without model work.
-Valid unused assistance is retained privately by the host, separately from user
-drafts. If a known exact request receipt expires, the client may perform the
-authenticated cache-only `session.suggestion.restore` read with the current
-conversation/last-message IDs and a new private binding. Only freshly validated
-source/configuration-bound results may return; a miss never authorizes another
-inference. Nothing is inserted, sent or stored as a user draft before acceptance.
-Finite responses obey their original expiry. Failed, empty, cancelled or missing
-attempts do not trigger a client retry loop. Suggestions are automatic; there is no
-creation or regeneration control. Closing Settings after confirmed enable checks
-the already-viewed eligible chat immediately. The composer shows **Loading a
-suggested message…** or a safe unavailable/failure
-explanation with setup review—not a chat-working badge. Returning to a retained
-non-ready attempt reads its exact original ID, without a new inference request.
-Expired/history/ordinary no-result states do not link to unrelated setup. A
-confirmed lack of a usable exchange says “No suggestion for this conversation
-yet”; genuine configuration and provider failures retain their feedback.
-If an admission acknowledgement is lost or malformed, the client withdraws that
-exact possibly-admitted attempt once rather than treating an HTTP abort as
-provider cancellation. Late output cannot restore preview authority; returning
-still reconciles the original receipt. Withdrawal does not undo provider effects.
-Reopening or reloading an eligible conversation
-can ask the host for its current source-bound result, including a cached empty
-outcome, without duplicate model work. The host owns durable private suggestion
-storage; ghosts are never stored as drafts or in a second persistent browser cache.
-Starting a new chat before it has a response makes no request. In suggested-message
-Advanced settings, restoring the default instruction stages an edit requiring Save.
-Advanced model details (pricing and catalog origin) stay in a
-secondary disclosure; ordinary connection/model controls remain readable.
+The composer displays a persistent lightbulb button beside dictation whenever
+Chat helpers are configured. When automatic suggestions are enabled, an idle
+chat with a completed assistant reply automatically requests one follow-up
+suggestion shown as inline ghost text (`Tab` on desktop, `Space` on touch, or
+tap the pill to accept; `Esc`/Backspace/Delete or `×` to dismiss). When
+automatic suggestions are off, no background requests run, while the lightbulb
+remains available for explicit on-demand clicks:
 
-Writing offers Automatic with its actual platform outcome, explicit **Send
-message**, or **Start a new line**. Existing Automatic/newline preferences and
-the conservative touch default are preserved. Explicit Send uses the same
-guarded Enter handler; Shift+Enter continues writing and IME confirmation does
-not send. The keyboard preference remains browser-local, separate from the
-synced suggestion setting and from appearance profiles.
+- **Blank composer:** Restores a previously dismissed suggestion for the current
+  turn immediately from local cache, or generates one on demand if none exists.
+- **Ghost suggestion visible:** Requests a different suggestion for this turn,
+  passing previously declined suggestions from this turn as context.
+- **Composer has user text:** Sends the draft (plus compact recent conversation
+  context when in an existing chat) to the helper model on explicit click and
+  shows the result in a non-destructive preview bar above the composer (`Tab` on
+  desktop when not indenting a list, `Space` on touch, or **Use** to apply in
+  one undoable edit with a one-tap **Undo** bar; `Esc` or `×` to dismiss; click
+  the lightbulb again to try another variation from the original draft).
+- **While generating:** The lightbulb pulses and clicking it cancels the
+  in-flight request.
 
-The private preview is not part of the editor document. Tab in the focused empty
-editor, or **Use suggestion**, adds literal, editable, undoable text; sending is
-always a separate action. Typing or pasting hides the placeholder. Clearing the
-message box, including Undo after acceptance, can restore the same valid
-suggestion after a status-only check, without another model call. Escape dismisses
-it for that source; Stop, attachments, quotes and source/configuration changes
-invalidate it. Explicit desktop chat selection focuses an editable composer once
-after navigation commits, unless newer user interaction or a blocked surface
-takes priority. Touch-capable environments do not automatically focus it. The mounted browser check
+Private ghost suggestions, preview bars, and notices carry `data-private="true"`
+and stay outside `visibleView()` and conversation state. Sending is always a
+separate explicit user action. The mounted browser check
 `node tests/transcript-suggestion-mounted-browser.mjs` uses synthetic action
-responses. It does not qualify a provider, installed host, or LAN deployment.
+responses and does not qualify a live provider, installed host, or LAN
+deployment.
 
 ## Check and build
 

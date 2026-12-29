@@ -8,6 +8,9 @@ import {
  chatHelpersSupported,
  suggestionsEnabled,
  suggestionText,
+ draftSuggestionText,
+ draftAssistEligible,
+ hasInlineQuotes,
  suggestionScope,
  suggestionEligible,
  lastAssistantMessageId,
@@ -19,12 +22,12 @@ import {
  suggestionOutboxPending,
  suggestionSettingsState,
 } from '../src/transcript-suggestion.js';
-import {composerState,insertComposerSuggestion,composerMarkdown} from '../src/markdown-composer.js';
+import {composerState,insertComposerSuggestion,replaceComposerDraft,composerMarkdown,insertQuote} from '../src/markdown-composer.js';
 import {focusComposerFromSurface} from '../src/composer.js';
 import {undo,redo} from 'prosemirror-history';
 
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
-const {MarkdownComposer,SuggestionPendingIndicator}=await server.ssrLoadModule('/src/markdown-composer.jsx');
+const {MarkdownComposer,SuggestionButton}=await server.ssrLoadModule('/src/markdown-composer.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>server.close());
 
@@ -166,7 +169,65 @@ test('insertComposerSuggestion inserts literal text in one undoable step',()=>{
  assert.equal(composerMarkdown(state.doc),longText);
 });
 
-test('MarkdownComposer renders ghost suggestion inline as the placeholder with Tab hint and no banner',()=>{
+test('draftSuggestionText preserves multiline Markdown and emoji ZWJ while rejecting controls and bidi overrides',()=>{
+ assert.equal(draftSuggestionText('Line 1\r\n\r\n- Bullet 1\n- Bullet 2'),'Line 1\n\n- Bullet 1\n- Bullet 2');
+ assert.equal(draftSuggestionText('Family emoji: 👨‍👩‍👧‍👦 and ✨'),'Family emoji: 👨‍👩‍👧‍👦 and ✨');
+ assert.equal(draftSuggestionText('  indented\n\tcode  '),'indented\n\tcode');
+ assert.equal(draftSuggestionText('   \n\t  '),null);
+ assert.equal(draftSuggestionText('bad\x00char'),null);
+ assert.equal(draftSuggestionText('bidi\u202eoverride'),null);
+ assert.equal(draftSuggestionText('isolate\u2066text'),null);
+ assert.equal(draftSuggestionText('lrm\u200etext'),null);
+ assert.equal(draftSuggestionText(null),null);
+});
+
+test('draftAssistEligible allows Turn 0 and busy chats while blocking panels and message edit',()=>{
+ const base=()=>({
+  selectedSessionId:'s1',
+  view:{draft:'polish this'},
+  sessions:[{id:'s1',status:'working',messages:[{id:'u1',role:'user',text:'Hi'}]}],
+ });
+ assert.equal(draftAssistEligible(base()),true);
+ assert.equal(draftAssistEligible({...base(),selectedSessionId:null}),true,'Turn 0 allowed');
+ assert.equal(draftAssistEligible(suggestionSettingsState(base(),'settings')),false);
+ assert.equal(draftAssistEligible({...base(),view:{draft:'x',messageEdit:{id:'u1'}}}),false);
+ assert.equal(hasInlineQuotes({version:1,segments:[{type:'quote',quote:{excerpt:'hi'}}]}),true);
+ assert.equal(hasInlineQuotes({version:1,segments:[{type:'text',text:'hi'}]}),false);
+});
+
+test('replaceComposerDraft parses multiline Markdown in one undoable step, verifies expectedDraft, and refuses inline quotes',()=>{
+ let state=composerState('rough draft');
+ const view={
+  composing:false,
+  focused:false,
+  get state(){return state;},
+  dispatch(tr){state=state.apply(tr);},
+  focus(){this.focused=true;},
+ };
+ // Mismatched expectedDraft refuses without mutating.
+ assert.equal(replaceComposerDraft(view,'Improved draft','stale draft'),false);
+ assert.equal(composerMarkdown(state.doc),'rough draft');
+
+ // Matching expectedDraft replaces with parsed Markdown in one undoable step.
+ assert.equal(replaceComposerDraft(view,'Please refactor:\n\n- Keep tests green\n- Avoid breaking changes','rough draft'),true);
+ assert.equal(view.focused,true);
+ assert.match(composerMarkdown(state.doc),/Please refactor:/);
+ assert.match(composerMarkdown(state.doc),/Keep tests green/);
+ assert.equal(undo(state,tr=>view.dispatch(tr)),true);
+ assert.equal(composerMarkdown(state.doc),'rough draft');
+
+ // Inline quote reference blocks refuse replacement so quotes are never duplicated or lost.
+ let quoted=composerState('',{version:1,segments:[
+  {type:'quote',instanceId:'q1',quote:{messageId:'m1',sessionId:'s1',speaker:'Assistant',excerpt:'Quoted text',sourceDigest:'abc'}},
+  {type:'text',text:'with quote'},
+ ]});
+ const qView={composing:false,get state(){return quoted;},dispatch(tr){quoted=quoted.apply(tr);},focus(){}};
+ const before=composerMarkdown(quoted.doc);
+ assert.equal(replaceComposerDraft(qView,'Replaced text',before),false);
+ assert.equal(composerMarkdown(quoted.doc),before);
+});
+
+test('MarkdownComposer renders ghost suggestion with Tab/dismiss controls, State 3 preview bar, and persistent SuggestionButton',()=>{
  const htmlWithGhost=renderToStaticMarkup(React.createElement(MarkdownComposer,{
   value:'',
   onChange:()=>{},
@@ -181,40 +242,64 @@ test('MarkdownComposer renders ghost suggestion inline as the placeholder with T
  assert.match(htmlWithGhost,/class="a-composer-suggestion-accept"[^>]*aria-label="Use suggested message"/);
  assert.match(htmlWithGhost,/aria-keyshortcuts="Tab"/);
  assert.match(htmlWithGhost,/<kbd>Tab<\/kbd>/);
+ assert.match(htmlWithGhost,/class="a-composer-suggestion-dismiss"[^>]*aria-label="Dismiss suggested message"/);
  assert.match(htmlWithGhost,/class="a-sr-only"[^>]*data-private="true"[^>]*>Suggested message: Check the test results\. Press Tab to use\.<\/span>/);
  assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-touch-label/);
- assert.doesNotMatch(htmlWithGhost,/a-composer-suggestion-dismiss/);
 
- // Non-empty draft hides the ghost placeholder immediately.
+ // Non-empty draft hides the ghost placeholder immediately, and renders State 3 preview bar when draftSuggestion matches baseDraft.
  const htmlWithDraft=renderToStaticMarkup(React.createElement(MarkdownComposer,{
   value:'Custom text',
   onChange:()=>{},
   onSend:()=>{},
   editorRef:{current:null},
   suggestion:{text:'Check the test results',accept(){},dismiss(){}},
+  draftSuggestion:{text:'Polished text\n\nWith [link](https://example.com)',baseDraft:'Custom text',accept(){},dismiss(){}},
  }));
  assert.match(htmlWithDraft,/data-suggestion-visible="false"/);
  assert.doesNotMatch(htmlWithDraft,/class="a-composer-suggestion"/);
+ assert.match(htmlWithDraft,/data-part="draft-suggestion-preview"/);
+ assert.match(htmlWithDraft,/data-private="true"/);
+ assert.match(htmlWithDraft,/Polished text/);
+ // Raw text preview never parses clickable anchor links.
+ assert.doesNotMatch(htmlWithDraft,/<a\s+href=/);
+ assert.match(htmlWithDraft,/class="a-draft-suggestion-accept"[^>]*aria-label="Use suggested message"/);
+ assert.match(htmlWithDraft,/class="a-draft-suggestion-dismiss"[^>]*aria-label="Dismiss suggested message"/);
 
- // CSS hides Ask Amplifier... when suggestion is visible, keeps the same inline capsule on desktop and mobile, and expands touch hit area without distorting line height.
+ // Mismatched baseDraft hides the preview bar automatically.
+ const htmlStalePreview=renderToStaticMarkup(React.createElement(MarkdownComposer,{
+  value:'Edited text',
+  onChange:()=>{},
+  onSend:()=>{},
+  editorRef:{current:null},
+  draftSuggestion:{text:'Polished text',baseDraft:'Custom text',accept(){},dismiss(){}},
+ }));
+ assert.doesNotMatch(htmlStalePreview,/data-part="draft-suggestion-preview"/);
+
+ // CSS covers ghost, State 3 preview bar, undo bar, and persistent lightbulb button with reduced-motion and forced-colors.
  const css=readFileSync(new URL('../src/transcript-suggestion.css',import.meta.url),'utf8');
  assert.match(css,/\[data-suggestion-visible=true\] \.a-markdown-composer\[data-empty=true\]::before\{content:none\}/);
  assert.match(css,/\.a-composer-suggestion\{[^}]*pointer-events:none/);
  assert.match(css,/\.a-compact-composer \.a-composer-suggestion\{padding:5px 7px\}/);
  assert.match(css,/\.a-composer-suggestion-accept\{[^}]*pointer-events:auto[^}]*min-height:0/);
- assert.match(css,/@media\(pointer:coarse\)\{[\s\S]*\.a-composer-suggestion-accept::after\{[^}]*position:absolute/);
- assert.match(css,/\.a-suggestion-pending\{/);
- assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{[\s\S]*\.a-suggestion-pending svg\{animation:none/);
- assert.match(css,/@media\(forced-colors:active\)\{[\s\S]*\.a-suggestion-pending svg\{animation:none;opacity:1\}/);
- assert.doesNotMatch(css,/a-composer-suggestion-touch-label|a-composer-suggestion-dismiss/);
+ assert.match(css,/\.a-composer-suggestion-dismiss\{[^}]*pointer-events:auto/);
+ assert.match(css,/\.a-draft-suggestion-preview\{/);
+ assert.match(css,/\.a-draft-suggestion-body\{[^}]*max-height:min\(10rem,30dvh\)/);
+ assert.match(css,/\.a-suggestion-trigger\{/);
+ assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{[\s\S]*\.a-suggestion-trigger\[data-pending=true\] svg\{animation:none/);
+ assert.match(css,/@media\(forced-colors:active\)\{[\s\S]*\.a-suggestion-trigger\[data-pending=true\] svg\{animation:none;opacity:1\}/);
 
- // SuggestionPendingIndicator renders only while active, with private/decorative attributes.
- assert.equal(renderToStaticMarkup(React.createElement(SuggestionPendingIndicator,{active:false})),'');
- const htmlPending=renderToStaticMarkup(React.createElement(SuggestionPendingIndicator,{active:true}));
- assert.match(htmlPending,/class="a-suggestion-pending"/);
- assert.match(htmlPending,/data-part="suggestion-pending"/);
- assert.match(htmlPending,/data-private="true"/);
- assert.match(htmlPending,/aria-hidden="true"/);
+ // SuggestionButton renders hidden when not visible, solid when idle, and pulsing when pending.
+ assert.equal(renderToStaticMarkup(React.createElement(SuggestionButton,{button:{visible:false}})),'');
+ const htmlIdle=renderToStaticMarkup(React.createElement(SuggestionButton,{button:{visible:true,pending:false,disabled:false,mode:'restore',label:'Restore suggested message',title:'Restore suggested message'}}));
+ assert.match(htmlIdle,/type="button"/);
+ assert.match(htmlIdle,/class="a-suggestion-trigger"/);
+ assert.match(htmlIdle,/data-part="suggestion-trigger"/);
+ assert.match(htmlIdle,/data-pending="false"/);
+ assert.match(htmlIdle,/data-private="true"/);
+ assert.match(htmlIdle,/aria-label="Restore suggested message"/);
+ const htmlPending=renderToStaticMarkup(React.createElement(SuggestionButton,{button:{visible:true,pending:true,disabled:false,mode:'cancel',label:'Cancel suggestion',title:'Thinking… Click to cancel'}}));
+ assert.match(htmlPending,/data-pending="true"/);
+ assert.match(htmlPending,/aria-busy="true"/);
  assert.match(htmlPending,/<svg[\s>]/);
 });
 

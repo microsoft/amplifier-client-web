@@ -1,7 +1,7 @@
 // Real composer/hook/settings with synthetic action responses, no host.
 import React,{useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {MarkdownComposer,SuggestionPendingIndicator} from '../../src/markdown-composer.jsx';
+import {MarkdownComposer,SuggestionButton} from '../../src/markdown-composer.jsx';
 import {useTranscriptSuggestion} from '../../src/use-transcript-suggestion.jsx';
 import {ChatHelpersSettings} from '../../src/chat-helpers-settings.jsx';
 import {focusComposerFromSurface} from '../../src/composer.js';
@@ -83,18 +83,27 @@ function App(){
     return {accepted:true,result:{sessionId:'slow',requestId:args.requestId,status:settled.status,suggestion:settled.suggestion??null,sourceKey:'src:slow',error:null,reused:false}};
    }
    if(action==='session.suggestion.request'){
-    const text=args.sessionId==='one'
+    if(args.manual&&typeof args.draft==='string'&&args.draft.trim()){
+     const declined=Array.isArray(args.declined)?args.declined:[];
+     const text=declined.length===0
+      ?'Refined draft:\n\n- Keep tests green\n- Add [docs](https://example.com)'
+      :'Alternative draft:\n\nPlease tighten the API and keep tests green.';
+     return {accepted:true,result:{sessionId:args.sessionId??null,requestId:args.requestId,status:'ready',suggestion:text,sourceKey:null,error:null,reused:false}};
+    }
+    const declined=Array.isArray(args.declined)?args.declined:[];
+    const baseText=args.sessionId==='one'
      ?'**literal** follow-up'
      :args.sessionId==='three'
       ?'Proceed with the implementation plan, update the mobile composer touch controls so suggestions can be accepted or dismissed with one tap, verify all layout checks on narrow screens, and prepare the release once every automated test suite passes cleanly.'
       :'Second chat follow-up';
+    const text=declined.length>0?`Alternative for ${args.sessionId} (#${declined.length+1})`:baseText;
     return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'ready',suggestion:text,sourceKey:'src:'+args.sessionId,error:null,reused:false}};
    }
   }
   return {accepted:true,result:{sessionId:args.sessionId,requestId:args.requestId,status:'idle'}};
  }).current;
 
- const suggestion=useTranscriptSuggestion({state:live.current,supported:true,act,blocked:false,connected:true,composing,pollMs:40});
+ const suggestion=useTranscriptSuggestion({state:live.current,supported:true,act,blocked:false,draftBlocked:false,draft,connected:true,composing,pollMs:40});
  window.suggestionFixture={
   snapshot:()=>({draft,calls:calls.current,selectedSessionId:live.current.selectedSessionId,chatHelpers:live.current.settings.chatHelpers,pending:suggestion.pending}),
   select:id=>{setDraft('');setState(current=>({...current,selectedSessionId:id}));},
@@ -106,18 +115,20 @@ function App(){
   <div className="a-compose-surface" data-part="composer-surface" style={{padding:'16px 20px'}} onMouseDown={event=>focusComposerFromSurface(event,editorRef.current)}>
    <div className="a-compose-writing">
     <MarkdownComposer
-     key={state.selectedSessionId}
+     key={state.selectedSessionId??'new-chat'}
      editorRef={editorRef}
      value={draft}
      onChange={value=>setDraft(value)}
      onSend={()=>{}}
      suggestion={suggestion.ghost}
+     draftSuggestion={suggestion.draftSuggestion}
+     suggestionNotice={suggestion.notice}
      onSuggestionSupersede={suggestion.supersede}
      onComposing={setComposing}
     />
    </div>
    <div className="a-compose-end">
-    <SuggestionPendingIndicator active={suggestion.pending}/>
+    <SuggestionButton button={suggestion.button} onTrigger={suggestion.trigger} onFocusEditor={()=>editorRef.current?.focus()}/>
     <button type="button" className="a-send" aria-label="Send message">Send</button>
    </div>
   </div>
