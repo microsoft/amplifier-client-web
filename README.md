@@ -246,12 +246,13 @@ guarded Enter handler; Shift+Enter continues writing and IME confirmation does
 not send. The keyboard preference remains browser-local, separate from the
 synced suggestion setting and from appearance profiles.
 
-Explicit desktop chat selection focuses an editable composer once after
-navigation commits, unless newer user interaction or a blocked surface takes
-priority. Touch-capable environments do not automatically focus it. The mounted
-browser check `node tests/transcript-suggestion-mounted-browser.mjs` uses
-synthetic action responses and does not qualify a live provider, installed host,
-or LAN deployment.
+On desktop (fine-pointer) environments, loading or returning to an eligible chat
+surface focuses the editable composer automatically when no other control owns
+focus and no text is selected. Touch-only/coarse-pointer environments do not
+automatically focus it. The mounted browser check
+`node tests/transcript-suggestion-mounted-browser.mjs` uses synthetic action
+responses and does not qualify a live provider, installed host, or LAN
+deployment.
 
 ## Check and build
 

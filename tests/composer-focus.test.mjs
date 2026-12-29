@@ -5,8 +5,12 @@ import {
  composerFocusAction,
  createComposerPositionStore,
  hasBlockingOverlay,
+ hasCollapsedSelection,
+ hasNoFocusTarget,
  isComposerEligible,
+ isDesktopFocusPointer,
  isTextInputTarget,
+ shouldDefaultFocusComposer,
 } from '../src/composer-focus.js';
 
 function makeElement({
@@ -210,4 +214,48 @@ test('focusComposerFromSurface invokes custom focus callback to preserve ProseMi
  assert.equal(viewFocused,1);
  assert.equal(domFocused,0);
  assert.equal(prevented,1);
+});
+
+test('shouldDefaultFocusComposer focuses only on desktop with collapsed selection, no focus target, and eligible composer',()=>{
+ const doc=makeDoc();
+ doc.hidden=false;
+ doc.hasFocus=()=>true;
+ let collapsed=true,coarse=false;
+ doc.defaultView={
+  getComputedStyle:()=>({visibility:'visible',display:'block'}),
+  getSelection:()=>({isCollapsed:collapsed}),
+  matchMedia:()=>({matches:coarse}),
+ };
+ const editor=makeElement({tag:'div',role:'textbox',contentEditable:true,doc});
+ const button=makeElement({tag:'button',doc});
+
+ assert.equal(hasNoFocusTarget(doc.body,doc),true);
+ assert.equal(hasNoFocusTarget(doc.documentElement,doc),true);
+ assert.equal(hasNoFocusTarget(button,doc),false);
+ assert.equal(hasCollapsedSelection(doc),true);
+ assert.equal(isDesktopFocusPointer(doc.defaultView),true);
+ assert.equal(shouldDefaultFocusComposer({editor,active:doc.body}),true);
+
+ // Preserves focus on real controls, non-collapsed text selections, touch devices, tab wrapping, hidden/unfocused windows, and blocking overlays.
+ assert.equal(shouldDefaultFocusComposer({editor,active:button}),false);
+ assert.equal(shouldDefaultFocusComposer({editor,active:doc.body,tabWrapping:true}),false);
+ assert.equal(shouldDefaultFocusComposer({editor,active:doc.body,visible:false}),false);
+ collapsed=false;
+ assert.equal(shouldDefaultFocusComposer({editor,active:doc.body}),false);
+ collapsed=true;
+ coarse=true;
+ assert.equal(shouldDefaultFocusComposer({editor,active:doc.body}),false);
+ coarse=false;
+ doc.hidden=true;
+ assert.equal(shouldDefaultFocusComposer({editor,active:doc.body}),false);
+ doc.hidden=false;
+ doc.hasFocus=()=>false;
+ assert.equal(shouldDefaultFocusComposer({editor,active:doc.body}),false);
+ doc.hasFocus=()=>true;
+ const dialog=makeElement({tag:'section',role:'dialog',visible:true,doc});
+ const modalDoc=makeDoc({overlays:[dialog]});
+ modalDoc.defaultView=doc.defaultView;
+ modalDoc.hasFocus=()=>true;
+ const modalEditor=makeElement({tag:'div',contentEditable:true,doc:modalDoc});
+ assert.equal(shouldDefaultFocusComposer({editor:modalEditor,active:modalDoc.body}),false);
 });

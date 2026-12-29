@@ -422,6 +422,7 @@ function SidebarSection({id,title,count,model,actions,banner,children}){
  </section>;
 }
 export function ChatRow({chat,model,now,showLocation=true,handle,floating=false,landing=false,overview=false}){
+ const rowRef=useRef(null);
  const preview=useChatTitle(chat);
  chat={...chat,title:preview.title,titlePreviewSource:preview.source};
  const {state,choose}=model,title=chat.title,activity=activityFor(chat,state);
@@ -433,7 +434,7 @@ export function ChatRow({chat,model,now,showLocation=true,handle,floating=false,
  const className='a-nav-chat '+(selected?'is-selected':'')+(landing?' a-landing-chat':'')+(overview?' a-overview-chat':'');
  // The drag preview uses the exact same contents without interactive flyouts.
  if(floating)return <div className={className} data-show-paths={paths} data-has-workspace={hasWorkspace}>{content}<MoreHorizontal className="a-navigation-more"/></div>;
- return <NavigationRow contextKey={navigationDetailsContext(state)} className={className} data-show-paths={paths} data-has-workspace={hasWorkspace} data-session-id={chat.id} label={title} details={({close})=><ChatDetails chat={chat} model={model} now={now} close={close}/>}>{content}<ChatShortcutBadge id={chat.id}/></NavigationRow>;
+ return <NavigationRow rowRef={rowRef} contextKey={navigationDetailsContext(state)} className={className} data-show-paths={paths} data-has-workspace={hasWorkspace} data-session-id={chat.id} label={title} details={({close})=><ChatDetails chat={chat} model={model} now={now} close={close}/>}>{content}<ChatShortcutBadge rowRef={rowRef}/></NavigationRow>;
 }
 function ChatPagination({page,onChange,label='conversations'}){
  if(page.pages<2)return null;

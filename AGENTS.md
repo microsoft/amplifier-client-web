@@ -61,6 +61,10 @@ A source merge or client release does not update Unified automatically. Carry
 changes intended for Unified through selection, paired qualification and its
 release, or make a named integration handoff with exact revisions and pending work.
 Do not import unreviewed moving-main changes or restore a committed delivery copy.
+The web client also runs inside the native desktop shells
+(`microsoft/amplifier-client-macos`, `bkrabach/amplifier-client-windows`, and
+`bkrabach/amplifier-client-linux`), so keyboard shortcut, focus, and window-chrome
+changes should account for those hosts as well.
 
 Unified's prepared source (`.build/web-client`) is disposable; preserve unknown
 local experiments and move desired changes into this repository.

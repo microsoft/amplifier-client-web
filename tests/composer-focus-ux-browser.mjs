@@ -131,7 +131,8 @@ try{
  const editor=page.getByRole('textbox',{name:'Message Amplifier',exact:true});
  await expect(editor).toBeVisible();
 
- // 1. Initial load has no focus target: pressing Tab starts in the composer, and continuing Tab wraps cleanly (no focus trap).
+ // 1. Initial desktop load defaults focus into the composer automatically; when explicitly blurred to BODY, Tab starts in composer and wraps cleanly (no focus trap).
+ await expect(editor).toBeFocused();
  await page.evaluate(()=>document.activeElement?.blur?.());
  assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BODY');
  await page.keyboard.press('Tab');
@@ -143,6 +144,12 @@ try{
   await page.keyboard.press('Tab');
  }
  assert.equal(reachedHome,true,'Tab must wrap past the composer to reach header controls without trapping');
+
+ // 1b. Regaining window focus when unfocused (BODY) with collapsed selection restores focus to composer.
+ await page.evaluate(()=>document.activeElement?.blur?.());
+ assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BODY');
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await expect(editor).toBeFocused();
 
  // 2. Typing a long multi-line draft in New chat: bottom fade stays OFF at the last visible line, ON only when scrolled up.
  await editor.click();
@@ -258,8 +265,10 @@ try{
  await expect(editor).toBeFocused();
  await expect(editor).toContainText('pasted-textQ');
 
- // 7. Opening Settings dialog blocks composer routing (typing stays inside Settings, never leaks to composer).
+ // 7. Opening Settings dialog blocks composer routing (typing stays inside Settings, never leaks to composer),
+ //    and closing Settings opened from BODY falls back to focusing the composer.
  const beforeSettings=await editor.innerText();
+ await page.evaluate(()=>document.activeElement?.blur?.());
  await page.keyboard.press('ControlOrMeta+,');
  await expect(page.getByRole('dialog')).toBeVisible();
  await page.evaluate(()=>document.activeElement?.blur?.());
@@ -267,6 +276,12 @@ try{
  await page.keyboard.press('Escape');
  await expect(page.getByRole('dialog')).toBeHidden();
  assert.equal(await editor.innerText(),beforeSettings,'Typing while a modal dialog is open must not leak into composer');
+ await expect(editor).toBeFocused();
+
+ // 7b. Short non-overflowing session heading is excluded from Tab order (tabIndex=-1).
+ await page.getByRole('button',{name:'Alpha chat',exact:true}).click();
+ await expect(page.locator('[data-part="session-heading"]')).toBeVisible();
+ assert.equal(await page.locator('[data-part="session-heading"]').getAttribute('tabindex'),'-1');
 
  // 8. Switching back via sidebar "+ New chat" button with mouse click also focuses composer and keeps scroll position!
  await page.getByRole('button',{name:'New chat',exact:true}).click();

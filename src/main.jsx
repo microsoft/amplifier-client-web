@@ -130,7 +130,7 @@ import {executionData,turnPlacements,splitWork,conversationWorkRows,withModelCha
 import {ModelChange} from './model-change';
 import {LiveActivity} from './live-activity';
 import {resizeComposer,composerPrimaryAction,composerExpanded,focusComposerFromSurface} from './composer';
-import {composerFocusAction,createComposerPositionStore} from './composer-focus.js';
+import {composerFocusAction,createComposerPositionStore,hasCollapsedSelection,isComposerEligible,isDesktopFocusPointer,shouldDefaultFocusComposer} from './composer-focus.js';
 import {ComposerOwnership} from './composer-ownership';
 import {retainedExecution} from './conversation-execution.js';
 import {Questions} from './questions';
@@ -219,7 +219,7 @@ function App(){
  const setMessagesPane=useCallback(node=>{messagesPane.current=node;setMessagesPaneNode(current=>current===node?current:node)},[]);
  const focusInteraction=useRef({touch:false});
  const workspaceEntryFocus=useRef(null);
- const answerFocus=useRef(null),composerForm=useRef(null),composerControl=useRef(null),composerPositions=useRef(null),composerFocusContext=useRef({visible:false,pasteDisabled:false}),[,commitAnswerFocus]=useState(0);
+ const answerFocus=useRef(null),composerForm=useRef(null),composerControl=useRef(null),composerPositions=useRef(null),composerFocusContext=useRef({visible:false,pasteDisabled:false,defaultBlocked:false}),tabWrappingRef=useRef(false),[,commitAnswerFocus]=useState(0);
  if(!composerPositions.current)composerPositions.current=createComposerPositionStore();
  const focusComposerEditor=useCallback(()=>{
   if(composerControl.current?.focus())return true;
@@ -228,20 +228,25 @@ function App(){
   editor.focus({preventScroll:true});
   return true;
  },[]);
+ const composerPanelFallback=useCallback(()=>{
+  if(composerFocusContext.current.defaultBlocked)return null;
+  const editor=composerRef.current;
+  if(!editor||!isDesktopFocusPointer(window)||!hasCollapsedSelection(document))return null;
+  return isComposerEligible(editor,{visible:composerFocusContext.current.visible})?editor:null;
+ },[]);
  const [referenceFocus,setReferenceFocus]=useState(null);
  useEffect(()=>{
   // If native Tab wraps off the end/start of the document to document.body,
   // let the next Tab continue into the opposite end instead of trapping in the composer.
-  let tabWrapping=false;
-  const resetWrap=()=>{tabWrapping=false;};
+  const resetWrap=()=>{tabWrappingRef.current=false;};
   const onKeyDown=event=>{
    const active=document.activeElement;
    const plainTab=event.key==='Tab'&&!event.ctrlKey&&!event.altKey&&!event.metaKey;
    if(plainTab){
     const noTarget=!active||!active.isConnected||active===document.body||active===document.documentElement;
-    if(!noTarget){tabWrapping=true;return;}
-    if(tabWrapping){tabWrapping=false;return;}
-   }else tabWrapping=false;
+    if(!noTarget){tabWrappingRef.current=true;return;}
+    if(tabWrappingRef.current){tabWrappingRef.current=false;return;}
+   }else tabWrappingRef.current=false;
    const action=composerFocusAction(event,{editor:composerRef.current,active,...composerFocusContext.current,allowTabStart:true});
    if(!action)return;
    if(action==='tab'){event.preventDefault();focusComposerEditor();return;}
@@ -252,21 +257,28 @@ function App(){
    focusComposerEditor();
   };
   const onPaste=event=>{
-   tabWrapping=false;
+   tabWrappingRef.current=false;
    const action=composerFocusAction(event,{editor:composerRef.current,active:document.activeElement,...composerFocusContext.current});
    if(action!=='paste')return;
    event.preventDefault();
    if(focusComposerEditor())composerControl.current?.paste(event.clipboardData);
   };
+  const onWindowFocus=()=>{
+   if(composerFocusContext.current.defaultBlocked)return;
+   if(shouldDefaultFocusComposer({editor:composerRef.current,visible:composerFocusContext.current.visible,tabWrapping:tabWrappingRef.current}))
+    focusComposerEditor();
+  };
   document.addEventListener('keydown',onKeyDown);
   document.addEventListener('paste',onPaste);
   document.addEventListener('focusin',resetWrap,true);
   document.addEventListener('pointerdown',resetWrap,true);
+  window.addEventListener('focus',onWindowFocus);
   return()=>{
    document.removeEventListener('keydown',onKeyDown);
    document.removeEventListener('paste',onPaste);
    document.removeEventListener('focusin',resetWrap,true);
    document.removeEventListener('pointerdown',resetWrap,true);
+   window.removeEventListener('focus',onWindowFocus);
   };
  },[focusComposerEditor]);
  useEffect(()=>{
@@ -1134,8 +1146,8 @@ function App(){
  useEffect(()=>{visualClient.current?.sync(voice,connected,state?.voice?.visual)},[voice,connected,state?.voice?.visual]);
  useEffect(()=>{voiceClient.current?.sync(state?.voice,connected)},[state?.voice,connected,voice.id]);
  const modeChange=m=>act('view.update',{patch:{mode:m}});
- const openSettings=useCallback(()=>{panelFocus.current.capture(root.current);setError('');return act('view.update',{patch:settingsOpenPatch(window.matchMedia('(max-width:959px)').matches)})},[act]);
- const open=p=>{if(p==='new-session'){newChat();return;}if(p==='settings'){openSettings();return;}panelFocus.current.capture(root.current);setError('');return act('view.update',{patch:{panel:p,toolbarMenuOpen:false}})};
+ const openSettings=useCallback(()=>{panelFocus.current.capture(root.current,undefined,composerPanelFallback);setError('');return act('view.update',{patch:settingsOpenPatch(window.matchMedia('(max-width:959px)').matches)})},[act,composerPanelFallback]);
+ const open=p=>{if(p==='new-session'){newChat();return;}if(p==='settings'){openSettings();return;}panelFocus.current.capture(root.current,undefined,composerPanelFallback);setError('');return act('view.update',{patch:{panel:p,toolbarMenuOpen:false}})};
  useEffect(()=>{
   const shortcut=event=>{
    if(event.key!==','||event.altKey||event.shiftKey||event.isComposing)return;
@@ -1488,7 +1500,7 @@ function App(){
  };
  workspaceLinkAction.current=(target,meta)=>{
   if(target.kind==='chat')return dispatch('session.select',{id:target.id},meta);
-  panelFocus.current.capture(root.current);setError('');
+  panelFocus.current.capture(root.current,undefined,composerPanelFallback);setError('');
   const patch=target.page==='settings'?settingsOpenPatch(window.matchMedia('(max-width:959px)').matches):settingsPatch(target.page);
   return settingsAct('view.update',{patch},{...meta,settingsNavigation:patch});
  };
@@ -1532,8 +1544,9 @@ function App(){
   if(origin.isConnected||document.activeElement!==document.body)return;
   const visible=node=>node?.getClientRects().length&&!node.closest('[hidden],[inert]')&&getComputedStyle(node).visibility==='visible';
   const next=intent.following.find(node=>pane?.contains(node)&&node.dataset.pending==='true'&&visible(node));
-  const target=next||composerForm.current;
-  if(visible(target))target.focus();
+  if(next){next.focus();}
+  else if(!composerFocusContext.current.defaultBlocked&&isDesktopFocusPointer(window)&&hasCollapsedSelection(document)&&isComposerEligible(composerRef.current,{visible:composerFocusContext.current.visible})){focusComposerEditor();}
+  else if(visible(composerForm.current)){composerForm.current.focus();}
  });
  // Navigation/work-surface departure is handled by the suggestion owner so it
  // may retain READY privately. Actual history loading and safety blockers clear it.
@@ -1543,13 +1556,16 @@ function App(){
  const suggestion=useTranscriptSuggestion({state:suggestionSettingsState(state,settingsRoute),supported:helpersSupported,act:dispatch,blocked:suggestionBlocked,draftBlocked:draftSuggestionBlocked,draft:activeDraft,hasInlineQuotes:hasInlineQuotes(state?.view?.draftDocument),connected,composing:suggestionComposing});
  suggestionFence.current=suggestion.owner;
  const composerPositionKey=state?.client?JSON.stringify([state.client.hostInstanceId,state.client.historyScope,session?.id??'new-chat']):null;
+ const composerVisible=!!state&&shell.ready&&!browsing&&!panel&&!settingsRoute&&!creatingWorkspace&&transcriptVisible(state,{
+  navigationNarrow,compactCanvas:narrow,
+  canvasOverlay:messagesPane.current?.closest('.a-layout')?.dataset.canvasOverlay==='true',
+  peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active,
+ });
+ const composerDefaultBlocked=!!(historyPending||executionUnavailable||referencingDraft||dictating||callActive||voiceStarting||detail.focused);
  composerFocusContext.current={
-  visible:!!state&&shell.ready&&!browsing&&!panel&&!settingsRoute&&!creatingWorkspace&&transcriptVisible(state,{
-   navigationNarrow,compactCanvas:narrow,
-   canvasOverlay:messagesPane.current?.closest('.a-layout')?.dataset.canvasOverlay==='true',
-   peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active,
-  }),
+  visible:composerVisible,
   pasteDisabled:historyPending,
+  defaultBlocked:composerDefaultBlocked,
  };
  useLayoutEffect(()=>{
   const editor=composerRef.current;
@@ -1588,6 +1604,11 @@ function App(){
   target.focus({preventScroll:true});
   setReferenceFocus(null);
  });
+ useLayoutEffect(()=>{
+  if(!composerVisible||composerDefaultBlocked)return;
+  if(shouldDefaultFocusComposer({editor:composerRef.current,visible:composerVisible,tabWrapping:tabWrappingRef.current}))
+   focusComposerEditor();
+ },[composerVisible,composerDefaultBlocked,state?.selectedSessionId,browsing,focusComposerEditor]);
  const browse=(surface,id=null,{orient=false}={})=>{
   const result=act('view.update',{patch:{...browsePatch(surface,id),navExpanded:false}});
   if(orient){

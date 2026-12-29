@@ -174,7 +174,7 @@ try{
  assert.deepEqual(calls,[],'No actions before client attachment and first state');assert.deepEqual(errors,[]);
  await heldAttach.fulfill({json:shell.response(heldAttach.request())});
  const composer=page.getByRole('textbox',{name:'Message Amplifier',exact:true});await expect(composer).toBeVisible();
- await expect(composer).not.toBeFocused();
+ await expect(composer).toBeFocused();
  await page.waitForFunction(()=>window.amplifier.getState().client?.historyScope==='b'.repeat(64));
  if(artifact)assert.equal(await page.evaluate(()=>window.amplifier.getState().client.build.frontend.id),artifact.built.id);
  // A host may retain suggested-message preferences after downgrading. Only its

@@ -3,7 +3,7 @@ import {EditorState,TextSelection,Plugin} from 'prosemirror-state';
 import {schema as markdownSchema,MarkdownParser,MarkdownSerializer,defaultMarkdownParser,defaultMarkdownSerializer} from 'prosemirror-markdown';
 import {InputRule,inputRules,wrappingInputRule,textblockTypeInputRule,undoInputRule} from 'prosemirror-inputrules';
 import {keymap} from 'prosemirror-keymap';
-import {baseKeymap,chainCommands,newlineInCode,exitCode,createParagraphNear,liftEmptyBlock,splitBlock,toggleMark,setBlockType,wrapIn,lift} from 'prosemirror-commands';
+import {baseKeymap,chainCommands,newlineInCode,exitCode,createParagraphNear,liftEmptyBlock,splitBlock,toggleMark,setBlockType,wrapIn,lift,joinTextblockBackward,joinTextblockForward} from 'prosemirror-commands';
 import {history,undo,redo,closeHistory} from 'prosemirror-history';
 import {splitListItem,liftListItem,sinkListItem,wrapInList} from 'prosemirror-schema-list';
 import {unified} from 'unified';
@@ -182,8 +182,18 @@ function commentaryContent(node){
  if(content?.some(child=>!child))return null;
  return {...node,...(node.attrs?{attrs}:{}),...(content?{content}:{})};
 }
+function hasAdjacentOrderedLists(container){
+ let prev=null,found=false;
+ container.forEach(node=>{
+  if(found)return;
+  if(prev?.type===composerSchema.nodes.ordered_list&&node.type===composerSchema.nodes.ordered_list){found=true;return;}
+  if(!node.isTextblock&&!node.isLeaf&&hasAdjacentOrderedLists(node)){found=true;return;}
+  prev=node;
+ });
+ return found;
+}
 export function composerDocument(doc,preserveCommentary=false){
- let checkpoint=false;
+ let checkpoint=hasAdjacentOrderedLists(doc);
  doc.forEach(node=>{if(node.type.name==='reference'||node.type.name==='markdown_source')checkpoint=true;});
  // Markdown is the readable projection, not an exact editor checkpoint. Keep
  // structured commentary even after the last quote is removed if reparsing
@@ -539,6 +549,60 @@ export function emptyComposerCode(state,dispatch){
  if(!empty||$from.parent.content.size||!$from.parent.type.spec.code)return false;
  return setBlockType(composerSchema.nodes.paragraph)(state,tr=>dispatch?.(closeHistory(tr)));
 }
+const isListType=type=>type===composerSchema.nodes.bullet_list||type===composerSchema.nodes.ordered_list;
+function canMergeSplitLists(beforeList,afterList,listType){
+ if(!beforeList||!afterList||beforeList.type!==listType||afterList.type!==listType)return false;
+ if(listType!==composerSchema.nodes.ordered_list)return true;
+ const beforeOrder=beforeList.attrs.order??1,afterOrder=afterList.attrs.order??1;
+ return afterOrder===beforeOrder||afterOrder===beforeOrder+beforeList.childCount;
+}
+function hasIsolatingEdge(node,fromEnd){
+ if(!node)return false;
+ if(node.type.spec.isolating)return true;
+ let cursor=node;
+ while(cursor&&!cursor.isTextblock){
+  cursor=fromEnd?cursor.lastChild:cursor.firstChild;
+  if(cursor?.type.spec.isolating)return true;
+ }
+ return false;
+}
+function joinBlockAfterList(state,dispatch,view){
+ const {$from,empty}=state.selection;
+ if(!empty||$from.parentOffset||!$from.depth)return false;
+ const before=state.doc.resolve($from.before()).nodeBefore;
+ if(!before||!isListType(before.type))return false;
+ if($from.parent.type.spec.isolating||hasIsolatingEdge(before,true))return true;
+ const joined=joinTextblockBackward(state,dispatch&&(tr=>{
+  const pos=tr.mapping.map($from.after()),$p=tr.doc.resolve(pos);
+  if(canMergeSplitLists($p.nodeBefore,$p.nodeAfter,before.type))tr.join(pos);
+  dispatch(tr);
+ }),view);
+ return joined||true;
+}
+function joinBlockForwardAfterList(state,dispatch,view){
+ const {$from,empty}=state.selection;
+ if(!empty||$from.parentOffset!==$from.parent.content.size)return false;
+ if($from.parent.type.spec.isolating)return false;
+ let listDepth=0,after=null;
+ for(let d=$from.depth;d>0;d--){
+  if($from.node(d).type.spec.isolating)return false;
+  if(isListType($from.node(d).type)){
+   const next=state.doc.resolve($from.after(d)).nodeAfter;
+   if(next){listDepth=d;after=next;break;}
+  }
+  if($from.index(d-1)!==$from.node(d-1).childCount-1)return false;
+ }
+ if(!listDepth||isListType(after.type))return false;
+ if(after.type.name==='reference')return true;
+ if(hasIsolatingEdge(after,false))return false;
+ const listAfter=$from.after(listDepth),listType=$from.node(listDepth).type;
+ const joined=joinTextblockForward(state,dispatch&&(tr=>{
+  const pos=tr.mapping.map(listAfter+after.nodeSize),$p=tr.doc.resolve(pos);
+  if(canMergeSplitLists($p.nodeBefore,$p.nodeAfter,listType))tr.join(pos);
+  dispatch(tr);
+ }),view);
+ return joined||true;
+}
 export function composerState(text,document){
  const {marks,nodes}=composerSchema;
  return EditorState.create({schema:composerSchema,doc:parseDocument(text,document),plugins:[
@@ -561,8 +625,8 @@ export function composerState(text,document){
    'Mod-z':undo,'Shift-Mod-z':redo,'Mod-y':redo,
    'Mod-b':(state,dispatch,view)=>toggleComposerMark(view,'strong'),'Mod-i':(state,dispatch,view)=>toggleComposerMark(view,'em'),
    'Mod-Shift-x':(state,dispatch,view)=>toggleComposerMark(view,'strike'),
-   'Backspace':chainCommands(state=>besideQuote(state,-1),undoInputRule,emptyComposerCode,(state,dispatch)=>state.selection.empty&&state.selection.$from.parentOffset===0&&liftListItem(nodes.list_item)(state,dispatch)),
-   'Delete':state=>besideQuote(state,1),
+   'Backspace':chainCommands(state=>besideQuote(state,-1),undoInputRule,emptyComposerCode,(state,dispatch)=>state.selection.empty&&state.selection.$from.parentOffset===0&&liftListItem(nodes.list_item)(state,dispatch),joinBlockAfterList),
+   'Delete':chainCommands(state=>besideQuote(state,1),joinBlockForwardAfterList),
    'Tab':sinkListItem(nodes.list_item),'Shift-Tab':liftListItem(nodes.list_item),
    'Mod-]':runListShortcut(sinkListItem(nodes.list_item)),
    'Mod-[':runListShortcut(liftListItem(nodes.list_item)),

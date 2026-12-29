@@ -95,7 +95,8 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
  const displayTitle=useChatTitle(session,{eager:!browsing}).title;
  const workspace=surface==='workspace'?state.workspaces?.find(row=>row.id===state.view.workWorkspaceId):null;
  const navigationNarrow=useNarrowScreen(NAVIGATION_NARROW_QUERY);
- const peek=nav?.peek,navOpen=navigationExpanded(state.view,navigationNarrow)||!!peek?.active,header=useRef(null);
+ const peek=nav?.peek,navOpen=navigationExpanded(state.view,navigationNarrow)||!!peek?.active,header=useRef(null),heading=useRef(null);
+ const [headingOverflow,setHeadingOverflow]=useState(false);
  // Share inert ownership with the modal helpers; restoring a captured JSX
  // inert attribute after a panel closes would otherwise block the header.
  useInertWhile(header,panelOpen);
@@ -112,6 +113,15 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
   return()=>{observer.disconnect();window.removeEventListener('resize',schedule);overlay?.removeEventListener?.('geometrychange',schedule);window.removeEventListener(nativeWindowEvent,schedule);if(frame!==null)window.cancelAnimationFrame(frame)};
  },[]);
  const title=surface==='home'?'Home':surface==='workspaces'?'All workspaces':surface==='chats'?'All chats':surface==='workspace'?workspace?.name||'Workspace':displayTitle;
+ useLayoutEffect(()=>{
+  const node=heading.current;
+  if(!node||surface!=='chat'||!session){setHeadingOverflow(false);return;}
+  const measure=()=>setHeadingOverflow(node.scrollHeight>node.clientHeight+1||node.scrollWidth>node.clientWidth+1);
+  measure();
+  if(typeof ResizeObserver==='undefined')return;
+  const observer=new ResizeObserver(measure);observer.observe(node);
+  return()=>observer.disconnect();
+ },[title,surface,session?.id]);
  return <header ref={header} className="a-work-header" data-part="header" {...fileDropHandlers}>
   <button type="button" className="a-brand a-work-brand" data-instance-brand aria-label="Amplifier Home" title={state.instanceBranding?.name||'Amplifier Home'} onClick={()=>nav.home({navExpanded:false})}><img src={state.instanceBranding?instanceIcon(state.instanceBranding,192,instanceAccent):'/branding/icons/amplifier-icon-128.png'} alt=""/><span>{instanceLabel(state.instanceBranding)}</span></button>
   <NativeComputerButton/>
@@ -120,7 +130,7 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
    <button type="button" className="a-icon a-work-home-nav" aria-label="Home" title="Home" aria-current={surface==='home'?'page':undefined} onClick={()=>nav.home({navExpanded:false})}><HomeIcon/></button>
    <DestinationHistory history={nav.history} onVisit={nav.visitHistory} onRecent={nav.visitRecent} disabled={!!state.navigationPending}/>
   </nav>
-  <ShellSlot name="conversation.header">{surface!=='home'&&<div className="a-work-heading"><strong title={title} aria-current="page" {...(surface==='chat'&&session?{role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session.id,tabIndex:0}:surface==='chat'?{role:'heading','aria-level':1,'data-part':'new-draft-heading',tabIndex:-1}:{})}>{title}</strong></div>}</ShellSlot>
+  <ShellSlot name="conversation.header">{surface!=='home'&&<div className="a-work-heading"><strong ref={heading} title={title} aria-current="page" {...(surface==='chat'&&session?{role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session.id,tabIndex:headingOverflow?0:-1}:surface==='chat'?{role:'heading','aria-level':1,'data-part':'new-draft-heading',tabIndex:-1}:{})}>{title}</strong></div>}</ShellSlot>
   <div className="a-work-header-actions">
    <button type="button" className="a-icon" aria-label="Settings" title="Settings" onClick={()=>open('settings')}><Settings aria-hidden="true"/><AttentionBadge state={state} settings/></button>
    {!browsing&&session&&<><SessionActionMenu key={JSON.stringify([session.id,sessionIdentity(session)])} session={session}>

@@ -26,7 +26,7 @@ test('single title is a heading container rather than a breadcrumb navigation la
  assert.match(header,/<div className="a-work-heading"><strong[^]*?\{title\}<\/strong><\/div>/);
  assert.doesNotMatch(header,/aria-label="Breadcrumb"|<nav className="a-work-heading"/);
  assert.match(header,/surface==='workspace'\?workspace\?\.name\|\|'Workspace':displayTitle/,'Workspace pages still expose their own title');
- assert.match(header,/role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session\.id,tabIndex:0/);
+ assert.match(header,/role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session\.id,tabIndex:headingOverflow\?0:-1/);
 });
 
 test('header keeps Home, history, navigation, chat actions and its adaptive measurement',()=>{
