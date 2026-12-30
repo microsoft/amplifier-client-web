@@ -20,9 +20,22 @@ const executablePath=await resolveChromiumExecutable();
 
 let htmlServeCount=0;
 
-function parseRgb(str){
- const m=String(str||'').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
- return m?[Number(m[1]),Number(m[2]),Number(m[3])]:null;
+function parseRgb(str,backdrop=null){
+ const m=String(str||'').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+ if(m){
+  const alpha=m[4]===undefined?1:Number(m[4]);
+  const rgb=[Number(m[1]),Number(m[2]),Number(m[3])];
+  if(alpha<1&&backdrop)return rgb.map((c,i)=>Math.round(c*alpha+backdrop[i]*(1-alpha)));
+  return rgb;
+ }
+ const srgb=String(str||'').match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/);
+ if(srgb){
+  const alpha=srgb[4]===undefined?1:Number(srgb[4]);
+  const rgb=[Math.round(Number(srgb[1])*255),Math.round(Number(srgb[2])*255),Math.round(Number(srgb[3])*255)];
+  if(alpha<1&&backdrop)return rgb.map((c,i)=>Math.round(c*alpha+backdrop[i]*(1-alpha)));
+  return rgb;
+ }
+ return null;
 }
 
 function relLuminance([r,g,b]){
@@ -86,15 +99,15 @@ try{
  page.on('pageerror',err=>results.pageErrors.push(String(err)));
 
  await page.goto(`${baseUrl}/tests/canvas-reload-fixture.html`,{waitUntil:'networkidle'});
- await page.waitForSelector('.a-canvas-primary-actions button.a-canvas-reload[data-canvas-reload="true"]');
+ await page.waitForSelector('.a-canvas-head button.a-canvas-reload[data-canvas-reload="true"]');
  await page.waitForSelector('iframe.a-canvas-html');
 
  // Sentinel on the top-level window proves the parent Amplifier window NEVER reloaded.
  await page.evaluate(()=>{window.__parentSentinel='alive-1'});
 
- // Case 1: Explicit Reload button in Canvas toolbar re-renders HTML preview via canvas.view reload
- const reloadBtn=page.locator('.a-canvas-primary-actions button.a-canvas-reload[data-canvas-reload="true"]');
- assert.equal(await reloadBtn.count(),1,'Expected exactly one Reload button in Canvas primary actions toolbar');
+ // Case 1: Explicit Reload button in unified Canvas header re-renders HTML preview via canvas.view reload
+ const reloadBtn=page.locator('.a-canvas-head button.a-canvas-reload[data-canvas-reload="true"]');
+ assert.equal(await reloadBtn.count(),1,'Expected exactly one Reload button in unified Canvas header');
  const btnMeta=await reloadBtn.evaluate(el=>({
   ariaLabel:el.getAttribute('aria-label'),
   ariaKeyshortcuts:el.getAttribute('aria-keyshortcuts'),
@@ -145,9 +158,9 @@ try{
    cancelable:true,
   });
   target.dispatchEvent(ev);
-  return {defaultPrevented:ev.defaultPrevented,activeTag:target?.tagName,inToolbar:!!target?.closest('.a-canvas-artifact-toolbar')};
+  return {defaultPrevented:ev.defaultPrevented,activeTag:target?.tagName,inHeader:!!target?.closest('.a-canvas-head')};
  },primaryMod);
- assert.equal(outcome.inToolbar,true);
+ assert.equal(outcome.inHeader,true);
  assert.equal(outcome.defaultPrevented,true,`Focused Canvas ${primaryMod}+r must call preventDefault`);
  await modDocResponse;
  await page.waitForFunction(prev=>document.querySelector('iframe.a-canvas-html')?.getAttribute('src')!==prev,prevSrc);
@@ -174,8 +187,8 @@ try{
 
  // Concealed Canvas slot (Overview covering artifact) must NOT intercept shortcut
  await page.evaluate(()=>window.canvasReloadFixture.setConcealed(true));
- await page.waitForSelector('#overview-focus-btn');
- await page.locator('#overview-focus-btn').focus();
+ await page.waitForSelector('.a-canvas-overview-page:not([hidden])');
+ await page.locator('.a-canvas-overview-page').focus();
  const concealedPrevented=await page.evaluate(mod=>{
   const target=document.activeElement;
   const ev=new KeyboardEvent('keydown',{key:'r',code:'KeyR',metaKey:mod==='Meta',ctrlKey:mod==='Control',bubbles:true,cancelable:true});
@@ -237,8 +250,8 @@ try{
  await page.waitForFunction(()=>window.canvasReloadFixture.getState().canvasWorkspace.views.some(v=>v.dirty));
  const dirtyServeBefore=htmlServeCount;
  await reloadBtn.click();
- await page.waitForSelector('.a-resource-view [role="alert"]');
- const alertText=await page.locator('.a-resource-view [role="alert"]').textContent();
+ await page.waitForSelector('.a-canvas-panel [role="alert"]');
+ const alertText=await page.locator('.a-canvas-panel [role="alert"]').first().textContent();
  assert.match(alertText,/unfinished Canvas edits/i);
  assert.equal(await page.evaluate(()=>window.canvasReloadFixture.calls.length),0,'Dirty view must block Reload button dispatch');
  assert.equal(htmlServeCount,dirtyServeBefore,'Dirty view must not reload iframe');
@@ -296,7 +309,8 @@ try{
   });
   assert.equal(a11y.withinPanel,true,`Reload button must not be clipped in ${scheme} mode: btn=${JSON.stringify(a11y.rect)} panel=${JSON.stringify(a11y.panelRect)}`);
   const fg=parseRgb(a11y.color);
-  const bg=parseRgb(a11y.backgroundColor&&a11y.backgroundColor!=='rgba(0, 0, 0, 0)'?a11y.backgroundColor:a11y.panelBg);
+  const panelRgb=parseRgb(a11y.panelBg);
+  const bg=parseRgb(a11y.backgroundColor&&a11y.backgroundColor!=='rgba(0, 0, 0, 0)'?a11y.backgroundColor:a11y.panelBg,panelRgb)||panelRgb;
   assert.ok(fg&&bg,`Expected parseable rgb colors in ${scheme} mode, got fg=${a11y.color} bg=${a11y.backgroundColor}/${a11y.panelBg}`);
   const ratio=contrastRatio(fg,bg);
   assert.ok(ratio>=3,`Expected accessible icon contrast >= 3:1 in ${scheme} mode, got ${ratio}`);

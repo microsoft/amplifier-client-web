@@ -77,6 +77,12 @@ test('SessionLink renders selectable URI and copies exact session link with conf
   });
   assert.deepEqual(writes, ['amplifier://sessions/Thinkstation/chat-42']);
   assert.match(textOf(root.root), /Session link copied\./);
+
+  // Compact SessionLink must not put aria-label on bare <code>
+  await act(async () => {
+   root.update(React.createElement(SessionLink, { session: { id: 'chat-42' }, state, compact: true }));
+  });
+  assert.equal(root.root.findByType('code').props['aria-label'], undefined);
  } finally {
   if (root) await act(async () => root.unmount());
   if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
@@ -123,5 +129,49 @@ test('Markdown pretty-prints local amplifier://sessions links as chat navigation
   if (root) await act(async () => root.unmount());
   if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
   else delete globalThis.navigator;
+ }
+});
+
+test('Session URI RFC-3986 segment encoding round-trips spaces, parens, apostrophes, Unicode, and slashes through remarkSessionLinks', async () => {
+ const cases = [
+  { machine: 'Pat (Office)', expectedMachine: 'Pat (Office)', id: 'chat-paren-1' },
+  { machine: "Pat's Laptop!", expectedMachine: "Pat's Laptop!", id: "sess'1*!" },
+  { machine: '東京ワークステーション', expectedMachine: '東京ワークステーション', id: '会話-42' },
+  { machine: 'Corp/Dev\\01', expectedMachine: 'Corp-Dev-01', id: 'sess-slash-1' },
+  { machine: '///', expectedMachine: 'local', id: 'fallback-local-1' },
+ ];
+ for (const item of cases) {
+  const uri = buildSessionUri(item.id, item.machine);
+  assert.ok(uri.startsWith('amplifier://sessions/'), `Expected valid URI for ${item.machine}, got ${uri}`);
+  assert.doesNotMatch(uri, /[!'()*\s]/, `RFC-3986 encoding must percent-encode reserved/sub-delim chars in ${uri}`);
+  const parsed = parseSessionUri(uri);
+  assert.ok(parsed, `parseSessionUri must parse ${uri}`);
+  assert.equal(parsed.machine, item.expectedMachine);
+  assert.equal(parsed.sessionId, item.id);
+  assert.equal(parsed.uri, uri);
+  assert.equal(isLocalSessionMachine(parsed.machine, item.machine), true);
+
+  // Round-trip through real Markdown + remarkSessionLinks in prose with trailing punctuation
+  let root;
+  const calls = [];
+  const state = { sessions: [{ id: item.id, title: `Chat for ${item.expectedMachine}` }] };
+  try {
+   await act(async () => {
+    root = create(
+     React.createElement(
+      SessionLinkContext.Provider,
+      { value: { state, act: async (a, args) => { calls.push([a, args]); return { accepted: true }; }, machine: item.machine } },
+      React.createElement(Markdown, { text: `Check ${uri}.` }),
+     ),
+    );
+   });
+   const pill = root.root.findByProps({ 'data-session-uri': uri });
+   assert.equal(pill.props['data-session-local'], 'true');
+   assert.equal(textOf(pill), `Chat for ${item.expectedMachine}`);
+   await act(async () => { pill.props.onClick(); });
+   assert.deepEqual(calls, [['session.select', { id: item.id }]]);
+  } finally {
+   if (root) await act(async () => root.unmount());
+  }
  }
 });

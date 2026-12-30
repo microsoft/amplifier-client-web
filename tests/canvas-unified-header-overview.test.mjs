@@ -241,3 +241,312 @@ test('Canvas Overview renders clickable Participants, honors coverage=unknown om
   if (root) await act(async () => root.unmount());
  }
 });
+
+test('Outputs & Publishing disclosures stay independent with direct summaries, mount lazily, and stay mounted on 0-artifact chats after draft.delivery clears', async () => {
+ const calls = [];
+ const actFn = async (action, args) => {
+  calls.push([action, args]);
+  return { accepted: true, result: {} };
+ };
+ const zeroArtifactState = baseCanvasState({
+  canvas: { open: true, placeholder: true },
+  canvasArtifacts: [],
+  canvasWorkspace: { views: [] },
+  view: { canvasDraft: { library: true, delivery: 'publishing' } },
+ });
+ let root;
+ try {
+  await act(async () => {
+   root = create(React.createElement(ChatOverview, { state: zeroArtifactState, act: actFn, dispatch: actFn, changeDraft: () => {} }));
+  });
+  const review = root.root.findByProps({ 'data-overview-section': 'review' });
+  const publishing = root.root.findByProps({ 'data-overview-section': 'publishing' });
+  assert.equal(review.type, 'details');
+  assert.equal(publishing.type, 'details');
+  assert.equal(review.children[0].type, 'summary');
+  assert.equal(publishing.children[0].type, 'summary');
+  assert.match(textOf(review.children[0]), /Outputs & review/);
+  assert.match(textOf(publishing.children[0]), /Publishing/);
+  assert.equal(review.props.open, false);
+  assert.equal(publishing.props.open, true);
+
+  // Clearing draft.delivery on the next frame must NOT unmount the latched disclosures
+  const clearedState = {
+   ...zeroArtifactState,
+   view: { canvasDraft: { library: true, delivery: null, sections: { publishing: true } } },
+  };
+  await act(async () => {
+   root.update(React.createElement(ChatOverview, { state: clearedState, act: actFn, dispatch: actFn, changeDraft: () => {} }));
+  });
+  assert.equal(root.root.findAllByProps({ 'data-overview-section': 'review' }).length, 1);
+  assert.equal(root.root.findAllByProps({ 'data-overview-section': 'publishing' }).length, 1);
+
+  // Lazy mounting: with artifacts present but both disclosures closed, PublishingSettings must NOT fire publishing calls
+  calls.length = 0;
+  const closedWithArtifacts = baseCanvasState({ view: { canvasDraft: { library: true } } });
+  let closedRoot;
+  try {
+   await act(async () => {
+    closedRoot = create(React.createElement(ChatOverview, { state: closedWithArtifacts, act: actFn, dispatch: actFn, changeDraft: () => {} }));
+   });
+   assert.equal(calls.some(([action]) => action.startsWith('publishing.') || action.startsWith('outputs.')), false);
+  } finally {
+   if (closedRoot) await act(async () => closedRoot.unmount());
+  }
+ } finally {
+  if (root) await act(async () => root.unmount());
+ }
+});
+
+test('Overview -> Usage -> existing tab, saved document, workspace file, and website all clear usageView', async () => {
+ const prevDoc = globalThis.document;
+ globalThis.document = { addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: { querySelector: () => null } };
+ const calls = [];
+ const actFn = async (action, args) => {
+  calls.push([action, args]);
+  return { accepted: true };
+ };
+ const usageState = baseCanvasState({
+  view: { canvasFocused: false, canvasControlsExpanded: false, canvasDraft: { library: false, usageView: true } },
+  canvasArtifacts: [
+   { id: 'art-1', kind: 'markdown', title: 'README.md', path: '/work/amplifier/README.md', tabOpen: true, sessionId: 'chat-1', workspaceId: 'ws-1' },
+   { id: 'art-2', kind: 'markdown', title: 'Spec.md', tabOpen: false, sessionId: 'chat-1', workspaceId: 'ws-1' },
+  ],
+ });
+ let root;
+ try {
+  await act(async () => {
+   root = create(React.createElement(AgentCanvas, { state: usageState, act: actFn, dispatch: actFn }));
+  });
+  assert.equal(root.root.findByProps({ id: 'workspace-canvas' }).props['data-mode'], 'usage');
+
+  // 1. Clicking an existing tab clears usageView
+  await act(async () => {
+   await root.root.findByProps({ 'data-artifact-id': 'art-1' }).props.onClick();
+  });
+  assert.ok(calls.some(([a, args]) => a === 'canvas.select' && args.id === 'art-1'));
+  assert.ok(calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false));
+
+  // 2. Picking a closed saved document from the Documents dropdown clears usageView
+  calls.length = 0;
+  await act(async () => {
+   root.root.findByProps({ 'aria-haspopup': 'dialog' }).props.onClick();
+  });
+  const savedBtn = root.root.findByProps({ 'data-section': 'saved' }).findAllByType('button')[0];
+  await act(async () => {
+   await savedBtn.props.onClick();
+  });
+  assert.ok(calls.some(([a, args]) => a === 'canvas.select' && args.id === 'art-2'));
+  assert.ok(calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false));
+
+  // 3. Submitting workspace file form while in Usage view clears usageView
+  calls.length = 0;
+  const fileOpenState = baseCanvasState({
+   view: { canvasFocused: false, canvasControlsExpanded: true, canvasDraft: { library: false, usageView: true, open: true, path: 'README.md' } },
+  });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state: fileOpenState, act: actFn, dispatch: actFn }));
+  });
+  await act(async () => {
+   await root.root.findByProps({ className: 'a-canvas-file-form' }).props.onSubmit({ preventDefault() {}, currentTarget: { contains: () => false }, nativeEvent: {} });
+  });
+  assert.ok(calls.some(([a, args]) => a === 'canvas.show' && args.path === 'README.md'));
+  assert.ok(calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false));
+
+  // 4. Submitting website URL form while in Usage view clears usageView
+  calls.length = 0;
+  const browserOpenState = baseCanvasState({
+   view: { canvasFocused: false, canvasControlsExpanded: true, canvasDraft: { library: false, usageView: true, browser: true, url: 'http://localhost:3000' } },
+  });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state: browserOpenState, act: actFn, dispatch: actFn }));
+  });
+  await act(async () => {
+   await root.root.findByProps({ className: 'a-canvas-address' }).props.onSubmit({ preventDefault() {} });
+  });
+  assert.ok(calls.some(([a, args]) => a === 'canvas.show' && args.kind === 'browser' && args.url === 'http://localhost:3000'));
+  assert.ok(calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false));
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document;
+  else globalThis.document = prevDoc;
+ }
+});
+
+test('Header Copy only reports Copied after verified success, surfaces failure cleanly, and supports gif Download', async () => {
+ const prevDoc = globalThis.document;
+ const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+ globalThis.document = { addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: { querySelector: () => null } };
+ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+ let root;
+ try {
+  // Unaccepted copy without string content must NOT show Copied and must show an alert
+  const noContentState = baseCanvasState({
+   canvas: { ...baseCanvasState().canvas, content: undefined },
+  });
+  await act(async () => {
+   root = create(React.createElement(AgentCanvas, {
+    state: noContentState,
+    act: async () => ({ accepted: false, error: 'Copy blocked' }),
+    dispatch: async () => ({ accepted: false, error: 'Copy blocked' }),
+   }));
+  });
+  const copyBtn = () => root.root.findByProps({ className: 'a-icon a-canvas-copy' });
+  await act(async () => { await copyBtn().props.onClick(); });
+  assert.equal(copyBtn().props['aria-label'], 'Copy canvas content');
+  assert.match(textOf(root.root.findByProps({ role: 'alert' })), /Copy blocked/);
+
+  // Accepted copy reports Copied
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, {
+    state: noContentState,
+    act: async () => ({ accepted: true }),
+    dispatch: async () => ({ accepted: true }),
+   }));
+  });
+  await act(async () => { await copyBtn().props.onClick(); });
+  assert.equal(copyBtn().props['aria-label'], 'Copied');
+
+  // GIF artifact with mediaReference exposes Download button in unified header
+  const gifState = baseCanvasState({
+   canvas: {
+    ...baseCanvasState().canvas,
+    kind: 'gif',
+    mediaReference: {
+     messageId: 'm1',
+     item: { id: 'gif-1', sessionId: 'chat-1', version: 1, sha256: 'abc123', filename: 'demo.gif', media: { mimeType: 'image/gif' } },
+    },
+   },
+  });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state: gifState, act: async () => ({ accepted: true }), dispatch: async () => ({ accepted: true }) }));
+  });
+  assert.equal(root.root.findAllByProps({ 'aria-label': 'Download canvas artifact' }).length, 1);
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document;
+  else globalThis.document = prevDoc;
+  if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+  else delete globalThis.navigator;
+ }
+});
+
+test('Overview polish: Copy working directory/workspace path precedence, worker status indicator, and deferred session.inspect when hidden', async () => {
+ const prevDoc = globalThis.document;
+ const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+ const writes = [];
+ globalThis.document = { addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: { querySelector: () => null } };
+ Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: { clipboard: { writeText: async text => { writes.push(text); } } },
+ });
+ const calls = [];
+ const actFn = async (action, args) => {
+  calls.push([action, args]);
+  if (action === 'session.inspect') return { accepted: true, result: { historyDirectory: '/hist', executionDirectory: '/exec' } };
+  return { accepted: true };
+ };
+ let root;
+ try {
+  // Deferred session.inspect when Developer Mode is On but Overview is hidden (visible=false)
+  developerModePreference.set(true);
+  const hiddenState = baseCanvasState({
+   sessions: [{
+    ...baseCanvasState().sessions[0],
+    workers: [{ id: 'w1', status: 'working', name: 'Explorer' }, { id: 'w2', status: 'blocked', name: 'Review' }],
+   }],
+  });
+  await act(async () => {
+   root = create(React.createElement(ChatOverview, { state: hiddenState, act: actFn, changeDraft: () => {}, visible: false }));
+  });
+  assert.equal(calls.some(([a]) => a === 'session.inspect'), false, 'session.inspect must not run while Overview is hidden');
+
+  // Active/attention worker indicator appears in Participants
+  const indicator = root.root.findByProps({ className: 'a-ov-worker-indicator' });
+  assert.match(textOf(indicator), /1 working · 1 needs attention/);
+
+  // Making Overview visible triggers session.inspect
+  await act(async () => {
+   root.update(React.createElement(ChatOverview, { state: hiddenState, act: actFn, changeDraft: () => {}, visible: true }));
+  });
+  assert.equal(calls.some(([a]) => a === 'session.inspect'), true);
+
+  // Copy workspace path when only workspace is set, Copy working directory when workingDirectory is set
+  await act(async () => {
+   root.root.findByProps({ 'aria-label': 'Chat actions' }).props.onClick();
+  });
+  const menu = () => root.root.findByProps({ role: 'menu', 'aria-label': 'Chat actions' });
+  assert.match(textOf(menu()), /Copy workspace path/);
+  assert.doesNotMatch(textOf(menu()), /Copy working directory/);
+
+  const withWorkingDir = baseCanvasState({
+   sessions: [{ ...baseCanvasState().sessions[0], workingDirectory: '/work/amplifier/wt-1' }],
+  });
+  await act(async () => {
+   root.update(React.createElement(ChatOverview, { state: withWorkingDir, act: actFn, changeDraft: () => {}, visible: true }));
+  });
+  const wdBtn = menu().findAllByProps({ role: 'menuitem' }).find(n => textOf(n).includes('Copy working directory'));
+  assert.ok(wdBtn);
+  await act(async () => { await wdBtn.props.onClick(); });
+  assert.equal(writes.at(-1), '/work/amplifier/wt-1');
+ } finally {
+  developerModePreference.set(false);
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document;
+  else globalThis.document = prevDoc;
+  if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+  else delete globalThis.navigator;
+ }
+});
+
+test('Canvas popover keyboard helpers keep Tab/Arrows inside menus and support Search ArrowDown/Up/Enter in Documents dropdown', async () => {
+ const { handleCanvasMenuKeyDown, handleCanvasDocsKeyDown } = await server.ssrLoadModule('/src/canvas-popover-focus.js');
+ let active = null;
+ const makeItem = (name, extra = {}) => ({
+  name,
+  tabIndex: 0,
+  disabled: false,
+  closest: () => null,
+  getClientRects: () => [{}],
+  focus() { active = this; },
+  ...extra,
+ });
+ const m1 = makeItem('m1'), m2 = makeItem('m2'), m3 = makeItem('m3');
+ const doc = { get activeElement() { return active; } };
+ const menuPanel = { ownerDocument: doc, querySelectorAll: () => [m1, m2, m3] };
+ let closedRestore = null;
+ const ev = key => ({ key, shiftKey: false, preventDefault() { this.prevented = true; }, stopPropagation() {}, target: active });
+
+ active = m1;
+ handleCanvasMenuKeyDown(ev('ArrowDown'), menuPanel, r => { closedRestore = r; });
+ assert.equal(active, m2);
+ handleCanvasMenuKeyDown(ev('End'), menuPanel, r => { closedRestore = r; });
+ assert.equal(active, m3);
+ handleCanvasMenuKeyDown(ev('Tab'), menuPanel, r => { closedRestore = r; });
+ assert.equal(active, m1, 'Tab wraps cleanly inside menu');
+ const shiftTab = { ...ev('Tab'), shiftKey: true };
+ handleCanvasMenuKeyDown(shiftTab, menuPanel, r => { closedRestore = r; });
+ assert.equal(active, m3, 'Shift+Tab wraps cleanly inside menu');
+ handleCanvasMenuKeyDown(ev('Escape'), menuPanel, r => { closedRestore = r; });
+ assert.equal(closedRestore, true);
+
+ // Document dropdown: ArrowDown/Up/Enter from search input
+ const search = makeItem('search');
+ const row1 = makeItem('row1'), row2 = makeItem('row2'), close1 = makeItem('close1');
+ const docsPanel = {
+  ownerDocument: doc,
+  querySelectorAll: sel => (sel.includes('.a-canvas-popover-row') ? [row1, row2] : [search, row1, close1, row2]),
+ };
+ let selectedFirst = 0;
+ active = search;
+ handleCanvasDocsKeyDown(ev('ArrowDown'), docsPanel, { searchInput: search, onSelectFirst: () => { selectedFirst++; return true; } });
+ assert.equal(active, row1);
+ handleCanvasDocsKeyDown(ev('ArrowDown'), docsPanel, { searchInput: search });
+ assert.equal(active, row2);
+ handleCanvasDocsKeyDown(ev('ArrowUp'), docsPanel, { searchInput: search });
+ assert.equal(active, row1);
+ handleCanvasDocsKeyDown(ev('ArrowUp'), docsPanel, { searchInput: search });
+ assert.equal(active, search);
+ handleCanvasDocsKeyDown(ev('Enter'), docsPanel, { searchInput: search, onSelectFirst: () => { selectedFirst++; return true; } });
+ assert.equal(selectedFirst, 1);
+});

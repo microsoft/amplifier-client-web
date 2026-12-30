@@ -10,8 +10,18 @@ export const SESSION_URI_PREFIX = 'amplifier://sessions/';
 // the current machine name, known chat titles, and session.select without prop drilling.
 export const SessionLinkContext = createContext(null);
 
+function normalizePathSegment(value) {
+ return String(value || '')
+  .trim()
+  .replace(/\s*[\\/]+\s*/g, '-')
+  .replace(/^-+|-+$/g, '');
+}
+
 function encodePathSegment(value) {
- return encodeURIComponent(String(value || '').trim()).replace(/%20/g, '%20');
+ return encodeURIComponent(normalizePathSegment(value)).replace(
+  /[!'()*]/g,
+  c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+ );
 }
 
 function decodePathSegment(value) {
@@ -24,22 +34,22 @@ function decodePathSegment(value) {
 
 export function sessionMachineName(stateOrMachine) {
  if (typeof stateOrMachine === 'string') {
-  const trimmed = stateOrMachine.trim();
-  return trimmed || 'local';
+  const normalized = normalizePathSegment(stateOrMachine);
+  return normalized || 'local';
  }
  const state = stateOrMachine && typeof stateOrMachine === 'object' ? stateOrMachine : null;
  if (!state) return 'local';
  const branding = state.instanceBranding;
  if (branding && typeof branding === 'object') {
   const label = instanceLabel(branding);
-  const trimmed = typeof label === 'string' ? label.trim() : '';
-  if (trimmed && trimmed.toLowerCase() !== 'amplifier') return trimmed;
+  const normalized = typeof label === 'string' ? normalizePathSegment(label) : '';
+  if (normalized && normalized.toLowerCase() !== 'amplifier') return normalized;
  }
  const hostLabel = typeof state.workspaceDefaults?.hostLabel === 'string'
-  ? state.workspaceDefaults.hostLabel.trim()
+  ? normalizePathSegment(state.workspaceDefaults.hostLabel)
   : '';
  if (hostLabel) return hostLabel;
- const rawName = typeof branding?.name === 'string' ? branding.name.trim() : '';
+ const rawName = typeof branding?.name === 'string' ? normalizePathSegment(branding.name) : '';
  if (rawName && rawName.toLowerCase() !== 'amplifier') return rawName;
  return 'local';
 }
@@ -54,7 +64,7 @@ export function resolveSessionId(sessionOrId) {
 }
 
 export function buildSessionUri(sessionOrId, stateOrMachine) {
- const id = resolveSessionId(sessionOrId);
+ const id = normalizePathSegment(resolveSessionId(sessionOrId));
  if (!id) return '';
  const machine = sessionMachineName(stateOrMachine);
  return `${SESSION_URI_PREFIX}${encodePathSegment(machine)}/${encodePathSegment(id)}`;
@@ -86,8 +96,8 @@ export function parseSessionUri(value) {
 }
 
 export function isLocalSessionMachine(machine, localMachine) {
- const a = String(machine || '').trim().toLowerCase();
- const b = String(localMachine || '').trim().toLowerCase();
+ const a = normalizePathSegment(machine).toLowerCase();
+ const b = (normalizePathSegment(localMachine) || (typeof localMachine === 'string' && localMachine.trim() ? 'local' : '')).toLowerCase();
  if (!a || !b) return false;
  return a === b;
 }

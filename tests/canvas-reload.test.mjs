@@ -111,6 +111,23 @@ test('isFocusInsideCanvas scopes to visible artifact view and toolbar, rejecting
  };
  assert.equal(isFocusInsideCanvas(concealedSection,toolbarBtn,toolbarBtn),false,'Concealed slot must NOT match focus');
  assert.equal(isFocusInsideCanvas(concealedSection,previewEl,previewEl),false);
+
+ // Unified Canvas header (.a-canvas-head / .a-canvas-chrome) without legacy .a-canvas-artifact-toolbar
+ const headBtn={id:'unified-reload',tagName:'BUTTON'};
+ const unifiedHead={contains:el=>el===headBtn};
+ const unifiedPanel={
+  hidden:false,
+  inert:false,
+  querySelector:sel=>sel.includes('.a-canvas-head')||sel.includes('.a-canvas-chrome')?unifiedHead:null,
+  contains:el=>el===headBtn||el===previewEl,
+ };
+ const unifiedSection={
+  hidden:false,
+  inert:false,
+  closest:sel=>sel==='.a-canvas-panel'?unifiedPanel:null,
+  contains:el=>el===previewEl,
+ };
+ assert.equal(isFocusInsideCanvas(unifiedSection,headBtn,headBtn),true,'Unified Canvas header focus must match Canvas reload shortcut');
 });
 
 test('normalizeReloadToken, buildCanvasReloadArgs, and normalizeCanvasReloadAction validate finite non-negative numbers',()=>{

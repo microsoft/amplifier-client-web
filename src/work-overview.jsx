@@ -35,6 +35,7 @@ import { sessionAgentParticipants } from './chat-search.js';
 import { useDeveloperMode } from './developer-mode.jsx';
 import { useComposerPopover } from './composer-popover';
 import { useOutsideDismiss } from './use-outside-dismiss';
+import { focusFirstCanvasPopoverItem, handleCanvasMenuKeyDown } from './canvas-popover-focus.js';
 import { ArchiveButton } from './archive-feedback.jsx';
 import { isTopLevelChat } from './chat-navigation';
 import { WorkNavigationContext } from './work-navigation';
@@ -146,12 +147,13 @@ function OverviewChatActions({ session, state, act }) {
  const [open, setOpen] = useState(false);
  const [notice, setNotice] = useState('');
  const wrap = useRef(null);
- const { style: popoverStyle, panelRef, renderPopover } = useComposerPopover(open, wrap, { preferBelow: true });
+ const { style: popoverStyle, panelRef, renderPopover, ready: popoverReady } = useComposerPopover(open, wrap, { preferBelow: true });
  const close = (restore = false) => {
-  setOpen(false);
   if (restore) wrap.current?.querySelector('button')?.focus({ preventScroll: true });
+  setOpen(false);
  };
  useOutsideDismiss(open, wrap, reason => close(reason !== 'outside'), panelRef);
+ useEffect(() => { if (popoverReady) focusFirstCanvasPopoverItem(panelRef.current); }, [popoverReady]);
  useEffect(() => { setOpen(false); setNotice(''); }, [session?.id]);
 
  if (!session) return null;
@@ -173,6 +175,10 @@ function OverviewChatActions({ session, state, act }) {
  };
  const uri = buildSessionUri(session, state);
  const rawId = sessionIdentity(session);
+ const workingDir = session.workingDirectory || session.executionDirectory || '';
+ const copyDirPath = workingDir || session.workspace || '';
+ const copyDirLabel = workingDir ? 'Working directory' : 'Workspace path';
+ const copyDirButtonLabel = workingDir ? 'Copy working directory' : 'Copy workspace path';
 
  return (
   <div className="a-ov-chat-actions" ref={wrap}>
@@ -194,13 +200,7 @@ function OverviewChatActions({ session, state, act }) {
      style={popoverStyle}
      role="menu"
      aria-label="Chat actions"
-     onKeyDown={event => {
-      if (event.key === 'Escape') {
-       event.preventDefault();
-       event.stopPropagation();
-       close(true);
-      }
-     }}
+     onKeyDown={event => handleCanvasMenuKeyDown(event, panelRef.current, close)}
     >
      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-rename')}>
       <Pencil aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Rename</strong></span>
@@ -242,9 +242,9 @@ function OverviewChatActions({ session, state, act }) {
      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => copyValue(rawId, 'Session ID')}>
       <Copy aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Copy session ID</strong></span>
      </button>
-     {session.workspace && (
-      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => copyValue(session.workspace, 'Working directory')}>
-       <Folder aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Copy working directory</strong></span>
+     {copyDirPath && (
+      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => copyValue(copyDirPath, copyDirLabel)}>
+       <Folder aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>{copyDirButtonLabel}</strong></span>
       </button>
      )}
      <div className="a-canvas-popover-hr" />
@@ -272,21 +272,22 @@ function OverviewChatActions({ session, state, act }) {
  );
 }
 
-function DeveloperOverviewSection({ session, act }) {
+function DeveloperOverviewSection({ session, act, visible = true }) {
  const [report, setReport] = useState(null);
  const identity = session ? sessionIdentity(session) : '';
+ useEffect(() => { setReport(null); }, [session?.id]);
  useEffect(() => {
-  if (!session?.id || !act) return;
+  if (!visible || !session?.id || !act) return;
   let alive = true;
   Promise.resolve(act('session.inspect', { id: session.id }, { feedback: false }))
    .then(res => { if (alive && res?.accepted !== false && res?.result) setReport(res.result); })
    .catch(() => {});
   return () => { alive = false; };
- }, [session?.id, act]);
+ }, [visible, session?.id, act]);
  if (!session) return null;
  const appRecordId = identity && identity !== session.id ? session.id : '';
  const historyDir = report?.historyDirectory || '';
- const execDir = report?.executionDirectory || session.workingDirectory || session.workspace || '';
+ const execDir = report?.executionDirectory || session.workingDirectory || session.executionDirectory || session.workspace || '';
  const bundle = session.bundle || '';
  if (!appRecordId && !historyDir && !execDir && !bundle) return null;
  return (
@@ -305,7 +306,37 @@ function DeveloperOverviewSection({ session, act }) {
  );
 }
 
-export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectionChange = changeDraft, onFilter, onOpenUsage }) {
+function OverviewDisclosure({ id, title, draft, defaultOpen = false, onSectionChange, lazy = false, children }) {
+ const open = overviewSectionOpen(draft, id, defaultOpen);
+ const [visited, setVisited] = useState(open);
+ const body = useRef(null);
+ const heading = useRef(null);
+ useEffect(() => { if (open) setVisited(true); }, [open]);
+ return (
+  <details
+   className="a-ov-disclosure"
+   data-overview-section={id}
+   open={open}
+   onToggle={event => {
+    if (event.target !== event.currentTarget) return;
+    const next = event.currentTarget.open;
+    if (next) setVisited(true);
+    else if (body.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
+    if (next !== open) onSectionChange?.(overviewSectionPatch(draft, id, next));
+   }}
+  >
+   <summary ref={heading}>
+    <span>{title}</span>
+    <ChevronRight className="a-overview-chevron" aria-hidden="true" />
+   </summary>
+   <div ref={body} className="a-ov-disclosure-body">
+    {(!lazy || open || visited) && children}
+   </div>
+  </details>
+ );
+}
+
+export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectionChange = changeDraft, onFilter, onOpenUsage, visible = true }) {
  const session = state.sessions?.find(row => row.id === state.selectedSessionId);
  const outputs = chatArtifacts(state);
  const draft = state.view?.canvasDraft || {};
@@ -318,11 +349,18 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
  const permissionsOpen = overviewSectionOpen(draft, 'permissions', draft.delivery === 'permissions');
  const workers = session?.workers || [];
  const activeWorkers = workers.filter(row => ['queued', 'starting', 'working', 'running', 'stopping'].includes(row.status));
+ const attentionWorkers = workers.filter(row => ['error', 'failed', 'blocked', 'awaiting_human'].includes(row.status));
  const finishedWorkers = workers.filter(row => !activeWorkers.includes(row));
  const finishedWorkerCount = session?.workerSummary?.finished ?? finishedWorkers.length;
  const recentFinishedWorkers = session?.workerSummary?.recentFinished ?? finishedWorkers.slice(-5);
- const showDelivery = outputs.length > 0 || draft.delivery === 'outputs' || draft.delivery === 'publishing';
- const deliveryOpen = overviewSectionOpen(draft, 'delivery', draft.delivery === 'outputs' || draft.delivery === 'publishing');
+ const sessionKey = session?.id ?? '__draft__';
+ const deliveryTarget = draft.delivery === 'outputs' || draft.delivery === 'publishing';
+ const [deliveryRevealedFor, setDeliveryRevealedFor] = useState(() => (deliveryTarget ? sessionKey : null));
+ useEffect(() => {
+  if (deliveryTarget) setDeliveryRevealedFor(sessionKey);
+ }, [deliveryTarget, sessionKey]);
+ const deliveryRevealed = deliveryRevealedFor === sessionKey;
+ const showDelivery = outputs.length > 0 || deliveryTarget || deliveryRevealed;
 
  const sources = [
   ...new Map((session?.messages || []).flatMap(row => row.attachments || []).map(row => [row.id || row.name, row])).values(),
@@ -387,60 +425,76 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
    )}
 
    {/* 3. Participants (Constellation-aligned vertical list — honest omission when coverage === 'unknown') */}
-   {participantsKnown && participants.length > 0 && (
+   {((participantsKnown && participants.length > 0) || activeWorkers.length > 0 || attentionWorkers.length > 0) && (
     <section className="a-ov-section" data-overview-section="participants" aria-label="Participants">
      <div className="a-ov-head">
       <h3 className="a-ov-title">Participants</h3>
-      <span className="a-ov-meta">
-       {participants.length === 1 ? '1 agent' : `${participants.length} in conversation`}
-      </span>
+      {participantsKnown && participants.length > 0 && (
+       <span className="a-ov-meta">
+        {participants.length === 1 ? '1 agent' : `${participants.length} in conversation`}
+       </span>
+      )}
      </div>
-     <div className="a-ov-list">
-      {participants.map(participant => (
-       <React.Fragment key={participant.id}>
-        {participant.kind === 'human' ? (
-         <div className="a-ov-row is-static">
-          <span className="a-ov-row-left">
-           <span className="a-avatar-sq is-human" aria-hidden="true">{participant.initial}</span>
-           <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
-          </span>
-          {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
-         </div>
-        ) : (
-         <button
-          type="button"
-          className="a-ov-row"
-          data-participant-agent={participant.id}
-          title={`Find chats with ${participant.name}`}
-          onClick={() => filterByAgent(participant.id)}
-         >
-          <span className="a-ov-row-left">
-           <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
-           <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
-          </span>
-          {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
-         </button>
-        )}
-        {participant.subagents?.length > 0 && (
-         <div className="a-ov-subagents">
-          {participant.subagents.map(sub => (
-           <button
-            key={sub.id}
-            type="button"
-            className="a-ov-row is-subagent"
-            data-participant-agent={sub.id}
-            title={`Find chats with ${sub.name}`}
-            onClick={() => filterByAgent(sub.id)}
-           >
-            <span className="a-ov-row-left"><span className="a-ov-row-sub">{sub.name}</span></span>
-            <span className="a-ov-row-right">&times;{sub.runs}</span>
-           </button>
-          ))}
-         </div>
-        )}
-       </React.Fragment>
-      ))}
-     </div>
+     {participantsKnown && participants.length > 0 && (
+      <div className="a-ov-list">
+       {participants.map(participant => (
+        <React.Fragment key={participant.id}>
+         {participant.kind === 'human' ? (
+          <div className="a-ov-row is-static">
+           <span className="a-ov-row-left">
+            <span className="a-avatar-sq is-human" aria-hidden="true">{participant.initial}</span>
+            <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
+           </span>
+           {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
+          </div>
+         ) : (
+          <button
+           type="button"
+           className="a-ov-row"
+           data-participant-agent={participant.id}
+           title={`Find chats with ${participant.name}`}
+           onClick={() => filterByAgent(participant.id)}
+          >
+           <span className="a-ov-row-left">
+            <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
+            <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
+           </span>
+           {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
+          </button>
+         )}
+         {participant.subagents?.length > 0 && (
+          <div className="a-ov-subagents">
+           {participant.subagents.map(sub => (
+            <button
+             key={sub.id}
+             type="button"
+             className="a-ov-row is-subagent"
+             data-participant-agent={sub.id}
+             title={`Find chats with ${sub.name}`}
+             onClick={() => filterByAgent(sub.id)}
+            >
+             <span className="a-ov-row-left"><span className="a-ov-row-sub">{sub.name}</span></span>
+             <span className="a-ov-row-right">&times;{sub.runs}</span>
+            </button>
+           ))}
+          </div>
+         )}
+        </React.Fragment>
+       ))}
+      </div>
+     )}
+     {(activeWorkers.length > 0 || attentionWorkers.length > 0) && (
+      <p className="a-ov-worker-indicator" role="status">
+       <span className={`a-ov-dot is-${attentionWorkers.length > 0 ? 'danger' : 'accent'}`} aria-hidden="true" />
+       <span>
+        {attentionWorkers.length > 0 && activeWorkers.length > 0
+         ? `${activeWorkers.length} working \u00b7 ${attentionWorkers.length} needs attention`
+         : attentionWorkers.length > 0
+          ? `${attentionWorkers.length} ${attentionWorkers.length === 1 ? 'worker needs' : 'workers need'} attention`
+          : `${activeWorkers.length} ${activeWorkers.length === 1 ? 'worker' : 'workers'} actively running`}
+       </span>
+      </p>
+     )}
     </section>
    )}
 
@@ -464,21 +518,28 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
      </div>
     )}
     {showDelivery && (
-     <details
-      className="a-ov-disclosure"
-      data-overview-section="review"
-      open={deliveryOpen}
-      onToggle={event => {
-       if (event.target !== event.currentTarget) return;
-       onSectionChange?.(overviewSectionPatch(draft, 'delivery', event.currentTarget.open));
-      }}
-     >
-      <summary>Share &amp; publish<ChevronRight className="a-overview-chevron" aria-hidden="true" /></summary>
-      <div className="a-ov-disclosure-body" data-overview-section="publishing">
+     <>
+      <OverviewDisclosure
+       id="review"
+       title="Outputs & review"
+       draft={draft}
+       defaultOpen={draft.delivery === 'outputs'}
+       onSectionChange={onSectionChange}
+       lazy
+      >
        <OutputSettings session={session} state={state} act={act} />
+      </OverviewDisclosure>
+      <OverviewDisclosure
+       id="publishing"
+       title="Publishing"
+       draft={draft}
+       defaultOpen={draft.delivery === 'publishing'}
+       onSectionChange={onSectionChange}
+       lazy
+      >
        <PublishingSettings session={session} state={state} act={dispatch} />
-      </div>
-     </details>
+      </OverviewDisclosure>
+     </>
     )}
    </section>
 
@@ -597,7 +658,7 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
    )}
 
    {/* 7. Developer (in the SAME vertical section list when Developer Mode is On — NO footer!) */}
-   {devMode.enabled && session && <DeveloperOverviewSection session={session} act={act} />}
+   {devMode.enabled && session && <DeveloperOverviewSection session={session} act={act} visible={visible} />}
   </div>
  );
 }

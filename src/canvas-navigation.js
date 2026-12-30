@@ -4,9 +4,8 @@ export const canvasNavigationChoices=['auto','tabs','compact'];
 export function readCanvasNavigation(storage){
  try{const value=storage?.getItem(canvasNavigationKey);return canvasNavigationChoices.includes(value)?value:'auto'}catch{return 'auto'}
 }
-export function resolveCanvasNavigation(preference,width,_height,previous){
+export function resolveCanvasNavigation(preference,width){
  if(preference!=='auto')return preference;
- if(previous==='tabs')return width<600?'compact':'tabs';
  return width>=620?'tabs':'compact';
 }
 // Remove only a shared, word-delimited project prefix. Full titles remain in

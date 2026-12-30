@@ -413,6 +413,10 @@ export function ChatDetails({chat,model,now,close}){
  const agentLine=sessionAgentSummaryLine(chat);
  const sessionUri=buildSessionUri(chat,state);
  const rawSessionId=sessionIdentity(chat);
+ const workingDir=chat.workingDirectory||'';
+ const copyDirPath=workingDir||chat.workspace||'';
+ const copyDirLabel=workingDir?'Working directory':'Workspace path';
+ const copyDirButtonLabel=workingDir?'Copy working directory':'Copy workspace path';
  const shareOrSave=async()=>{
   close();
   if(state.selectedSessionId!==chat.id){
@@ -439,7 +443,7 @@ export function ChatDetails({chat,model,now,close}){
     <div className="a-chat-copy-items">
      <button type="button" onClick={()=>copyAction(sessionUri,'Session link')}><Link2 aria-hidden="true"/>Copy link</button>
      <button type="button" onClick={()=>copyAction(rawSessionId,'Session ID')}><Copy aria-hidden="true"/>Copy session ID</button>
-     {chat.workspace&&<button type="button" onClick={()=>copyAction(chat.workspace,'Working directory')}><Folder aria-hidden="true"/>Copy working directory</button>}
+     {copyDirPath&&<button type="button" onClick={()=>copyAction(copyDirPath,copyDirLabel)}><Folder aria-hidden="true"/>{copyDirButtonLabel}</button>}
     </div>
    </details>
    {copyNotice&&<span role="status" className="a-caption">{copyNotice}</span>}
@@ -677,7 +681,7 @@ function RecentShortcuts({host,model,now}){
  return <div ref={root} tabIndex={-1} className="a-recent-shortcuts" aria-busy={busy} onFocusCapture={e=>{focused.current=e.target}} onBlurCapture={e=>{if(e.relatedTarget&&!root.current?.contains(e.relatedTarget))focused.current=null}}>
   {!error&&<NavigationResourceStatus state={model.state} resource="recentNavigation" label="recent chats" refresh={model.refreshResources}/>}
   {visibleItems.map(chat=><ChatRow key={chat.id} chat={chat} model={model} now={now}/>)}
-  {!visibleItems.length&&!busy&&!error&&!model.state.navigationResourcePending?.recentNavigation&&<p className="a-nav-empty">{chatFiltersActive(model.state.view||{})&&(Number(page.unfilteredTotal)>0||agentFilter)?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':'Your recent chats appear here.'}</p>}
+  {!visibleItems.length&&!busy&&!error&&!model.state.navigationResourcePending?.recentNavigation&&<p className="a-nav-empty">{agentFilter?'No recently loaded chats match this agent \u2014 use Search chats for older history.':chatFiltersActive(model.state.view||{})&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':'Your recent chats appear here.'}</p>}
   {(page.remaining>0||busy||error)&&<div className="a-recent-controls">
    {busy&&!model.state.navigationResourcePending?.recentNavigation&&<small role="status">Loading recent chats…</small>}
    {page.remaining>0&&<button ref={more} type="button" className="a-sidebar-all a-link a-recent-control" style={{minHeight:44}} aria-disabled={busy||blocked} data-action="view.update" onClick={load}>Load older chats</button>}
@@ -1097,7 +1101,7 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
   {page.pending&&<p role="status">Loading conversations…</p>}
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>patch(viewAct,{navStatusFilter})}/>}
   {layout?<LandingChats {...{page,model,now,showLocation,planAct,layout,identity}} onPage={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>:<WorkspacePlans ids={page.items.map(chat=>chat.id).slice(0,50)} act={planAct}><div className="a-nav-chats">{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<div><ChatRow chat={chat} model={model} now={now} showLocation={showLocation}/>{planAct&&<WorkspacePlan id={chat.id}/>}</div></React.Fragment>)}</div></WorkspacePlans>}
-  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&chatFiltersActive(view)&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'?'No matching chats.':'Your conversations will appear here.'}</p>}
+  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&view.navAgentFilter?'No recently loaded chats match this agent \u2014 use Search chats for older history.':page.scope?.section==='recent'&&chatFiltersActive(view)&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'?'No matching chats.':'Your conversations will appear here.'}</p>}
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>}
  </>;
 }

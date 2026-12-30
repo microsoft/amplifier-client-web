@@ -2,17 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {canvasNavigationKey,readCanvasNavigation,resolveCanvasNavigation,canvasTabLabels,canvasDocumentIdentities,canvasFileIdentity,activeCanvasFilePath} from '../src/canvas-navigation.js';
 
-test('Auto is deterministic on width only, independent of height',()=>{
- for(const [width,height,expected] of [[620,400,'tabs'],[620,1000,'tabs'],[619,1000,'compact'],[400,1000,'compact']])
-  assert.equal(resolveCanvasNavigation('auto',width,height),expected);
- assert.equal(resolveCanvasNavigation('auto',599,800,'tabs'),'compact');
- assert.equal(resolveCanvasNavigation('auto',700,300,'tabs'),'tabs');
-});
-test('Auto hysteresis holds either layout inside the 600..619px buffer',()=>{
- assert.equal(resolveCanvasNavigation('auto',610,600,'tabs'),'tabs');
- assert.equal(resolveCanvasNavigation('auto',610,600,'compact'),'compact');
- assert.equal(resolveCanvasNavigation('auto',600,400,'tabs'),'tabs');
- assert.equal(resolveCanvasNavigation('auto',620,400,'compact'),'tabs');
+test('Auto is strictly deterministic on width only, independent of height and previous mode',()=>{
+ for(const previous of [undefined,'tabs','compact']){
+  for(const [width,height,expected] of [[620,400,'tabs'],[620,1000,'tabs'],[700,300,'tabs'],[619,1000,'compact'],[610,600,'compact'],[600,400,'compact'],[599,800,'compact'],[400,1000,'compact']])
+   assert.equal(resolveCanvasNavigation('auto',width,height,previous),expected,`width=${width} height=${height} prev=${previous}`);
+ }
 });
 test('explicit browser choice wins every pane size, invalid/unavailable storage uses Auto',()=>{
  for(const choice of ['tabs','compact']){

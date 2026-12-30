@@ -25,8 +25,8 @@ test('actual pane hook defers navigation, settles idle focus, persists override 
  try{
   await act(async()=>{root=create(React.createElement(Fixture))});
   const field=root.root.findByType('input');assert.equal(navigation.mode,'tabs');
-  await measure(610,400);assert.equal(navigation.mode,'tabs');
-  document.activeElement=tab;await measure(590,800);assert.equal(navigation.mode,'tabs','active navigation does not jump');
+  await measure(620,400);assert.equal(navigation.mode,'tabs');
+  document.activeElement=tab;await measure(619,800);assert.equal(navigation.mode,'tabs','active navigation does not jump');
   await act(async()=>new Promise(resolve=>setTimeout(resolve,650)));
   assert.equal(navigation.mode,'compact','idle focus does not defer forever');assert.equal(document.activeElement,trigger);
   document.activeElement=null;await measure(700,400);assert.equal(navigation.mode,'tabs');

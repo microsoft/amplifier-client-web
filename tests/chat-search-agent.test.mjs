@@ -17,7 +17,7 @@ const server = await createServer({
  appType: 'custom',
  optimizeDeps: { noDiscovery: true, include: [] },
 });
-const { ChatSearch, ChatRow } = await server.ssrLoadModule('/src/shell/navigation-components.jsx');
+const { ChatSearch, ChatRow, ChatList } = await server.ssrLoadModule('/src/shell/navigation-components.jsx');
 const { ChatFilterTray } = await server.ssrLoadModule('/src/chat-filters.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 test.after(() => server.close());
@@ -182,6 +182,23 @@ test('Sidebar ChatFilterTray exposes Agent selector while ChatRow stays clean wi
    }));
   });
   assert.doesNotMatch(textOf(root.root), /Claude Code/);
+ } finally {
+  if (root) await act(async () => root.unmount());
+ }
+});
+
+test('Sidebar local Agent filter empty state qualifies that only recently loaded chats were filtered', async () => {
+ let root;
+ const view = { navAgentFilter: 'explorer', navAge: '7d' };
+ const state = { view, sessions: [] };
+ const page = { items: [], total: 0, unfilteredTotal: 0, index: 0, pages: 1, start: 0, end: 0, scope: { section: 'recent', mode: 'all' }, activityCounts: {} };
+ const model = { state, act: async () => ({ accepted: true }), draft: {}, setDraft: async () => ({ accepted: true }), choose: () => {} };
+ try {
+  await act(async () => {
+   root = create(React.createElement(ChatList, { page, model, view, viewAct: model.act, now: 200 }));
+  });
+  const empty = root.root.findByProps({ className: 'a-nav-empty' });
+  assert.equal(textOf(empty), 'No recently loaded chats match this agent — use Search chats for older history.');
  } finally {
   if (root) await act(async () => root.unmount());
  }

@@ -1,17 +1,24 @@
-import {useLayoutEffect,useRef,useState} from 'react';
+import {useContext,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
+import {CanvasModalAllowedContext} from './canvas-popover-focus.js';
 // Container queries make the conversation a containing block for fixed children.
 // Mount menus at the shell root so viewport coordinates remain viewport-relative.
 export function useComposerPopover(open,ref,{preferBelow=false}={}){
  const panelRef=useRef(null),[style,setStyle]=useState({visibility:'hidden'}),[host,setHost]=useState(null);
+ const registerAllowed=useContext(CanvasModalAllowedContext);
  // On a restored open menu, the shell root may not exist during render yet.
  // Never fall back to an inline fixed child of the conversation container:
  // those viewport coordinates would be interpreted relative to that container.
  useLayoutEffect(()=>{
-  if(!open||typeof document==='undefined')return;
+  if(!open){setStyle({visibility:'hidden'});return}
+  if(typeof document==='undefined')return;
   const modal=ref.current?.closest('.a-overlay > [role="dialog"]');
   setHost(modal||document.getElementById('amp-one')||document.body);
  },[open,ref]);
+ useLayoutEffect(()=>{
+  if(!open||!registerAllowed||!panelRef.current)return;
+  return registerAllowed(panelRef.current);
+ },[open,host,registerAllowed]);
  useLayoutEffect(()=>{
   if(!open||!host)return;
   const panel=panelRef.current,anchor=ref.current?.querySelector('button'),header=host.querySelector('.a-work-header');
@@ -46,6 +53,8 @@ export function useComposerPopover(open,ref,{preferBelow=false}={}){
  },[open,ref,host]);
  // Non-DOM renderers retain the component tree; browsers still wait for the
  // shell host and must never render a fixed menu inline in the conversation.
- const renderPopover=content=>typeof document==='undefined'||typeof document.createElement!=='function'?content:host?createPortal(content,host):null;
- return {style,panelRef,renderPopover};
+ const isDom=typeof document!=='undefined'&&typeof document.createElement==='function';
+ const ready=!!open&&(!isDom||style.visibility==='visible');
+ const renderPopover=content=>!isDom?content:host?createPortal(content,host):null;
+ return {style,panelRef,renderPopover,ready};
 }

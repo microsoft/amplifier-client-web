@@ -86,8 +86,9 @@ export function useNavigationPeek(view={},narrow=false,scope=''){
 }
 // Modal sheets and drawers retain their place in the app's DOM. Inert siblings
 // prevent both keyboard and assistive-technology navigation into the background.
-export function useModalFocus(ref,enabled,onClose,includeSelector=null){
- const close=useRef(onClose),returnFocus=useRef(null);close.current=onClose;
+export function useModalFocus(ref,enabled,onClose,includeSelector=null,allowedContainers=null){
+ const close=useRef(onClose),returnFocus=useRef(null),allowedRef=useRef(allowedContainers);
+ close.current=onClose;allowedRef.current=allowedContainers;
  // Release the old modal during the commit, before newly revealed siblings get
  // their declarative inert state. A passive cleanup can re-inert an open Canvas.
  useLayoutEffect(()=>{
@@ -95,10 +96,16 @@ export function useModalFocus(ref,enabled,onClose,includeSelector=null){
   const panel=ref.current;if(!enabled||!panel)return;
   const previous=document.activeElement,hidden=[];
   returnFocus.current=previous;
+  const allowedNodes=()=>{
+   const raw=typeof allowedRef.current==='function'?allowedRef.current():allowedRef.current;
+   if(!Array.isArray(raw))return [];
+   return raw.map(item=>item&&'current' in item?item.current:item).filter(node=>node&&node.isConnected!==false&&!node.closest?.('[inert],[hidden]'));
+  };
   const included=includeSelector?[...document.querySelectorAll(includeSelector)]:[];
   const hide=sibling=>{
-   if(included.includes(sibling))return;
-   if(included.some(node=>sibling.contains(node))){for(const child of sibling.children)hide(child);return}
+   const protectedNodes=[...included,...allowedNodes()];
+   if(protectedNodes.includes(sibling))return;
+   if(protectedNodes.some(node=>sibling.contains(node))){for(const child of sibling.children)hide(child);return}
    hidden.push(holdInert(sibling));
   };
   let branch=panel;
@@ -106,7 +113,9 @@ export function useModalFocus(ref,enabled,onClose,includeSelector=null){
    for(const sibling of branch.parentElement.children){if(sibling===branch||sibling.tagName==='STYLE'||sibling.matches('.a-navigation-scrim,.a-details-scrim,.a-toolbar-scrim'))continue;hide(sibling)}
    branch=branch.parentElement;
   }
-  const candidates=()=>[...included,...panel.querySelectorAll('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,a[href],[tabindex="0"]')].filter(el=>el.tabIndex!==-1&&el.getClientRects().length&&!el.closest('[inert]'));
+  const focusSelector='button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,a[href],[tabindex="0"]';
+  const visibleFocusables=nodes=>nodes.filter(el=>el.tabIndex!==-1&&el.getClientRects().length&&!el.closest('[inert],[hidden]'));
+  const candidates=()=>visibleFocusables([...included,...panel.querySelectorAll(focusSelector)]);
   candidates().find(node=>panel.contains(node))?.focus({preventScroll:true});
   const key=event=>{
    if(event.defaultPrevented||panel.closest('[inert]'))return;
@@ -116,7 +125,11 @@ export function useModalFocus(ref,enabled,onClose,includeSelector=null){
    if(nested&&nested!==panel)return;
    if(event.key==='Escape'){event.preventDefault();close.current();return}
    if(event.key!=='Tab')return;
-   const list=candidates(),first=list[0],last=list.at(-1);
+   const activePopover=allowedNodes().find(node=>node.contains?.(document.activeElement));
+   const list=activePopover
+    ?visibleFocusables([...activePopover.querySelectorAll(focusSelector)])
+    :candidates();
+   const first=list[0],last=list.at(-1);
    if(!first){event.preventDefault();return}
    if(event.shiftKey&&(document.activeElement===first||!list.includes(document.activeElement))){event.preventDefault();last.focus()}
    else if(!event.shiftKey&&(document.activeElement===last||!list.includes(document.activeElement))){event.preventDefault();first.focus()}

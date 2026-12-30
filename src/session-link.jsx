@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
-import { Check, ExternalLink, Link2 } from 'lucide-react';
+import { Check, Link2 } from 'lucide-react';
 import { writeClipboardText } from './clipboard-copy.js';
 import {
  SessionLinkContext,
@@ -32,8 +32,6 @@ export function SessionLink({
  machine,
  label = 'Session link',
  compact = false,
- showOpen = false,
- onOpen,
  className = '',
 }) {
  const ctx = useContext(SessionLinkContext);
@@ -86,17 +84,6 @@ export function SessionLink({
   }
  }
 
- const handleOpen = () => {
-  if (onOpen) {
-   onOpen(uri);
-   return;
-  }
-  const targetId = session?.id || sessionId;
-  if (targetId && ctx?.act) {
-   ctx.act('session.select', { id: targetId });
-  }
- };
-
  if (compact) {
   return (
    <div className={`a-session-link is-compact ${className}`.trim()} data-session-link={uri}>
@@ -104,7 +91,6 @@ export function SessionLink({
      <code
       className="a-session-link-code"
       tabIndex={0}
-      aria-label={`${label}: ${uri}`}
       onClick={event => selectElementContents(event.currentTarget)}
       onFocus={event => selectElementContents(event.currentTarget)}
      >
@@ -119,17 +105,6 @@ export function SessionLink({
      >
       {copied ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}
      </button>
-     {showOpen && (
-      <button
-       type="button"
-       className="a-icon a-session-link-open"
-       aria-label="Open session"
-       title="Open session"
-       onClick={handleOpen}
-      >
-       <ExternalLink aria-hidden="true" />
-      </button>
-     )}
     </div>
     {status && <small className="a-session-link-status" role="status" aria-live="polite">{status}</small>}
    </div>
@@ -150,17 +125,6 @@ export function SessionLink({
      >
       {copied ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}
      </button>
-     {showOpen && (
-      <button
-       type="button"
-       className="a-icon a-session-link-open"
-       aria-label="Open session"
-       title="Open session"
-       onClick={handleOpen}
-      >
-       <ExternalLink aria-hidden="true" />
-      </button>
-     )}
     </span>
    </div>
    <code
