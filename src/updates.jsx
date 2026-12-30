@@ -36,7 +36,7 @@ export function desktopUpdateNotice(nativeUpdates,nativeLocal,deviceName,pending
    message:`Starting desktop app update${target}\u2026`,
   };
  }
- if(pendingAction==='update-check'||lines.some(line=>/\b(?:checking\s+(?:app|desktop(?:\s+app)?)\s+updates?|reading\s+this\s+installation['\u2019]s\s+update\s+channel)\b/i.test(line))){
+ if(pendingAction==='update-check'){
   return {
    ready:false,
    working:true,
@@ -288,7 +288,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
    setQuickDiagNotice('Open Advanced details below to copy or save diagnostics.');
   }
  }
- const nativeChecking=!!(native&&(native.pending==='update-check'||native.pending==='update-check-silent'||(nativeLocal&&/\b(?:checking\s+(?:app|amplifier|the\s+service['’]s\s+current)\s+update|reading\s+this\s+installation['’]s\s+update\s+channel)/i.test(String(nativeUpdates?.summary||'')))));
+ const nativeChecking=!!(native&&native.pending==='update-check');
  const controlsBusy=busy||overview.busy||localAction!==''||nativeChecking,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(application.detail||'App updates are unavailable for this installation.'):'';
  const canRefreshQueued=!!updates.pendingApp&&!updates.pendingApp.featureSelection&&!updates.pendingRestart&&!replacement&&!busy;
  const canRefreshRunner=overview.runnerOnlyPending&&!replacement&&!busy;
