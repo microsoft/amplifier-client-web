@@ -7,7 +7,7 @@ import {createServer} from 'vite';
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 test.after(()=>vite.close());
 
-const {ContextLimits}=await vite.ssrLoadModule('/src/context-inspector.jsx');
+const {ContextLimits,maintenanceSummary,fmtDelta,computeCapacity}=await vite.ssrLoadModule('/src/context-inspector.jsx');
 const {detectFormat,FormattedBody,FORMAT_AUTO_RAW_LIMIT}=await vite.ssrLoadModule('/src/context-inspector-format.jsx');
 
 test('identical missing preflight causes are grouped with every field name',()=>{
@@ -47,24 +47,77 @@ test('compact reasonCode and human-friendly source labels render cleanly without
  assert.doesNotMatch(html,/provider_budget|provider_count|Configured budget|Compaction threshold/);
 });
 
-test('format detection identifies tool envelopes, JSON, tool schemas, markdown, and redacted invalid JSON',()=>{
- const env=detectFormat({category:'conversation',label:'Tool · bash'},JSON.stringify({error:null,output:{returncode:0,stdout:'line1\nline2',stderr:''}}));
- assert.equal(env.kind,'tool_envelope');
- const envHtml=renderToStaticMarkup(React.createElement(FormattedBody,{item:{category:'conversation'},text:'',detected:env,rawMode:false}));
- assert.match(envHtml,/Exit code/);assert.match(envHtml,/line1\nline2/);
+test('maintenanceSummary matches backend context_maintenance contract',()=>{
+ assert.deepEqual(maintenanceSummary({status:'observed',maintenance:{active:{phase:'generating'}}}),{tone:'warn',text:'Compacting (generating)'});
+ assert.deepEqual(maintenanceSummary({status:'observed',maintenance:{lastAttempt:{outcome:'failed'}}}),{tone:'warn',text:'Last compaction failed'});
+ assert.deepEqual(maintenanceSummary({status:'observed',maintenance:{lastAttempt:{outcome:'installed',checkpointPublished:true}}}),{tone:'ok',text:'Checkpoint active · idle'});
+ assert.deepEqual(maintenanceSummary({status:'observed',maintenance:{lastAdmission:{accepted:false,reason:'not_requested'}}}),{tone:'ok',text:'Idle'});
+ assert.deepEqual(maintenanceSummary({status:'unavailable',reason:'inspection_timeout'}),{tone:'warn',text:'Status timed out'});
+ assert.deepEqual(maintenanceSummary({status:'unavailable',reason:'unsupported'}),{tone:'muted',text:'Unsupported'});
+ assert.deepEqual(maintenanceSummary({status:'unavailable',reason:'no_ready_worker'}),{tone:'muted',text:'Worker inactive'});
+});
+
+test('signed request deltas format positive, zero, and negative compaction reductions',()=>{
+ assert.equal(fmtDelta(453),'+453');
+ assert.equal(fmtDelta(0),'+0');
+ assert.equal(fmtDelta(-124500),'−124,500');
+ assert.equal(fmtDelta(null),null);
+});
+
+test('computeCapacity handles independent output reserve, allowance tick, and unknown window',()=>{
+ const gemini=computeCapacity({limits:{modelWindow:1048576,requestInputAllowance:983040,reservedOutput:65536},usage:{grossInputTokens:559899}});
+ assert.equal(gemini.showAllowanceTick,false);
+ assert.equal(gemini.remaining,423141);
+
+ const openai=computeCapacity({limits:{modelWindow:1050000,requestInputAllowance:267904,reservedOutput:128000},usage:{grossInputTokens:248120}});
+ assert.equal(openai.showAllowanceTick,true);
+ assert.equal(openai.allowanceRemaining,19784);
+
+ const anthropic=computeCapacity({limits:{modelWindow:null,requestInputAllowance:1000000,reservedOutput:128000},budget:{input_limit_independent_of_output:true},usage:{grossInputTokens:159765}});
+ assert.equal(anthropic.knownWindow,false);
+ assert.equal(anthropic.knownAllowance,true);
+ assert.equal(anthropic.independentReserve,true);
+ assert.equal(anthropic.allowanceRemaining,840235);
+});
+
+test('format detection handles tool envelopes accurately without false OK or dropped non-string content',()=>{
+ const failed=detectFormat({category:'conversation',label:'Tool · bash'},JSON.stringify({error:null,success:false,output:{returncode:2,content:[{type:'text',text:'kept'}]}}));
+ assert.equal(failed.kind,'tool_envelope');
+ const failHtml=renderToStaticMarkup(React.createElement(FormattedBody,{text:'',detected:failed,rawMode:false}));
+ assert.match(failHtml,/Exit code/);assert.match(failHtml,/Failed/);assert.doesNotMatch(failHtml,/Status.*OK/);assert.match(failHtml,/kept/);
+ // Exactly one Captured text landmark even with nested structured fields.
+ assert.equal(failHtml.match(/aria-label="Captured text"/g)?.length,1);
+
+ const strOut=detectFormat({category:'conversation',label:'Tool · bash'},JSON.stringify({error:null,success:true,output:'line1\nline2'}));
+ assert.equal(strOut.kind,'tool_envelope');
+ const strHtml=renderToStaticMarkup(React.createElement(FormattedBody,{text:'',detected:strOut,rawMode:false}));
+ assert.match(strHtml,/line1\nline2/);assert.match(strHtml,/OK/);
+});
+
+test('format detection avoids Markdown misfires on partial pages, tool outputs, redacted JSON, and deep JSON',()=>{
+ const partial=detectFormat({category:'conversation',label:'Tool 5'},'{"output": "__init__ **bold**"}',{partialPage:true});
+ assert.equal(partial.kind,'text');
+
+ const toolText=detectFormat({category:'conversation',label:'Tool · read_file'},'# python comment\n- list item\n__init__');
+ assert.equal(toolText.kind,'text');
 
  const brokenRedacted=detectFormat({category:'conversation',label:'Tool · bash'},'{"token": [REDACTED]}');
  assert.equal(brokenRedacted.kind,'text');
 
- const toolDef=detectFormat({category:'tooldefs',label:'Tool · delegate'},'Run a sub-agent.\n{"type":"object","properties":{"instruction":{"type":"string"}}}');
+ // Deeply nested JSON falls back cleanly to raw text.
+ let deep='1';for(let i=0;i<24;i++)deep=`{"a":${deep}}`;
+ assert.equal(detectFormat({category:'conversation',label:'Tool · bash'},deep).kind,'text');
+
+ // Tool def splits on lastIndexOf('\n{') so braces inside description do not break it.
+ const toolDef=detectFormat({category:'tooldefs',label:'Tool · delegate'},'Example:\n{not json}\nRun a sub-agent.\n{"type":"object","properties":{"instruction":{"type":"string"}}}');
  assert.equal(toolDef.kind,'tool_def');
- assert.equal(toolDef.description,'Run a sub-agent.');
+ const defHtml=renderToStaticMarkup(React.createElement(FormattedBody,{text:'',detected:toolDef,rawMode:false}));
+ assert.equal(defHtml.match(/aria-label="Captured text"/g)?.length,1);
 
- const md=detectFormat({category:'instructions',label:'AGENTS.md'},'# Rules\n\nKeep `<system-reminder source="x">` literal.');
+ // Markdown preserves XML tags literally and auto-raws above 30k.
+ const md=detectFormat({category:'instructions',label:'AGENTS.md'},'# Rules\n\n<system-reminder source="x">hi</system-reminder>');
  assert.equal(md.kind,'markdown');
- const mdHtml=renderToStaticMarkup(React.createElement(FormattedBody,{item:{category:'instructions'},text:'# Rules\n\n<system-reminder source="x">hi</system-reminder>',detected:md,rawMode:false}));
+ const mdHtml=renderToStaticMarkup(React.createElement(FormattedBody,{text:'# Rules\n\n<system-reminder source="x">hi</system-reminder>',detected:md,rawMode:false}));
  assert.match(mdHtml,/&lt;system-reminder source=&quot;x&quot;&gt;/);
-
- const huge=detectFormat({category:'instructions',label:'big.md'},'# Big\n'+'a'.repeat(FORMAT_AUTO_RAW_LIMIT+10));
- assert.equal(huge.autoRaw,true);
+ assert.equal(detectFormat({category:'instructions',label:'big.md'},'# Big\n'+'a'.repeat(FORMAT_AUTO_RAW_LIMIT+10)).autoRaw,true);
 });

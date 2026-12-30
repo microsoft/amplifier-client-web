@@ -6,6 +6,7 @@ import {CanvasDetailsButton} from './canvas-controls';
 import {detectFormat,FormattedBody} from './context-inspector-format';
 import './context-inspector.css';
 
+const LEGACY_PAGE_SIZE=6000;
 const colors={
  instructions:'#7c5fd4',
  tooldefs:'#b85090',
@@ -31,21 +32,14 @@ const REASON_CODES={
  captured_reserve:'Captured output reservation.',
  no_output_reserve:'No output reservation was reported by preflight or set on the host request. A model output maximum is not a reservation.',
  mounted_context_budget:'Mounted context configuration at capture.',
- automatic_context_policy:'Automatic boundary compaction policy; no fixed token limit configured.',
  mounted_compaction_threshold:'Configured budget × configured summarize trigger at capture.',
- automatic_compaction_threshold:'No fixed compaction threshold exposed at capture; context policy is automatic.',
  preflight_count:'Existing preflight count, separate from final reported usage.',
  no_count_receipt:'The provider decision did not contain a provider-count receipt.',
  provider_fit_decision:'Existing provider fit decision, not the local text heuristic.',
- captured:'The provider budget decision did not report this field.',
  not_reported:'The provider returned no usable budget decision for this input.',
- binding_bounded:'Preflight was observed, but request fingerprinting exceeded its observation allowance.',
- binding_unsupported:'Preflight was observed, but request options contained an unsupported representation.',
  request_changed:'The request or options changed after preflight; that count is not evidence for this captured request.',
  not_captured:'No preflight observation was retained for this request.',
- unmatched_preflight:'Preflight was observed, but no candidate matched this dispatch.',
  unsupported:'This mounted provider does not support preflight budget decisions.',
- ambiguous:'More than one identical preflight candidate was retained; no unique association was proven.',
  ticket_unavailable:'The fitted-owner ticket became unavailable or was superseded.',
 };
 const UNAVAILABLE_CODES={
@@ -64,6 +58,7 @@ const UNAVAILABLE_CODES={
 
 const numeric=value=>Number.isFinite(value)&&value>=0;
 const fmt=value=>numeric(value)?value.toLocaleString():'Unavailable';
+export const fmtDelta=value=>Number.isFinite(value)?`${value>=0?'+':'−'}${Math.abs(value).toLocaleString()}`:null;
 const plural=(count,one,many=one+'s')=>`${fmt(count)} ${count===1?one:many}`;
 const percent=(part,total)=>numeric(part)&&total>0?`${(100*part/total).toFixed(1)}%`:'Unavailable';
 const sourceName=item=>{
@@ -79,17 +74,62 @@ const evidenceText=(call,key,value)=>{
  if(ev?.reasonCode&&REASON_CODES[ev.reasonCode])return REASON_CODES[ev.reasonCode];
  return numeric(value)?'Captured with this request.':'Not captured for this request; current settings are not historical evidence.';
 };
-const maintenanceSummary=info=>{
+
+export function maintenanceSummary(info){
  if(!info)return null;
- if(info.status==='unavailable')return {tone:'muted',text:'Worker inactive'};
- if(info.status==='inspection_timeout')return {tone:'warn',text:'Status timed out'};
- if(info.status==='unsupported')return {tone:'muted',text:'Unsupported'};
+ if(info.status==='unavailable'){
+  const reason=info.reason;
+  if(reason==='inspection_timeout')return {tone:'warn',text:'Status timed out'};
+  if(reason==='unsupported')return {tone:'muted',text:'Unsupported'};
+  if(reason==='not_reported')return {tone:'muted',text:'Not reported'};
+  if(reason==='no_ready_worker'||reason==='not_mounted'||reason==='worker_changed')return {tone:'muted',text:'Worker inactive'};
+  return {tone:'muted',text:'Unavailable'};
+ }
+ if(info.status!=='observed')return null;
  const m=info.maintenance||{};
- if(m.activeAttempt)return {tone:'warn',text:`Compacting (${m.activeAttempt.phase||'running'})`};
- if(m.lastCompleted?.outcome==='failed')return {tone:'warn',text:'Last compaction failed'};
- if(m.lastCompleted?.checkpointPublished)return {tone:'ok',text:'Checkpoint active · idle'};
+ if(m.active){
+  const phase=m.active.phase;
+  return {tone:'warn',text:phase?`Compacting (${phase})`:'Compacting'};
+ }
+ const last=m.lastAttempt;
+ if(last){
+  if(last.outcome==='failed')return {tone:'warn',text:'Last compaction failed'};
+  if(last.checkpointPublished)return {tone:'ok',text:'Checkpoint active · idle'};
+  if(last.checkpointSaved)return {tone:'ok',text:'Checkpoint saved · idle'};
+ }
  return {tone:'ok',text:'Idle'};
-};
+}
+
+export function computeCapacity(call){
+ const limits=call?.limits||{},budget=call?.budget||{},usage=call?.usage||{};
+ const input=usage.grossInputTokens??usage.inputTokens;
+ const cached=numeric(usage.cacheReadTokens)?usage.cacheReadTokens:null;
+ const window=limits.modelWindow,allowance=limits.requestInputAllowance,reserve=limits.reservedOutput;
+ const independentReserve=budget.input_limit_independent_of_output===true;
+ const knownWindow=numeric(window)&&window>0;
+ const knownAllowance=numeric(allowance)&&allowance>0;
+ const hasInput=numeric(input);
+ const remaining=knownWindow&&hasInput?(independentReserve?window-input:numeric(reserve)?window-input-reserve:null):null;
+ const allowanceRemaining=knownAllowance&&hasInput?allowance-input:null;
+ const capacityBalance=remaining==null?'remaining unknown':remaining<0?`${fmt(-remaining)} over window`:`${fmt(remaining)} remaining`;
+ const effectiveWindowHeadroom=knownWindow?window-(independentReserve?0:(numeric(reserve)?reserve:0)):null;
+ const showAllowanceTick=knownWindow&&knownAllowance&&effectiveWindowHeadroom>0&&allowance<effectiveWindowHeadroom;
+ return {input,cached,window,allowance,reserve,independentReserve,knownWindow,knownAllowance,hasInput,remaining,allowanceRemaining,capacityBalance,showAllowanceTick};
+}
+
+function CapacityTrack({denom,input,cached,reserve,showReserve,allowanceTick,ariaLabel}){
+ const cachedW=cached>0?Math.min(100,100*Math.min(cached,input)/denom):0;
+ const uncachedW=Math.min(100-cachedW,100*Math.max(0,input-(cached||0))/denom);
+ const reserveW=showReserve&&numeric(reserve)?Math.max(0,Math.min(100-cachedW-uncachedW,100*reserve/denom)):0;
+ return <div className="a-context-capacity-track" role="img" aria-label={ariaLabel}>
+  <span className="a-context-capacity-inner">
+   {cachedW>0&&<i className="is-cached" style={{width:`${cachedW}%`}} title={`Cached input: ${fmt(cached)} (${percent(cached,input)})`}/>}
+   {uncachedW>0&&<i className="is-uncached" style={{width:`${uncachedW}%`}} title={`Uncached input: ${fmt(Math.max(0,input-(cached||0)))}`}/>}
+   {reserveW>0&&<b style={{width:`${reserveW}%`}} title={`Output reserve: ${fmt(reserve)}`}/>}
+  </span>
+  {allowanceTick!=null&&<span className="a-context-allowance-tick" style={{left:`${Math.min(100,100*allowanceTick/denom)}%`}} title={`Effective input allowance: ${fmt(allowanceTick)} (${percent(input,allowanceTick)} used)`}/>}
+ </div>;
+}
 
 export function ContextLimits({call}){
  const limits=call.limits||{},budget=call.budget||{},groups=new Map();
@@ -105,8 +145,6 @@ export function ContextLimits({call}){
  ];
  for(const [field,name,value] of fields){
   const evidence=call.limitEvidence?.[field];
-  // Hide retired legacy fields only when the new backend explicitly omitted them
-  // (limits object present with other limits, and neither value nor evidence for these legacy keys).
   const isLegacyUnset=(field==='configuredContextBudget'||field==='compactionThreshold')
    &&value==null&&evidence==null&&call.limitEvidence!=null&&Object.keys(call.limitEvidence).length>0;
   if(isLegacyUnset)continue;
@@ -138,10 +176,10 @@ export function ContextInspector({session,act,open}){
  const [view,setView]=useState('explorer'); // 'explorer' | 'diagnostics'
  const [category,setCategory]=useState(null),[query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[sortBy,setSortBy]=useState('size');
  const [selected,setSelected]=useState(null),[body,setBody]=useState(null),[bodyBusy,setBodyBusy]=useState(false),[bodyError,setBodyError]=useState('');
- const [rawOverride,setRawOverride]=useState(null); // null = auto, true = raw, false = formatted
+ const [rawOverride,setRawOverride]=useState(null);
  const [maintenance,setMaintenance]=useState(null);
  const [summaryExpanded,setSummaryExpanded]=useState(false),[measureExpanded,setMeasureExpanded]=useState(false),summaryId=useId(),measureId=useId();
- const requestEpoch=useRef(0),requestPending=useRef(false),bodyEpoch=useRef(0),readerTitle=useRef(null),reader=useRef(null),itemList=useRef(null),search=useRef(null),initial=useRef(selections.get(session.id)),pageOffset=useRef(0),returnItem=useRef(null),pageSizeRef=useRef(6000);
+ const requestEpoch=useRef(0),requestPending=useRef(false),bodyEpoch=useRef(0),maintEpoch=useRef(0),readerTitle=useRef(null),reader=useRef(null),itemList=useRef(null),search=useRef(null),pageOffset=useRef(0),returnItem=useRef(null);
 
  const read=async args=>{
   const response=await act('context.inspect',{sessionId:session.id,...args});
@@ -151,11 +189,12 @@ export function ContextInspector({session,act,open}){
  };
 
  const loadMaintenance=()=>{
-  let alive=true;
-  act('context.maintenance.status',{sessionId:session.id}).then(res=>{
-   if(alive&&res?.accepted!==false&&res?.result)setMaintenance(res.result);
-  }).catch(()=>{});
-  return()=>{alive=false};
+  const epoch=++maintEpoch.current;
+  Promise.resolve(act('context.maintenance.status',{sessionId:session.id},{feedback:false,presentation:true})).then(res=>{
+   if(epoch!==maintEpoch.current)return;
+   if(res?.accepted!==false&&res?.result)setMaintenance(res.result);
+   else setMaintenance(null);
+  }).catch(()=>{if(epoch===maintEpoch.current)setMaintenance(null)});
  };
 
  const select=async(item,offset=0,exactCallId)=>{
@@ -164,27 +203,22 @@ export function ContextInspector({session,act,open}){
   if(!item.bodyAvailable){setBodyBusy(false);return}
   try{
    const next=await read({callId,itemId:item.id,offset});
-   if(epoch===bodyEpoch.current){
-    if(numeric(next.endOffset)&&numeric(next.offset)&&next.endOffset>next.offset&&next.nextOffset!=null){
-     pageSizeRef.current=next.endOffset-next.offset;
-    }
-    setBody(next);
-    readerTitle.current?.focus({preventScroll:true});
-   }
+   if(epoch===bodyEpoch.current){setBody(next);readerTitle.current?.focus({preventScroll:true})}
   }
   catch(err){if(epoch===bodyEpoch.current)setBodyError(err.message)}
   finally{if(epoch===bodyEpoch.current)setBodyBusy(false)}
  };
 
- const refresh=async(callId,restore)=>{
-  if(requestPending.current)return;requestPending.current=true;
+ const refresh=async(callId,restore,{force=false}={})=>{
+  if(requestPending.current&&!force)return;
+  requestPending.current=true;
   const epoch=++requestEpoch.current;++bodyEpoch.current;setBusy(true);setError('');setBodyBusy(false);
   try{
    const next=await read(callId?{callId}:{});
    if(epoch!==requestEpoch.current)return;
    setResult(next);setSelected(null);setBody(null);setBodyError('');setRawOverride(null);
    setCategory(restore?.category||null);setQuery(restore?.query||'');setFilter('all');
-   if(restore?.view==='diagnostics')setView('diagnostics');
+   setView(restore?.view==='diagnostics'?'diagnostics':'explorer');
    pageOffset.current=0;
    if(restore?.itemId!=null){
     const item=next.items?.find(i=>i.id===restore.itemId);
@@ -196,9 +230,12 @@ export function ContextInspector({session,act,open}){
  };
 
  useEffect(()=>{
-  refresh(initial.current?.callId,initial.current);
-  const cancelMaint=loadMaintenance();
-  return()=>{++requestEpoch.current;++bodyEpoch.current;cancelMaint()};
+  requestPending.current=false;
+  setResult(null);setSelected(null);setBody(null);setError('');setBodyError('');setRawOverride(null);setMaintenance(null);setSummaryExpanded(false);setMeasureExpanded(false);
+  const saved=selections.get(session.id);
+  refresh(saved?.callId,saved,{force:true});
+  loadMaintenance();
+  return()=>{++requestEpoch.current;++bodyEpoch.current;++maintEpoch.current;requestPending.current=false};
  },[session.id]);
 
  useEffect(()=>{
@@ -222,15 +259,16 @@ export function ContextInspector({session,act,open}){
   });
  };
 
- const manifest=result?.manifest||{},call=result?.selected,limits=call?.limits||{},budget=call?.budget||{},usage=call?.usage||{};
+ const manifest=result?.manifest||{},call=result?.selected,usage=call?.usage||{};
  const total=manifest.estimatedTextTokens,categories=manifest.categories||[],items=result?.items||[];
  const omittedStats=manifest.omittedStats||null;
  const omittedTokens=numeric(omittedStats?.tokens)?omittedStats.tokens:0;
  const barTotal=(numeric(total)?total:0)+omittedTokens;
  const group=categories.find(c=>c.id===category),itemGroup=categories.find(c=>c.id===selected?.category);
 
- const redactedCount=useMemo(()=>items.filter(i=>i.redacted).length,[items]);
- const unsizedCount=useMemo(()=>items.filter(i=>!numeric(i.tokens)).length,[items]);
+ const redactedCount=items.filter(i=>i.redacted).length;
+ const unsizedCount=items.filter(i=>!numeric(i.tokens)).length;
+ const showingItemList=!!(category||query||filter!=='all');
 
  const shown=useMemo(()=>{
   const q=query.trim().toLowerCase();
@@ -241,50 +279,33 @@ export function ContextInspector({session,act,open}){
    if(q&&!`${i.label||''} ${i.sourceLabel||''} ${i.toolName||''}`.toLowerCase().includes(q))return false;
    return true;
   });
-  if(sortBy==='size')return [...filtered].sort((a,b)=>(numeric(b.tokens)?b.tokens:-1)-(numeric(a.tokens)?a.tokens:-1));
-  return filtered;
+  return sortBy==='size'?[...filtered].sort((a,b)=>(numeric(b.tokens)?b.tokens:-1)-(numeric(a.tokens)?a.tokens:-1)):filtered;
  },[items,category,filter,query,sortBy]);
 
  const topConsumers=useMemo(()=>[...items].filter(i=>numeric(i.tokens)&&i.tokens>0).sort((a,b)=>b.tokens-a.tokens).slice(0,5),[items]);
- const maxShownTokens=useMemo(()=>Math.max(1,...shown.map(i=>numeric(i.tokens)?i.tokens:0)),[shown]);
- const maxCatTokens=useMemo(()=>Math.max(1,...categories.map(c=>numeric(c.tokens)?c.tokens:0)),[categories]);
+ const maxShownTokens=Math.max(1,...shown.map(i=>numeric(i.tokens)?i.tokens:0));
+ const maxCatTokens=Math.max(1,...categories.map(c=>numeric(c.tokens)?c.tokens:0));
 
- // Capacity metrics
- const input=usage.grossInputTokens??usage.inputTokens;
- const cached=numeric(usage.cacheReadTokens)?usage.cacheReadTokens:null;
- const window=limits.modelWindow,allowance=limits.requestInputAllowance,reserve=limits.reservedOutput;
- const independentReserve=budget.input_limit_independent_of_output===true;
- const knownWindow=numeric(window)&&window>0;
- const knownAllowance=numeric(allowance)&&allowance>0;
- // Show allowance utilization bar honestly when modelWindow is unknown but allowance is known.
- const barDenom=knownWindow?window:knownAllowance?allowance:null;
- const usingAllowanceBar=!knownWindow&&knownAllowance;
- const remaining=knownWindow&&numeric(input)?(independentReserve?window-input:numeric(reserve)?window-input-reserve:null):null;
- const allowanceRemaining=usingAllowanceBar&&numeric(input)?allowance-input:null;
- const capacityBalance=remaining==null?'remaining unknown':remaining<0?`${fmt(-remaining)} over window`:`${fmt(remaining)} remaining`;
- // Show a vertical allowance tick ONLY when allowance is genuinely lower than (window - effective reserve).
- const effectiveWindowHeadroom=knownWindow?window-(independentReserve?0:(numeric(reserve)?reserve:0)):null;
- const showAllowanceTick=knownWindow&&knownAllowance&&effectiveWindowHeadroom>0&&allowance<effectiveWindowHeadroom;
-
- // Previous request delta in the retained ring (requests are newest-first)
+ const cap=computeCapacity(call);
  const reqs=result?.requests||[];
  const callIndex=call?reqs.findIndex(r=>r.callId===call.callId):-1;
  const prevReq=callIndex>=0&&callIndex+1<reqs.length?reqs[callIndex+1]:null;
  const prevInput=prevReq?(prevReq.usage?.grossInputTokens??prevReq.usage?.inputTokens):null;
- const deltaInput=numeric(input)&&numeric(prevInput)?input-prevInput:null;
+ const deltaInput=cap.hasInput&&numeric(prevInput)?cap.input-prevInput:null;
 
- // Format detection for selected item body
- const detected=useMemo(()=>detectFormat(selected,body?.text),[selected,body?.text]);
+ const partialPage=!!(body&&(body.offset>0||body.nextOffset!=null));
+ const detected=useMemo(()=>detectFormat(selected,body?.text,{partialPage}),[selected,body?.text,partialPage]);
  const rawMode=rawOverride===null?detected.autoRaw:rawOverride;
  const canToggleRaw=body?.text!=null&&detected.kind!=='text';
 
  const maintBadge=maintenanceSummary(maintenance);
  const boundaryText=result?.boundary?(result.boundary.endsWith('.')?result.boundary:`${result.boundary}.`):'';
- const summaryBrief=`${numeric(input)?`${fmt(input)} input`:'Input unknown'} · ${knownWindow?`${fmt(window)} window`:knownAllowance?`${fmt(allowance)} allowance`:'window unknown'}`;
+ const summaryBrief=`${cap.hasInput?`${fmt(cap.input)} input`:'Input unknown'} · ${cap.knownWindow?`${fmt(cap.window)} window`:cap.knownAllowance?`${fmt(cap.allowance)} allowance`:'window unknown'}`;
+ const shareNoun=omittedTokens>0?'of measured text':'of known text';
 
  return <div className="a-context-inspector" data-selected-call={call?.callId||''} data-reading={!!selected&&view==='explorer'} data-view={view} onKeyDown={event=>{if(event.key==='/'&&!['INPUT','TEXTAREA'].includes(event.target.tagName)){event.preventDefault();if(view==='diagnostics'){setView('explorer');requestAnimationFrame(()=>search.current?.focus())}else if(selected&&event.currentTarget.clientWidth<650){back();requestAnimationFrame(()=>search.current?.focus())}else search.current?.focus()}}}>
   <div className="a-context-summary" data-expanded={summaryExpanded}>
-   {selected&&view==='explorer'&&<button type="button" className="a-context-summary-toggle" aria-label={summaryExpanded?'Collapse request summary':'Expand request summary'} aria-describedby={`${summaryId}-brief`} aria-expanded={summaryExpanded} aria-controls={summaryId} onClick={()=>setSummaryExpanded(v=>!v)}><span id={`${summaryId}-brief`}>{summaryBrief}</span>{summaryExpanded?<ChevronUp aria-hidden="true"/>:<ChevronDown aria-hidden="true"/>}</button>}
+   {call&&view==='explorer'&&<button type="button" className="a-context-summary-toggle" aria-label={summaryExpanded?'Collapse request summary':'Expand request summary'} aria-describedby={`${summaryId}-brief`} aria-expanded={summaryExpanded} aria-controls={summaryId} onClick={()=>setSummaryExpanded(v=>!v)}><span id={`${summaryId}-brief`}>{summaryBrief}</span>{summaryExpanded?<ChevronUp aria-hidden="true"/>:<ChevronDown aria-hidden="true"/>}</button>}
    <div id={summaryId} className="a-context-summary-full">
     <header className="a-context-top">
      <label className="a-context-request">
@@ -294,14 +315,14 @@ export function ContextInspector({session,act,open}){
        {reqs.map((r,idx)=>{
         const rIn=r.usage?.grossInputTokens??r.usage?.inputTokens;
         const pIn=idx+1<reqs.length?(reqs[idx+1].usage?.grossInputTokens??reqs[idx+1].usage?.inputTokens):null;
-        const d=numeric(rIn)&&numeric(pIn)?rIn-pIn:null;
-        return <option value={r.callId} key={r.callId}>{new Date(r.startedAt*1000).toLocaleTimeString()} · {r.phase} · {r.model||'unknown model'}{numeric(rIn)?` · ${fmt(rIn)} in`:''}{d!=null?` (${d>=0?'+':''}${fmt(d)})`:''}</option>;
+        const d=numeric(rIn)&&numeric(pIn)?fmtDelta(rIn-pIn):null;
+        return <option value={r.callId} key={r.callId}>{new Date(r.startedAt*1000).toLocaleTimeString()} · {r.phase} · {r.model||'unknown model'}{numeric(rIn)?` · ${fmt(rIn)} in`:''}{d?` (${d})`:''}</option>;
        })}
       </select>
      </label>
-     {call&&<div className="a-context-view-tabs" role="tablist" aria-label="Inspector view">
-      <button type="button" role="tab" aria-selected={view==='explorer'} className={view==='explorer'?'is-active':''} onClick={()=>setView('explorer')}>Explorer</button>
-      <button type="button" role="tab" aria-selected={view==='diagnostics'} className={view==='diagnostics'?'is-active':''} onClick={()=>setView('diagnostics')}>Limits &amp; diagnostics</button>
+     {call&&<div className="a-context-view-tabs" role="group" aria-label="Inspector view">
+      <button type="button" aria-pressed={view==='explorer'} className={view==='explorer'?'is-active':''} onClick={()=>setView('explorer')}>Explorer</button>
+      <button type="button" aria-pressed={view==='diagnostics'} className={view==='diagnostics'?'is-active':''} onClick={()=>setView('diagnostics')}>Limits &amp; diagnostics</button>
      </div>}
      <button type="button" className="a-icon" aria-label="Refresh" title="Refresh retained observation — no model call" onClick={()=>{refresh();loadMaintenance()}} aria-disabled={busy} aria-busy={busy}><RefreshCw/></button>
      <CanvasDetailsButton/>
@@ -310,46 +331,36 @@ export function ContextInspector({session,act,open}){
     {!result&&busy&&<p role="status">Reading the retained request observation…</p>}
     {call&&<>
      <section className="a-context-capacity" aria-label="Request capacity">
-      <div className="a-context-metric"><strong>{numeric(input)?fmt(input):'Unknown'}</strong><span>input tokens<small>provider reported</small></span></div>
-      <div className="a-context-window" data-window-known={knownWindow}>
-       {knownWindow?<>
+      <div className="a-context-metric"><strong>{cap.hasInput?fmt(cap.input):'Unknown'}</strong><span>input tokens<small>provider reported</small></span></div>
+      <div className="a-context-window" data-window-known={cap.knownWindow}>
+       {cap.knownWindow?<>
         <div className="a-context-window-head">
-         <strong>Model window {fmt(window)}</strong>
-         {numeric(input)&&remaining!=null&&<span className={remaining<0?'is-over':''}>{capacityBalance}</span>}
+         <strong>Model window {fmt(cap.window)}</strong>
+         {cap.hasInput&&cap.remaining!=null&&<span className={cap.remaining<0?'is-over':''}>{cap.capacityBalance}</span>}
         </div>
-        {numeric(input)?<>
-         <div className="a-context-capacity-track" role="img" aria-label={`${fmt(input)} reported input tokens of ${fmt(window)} model window; output reserve ${fmt(reserve)}${independentReserve?' (independent)':''}; ${capacityBalance}`}>
-          <span className="a-context-capacity-inner">
-           {cached>0&&<i className="is-cached" style={{width:`${Math.min(100,100*Math.min(cached,input)/window)}%`}} title={`Cached input: ${fmt(cached)} (${percent(cached,input)})`}/>}
-           <i className="is-uncached" style={{width:`${Math.min(100,100*Math.max(0,input-(cached||0))/window)}%`}} title={`Uncached input: ${fmt(Math.max(0,input-(cached||0)))}`}/>
-           {!independentReserve&&numeric(reserve)&&<b style={{width:`${Math.max(0,Math.min(100-100*input/window,100*reserve/window))}%`}} title={`Output reserve: ${fmt(reserve)}`}/>}
-          </span>
-          {showAllowanceTick&&<span className="a-context-allowance-tick" style={{left:`${Math.min(100,100*allowance/window)}%`}} title={`Effective input allowance: ${fmt(allowance)} (${percent(input,allowance)} used)`}/>}
-         </div>
+        {cap.hasInput?<>
+         <CapacityTrack denom={cap.window} input={cap.input} cached={cap.cached} reserve={cap.reserve} showReserve={!cap.independentReserve} allowanceTick={cap.showAllowanceTick?cap.allowance:null} ariaLabel={`${fmt(cap.input)} reported input tokens of ${fmt(cap.window)} model window; output reserve ${fmt(cap.reserve)}${cap.independentReserve?' (independent)':''}; ${cap.capacityBalance}`}/>
          <small className="a-context-capacity-sub">
-          <span>{percent(input,window)} reported input</span>
-          {cached>0&&<span> · {percent(cached,input)} cached</span>}
-          <span> · reserve {numeric(reserve)?fmt(reserve):'unknown'}{independentReserve?' (independent)':''}</span>
-          {showAllowanceTick&&<span className="is-cap"> · {percent(input,allowance)} of {fmt(allowance)} input allowance</span>}
-          {remaining==null&&<span> · {capacityBalance}</span>}
+          <span>{percent(cap.input,cap.window)} reported input</span>
+          {cap.cached>0&&<span> · {percent(cap.cached,cap.input)} cached</span>}
+          <span> · reserve {numeric(cap.reserve)?fmt(cap.reserve):'unknown'}{cap.independentReserve?' (independent)':''}</span>
+          {cap.showAllowanceTick&&<span className="is-cap"> · {percent(cap.input,cap.allowance)} of {fmt(cap.allowance)} allowance{cap.allowanceRemaining!=null?` (${cap.allowanceRemaining<0?`${fmt(-cap.allowanceRemaining)} over`:`${fmt(cap.allowanceRemaining)} left`})`:''}</span>}
+          {cap.remaining==null&&<span> · {cap.capacityBalance}</span>}
          </small>
         </>:<small>Input usage unavailable. No capacity percentage is inferred.</small>}
-       </>:knownAllowance&&numeric(input)?<>
+       </>:cap.knownAllowance?<>
         <div className="a-context-window-head">
          <strong>Model window unknown</strong>
-         <span>Input allowance {fmt(allowance)}{allowanceRemaining!=null&&` · ${allowanceRemaining<0?`${fmt(-allowanceRemaining)} over allowance`:`${fmt(allowanceRemaining)} remaining`}`}</span>
+         <span>Input allowance {fmt(cap.allowance)}{cap.allowanceRemaining!=null&&` · ${cap.allowanceRemaining<0?`${fmt(-cap.allowanceRemaining)} over allowance`:`${fmt(cap.allowanceRemaining)} remaining`}`}</span>
         </div>
-        <div className="a-context-capacity-track" role="img" aria-label={`Model window unknown; ${fmt(input)} reported input tokens of ${fmt(allowance)} input allowance`}>
-         <span className="a-context-capacity-inner">
-          {cached>0&&<i className="is-cached" style={{width:`${Math.min(100,100*Math.min(cached,input)/allowance)}%`}} title={`Cached input: ${fmt(cached)}`}/>}
-          <i className="is-uncached" style={{width:`${Math.min(100,100*Math.max(0,input-(cached||0))/allowance)}%`}} title={`Uncached input: ${fmt(Math.max(0,input-(cached||0)))}`}/>
-         </span>
-        </div>
-        <small className="a-context-capacity-sub">
-         <span>{percent(input,allowance)} of input allowance</span>
-         {cached>0&&<span> · {percent(cached,input)} cached</span>}
-         <span> · reserve {numeric(reserve)?fmt(reserve):'unknown'}{independentReserve?' (independent)':''}</span>
-        </small>
+        {cap.hasInput?<>
+         <CapacityTrack denom={cap.allowance} input={cap.input} cached={cap.cached} reserve={cap.reserve} showReserve={false} allowanceTick={null} ariaLabel={`Model window unknown; ${fmt(cap.input)} reported input tokens of ${fmt(cap.allowance)} input allowance`}/>
+         <small className="a-context-capacity-sub">
+          <span>{percent(cap.input,cap.allowance)} of input allowance</span>
+          {cap.cached>0&&<span> · {percent(cap.cached,cap.input)} cached</span>}
+          <span> · reserve {numeric(cap.reserve)?fmt(cap.reserve):'unknown'}{cap.independentReserve?' (independent)':''}</span>
+         </small>
+        </>:<small>Input usage unavailable. No capacity percentage is inferred.</small>}
        </>:<>
         <strong>Model window unknown</strong>
         <small>No captured denominator — capacity cannot be calculated.</small>
@@ -358,10 +369,10 @@ export function ContextInspector({session,act,open}){
      </section>
 
      <div className="a-context-kpis" aria-label="Request metrics">
-      {cached>0&&numeric(input)&&input>0&&<span className="a-context-pill is-ok"><small>Cache hit</small> <strong>{percent(cached,input)}</strong></span>}
+      {cap.cached>0&&cap.hasInput&&cap.input>0&&<span className="a-context-pill is-ok"><small>Cache hit</small> <strong>{percent(cap.cached,cap.input)}</strong></span>}
       {numeric(usage.outputTokens)&&<span className="a-context-pill"><small>Output</small> <strong>{fmt(usage.outputTokens)}</strong>{numeric(usage.reasoningTokens)&&usage.reasoningTokens>0&&<small> ({fmt(usage.reasoningTokens)} thinking)</small>}</span>}
       {Number.isFinite(usage.costUsd)&&<span className="a-context-pill"><small>Est. cost</small> <strong>${usage.costUsd<0.01?usage.costUsd.toFixed(4):usage.costUsd.toFixed(3)}</strong></span>}
-      {deltaInput!=null&&<span className="a-context-pill"><small>Δ prev</small> <strong>{deltaInput>=0?'+':''}{fmt(deltaInput)}</strong></span>}
+      {deltaInput!=null&&<span className="a-context-pill"><small>Δ prev</small> <strong>{fmtDelta(deltaInput)}</strong></span>}
       {maintBadge&&<span className={`a-context-pill is-${maintBadge.tone}`} title="Current session compaction status (live, not historical request state)"><small>Current session</small> <strong>{maintBadge.text}</strong></span>}
      </div>
 
@@ -370,12 +381,12 @@ export function ContextInspector({session,act,open}){
        <span><strong>Captured text composition</strong> · ≈ {fmt(total)} estimated text tokens{omittedTokens>0?` (+ ≈ ${fmt(omittedTokens)} omitted)`:''}</span>
        {manifest.bounded&&<span className="a-context-bounded-tag">Bounded capture</span>}
       </div>
-      <div className="a-context-stack" aria-label="Estimated category proportions">
-       {categories.filter(c=>c.tokens>0).map(c=><button type="button" key={c.id} className={category&&category!==c.id?'is-dim':''} title={`${c.label}: approximately ${fmt(c.tokens)} tokens, ${percent(c.tokens,barTotal)} of measured text`} aria-label={`${c.label}: ${percent(c.tokens,barTotal)} of known text`} onClick={()=>choose(category===c.id?null:c.id)} style={{width:`${100*c.tokens/barTotal}%`,backgroundColor:colors[c.id]||'#888'}}/>)}
+      <div className="a-context-stack" aria-hidden="true">
+       {categories.filter(c=>c.tokens>0).map(c=><button type="button" tabIndex={-1} key={c.id} className={category&&category!==c.id?'is-dim':''} title={`${c.label}: approximately ${fmt(c.tokens)} tokens, ${percent(c.tokens,barTotal)} ${shareNoun}`} onClick={()=>choose(category===c.id?null:c.id)} style={{width:`${100*c.tokens/barTotal}%`,backgroundColor:colors[c.id]||'#888'}}/>)}
        {omittedTokens>0&&<span className="a-context-stack-omitted" style={{width:`${100*omittedTokens/barTotal}%`}} title={`Omitted by observation bound: ≈ ${fmt(omittedTokens)} tokens (${omittedStats?.items||0} items)`}/>}
       </div>
       <div className="a-context-legend">
-       {categories.map(c=><button type="button" key={c.id} aria-pressed={category===c.id} onClick={()=>choose(category===c.id?null:c.id)}><i aria-hidden="true" style={{background:colors[c.id]||'#888'}}/><span>{c.label} <small>{c.tokens>0?`${fmt(c.tokens)} · ${percent(c.tokens,barTotal)}`:`${plural(c.items,'item')}`}</small></span></button>)}
+       {categories.map(c=><button type="button" key={c.id} aria-pressed={category===c.id} onClick={()=>choose(category===c.id?null:c.id)}><i aria-hidden="true" style={{background:colors[c.id]||'#888'}}/><span>{c.label} <small>{c.tokens>0?`${fmt(c.tokens)} · ${percent(c.tokens,barTotal)} ${shareNoun}`:`${plural(c.items,'item')}`}</small></span></button>)}
       </div>
      </section>}
     </>}
@@ -385,22 +396,19 @@ export function ContextInspector({session,act,open}){
 
   {result&&!call&&<section className="a-context-empty" role="status"><h3>No completed request observation</h3><p>{result.reason||'This runtime has not retained a completed foreground request. Unknown is not zero; saved history cannot prove what was sent.'}</p>{result.latest&&<p>Latest attempt: {result.latest.phase} · {new Date(result.latest.startedAt*1000).toLocaleString()}</p>}<p>Opening this view does not start a model or enable recording.</p></section>}
 
-  {call&&view==='diagnostics'&&<section className="a-context-diagnostics" role="tabpanel" aria-label="Limits and diagnostics">
+  {call&&view==='diagnostics'&&<section className="a-context-diagnostics" aria-label="Limits and diagnostics">
    <div className="a-context-diag-head">
-    <div>
-     <h3>{call.model||'Unknown model'} · {call.provider||'Unknown provider'} · {call.phase}</h3>
-     <small>{new Date(call.startedAt*1000).toLocaleString()}</small>
-     <CopyDetail label="Call ID" value={call.callId}/>
-    </div>
-    <button type="button" className="a-soft" onClick={()=>setView('explorer')}><ArrowLeft/>Back to Explorer</button>
+    <h3>{call.model||'Unknown model'} · {call.provider||'Unknown provider'} · {call.phase}</h3>
+    <small>{new Date(call.startedAt*1000).toLocaleString()}</small>
+    <CopyDetail label="Call ID" value={call.callId}/>
    </div>
    {result.latest&&result.latest.callId!==call.callId&&<p className="a-context-notice">A newer request is {result.latest.phase}. This view remains bound to the selected request.</p>}
    <h4 className="a-context-diag-section">Window &amp; budget limits (selected request)</h4>
    <ContextLimits call={call}/>
    <h4 className="a-context-diag-section">Usage &amp; cost (selected request)</h4>
    <dl className="a-context-facts">
-    <dt>Reported input (gross)</dt><dd><strong>{fmt(input)}</strong><small>Includes cached input and cache writes when supplied.</small></dd>
-    <dt>Cache read tokens</dt><dd><strong>{cached!=null?fmt(cached):'Not reported'}</strong><small>{cached!=null&&numeric(input)&&input>0?`${percent(cached,input)} cache hit; cached tokens still occupy context.`:'No cache read tokens reported for this request.'}</small></dd>
+    <dt>Reported input (gross)</dt><dd><strong>{fmt(cap.input)}</strong><small>Includes cached input and cache writes when supplied.</small></dd>
+    <dt>Cache read tokens</dt><dd><strong>{cap.cached!=null?fmt(cap.cached):'Not reported'}</strong><small>{cap.cached!=null&&cap.hasInput&&cap.input>0?`${percent(cap.cached,cap.input)} cache hit; cached tokens still occupy context.`:'No cache read tokens reported for this request.'}</small></dd>
     {numeric(usage.cacheWriteTokens)&&<><dt>Cache write tokens</dt><dd><strong>{fmt(usage.cacheWriteTokens)}</strong><small>Prompt tokens written to provider cache.</small></dd></>}
     <dt>Output tokens</dt><dd><strong>{fmt(usage.outputTokens)}</strong><small>{numeric(usage.reasoningTokens)&&usage.reasoningTokens>0?`Includes ${fmt(usage.reasoningTokens)} reasoning tokens.`:'Final completion tokens.'}</small></dd>
     {Number.isFinite(usage.costUsd)&&<><dt>Estimated cost</dt><dd><strong>${usage.costUsd.toFixed(4)}</strong><small>{usage.costType||'reported'} cost for this request.</small></dd></>}
@@ -420,39 +428,39 @@ export function ContextInspector({session,act,open}){
 
   {call&&view==='explorer'&&categories.length===0&&<p className="a-context-notice">{manifest.reason||'Category attribution is unavailable for this request.'}</p>}
 
-  {call&&view==='explorer'&&categories.length>0&&<div className="a-context-explore" role="tabpanel" aria-label="Context explorer" data-item-selected={!!selected}>
+  {call&&view==='explorer'&&categories.length>0&&<div className="a-context-explore" data-item-selected={!!selected}>
    <section className="a-context-nav" aria-label="Context categories and items">
     <div className="a-context-nav-head">
      <nav aria-label="Context breadcrumb"><button type="button" className="a-link" onClick={()=>choose(null)}>All categories</button>{group&&<span> / {group.label}</span>}</nav>
-     <label>Find item or source<input ref={search} type="search" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search captured items"/></label>
-     <div className="a-context-nav-controls">
-      <div className="a-context-filters" role="group" aria-label="Filter items">
-       <button type="button" className={`a-context-filter ${filter==='all'?'is-active':''}`} aria-pressed={filter==='all'} onClick={()=>setFilter('all')}>All</button>
-       {redactedCount>0&&<button type="button" className={`a-context-filter ${filter==='redacted'?'is-active':''}`} aria-pressed={filter==='redacted'} onClick={()=>setFilter('redacted')}>Redacted ({redactedCount})</button>}
-       {unsizedCount>0&&<button type="button" className={`a-context-filter ${filter==='unsized'?'is-active':''}`} aria-pressed={filter==='unsized'} onClick={()=>setFilter('unsized')}>Unsized ({unsizedCount})</button>}
-      </div>
-      <button type="button" className="a-context-sort" onClick={()=>setSortBy(s=>s==='size'?'order':'size')} title="Toggle item sort order">{sortBy==='size'?<><ArrowDownWideNarrow aria-hidden="true"/>Largest</>:<><ListOrdered aria-hidden="true"/>Order</>}</button>
+     <div className="a-context-nav-toolbar">
+      <input ref={search} type="search" aria-label="Find item or source" value={query} onChange={event=>setQuery(event.target.value)} placeholder="Search captured items"/>
+      {showingItemList&&<button type="button" className="a-context-sort" aria-label={sortBy==='size'?'Sort order: largest first. Switch to request order':'Sort order: request order. Switch to largest first'} onClick={()=>setSortBy(s=>s==='size'?'order':'size')}>{sortBy==='size'?<><ArrowDownWideNarrow aria-hidden="true"/>Largest first</>:<><ListOrdered aria-hidden="true"/>Request order</>}</button>}
      </div>
-     <small role="status">{plural(shown.length,'item')} · shares of ≈ {fmt(total)} known text tokens</small>
+     {(redactedCount>0||unsizedCount>0)&&<div className="a-context-filters" role="group" aria-label="Filter items">
+      <button type="button" className={`a-context-filter ${filter==='all'?'is-active':''}`} aria-pressed={filter==='all'} onClick={()=>setFilter('all')}>All</button>
+      {redactedCount>0&&<button type="button" className={`a-context-filter ${filter==='redacted'?'is-active':''}`} aria-pressed={filter==='redacted'} onClick={()=>setFilter('redacted')}>Redacted ({redactedCount})</button>}
+      {unsizedCount>0&&<button type="button" className={`a-context-filter ${filter==='unsized'?'is-active':''}`} aria-pressed={filter==='unsized'} onClick={()=>setFilter('unsized')}>Unsized ({unsizedCount})</button>}
+     </div>}
+     <small role="status">{plural(shown.length,'item')} · shares of ≈ {fmt(barTotal)} {omittedTokens>0?'measured':'known text'} tokens</small>
     </div>
     <div className="a-context-items" ref={itemList} tabIndex={0} role="region" aria-label="Captured items">
-     {!category&&!query&&filter==='all'?<>
+     {!showingItemList?<>
       {categories.map(c=><button type="button" className="a-context-category" key={c.id} onClick={()=>choose(c.id)}>
-       <div className="a-context-row-main"><i style={{background:colors[c.id]||'#888'}}/><span>{c.label}<small>{plural(c.items,'item')}{c.unknownItems>0?` · ${c.unknownItems} unsized`:''}</small></span><strong>{percent(c.tokens,total)}<small>known text</small></strong></div>
+       <div className="a-context-row-main"><i style={{background:colors[c.id]||'#888'}}/><span>{c.label}<small>{plural(c.items,'item')}{c.unknownItems>0?` · ${c.unknownItems} unsized`:''}</small></span><strong>{percent(c.tokens,barTotal)}<small>{omittedTokens>0?'measured':'known text'}</small></strong></div>
        {c.tokens>0&&<div className="a-context-row-bar"><i style={{width:`${100*c.tokens/maxCatTokens}%`,background:colors[c.id]||'#888'}}/></div>}
       </button>)}
       {topConsumers.length>0&&<>
        <div className="a-context-list-divider">Largest items</div>
        {topConsumers.map(i=><button type="button" key={`top-${i.id}`} className="a-context-item" data-item-id={i.id} aria-pressed={selected?.id===i.id} onClick={event=>{returnItem.current=event.currentTarget;select(i)}}>
         <div className="a-context-row-main"><i className="a-context-item-dot" style={{background:colors[i.category]||'#888'}}/><span className="a-context-item-title">{sourceName(i)}</span><strong className="a-context-item-tok">≈ {fmt(i.tokens)}</strong></div>
-        <small>{percent(i.tokens,total)} of known text{i.redacted?' · redacted':''}</small>
+        <small>{percent(i.tokens,barTotal)} {shareNoun}{i.redacted?' · redacted':''}</small>
         <div className="a-context-row-bar"><i style={{width:`${100*i.tokens/topConsumers[0].tokens}%`,background:colors[i.category]||'#888'}}/></div>
        </button>)}
       </>}
      </>:shown.length?shown.map(i=><button type="button" key={i.id} className="a-context-item" data-item-id={i.id} aria-pressed={selected?.id===i.id} onClick={event=>{returnItem.current=event.currentTarget;select(i)}}>
       <div className="a-context-row-main"><i className="a-context-item-dot" style={{background:colors[i.category]||'#888'}}/><span className="a-context-item-title">{sourceName(i)}</span>{numeric(i.tokens)&&<strong className="a-context-item-tok">≈ {fmt(i.tokens)}</strong>}</div>
       {i.sourceLabel&&<small className="a-context-source-summary" title={sourceSummary(i)}>{sourceSummary(i)}</small>}
-      <small>{numeric(i.tokens)?`${percent(i.tokens,total)} of known text`:'Size unavailable'}{i.redacted?' · redacted':''}{!i.bodyAvailable?' · content unavailable':''}</small>
+      <small>{numeric(i.tokens)?`${percent(i.tokens,barTotal)} ${shareNoun}`:'Size unavailable'}{i.redacted?' · redacted':''}{!i.bodyAvailable?' · content unavailable':''}</small>
       {numeric(i.tokens)&&i.tokens>0&&<div className="a-context-row-bar"><i style={{width:`${100*i.tokens/maxShownTokens}%`,background:colors[i.category]||'#888'}}/></div>}
      </button>):<p className="a-context-no-match">No matching items. Try another name.</p>}
     </div>
@@ -466,8 +474,8 @@ export function ContextInspector({session,act,open}){
       <div className="a-context-reader-actions">
        {body?.text!=null&&<span className="a-context-fmt-badge">{rawMode?'Raw':detected.label}</span>}
        {selected.redacted&&<span className="a-context-fmt-badge is-redacted">Redacted</span>}
-       {body?.text!=null&&<CopyControl text={body.text} compact label={body.nextOffset!=null||body.offset>0?'Copy current page':'Copy captured text'} identity={`${call.callId}:${selected.id}:${body.offset||0}:${body.sha256||''}`}/>}
-       {canToggleRaw&&<button type="button" className={`a-icon ${rawMode?'is-active':''}`} aria-label={rawMode?`View formatted (${detected.label})`:'View raw source'} title={rawMode?`View formatted (${detected.label})`:'View raw source'} aria-pressed={rawMode} onClick={()=>setRawOverride(v=>!(v===null?detected.autoRaw:v))}><Code2 aria-hidden="true"/></button>}
+       {body?.text!=null&&<CopyControl text={body.text} compact label={partialPage?'Copy current page':'Copy captured text'} identity={`${call.callId}:${selected.id}:${body.offset||0}:${body.sha256||''}`}/>}
+       {canToggleRaw&&<button type="button" className={`a-icon ${rawMode?'is-active':''}`} aria-label="Raw source" title={rawMode?`Show formatted ${detected.label}`:'Show raw source'} aria-pressed={rawMode} onClick={()=>setRawOverride(v=>!(v===null?detected.autoRaw:v))}><Code2 aria-hidden="true"/></button>}
       </div>
      </div>
      <div className="a-context-reader-metadata" data-expanded={measureExpanded}>
@@ -479,11 +487,11 @@ export function ContextInspector({session,act,open}){
       </div>
      </div>
      {bodyBusy&&<p role="status">Reading selected captured text…</p>}
-     {bodyError&&<p role="alert">{bodyError} <button type="button" className="a-link" onClick={()=>select(selected)}>Retry selected item</button></p>}
+     {bodyError&&<p role="alert">{bodyError} <button type="button" className="a-link" onClick={()=>select(selected,pageOffset.current)}>Retry selected item</button></p>}
      {!selected.bodyAvailable&&<p className="a-context-notice">{unavailableReason(selected)} No current file is substituted.</p>}
      {body?.text!=null&&<>
-      <FormattedBody item={selected} text={body.text} detected={detected} rawMode={rawMode} onFormatLarge={()=>setRawOverride(false)}/>
-      {(body.offset>0||body.nextOffset!=null)&&<div className="a-context-pagination"><button type="button" className="a-soft" disabled={!body.offset} onClick={()=>select(selected,Math.max(0,body.offset-pageSizeRef.current))}>Previous page</button><small>{body.offset+1}–{body.endOffset} of {body.characters} characters</small><button type="button" className="a-soft" disabled={body.nextOffset==null} onClick={()=>select(selected,body.nextOffset)}>Next page</button></div>}
+      <FormattedBody text={body.text} detected={detected} rawMode={rawMode} onFormatLarge={()=>setRawOverride(false)}/>
+      {partialPage&&<div className="a-context-pagination"><button type="button" className="a-soft" disabled={!body.offset} onClick={()=>select(selected,Math.max(0,body.offset-LEGACY_PAGE_SIZE))}>Previous page</button><small>{body.offset+1}–{body.endOffset} of {body.characters} characters</small><button type="button" className="a-soft" disabled={body.nextOffset==null} onClick={()=>select(selected,body.nextOffset)}>Next page</button></div>}
      </>}
      {body&&body.text==null&&<p role="status">{body.reason}</p>}
      <details className="a-context-provenance">
