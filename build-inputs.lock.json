@@ -3,12 +3,12 @@
   "kind": "unified-web-build-inputs",
   "source": {
     "repository": "https://github.com/microsoft/amplifier-unified",
-    "revision": "b9e30ef8c77620eec26c0b546fbd041e71abf149"
+    "revision": "111d549b02f07c2aaa89c61d4049123ebd441233"
   },
   "inputs": {
     "amplifier_web/ai_services.json": {
-      "sha256": "4610382799cb84c015158f6d096747ff9e0647d5a10f58d566c8b741b91bf97e",
-      "bytes": 993
+      "sha256": "0a23cffb6fb5c3d03ea83d008419dd4c095cc6720e35f9bbe048424fb1ff0076",
+      "bytes": 1146
     },
     "amplifier_web/provider_sources.json": {
       "sha256": "f3bc21d376fb3fb0f395f29626a862bb91b84751aec6cb0e7d3c2ae9b5a8e5cd",

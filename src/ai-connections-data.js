@@ -7,7 +7,6 @@ export const keyFieldAutoComplete='one-time-code';
 const providerLabels=[...aiServices,
  {module:'provider-azure-openai',name:'Azure OpenAI'},
  {module:'provider-ollama',name:'Ollama'},
- {module:'provider-vllm',name:'vLLM'},
 ];
 export const knownProviders=Object.keys(providerSources).map(module=>({name:module,...providerLabels.find(row=>row.module===module),module,source:providerSources[module]}));
 export function aiService(module){return aiServices.find(s=>s.module===module)||{module,name:module?.replace(/^provider-/,'')||'AI service',auth:'key'};}
