@@ -22,11 +22,31 @@ implementation with injected test-framework facades, not copied implementations.
 A fixture pass is not actual-server, provider, release or cross-version acceptance.
 
 For interaction work, follow upstream
-[CX8](https://github.com/microsoft/amplifier-unified/blob/main/contracts/client-experience.v1.md#the-promises)
-and the [client vision](https://github.com/microsoft/amplifier-unified/blob/main/docs/clients/VISION.md):
+[CX8](https://github.com/microsoft/amplifier-unified/blob/main/contracts/client-experience.v1.md#the-promises),
+the [client vision](https://github.com/microsoft/amplifier-unified/blob/main/docs/clients/VISION.md),
+and the [design language](https://github.com/microsoft/amplifier-unified/blob/main/docs/shell/design-language.md):
 design for ordinary information workers and consumers, with familiar labels,
-accessible controls and low cognitive load. UX is like golf: fewer strokes win,
-without losing authority, feedback or recovery.
+accessible controls and low cognitive load. **Always call the product Amplifier,
+never Unified** in user-facing copy, labels, settings, and dialogs (CX8). UX is
+like golf: fewer strokes win, without losing authority, feedback or recovery.
+
+### Design language rules
+
+- **Flat hairlines vs. bordered cards:** Use flat hairline-divided vertical
+  sections (no outer card borders, no separate footer strips) for sidebars and
+  Canvas Overview; reserve bordered cards for distinct content surfaces.
+- **Single-row flat icon-only chrome:** Keep headers (such as the 42px Canvas
+  header) to one flat row with identical right-side icon-only action order in
+  both Sidebar and Focus modes.
+- **Rich left-aligned portalled dropdowns:** Prefer anchored, portalled
+  dropdowns (`useComposerPopover` + `DestinationHistory` styling) over centered
+  modal dialogs for document and context pickers.
+- **Uniform Settings rows:** All Settings rows share one flush right edge;
+  dependent sub-options omit the divider above them and indent behind a subtle
+  left vertical guide line while keeping their toggle flush on the right edge.
+- **Universal session links:** Present session references as selectable
+  `amplifier://sessions/<machine>/<id>` links (`<SessionLink />`) with a flat
+  copy button (and an open icon wherever a URL or link can be opened directly).
 
 Start with the outcome the person needs and trace the existing owner before
 adding a control or another path. Make the next useful action clear where the

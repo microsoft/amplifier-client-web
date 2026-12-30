@@ -2,6 +2,7 @@ import {viewStorage} from './view-storage.js';
 import React,{useCallback,useLayoutEffect,useRef,useState} from 'react';
 import {AssignmentTaskList} from './assignment-task-list.jsx';
 import {AssignmentAdoption} from './assignment-adoption.jsx';
+import {SessionLink} from './session-link.jsx';
 
 // Private observations, drafts and pending-command controls belong to one visit.
 // Switching A -> B -> A restores only A's own tab draft, never B's live state.
@@ -103,7 +104,7 @@ function OwnerAssignmentControls({dispatch,sessionId,memberLabels={}}){
    </>}
    {draft&&!draft.pending&&<button className="a-link" disabled={busy} onClick={()=>{save(null);read()}}>Discard draft and use latest</button>}
    <AssignmentTaskList dispatch={dispatch} sessionId={sessionId} compact enabled={expanded&&!busy} onAssignmentChange={applyAssignment}/>
-   <details><summary>Membership and accounting details</summary><p>Assignment: <code>{assignment.id}</code> · Revision: {assignment.revision}</p><p>Commissioning owner: {label(assignment.ownerSessionId)} · <code>{assignment.ownerSessionId}</code></p><p>{value.enforcement}</p><pre>{JSON.stringify(assignment.members,null,2)}</pre><p>{value.usage?.coverage}</p><button className="a-link" disabled={busy||!!draft?.pending} onClick={()=>run('assignment.detach',{sessionId,expectedRevision:assignment.revision})}>Detach this settled chat</button></details>
+   <details><summary>Membership and accounting details</summary><p>Assignment: <code>{assignment.id}</code> · Revision: {assignment.revision}</p><p>Commissioning owner: {label(assignment.ownerSessionId)}</p><SessionLink sessionId={assignment.ownerSessionId} label="Session link" compact/><p>{value.enforcement}</p><pre>{JSON.stringify(assignment.members,null,2)}</pre><p>{value.usage?.coverage}</p><button className="a-link" disabled={busy||!!draft?.pending} onClick={()=>run('assignment.detach',{sessionId,expectedRevision:assignment.revision})}>Detach this settled chat</button></details>
   </>}
  </details>;
 }

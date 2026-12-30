@@ -10,6 +10,7 @@ import {ConversationExport} from './conversation-export.jsx';
 import {ConversationSharing} from './conversation-library';
 import {CopyDetail} from './navigation-details';
 import {sessionIdentity} from './navigation-presentation';
+import {SessionLink} from './session-link.jsx';
 import {Questions} from './questions';
 import {FeedbackDiagnostics,FeedbackPanel} from './feedback';
 import {settingsPatch} from './settings-navigation';
@@ -51,7 +52,7 @@ function Info({session,state,act,open,questionReviewState}){
   {session.workspace&&<CopyDetail label="Workspace / saved settings home" value={session.workspace}/>}
   <details><summary>Call receipts &amp; provider quota</summary><CapacityControls session={session} act={act} readOnly/></details>
   <details aria-busy={reading||undefined}><summary>Locations &amp; identifiers</summary>
-   <CopyDetail label="Session ID" value={identity}/>
+   <SessionLink session={session} state={state} label="Session link"/>
    {session.bundle&&<dl className="a-chat-facts"><div><dt>Bundle</dt><dd>{session.bundle}</dd></div></dl>}
    <button type="button" className="a-link" onClick={()=>openContextInspector(act,session)}>Inspect last observed model request</button>
    {reading&&<p role="status">Reading saved locations…</p>}
@@ -113,7 +114,7 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
  if(session.externalAgent&&page==='chat-write-files')return <AccessMode key={'access-'+session.id} session={session} act={act}/>;
  if(session.externalAgent)return <div className="a-chat-info" data-external-agent-info>
   <p><strong>{session.externalAgent.label||session.externalAgent.id}</strong> manages its model, tools and execution.</p>
-  <CopyDetail label="Chat ID" value={session.id}/>
+  <SessionLink session={session} state={state} label="Session link"/>
   {session.externalAgent.sessionId&&<CopyDetail label="Agent session ID" value={session.externalAgent.sessionId}/>}
   {session.workspace&&<CopyDetail label="Workspace" value={session.workspace}/>}
   <p role="status">{session.error||session.externalAgent.error||session.status}</p>

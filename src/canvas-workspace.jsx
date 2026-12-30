@@ -1,4 +1,4 @@
-import {CanvasControl,CanvasControlsHost,CanvasPrimaryAction,CanvasPrimaryActionsHost,CanvasViewControls,useCanvasVersionLoad,canvasLoadSelection,canvasLoadBinding,acceptedCanvasLoad,failedCanvasLoad} from './canvas-controls';
+import {CanvasControl,CanvasControlsHost,CanvasPrimaryAction,CanvasPrimaryActionsHost,CanvasViewControls,useCanvasVersionLoad,usePrimaryCanvas,canvasLoadSelection,canvasLoadBinding,acceptedCanvasLoad,failedCanvasLoad} from './canvas-controls';
 import React,{useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {RotateCw} from 'lucide-react';
 import {request} from './api';
@@ -23,7 +23,7 @@ const builtins=Object.fromEntries(['markdown','text','code','json','jsonl','imag
 // Native retained references are not new contributed-renderer SDK kinds.
 builtins['builtin.canvas.gif']=GifCanvasViewer;
 // A native live view, not an HTML artifact or another prompt-body store.
-builtins['builtin.canvas.context-inspector']=({canvas,dispatch})=><ContextInspector session={{id:canvas.sessionId}} act={dispatch} open={panel=>dispatch('view.update',{patch:{panel}})}/>;
+builtins['builtin.canvas.context-inspector']=({canvas,dispatch})=><ContextInspector key={canvas.view?.reload||0} session={{id:canvas.sessionId}} act={dispatch} open={panel=>dispatch('view.update',{patch:{panel}})}/>;
 Object.assign(builtins,{'builtin.canvas.settings':({canvas,dispatch})=><button type="button" className="a-soft" onClick={()=>dispatch('canvas.select',{id:canvas.id})}>Open Settings in Canvas</button>,'builtin.canvas.browser':BrowserPreview,'builtin.canvas.mcp-app':McpAppViewer,'builtin.canvas.a2ui':Surface,'builtin.canvas.setup-proxy':SetupProxyViewer});
 const targetOf=view=>Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(key=>[key,view[key]]));
 const factoryCache=new Map();
@@ -100,6 +100,7 @@ export function Renderer({view,canvas,dispatch,recovery,connectionKey,lifecycleR
 }
 
 function ResourceView({view,state,dispatch,recovery,lifecycleRef,active=true}){
+ const primary=usePrimaryCanvas();
  const [error,setError]=useState(''),[choice,setChoice]=useState(null),[choosing,setChoosing]=useState(false),choicePending=useRef(false);
  const [reloading,setReloading]=useState(false),reloadPending=useRef(false),sectionRef=useRef(null);
  const {state:[load,setLoad],pending:loadPending}=useCanvasVersionLoad();
@@ -165,7 +166,7 @@ function ResourceView({view,state,dispatch,recovery,lifecycleRef,active=true}){
  const viewAttr=active?{'data-canvas-view':view.viewId}:{'data-canvas-parked-view':view.viewId};
  if(canvas?.kind==='context-inspector')return <section ref={sectionRef} className="a-resource-view" {...viewAttr} aria-label="Context inspector view"><div className="a-resource-renderer"><Renderer key={view.resourceId} view={view} canvas={canvas} dispatch={dispatch} recovery={recovery}/></div></section>;
  return <CanvasViewControls label="Artifact controls"><section ref={sectionRef} className="a-resource-view" {...viewAttr} aria-label="Artifact view">
-  {canvas&&<CanvasPrimaryAction><button type="button" className="a-icon a-canvas-reload" aria-label="Reload canvas preview" aria-keyshortcuts={reloadKeyShortcut} title={reloadLabel} data-tooltip={reloadLabel} data-action="canvas.view" data-canvas-reload="true" aria-disabled={reloading||undefined} onClick={reloadCanvas}><RotateCw aria-hidden="true"/></button></CanvasPrimaryAction>}
+  {canvas&&!primary&&<CanvasPrimaryAction><button type="button" className="a-icon a-canvas-reload" aria-label="Reload canvas preview" aria-keyshortcuts={reloadKeyShortcut} title={reloadLabel} data-tooltip={reloadLabel} data-action="canvas.view" data-canvas-reload="true" aria-disabled={reloading||undefined} onClick={reloadCanvas}><RotateCw aria-hidden="true"/></button></CanvasPrimaryAction>}
   <CanvasControl><div className="a-resource-view-controls a-canvas-toolbar">
    {!!view.versions?.length&&<><label>Version<select aria-label="Artifact version" disabled={!!unresolved} value={view.selectedVersion??'latest'} onChange={event=>choose(event.target.value==='latest'?null:Number(event.target.value))}>
     <option value="latest">Latest · Version {view.latestVersion}</option>

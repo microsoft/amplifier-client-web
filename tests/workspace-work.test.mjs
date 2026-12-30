@@ -70,7 +70,10 @@ test('conversation header leaves workspace work in the workspace and canvas surf
 test('canvas overview has one workspace work action without requiring existing workers',async()=>{
  const calls=[],state={view:{draft:'private draft'},selectedSessionId:'own',selectedWorkspaceId:'w',workspaces:[{id:'w',name:'Project',path:'/workspace'}],sessions:[session]};let root;
  await act(async()=>{root=create(React.createElement(ChatOverview,{state,act:async(...args)=>calls.push(args),changeDraft:()=>{throw Error('Draft must remain unchanged')}}))});
- await click(root,'Chat coordination review');assert.deepEqual(calls,[['view.update',{patch:{panel:'coordination'}}]]);
+ const coordBtn=root.root.findAllByType('button').find(node=>content(node).includes('Chat coordination review'));
+ assert.ok(coordBtn,'Chat coordination review button');
+ await act(async()=>{await coordBtn.props.onClick()});
+ assert.deepEqual(calls,[['view.update',{patch:{panel:'coordination'}}]]);
  assert.equal(state.view.draft,'private draft');assert.equal(state.selectedSessionId,'own');await act(async()=>root.unmount());
 });
 

@@ -1,47 +1,603 @@
-import React from 'react';
-import {ChatPlan} from './chat-plan';
-import {sessionStatus} from './session-status';
-import {FileText,FolderOpen,Globe,GitBranch,Activity,Paperclip,Folder} from 'lucide-react';
-import {SavedArtifacts,chatArtifacts} from './canvas-library';
-import {SubagentHistoryButton} from './subagent-history';
-import {CanvasOverviewSection} from './canvas-overview-state';
-import {ChatRow} from './shell/navigation-components';
-import {WorkspaceRow} from './workspace-explorer';
-import {useActivityClock} from './navigation-details';
-import {ContextEntry} from './context-inspector';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import {
+ Bug,
+ Check,
+ ChevronRight,
+ Copy,
+ FileText,
+ Folder,
+ Gauge,
+ Globe,
+ Info,
+ Layers,
+ Link2,
+ MoreHorizontal,
+ Paperclip,
+ Pencil,
+ Pin,
+ Settings,
+ Share2,
+ Shield,
+ Trash2,
+} from 'lucide-react';
+import { ChatPlan } from './chat-plan';
+import { sessionStatus } from './session-status';
+import { activityFor, sessionIdentity } from './navigation-presentation';
+import { SavedArtifacts, chatArtifacts } from './canvas-library';
+import { OutputSettings } from './outputs';
+import { PublishingSettings } from './publishing';
+import { PermissionHistory, approvalGroups } from './approval-card';
+import { SubagentHistoryButton } from './subagent-history';
+import { openContextInspector } from './context-inspector';
+import { SessionLink } from './session-link.jsx';
+import { buildSessionUri } from './session-link.js';
+import { sessionAgentParticipants } from './chat-search.js';
+import { useDeveloperMode } from './developer-mode.jsx';
+import { useComposerPopover } from './composer-popover';
+import { useOutsideDismiss } from './use-outside-dismiss';
+import { ArchiveButton } from './archive-feedback.jsx';
+import { isTopLevelChat } from './chat-navigation';
+import { WorkNavigationContext } from './work-navigation';
+import { writeClipboardText } from './clipboard-copy';
+import { useShellContext } from './shell/runtime';
+import { metricsVisible } from './execution-observability.js';
+import { overviewSectionOpen, overviewSectionPatch } from './canvas-overview-state';
 
-export function ChatOverview({state,act,changeDraft,onSectionChange=changeDraft,onFilter}){
- const session=state.sessions?.find(row=>row.id===state.selectedSessionId),outputs=chatArtifacts(state),draft=state.view?.canvasDraft||{},now=useActivityClock();
- const sources=[...new Map((session?.messages||[]).flatMap(row=>row.attachments||[]).map(row=>[row.id||row.name,row])).values()];
- const workers=session?.workers||[],activeWorkers=workers.filter(row=>['queued','starting','working','running','stopping'].includes(row.status));
- const finished=workers.filter(row=>!activeWorkers.includes(row)),total=session?.workerSummary?.total??workers.length,finishedCount=session?.workerSummary?.finished??finished.length,recent=session?.workerSummary?.recentFinished??finished.slice(-5);
- const attention=workers.filter(row=>['error','failed','blocked','awaiting_human'].includes(row.status)).length;
- const workspace=state.workspaces?.find(row=>row.id===state.selectedWorkspaceId);
- const workspaceRow=state.workspaceShortcuts?.find(row=>row.workspaceId===state.selectedWorkspaceId);
- // Reuse the already bounded navigation projection, never hydrate peer histories.
- const page=state.recentNavigation||{},chats=(page.items||[]).filter(row=>row.workspaceId===state.selectedWorkspaceId||row.workspace===workspace?.path).slice(0,4);
- const workspaceOpen=()=>act('view.update',{patch:{workSurface:'workspace',workWorkspaceId:workspace.id,workWorkspaceTab:'chats'}});
- const workspaceBrowse=path=>act('view.update',{patch:{workSurface:'workspaces',navWorkspacePath:path}});
- const model={state,act,now,draft:state.view?.workspaceDraft||{},prefix:'overview-chat',choose:id=>act('session.select',{id}),setDraft:workspaceDraft=>act('view.update',{patch:{workspaceDraft}})};
- const section={draft,onChange:onSectionChange};
- return <div className="a-chat-overview">
-  <ChatPlan session={session} state={state} act={act} placement="overview" draft={draft} onSectionChange={onSectionChange}/>
-  <ContextEntry session={session} act={act}/>
-  <CanvasOverviewSection {...section} id="outputs" title="Outputs" icon={FileText} summary={`${outputs.length} saved`}>
-   {outputs.length?<SavedArtifacts state={state} act={act} compact onFilter={onFilter}/>:<p>Files and visuals from this chat will appear here.</p>}
-   <div className="a-overview-actions"><button className="a-link" type="button" onClick={()=>changeDraft({open:true,browser:false,library:true})}><FolderOpen/>Open file</button><button className="a-link" type="button" onClick={()=>changeDraft({browser:true,open:false,library:true})}><Globe/>Open website</button></div>
-  </CanvasOverviewSection>
-  {!!sources.length&&<CanvasOverviewSection {...section} id="sources" title="Sources" icon={Paperclip} summary={sources.length}><ul>{sources.map(row=><li key={row.id||row.name}>{row.name||'Attachment'}</li>)}</ul><small>Attachments in loaded messages.</small></CanvasOverviewSection>}
-  {!!total&&<CanvasOverviewSection {...section} id="agents" title="Agents" icon={GitBranch} summary={attention?`${attention} needs attention`:activeWorkers.length?`${activeWorkers.length} working`:`${finishedCount} finished`}>
-   <ul>{activeWorkers.map(row=><li key={row.id}>{row.name||row.instruction||'Worker'} <small>{row.status}</small></li>)}</ul>
-   {attention>0&&<p role="status">An agent observation needs attention. Its outcome is retained below.</p>}
-   <details className="a-overview-history"><summary>{finishedCount} finished observations</summary><ul>{recent.map(row=><li key={row.id}>{row.name||'Worker'} · {row.status}</li>)}</ul><SubagentHistoryButton state={state} session={session} act={act}/></details>
-  </CanvasOverviewSection>}
-  {workspace&&<CanvasOverviewSection {...section} id="workspace" title="Workspace" icon={Folder} summary={workspace.name}>
-   {workspaceRow?<WorkspaceRow row={workspaceRow} state={state} act={act} now={now} open={workspaceOpen} browse={workspaceBrowse} landing/>:<button type="button" className="a-link" onClick={workspaceOpen}>{workspace.name}</button>}
-   {chats.length>0&&<div className="a-overview-chats" aria-label="Recent chats in this workspace">{chats.map(chat=><ChatRow key={chat.id} chat={chat} model={model} now={now} showLocation={false} overview/>)}</div>}
-   <div className="a-overview-actions"><button className="a-link" type="button" onClick={workspaceOpen}>View workspace chats</button><button className="a-link" type="button" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:'coordination'}})}>Chat coordination review</button></div>
-  </CanvasOverviewSection>}
-  <CanvasOverviewSection {...section} id="activity" title="Activity" icon={Activity} summary={sessionStatus(session).label}><p>{sessionStatus(session).label}</p><button className="a-link" type="button" onClick={()=>act('view.update',{patch:{panel:'session-details'}})}>Chat info</button></CanvasOverviewSection>
- </div>;
+function formatCompactTokens(value) {
+ if (!Number.isFinite(value) || value < 0) return '';
+ if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+ if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
+ return String(Math.round(value));
+}
+
+function contextSummaryFor(session) {
+ const metrics = session?.contextSummary || session?.lastContext || session?.execution?.lastContext || null;
+ const used = metrics?.inputTokens ?? metrics?.grossInputTokens ?? metrics?.usedTokens ?? null;
+ const limit = metrics?.modelWindow ?? metrics?.windowTokens ?? metrics?.limitTokens ?? null;
+ if (Number.isFinite(used) && Number.isFinite(limit) && limit > 0) {
+  const pct = Math.min(100, Math.max(0, Math.round((used / limit) * 100)));
+  return {
+   pct,
+   text: `${pct}% \u00b7 ${formatCompactTokens(used)} / ${formatCompactTokens(limit)} tokens`,
+  };
+ }
+ return { pct: null, text: 'Last observed request \u00b7 usage & contents' };
+}
+
+function usageSummaryFor(session) {
+ const agg = session?.execution?.aggregateUsage || session?.usageSummary || null;
+ const calls = agg?.calls ?? agg?.modelCalls ?? null;
+ const cost = agg?.costUsd?.value ?? agg?.costUsd ?? null;
+ const parts = [];
+ if (Number.isFinite(calls) && calls > 0) parts.push(`${calls} ${calls === 1 ? 'call' : 'calls'}`);
+ if (Number.isFinite(cost) && cost > 0) parts.push(`$${cost.toFixed(2)} est.`);
+ return parts.length ? parts.join(' \u00b7 ') : 'Cumulative calls, tokens, budget & quota';
+}
+
+function statusDotTone(session, state) {
+ const activity = session ? activityFor(session, state) : { kind: 'idle' };
+ if (activity.kind === 'working') return 'accent';
+ if (activity.kind === 'attention') return 'danger';
+ if (activity.kind === 'unread') return 'green';
+ if (['working', 'running', 'starting'].includes(session?.status)) return 'accent';
+ if (['error', 'failed', 'interrupted'].includes(session?.status)) return 'danger';
+ if (session?.status === 'idle' || session?.status === 'completed' || session?.status === 'ready') return 'green';
+ return 'muted';
+}
+
+function selectText(element) {
+ if (!element || typeof window === 'undefined' || typeof document === 'undefined') return;
+ try {
+  const selection = window.getSelection?.();
+  if (!selection) return;
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  selection.removeAllRanges();
+  selection.addRange(range);
+ } catch {
+  // Ignore environments without DOM selection support.
+ }
+}
+
+function DeveloperCopyRow({ label, value }) {
+ const [copied, setCopied] = useState(false);
+ const timer = useRef(null);
+ useEffect(() => () => clearTimeout(timer.current), []);
+ if (!value) return null;
+ const copy = async () => {
+  clearTimeout(timer.current);
+  try {
+   await writeClipboardText(value);
+   setCopied(true);
+   timer.current = setTimeout(() => setCopied(false), 1600);
+  } catch {
+   setCopied(false);
+  }
+ };
+ return (
+  <div className="a-ov-dev-row">
+   <span className="a-ov-dev-label">{label}</span>
+   <div className="a-ov-dev-val-wrap">
+    <code
+     className="a-ov-dev-code"
+     tabIndex={0}
+     title={value}
+     onClick={event => selectText(event.currentTarget)}
+     onFocus={event => selectText(event.currentTarget)}
+    >
+     {value}
+    </code>
+    <button
+     type="button"
+     className="a-icon a-ov-dev-copy"
+     aria-label={`Copy ${label.toLowerCase()}`}
+     title={`Copy ${label.toLowerCase()}`}
+     onClick={copy}
+    >
+     {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+    </button>
+   </div>
+  </div>
+ );
+}
+
+function OverviewChatActions({ session, state, act }) {
+ const nav = useContext(WorkNavigationContext);
+ const [open, setOpen] = useState(false);
+ const [notice, setNotice] = useState('');
+ const wrap = useRef(null);
+ const { style: popoverStyle, panelRef, renderPopover } = useComposerPopover(open, wrap, { preferBelow: true });
+ const close = (restore = false) => {
+  setOpen(false);
+  if (restore) wrap.current?.querySelector('button')?.focus({ preventScroll: true });
+ };
+ useOutsideDismiss(open, wrap, reason => close(reason !== 'outside'), panelRef);
+ useEffect(() => { setOpen(false); setNotice(''); }, [session?.id]);
+
+ if (!session) return null;
+ const pinned = (state.pinnedSessionIds || []).includes(session.id);
+ const archived = Object.hasOwn(state.conversationOrganization?.archived || {}, session.id);
+ const openPanel = panel => {
+  setOpen(false);
+  act('view.update', { patch: { panel } });
+ };
+ const copyValue = async (text, label) => {
+  setOpen(false);
+  setNotice('');
+  try {
+   await writeClipboardText(text);
+   setNotice(`${label} copied.`);
+  } catch {
+   setNotice(`Could not copy ${label.toLowerCase()}.`);
+  }
+ };
+ const uri = buildSessionUri(session, state);
+ const rawId = sessionIdentity(session);
+
+ return (
+  <div className="a-ov-chat-actions" ref={wrap}>
+   <button
+    type="button"
+    className="a-icon a-ov-more-btn"
+    aria-label="Chat actions"
+    title="Chat actions"
+    aria-haspopup="menu"
+    aria-expanded={open}
+    onClick={() => setOpen(v => !v)}
+   >
+    <MoreHorizontal aria-hidden="true" />
+   </button>
+   {open && renderPopover(
+    <div
+     ref={panelRef}
+     className="a-canvas-popover a-ov-actions-popover"
+     style={popoverStyle}
+     role="menu"
+     aria-label="Chat actions"
+     onKeyDown={event => {
+      if (event.key === 'Escape') {
+       event.preventDefault();
+       event.stopPropagation();
+       close(true);
+      }
+     }}
+    >
+     <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-rename')}>
+      <Pencil aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Rename</strong></span>
+     </button>
+     <button
+      type="button"
+      className="a-canvas-popover-row"
+      role="menuitem"
+      data-action="session.pin"
+      onClick={() => { setOpen(false); act('session.pin', { id: session.id, pinned: !pinned }); }}
+     >
+      <Pin aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>{pinned ? 'Unpin' : 'Pin'}</strong></span>
+     </button>
+     {!session.externalAgent && (
+      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-share')}>
+       <Share2 aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Share or save</strong></span>
+      </button>
+     )}
+     <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('session-details')}>
+      <Info aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Chat info</strong></span>
+     </button>
+     {session.externalAgent && (
+      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-write-files')}>
+       <Settings aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Access &amp; approvals</strong></span>
+      </button>
+     )}
+     <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-help')}>
+      <Bug aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Help &amp; diagnostics</strong></span>
+     </button>
+     {!session.externalAgent && (
+      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-advanced')}>
+       <Settings aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Advanced</strong></span><ChevronRight aria-hidden="true" />
+      </button>
+     )}
+     <div className="a-canvas-popover-hr" />
+     <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => copyValue(uri, 'Session link')}>
+      <Link2 aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Copy link</strong></span>
+     </button>
+     <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => copyValue(rawId, 'Session ID')}>
+      <Copy aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Copy session ID</strong></span>
+     </button>
+     {session.workspace && (
+      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => copyValue(session.workspace, 'Working directory')}>
+       <Folder aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Copy working directory</strong></span>
+      </button>
+     )}
+     <div className="a-canvas-popover-hr" />
+     <div className="a-ov-popover-archive" onClick={() => setOpen(false)}>
+      <ArchiveButton chat={session} archived={archived} />
+     </div>
+     {isTopLevelChat(session) && (
+      <button
+       type="button"
+       className="a-canvas-popover-row a-danger"
+       role="menuitem"
+       onClick={() => {
+        setOpen(false);
+        if (nav?.deleteChat) nav.deleteChat({ id: session.id, title: session.title, managed: session.location?.kind === 'managed' });
+        else act('view.update', { patch: { panel: 'delete-session' } });
+       }}
+      >
+       <Trash2 aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Delete</strong></span>
+      </button>
+     )}
+    </div>,
+   )}
+   {notice && <span className="a-sr-only" role="status" aria-live="polite">{notice}</span>}
+  </div>
+ );
+}
+
+function DeveloperOverviewSection({ session, act }) {
+ const [report, setReport] = useState(null);
+ const identity = session ? sessionIdentity(session) : '';
+ useEffect(() => {
+  if (!session?.id || !act) return;
+  let alive = true;
+  Promise.resolve(act('session.inspect', { id: session.id }, { feedback: false }))
+   .then(res => { if (alive && res?.accepted !== false && res?.result) setReport(res.result); })
+   .catch(() => {});
+  return () => { alive = false; };
+ }, [session?.id, act]);
+ if (!session) return null;
+ const appRecordId = identity && identity !== session.id ? session.id : '';
+ const historyDir = report?.historyDirectory || '';
+ const execDir = report?.executionDirectory || session.workingDirectory || session.workspace || '';
+ const bundle = session.bundle || '';
+ if (!appRecordId && !historyDir && !execDir && !bundle) return null;
+ return (
+  <section className="a-ov-section" data-overview-section="developer" aria-label="Developer details">
+   <div className="a-ov-head">
+    <h3 className="a-ov-title">Developer</h3>
+    <span className="a-ov-meta">Dev Mode On</span>
+   </div>
+   <div className="a-ov-dev-list">
+    <DeveloperCopyRow label="App record ID" value={appRecordId} />
+    <DeveloperCopyRow label="History folder" value={historyDir} />
+    <DeveloperCopyRow label="Execution folder" value={execDir} />
+    <DeveloperCopyRow label="Bundle" value={bundle} />
+   </div>
+  </section>
+ );
+}
+
+export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectionChange = changeDraft, onFilter, onOpenUsage }) {
+ const session = state.sessions?.find(row => row.id === state.selectedSessionId);
+ const outputs = chatArtifacts(state);
+ const draft = state.view?.canvasDraft || {};
+ const workspace = state.workspaces?.find(row => row.id === state.selectedWorkspaceId);
+ const devMode = useDeveloperMode();
+ const presentation = useShellContext()?.composition?.presentation || {};
+ const showUsage = metricsVisible(presentation, 'conversation') || Boolean(session?.execution?.aggregateUsage || session?.usageSummary);
+ const permissionsHistory = approvalGroups(session).history;
+ const showPermissions = permissionsHistory.length > 0 || draft.delivery === 'permissions';
+ const permissionsOpen = overviewSectionOpen(draft, 'permissions', draft.delivery === 'permissions');
+ const workers = session?.workers || [];
+ const activeWorkers = workers.filter(row => ['queued', 'starting', 'working', 'running', 'stopping'].includes(row.status));
+ const finishedWorkers = workers.filter(row => !activeWorkers.includes(row));
+ const finishedWorkerCount = session?.workerSummary?.finished ?? finishedWorkers.length;
+ const recentFinishedWorkers = session?.workerSummary?.recentFinished ?? finishedWorkers.slice(-5);
+ const showDelivery = outputs.length > 0 || draft.delivery === 'outputs' || draft.delivery === 'publishing';
+ const deliveryOpen = overviewSectionOpen(draft, 'delivery', draft.delivery === 'outputs' || draft.delivery === 'publishing');
+
+ const sources = [
+  ...new Map((session?.messages || []).flatMap(row => row.attachments || []).map(row => [row.id || row.name, row])).values(),
+ ];
+
+ const { known: participantsKnown, participants } = sessionAgentParticipants(session);
+ const hasActivePlan = Boolean(
+  session?.execution?.plan && !session.execution.plan.unavailable && Array.isArray(session.execution.plan.items) && session.execution.plan.items.length > 0,
+ );
+ const ctx = contextSummaryFor(session);
+ const statusInfo = sessionStatus(session);
+ const dotTone = statusDotTone(session, state);
+
+ const workspaceOpen = () => {
+  if (!workspace) return;
+  act('view.update', { patch: { workSurface: 'workspace', workWorkspaceId: workspace.id, workWorkspaceTab: 'chats' } });
+ };
+
+ const filterByAgent = agentId => {
+  if (!agentId) return;
+  act('view.update', {
+   patch: {
+    workSurface: 'chats',
+    navAgentFilter: agentId,
+    navRecentView: { ...(state.view?.navRecentView || {}), navAgentFilter: agentId },
+   },
+  });
+ };
+
+ return (
+  <div className="a-chat-overview a-overview-hairline">
+   {/* 1. Conversation header section */}
+   <section className="a-ov-section" data-overview-section="header" aria-label="Conversation">
+    <div className="a-ov-meta-top">
+     <span className="a-ov-status-inline">
+      <span className={`a-ov-dot is-${dotTone}`} aria-hidden="true" />
+      <span>{statusInfo.label}</span>
+     </span>
+     <div className="a-ov-meta-actions">
+      {workspace && (
+       <button
+        type="button"
+        className="a-ov-workspace-btn"
+        title={`Open workspace: ${workspace.name}`}
+        onClick={workspaceOpen}
+       >
+        <Folder aria-hidden="true" />
+        <span>{workspace.name}</span>
+       </button>
+      )}
+      <OverviewChatActions session={session} state={state} act={act} />
+     </div>
+    </div>
+    {session && <SessionLink session={session} state={state} label="Session link" compact />}
+   </section>
+
+   {/* 2. Plan (only when active) */}
+   {hasActivePlan && (
+    <section className="a-ov-section" data-overview-section="plan" aria-label="Plan">
+     <ChatPlan session={session} state={state} act={act} placement="overview" draft={draft} onSectionChange={onSectionChange} />
+    </section>
+   )}
+
+   {/* 3. Participants (Constellation-aligned vertical list — honest omission when coverage === 'unknown') */}
+   {participantsKnown && participants.length > 0 && (
+    <section className="a-ov-section" data-overview-section="participants" aria-label="Participants">
+     <div className="a-ov-head">
+      <h3 className="a-ov-title">Participants</h3>
+      <span className="a-ov-meta">
+       {participants.length === 1 ? '1 agent' : `${participants.length} in conversation`}
+      </span>
+     </div>
+     <div className="a-ov-list">
+      {participants.map(participant => (
+       <React.Fragment key={participant.id}>
+        {participant.kind === 'human' ? (
+         <div className="a-ov-row is-static">
+          <span className="a-ov-row-left">
+           <span className="a-avatar-sq is-human" aria-hidden="true">{participant.initial}</span>
+           <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
+          </span>
+          {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
+         </div>
+        ) : (
+         <button
+          type="button"
+          className="a-ov-row"
+          data-participant-agent={participant.id}
+          title={`Find chats with ${participant.name}`}
+          onClick={() => filterByAgent(participant.id)}
+         >
+          <span className="a-ov-row-left">
+           <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
+           <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
+          </span>
+          {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
+         </button>
+        )}
+        {participant.subagents?.length > 0 && (
+         <div className="a-ov-subagents">
+          {participant.subagents.map(sub => (
+           <button
+            key={sub.id}
+            type="button"
+            className="a-ov-row is-subagent"
+            data-participant-agent={sub.id}
+            title={`Find chats with ${sub.name}`}
+            onClick={() => filterByAgent(sub.id)}
+           >
+            <span className="a-ov-row-left"><span className="a-ov-row-sub">{sub.name}</span></span>
+            <span className="a-ov-row-right">&times;{sub.runs}</span>
+           </button>
+          ))}
+         </div>
+        )}
+       </React.Fragment>
+      ))}
+     </div>
+    </section>
+   )}
+
+   {/* 4. Outputs (ONLY saved artifacts + attachments — NO Open file / Open website buttons!) */}
+   <section className="a-ov-section" data-overview-section="outputs" aria-label="Outputs">
+    <div className="a-ov-head">
+     <h3 className="a-ov-title">Outputs</h3>
+     <span className="a-ov-meta">{outputs.length ? `${outputs.length} saved` : 'None yet'}</span>
+    </div>
+    {outputs.length > 0 ? (
+     <SavedArtifacts state={state} act={act} compact onFilter={onFilter} />
+    ) : (
+     <p className="a-ov-empty">Saved files and visuals from this chat appear here. Use <strong>+</strong> above to open a workspace file or website.</p>
+    )}
+    {sources.length > 0 && (
+     <div className="a-ov-attachments" data-overview-section="sources">
+      <div className="a-ov-subhead"><Paperclip aria-hidden="true" /><span>Attachments ({sources.length})</span></div>
+      <ul className="a-ov-attachment-list">
+       {sources.map(row => <li key={row.id || row.name}>{row.name || 'Attachment'}</li>)}
+      </ul>
+     </div>
+    )}
+    {showDelivery && (
+     <details
+      className="a-ov-disclosure"
+      data-overview-section="review"
+      open={deliveryOpen}
+      onToggle={event => {
+       if (event.target !== event.currentTarget) return;
+       onSectionChange?.(overviewSectionPatch(draft, 'delivery', event.currentTarget.open));
+      }}
+     >
+      <summary>Share &amp; publish<ChevronRight className="a-overview-chevron" aria-hidden="true" /></summary>
+      <div className="a-ov-disclosure-body" data-overview-section="publishing">
+       <OutputSettings session={session} state={state} act={act} />
+       <PublishingSettings session={session} state={state} act={dispatch} />
+      </div>
+     </details>
+    )}
+   </section>
+
+   {/* 5. Context (in the SAME vertical section list — NO footer!) */}
+   {session && (
+    <section className="a-ov-section" data-overview-section="context" aria-label="Context">
+     <div className="a-ov-head">
+      <h3 className="a-ov-title">Context</h3>
+     </div>
+     <button
+      type="button"
+      className="a-ov-row a-context-entry"
+      onClick={() => openContextInspector(act, session)}
+     >
+      <span className="a-ov-row-left">
+       <Layers aria-hidden="true" />
+       <span className="a-ov-row-text">
+        <span className="a-ov-row-title">Context inspector</span>
+        <span className="a-ov-row-sub">{ctx.text}</span>
+       </span>
+      </span>
+      <span className="a-ov-row-right">
+       {ctx.pct !== null && (
+        <span className="a-ov-meter" aria-hidden="true">
+         <span className="a-ov-meter-fill" style={{ width: `${ctx.pct}%` }} />
+        </span>
+       )}
+       <ChevronRight aria-hidden="true" />
+      </span>
+     </button>
+    </section>
+   )}
+
+   {/* 6. Activity & Usage (when recorded / metrics enabled) */}
+   {session && (showUsage || showPermissions || finishedWorkerCount > 0 || workspace) && (
+    <section className="a-ov-section" data-overview-section="activity" aria-label="Activity and usage">
+     <div className="a-ov-head">
+      <h3 className="a-ov-title">Activity &amp; Usage</h3>
+     </div>
+     {showUsage && (
+      <button
+       type="button"
+       className="a-ov-row"
+       data-action="canvas.usage"
+       onClick={() => onOpenUsage ? onOpenUsage() : changeDraft?.({ library: false, usageView: true })}
+      >
+       <span className="a-ov-row-left">
+        <Gauge aria-hidden="true" />
+        <span className="a-ov-row-text">
+         <span className="a-ov-row-title">Usage, budget &amp; quota</span>
+         <span className="a-ov-row-sub">{usageSummaryFor(session)}</span>
+        </span>
+       </span>
+       <span className="a-ov-row-right"><ChevronRight aria-hidden="true" /></span>
+      </button>
+     )}
+     {workspace && (
+      <button
+       type="button"
+       className="a-ov-row"
+       data-action="view.update"
+       onClick={() => act('view.update', { patch: { panel: 'coordination' } })}
+      >
+       <span className="a-ov-row-left">
+        <Folder aria-hidden="true" />
+        <span className="a-ov-row-text">
+         <span className="a-ov-row-title">Chat coordination review</span>
+         <span className="a-ov-row-sub">{workspace.name}</span>
+        </span>
+       </span>
+       <span className="a-ov-row-right"><ChevronRight aria-hidden="true" /></span>
+      </button>
+     )}
+     {finishedWorkerCount > 0 && (
+      <details className="a-ov-disclosure a-overview-history">
+       <summary>
+        <span>{finishedWorkerCount} finished observations</span>
+        <ChevronRight className="a-overview-chevron" aria-hidden="true" />
+       </summary>
+       <div className="a-ov-disclosure-body">
+        <ul>
+         {recentFinishedWorkers.map(row => (
+          <li key={row.id}>{row.name || 'Worker'} &middot; {row.status}</li>
+         ))}
+        </ul>
+        <SubagentHistoryButton state={state} session={session} act={act} />
+       </div>
+      </details>
+     )}
+     {showPermissions && (
+      <details
+       className="a-ov-disclosure"
+       data-overview-section="permissions"
+       open={permissionsOpen}
+       onToggle={event => {
+        if (event.target !== event.currentTarget) return;
+        onSectionChange?.(overviewSectionPatch(draft, 'permissions', event.currentTarget.open));
+       }}
+      >
+       <summary>
+        <Shield aria-hidden="true" />
+        <span className="a-ov-row-text">
+         <span className="a-ov-row-title">Permissions history</span>
+         <span className="a-ov-row-sub">
+          {permissionsHistory.length} recorded {permissionsHistory.length === 1 ? 'decision' : 'decisions'}
+         </span>
+        </span>
+        <ChevronRight className="a-overview-chevron" aria-hidden="true" />
+       </summary>
+       <div className="a-ov-disclosure-body">
+        <PermissionHistory session={session} />
+       </div>
+      </details>
+     )}
+    </section>
+   )}
+
+   {/* 7. Developer (in the SAME vertical section list when Developer Mode is On — NO footer!) */}
+   {devMode.enabled && session && <DeveloperOverviewSection session={session} act={act} />}
+  </div>
+ );
 }

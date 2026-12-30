@@ -18,6 +18,7 @@ import {PrivacySettings,AdvancedSettings} from './settings-everyday';
 import {ChatHelpersSettings} from './chat-helpers-settings.jsx';
 import {ComposerReturnSettings} from './composer-return-preference.jsx';
 import {ReadingSettings} from './chat-reading-preference.jsx';
+import {DeveloperModeSettings} from './developer-mode.jsx';
 import {SettingsPageContext} from './settings-ui';
 import {AttentionBadge,AttentionReview} from './attention';
 import {ProviderSettings,RoutingSettings} from './setup';
@@ -108,7 +109,7 @@ export function SettingsExperience({state,chatHelpersSupported=true,session,act,
  else if(page==='testing')content=<TestingSettings act={dispatch||act} navigate={navigate}/>;
  else if(page==='access-approvals')content=<AccessMode globalOnly act={dispatch||act}/>;
  else if(page==='privacy')content=<PrivacySettings state={state} navigate={navigate}/>;
- else if(page==='chat-input')content=<>{chatHelpersSupported!==false&&<ChatHelpersSettings state={state} act={dispatch||act}/>}<ComposerReturnSettings/><ReadingSettings/></>;
+ else if(page==='chat-input')content=<>{chatHelpersSupported!==false&&<ChatHelpersSettings state={state} act={dispatch||act}/>}<ComposerReturnSettings/><ReadingSettings/><DeveloperModeSettings/></>;
  else if(page==='model-capacity')content=<ModelCapacitySettings act={dispatch||act} navigate={navigate}/>;
  else if(page==='external-agents')content=<ExternalAgentSettings act={dispatch||act} navigate={navigate}/>;
  else if(page==='linked-instances')content=<LinkedInstancesSettings active={active===page&&!index} key={JSON.stringify([state.client?.hostInstanceId,state.client?.historyScope])}/>;

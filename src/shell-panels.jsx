@@ -1,25 +1,28 @@
 import {conversationHistoryPending} from './history-window.js';
-import {OutputSettings} from './outputs';
-import {PublishingSettings} from './publishing';
 import {ChatOverview} from './work-overview';
-import {PermissionHistory,approvalGroups} from './approval-card';
 import {NavigationOpen,NavigationSelection,useModalFocus,navigationExpanded} from './responsive-navigation';
 import {navigationDetailsContext} from './navigation-details';
 import {CanvasControlsHost,CanvasPrimaryActionsHost,CanvasDocumentRefresh,CanvasVersionLoadProvider,CanvasDetailsAction,canvasVersionLabel} from './canvas-controls';
-import {CanvasOverviewSection,useCanvasReading,useCanvasOverviewState} from './canvas-overview-state';
+import {useCanvasReading,useCanvasOverviewState} from './canvas-overview-state';
 import {CanvasWorkspace} from './canvas-workspace';
 import {McpAppVisibilityProvider} from './mcp-app-lifecycle';
 import {ShellModules,ShellSlot} from './shell/runtime';
 export {ChatRename} from './shell/navigation-components';
-import {CanvasTabs,SavedArtifacts,BrowserAddress,chatArtifacts} from './canvas-library';
+import {CanvasTabs,BrowserAddress,chatArtifacts} from './canvas-library';
 import {activeCanvasFilePath,canvasDocumentIdentities,canvasFileIdentity} from './canvas-navigation.js';
 import {useCanvasNavigation} from './canvas-navigation.jsx';
+import {SavedFileDownload} from './artifact-file-details';
+import {ConversationUsage} from './conversation-usage.jsx';
+import {CapacityControls} from './capacity';
+import {useComposerPopover} from './composer-popover';
+import {useOutsideDismiss} from './use-outside-dismiss';
+import {writeClipboardText} from './clipboard-copy';
+import {canvasReloadAriaKeyShortcut,canvasReloadTooltip,dispatchCanvasReload,isCanvasReloadBlocked} from './canvas-reload.js';
 import React,{useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {WorkNavigationContext} from './work-navigation';
-import {Info,SlidersHorizontal,MoreHorizontal,FolderOpen,FolderPlus,MessageCircle,MessageSquarePlus,Plus,PanelLeft,PanelRight,Search,Activity,Pencil,Trash2,X,Check,FileText,ChevronRight,Library,Globe,Maximize2,Minimize2,ArrowLeft,Pin,RefreshCw,LoaderCircle,AlertCircle} from 'lucide-react';
+import {Info,MoreHorizontal,FolderOpen,MessageSquarePlus,Plus,PanelLeft,PanelRight,Search,Activity,X,Check,FileText,ChevronRight,Globe,Maximize2,Minimize2,ArrowLeft,LoaderCircle,AlertCircle,RotateCw,Eye,Code,Copy,Download,ExternalLink,History} from 'lucide-react';
 import {PaneResizer,usePanelLayout,showingOverview} from './panel-layout';
-import {chatPage,visibleWorkspaces} from './chat-navigation';
-import {WorkspaceExplorer} from './workspace-explorer';
+import {visibleWorkspaces} from './chat-navigation';
 import {AttentionBadge} from './attention';
 import {PathField} from './settings-ui';
 import {ChatShortcutScope} from './chat-shortcuts';
@@ -64,8 +67,6 @@ export function SessionHistoryControls({session,messages=session?.messages,act,o
  const notices=session.historyActivity?.diagnostics||[],partial=notices.some(item=>['activity_scan_limit','scan_limit','invalid_event','incomplete_event','unreadable_file'].includes(item.code)),recovered=notices.some(item=>item.code==='recovered_backup');
  const retry=()=>act('session.select',{id:session.id});
  const loadEarlier=()=>{onLoadEarlier?.();return act('session.history',{id:session.id,before:session.sharedHistoryOffset,limit:100})};
- // A refresh with retained messages has no loading notice. Even an empty flex
- // child adds a gap and can disturb the independent reading-position owner.
  if(!(pending&&!messages?.length)&&!session.historyError&&!earlier&&!unavailable&&!readOnly&&!partial&&!recovered)return null;
  return <div className="a-session-history" data-part="session-history">
   {(unavailable||readOnly)&&<p role="status" className="a-history-status"><FolderOpen aria-hidden="true"/><span>{readOnly||'This workspace folder is unavailable. You can read its saved chats here.'}</span></p>}
@@ -74,6 +75,22 @@ export function SessionHistoryControls({session,messages=session?.messages,act,o
   {pending&&!messages?.length&&<p role="status" className="a-history-status"><LoaderCircle className="a-progress-spinner" aria-hidden="true"/><span>Loading conversation…</span></p>}
   {session.historyError&&<div className="a-session-history-error" role="alert"><span className="a-history-status"><AlertCircle aria-hidden="true"/><span>{session.historyError}</span></span><button type="button" className="a-link" data-action="session.select" disabled={pending} onClick={retry}>Try again</button></div>}
   {earlier&&<button type="button" className="a-soft" data-action="session.history" disabled={pending} onClick={loadEarlier}>{pending?'Loading earlier messages…':'Load earlier messages'}</button>}
+ </div>;
+}
+
+const RICH_SOURCE_KINDS=new Set(['markdown','code','html','babylon','mermaid','dot','json','jsonl']);
+const COPYABLE_KINDS=new Set(['markdown','text','code','html','babylon','mermaid','dot','json','jsonl','browser','mcp-app']);
+const DOWNLOADABLE_KINDS=new Set(['markdown','code','text','html','mermaid','dot','json','jsonl','image','pdf','babylon','mcp-app']);
+const RELOADABLE_KINDS=new Set(['markdown','code','text','html','mermaid','dot','json','jsonl','image','pdf','babylon','mcp-app','browser','gif','a2ui','setup-proxy','context-inspector']);
+
+function CanvasUsageView({session,act,reloadKey,onBack}){
+ if(!session)return null;
+ return <div className="a-canvas-usage-view" data-part="canvas-usage-view" role="region" aria-label="Usage and budget">
+  <div className="a-canvas-usage-head">
+   <button type="button" className="a-link" onClick={onBack}><ArrowLeft aria-hidden="true"/>Back to Chat overview</button>
+  </div>
+  <ConversationUsage key={`usage:${session.id}:${reloadKey}`} sessionId={session.id} act={act}/>
+  <CapacityControls key={`capacity:${session.id}:${reloadKey}`} session={session} act={act}/>
  </div>;
 }
 
@@ -88,7 +105,18 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  const [detailsOverlay,setDetailsOverlay]=useState(true);
  const [overviewDraft,setOverviewDraft]=useCanvasOverviewState(state),overviewState={...state,view:{...view,canvasDraft:overviewDraft}};
  const sectionChange=next=>setOverviewDraft({sections:next.sections});
- const artifacts=chatArtifacts(state),hasContent=!!state.canvasWorkspace?.views?.length&&!canvas.placeholder,hasArtifacts=artifacts.length>0;
+ const artifacts=chatArtifacts(state),hasContent=!!state.canvasWorkspace?.views?.length&&!canvas.placeholder;
+ const usageView=!settings&&!!draft.usageView&&!draft.library;
+ const [usageReloadKey,setUsageReloadKey]=useState(0);
+ const [addMenuOpen,setAddMenuOpen]=useState(false),[moreMenuOpen,setMoreMenuOpen]=useState(false);
+ const [headerCopied,setHeaderCopied]=useState(false),[pathCopied,setPathCopied]=useState(false),[reloading,setReloading]=useState(false),[headerNotice,setHeaderNotice]=useState('');
+ const addWrap=useRef(null),moreWrap=useRef(null),copyTimer=useRef(null),pathTimer=useRef(null),reloadPending=useRef(false);
+ const {style:addStyle,panelRef:addPanelRef,renderPopover:renderAddPopover}=useComposerPopover(addMenuOpen,addWrap,{preferBelow:true});
+ const {style:moreStyle,panelRef:morePanelRef,renderPopover:renderMorePopover}=useComposerPopover(moreMenuOpen,moreWrap,{preferBelow:true});
+ useOutsideDismiss(addMenuOpen,addWrap,()=>setAddMenuOpen(false),addPanelRef);
+ useOutsideDismiss(moreMenuOpen,moreWrap,()=>setMoreMenuOpen(false),morePanelRef);
+ useEffect(()=>()=>{clearTimeout(copyTimer.current);clearTimeout(pathTimer.current)},[]);
+ useEffect(()=>{setAddMenuOpen(false);setMoreMenuOpen(false);setHeaderCopied(false);setPathCopied(false);setHeaderNotice('')},[state.selectedSessionId,canvas.id,usageView]);
  useEffect(()=>{
   if(!canvas.open&&panel.current?.contains(document.activeElement))document.querySelector('.a-canvas-toggle')?.focus({preventScroll:true});
  },[canvas.open]);
@@ -103,10 +131,11 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  const openTabs=artifacts.filter(row=>row.tabOpen);
  const activeTabIndex=openTabs.findIndex(row=>row.id===canvas.id);
  const activeTabIdentity=activeTabIndex>=0?canvasDocumentIdentities(openTabs,{workspacePath,activeId:canvas.id,activePath:activeFilePath})[activeTabIndex]:null;
- const activeFile=hasContent&&!overview&&!settings&&canvas.kind!=='context-inspector'?canvasFileIdentity(activeFilePath,workspacePath,activeTabIdentity?.qualifier||''):null;
+ const activeFile=hasContent&&!overview&&!settings&&!usageView&&canvas.kind!=='context-inspector'?canvasFileIdentity(activeFilePath,workspacePath,activeTabIdentity?.qualifier||''):null;
  const visible=!suppressed&&!!state.selectedSessionId&&!!canvas.open,covered=visible&&controls&&detailsOverlay;
- const navigation=useCanvasNavigation(panel,visible),navigationMenu=useRef(null);
+ const navigation=useCanvasNavigation(panel,visible);
  const {selectedSessionId,selectedWorkspaceId}=state;
+ const session=state.sessions?.find(row=>row.id===selectedSessionId);
  useLayoutEffect(()=>{if(!visible||settings||state.navigationPending||view.panel)fileOpenIntent.current=null},[visible,settings,state.navigationPending,view.panel,selectedSessionId,selectedWorkspaceId]);
  useLayoutEffect(()=>{
   const intent=fileOpenIntent.current;
@@ -117,18 +146,13 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
   const ready=visible&&!overview&&!settings&&document.activeElement===document.body&&
      canvas.id===id&&canvas.sessionId===selectedSessionId&&canvas.workspaceId===selectedWorkspaceId&&
      resourceView?.resourceId===id&&resourceView.latestVersion===revision;
-  // Opening the file can widen Canvas. Let Auto choose its committed mode
-  // before focusing a control that the resize might immediately replace.
   if(ready&&navigation.measure())return;
   fileOpenIntent.current=null;
   if(ready)documentFocus.current?.(id);
  });
  const noteFileSubmitClick=event=>{
-  // Implicit Enter in the path field and native submit-button activation both
-  // click the submit button. Preserve the browser's submit and validation.
   if(!event.nativeEvent.isTrusted||event.detail!==0||event.nativeEvent.pointerType)return;
   const click={button:event.currentTarget};submitClick.current=click;
-  // A native event can drain microtasks before running its submit default.
   setTimeout(()=>{if(submitClick.current===click)submitClick.current=null},0);
  };
  const openWorkspaceFile=async event=>{
@@ -149,12 +173,6 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
   intent.result=result;intent.stateRevision=receipt.stateRevision??receipt.state?.revision??0;
   commitFileFocus(value=>value+1);
  };
- useEffect(()=>{
-  const dismiss=event=>{const menu=navigationMenu.current;if(menu?.open&&!menu.contains(event.target))menu.open=false};
-  document.addEventListener('pointerdown',dismiss);return()=>document.removeEventListener('pointerdown',dismiss);
- },[]);
- // Measure the Canvas, not the window: a narrow split pane also needs the sheet.
- // The observed content box is independent of the inspector's own width.
  useLayoutEffect(()=>{
   const node=contentRef.current;if(!node||!visible)return;
   const measure=()=>{
@@ -172,12 +190,10 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  const restoreControlsFocus=()=>{
   const target=controlsInvoker.current;
   if(target?.isConnected&&target.getClientRects().length&&!target.closest('[inert],[hidden]'))target.focus({preventScroll:true});
-  else panel.current?.querySelector(overview?'[aria-label="Chat overview"]':'[aria-label="Canvas details"]')?.focus({preventScroll:true});
+  else panel.current?.querySelector(overview?'[aria-label="Chat overview"]':'[aria-label="More canvas options"]')?.focus({preventScroll:true});
  };
  const closeControls=()=>{
   controlsFocus.current=null;
-  // Restore only after the reader is no longer inert. New input clears this
-  // intent; a late receipt must not steal navigation or header-toggle focus.
   controlsRestore.current=inspectorRef.current?.contains(document.activeElement)?state.selectedSessionId:null;
   return patch(act,{canvasControlsExpanded:false});
  };
@@ -193,8 +209,6 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
    controlsRestore.current=null;return;
   }
   const target=controlsFocus.current;controlsFocus.current=null;
-  // A resize can cover a previously focused reader. Move to the same stable
-  // inspector, leaving the header toggle and document navigation available.
   if(target||covered&&readerRef.current?.contains(document.activeElement)){
    if(!target)controlsInvoker.current=document.activeElement;
    inspectorRef.current?.querySelector(target==='version'?'[aria-label="Artifact version"]':'[aria-label="Close canvas details"]')?.focus({preventScroll:true});
@@ -202,16 +216,12 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  },[controls,covered,visible,state.selectedSessionId]);
  useEffect(()=>{controlsInvoker.current=null;controlsFocus.current=null;controlsRestore.current=null},[state.selectedSessionId]);
  useCanvasReading(overviewRef,state.selectedSessionId,'overview',!!canvas.open&&overview&&!suppressed);
- // The focused scope includes the external header toggle. Reuse its existing
- // Escape owner so Details closes first there too, without a global listener.
  useModalFocus(panel,focused,()=>controls?closeControls():patch(actRef.current,{canvasFocused:false}),'#canvas-toggle');
  useEffect(()=>{if(focused)panel.current?.querySelector('[aria-label="Exit canvas focus"]')?.focus({preventScroll:true})},[focused]);
  useEffect(()=>{
   if(!visible||!overview||!draft.library||!['outputs','publishing'].includes(draft.delivery))return;
   const id=draft.delivery==='outputs'?'review':draft.delivery;
-  setOverviewDraft({sections:{...overviewDraft.sections,[id]:true}});
-  // Consume the existing navigation target only after its visible destination
-  // has been reached. Clearing it earlier cancels this frame via optimistic state.
+  setOverviewDraft({sections:{...overviewDraft.sections,delivery:true,[id]:true}});
   const timer=requestAnimationFrame(()=>{const section=panel.current?.querySelector(`[data-overview-section="${id}"]`);section?.scrollIntoView({block:'nearest',behavior:'instant'});section?.querySelector('summary')?.focus({preventScroll:true});patch(actRef.current,{canvasDraft:{...draft,delivery:null}})});
   return()=>cancelAnimationFrame(timer);
  },[visible,overview,state.selectedSessionId,draft.library,draft.delivery]);
@@ -219,8 +229,6 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
   if(!visible||!overview||draft.delivery!=='permissions')return;
   const key=draft.permissionHistoryKey;
   setOverviewDraft({sections:{...overviewDraft.sections,permissions:true}});
-  // Clear only the still-current target after document commands settle. The
-  // dispatch owner derives its draft then; never send this render's stale copy.
   dispatch('view.update',{sessionId:state.selectedSessionId,patch:{}},{consumePermissionHistory:key}).then(receipt=>{
    if(!receipt.accepted)return;
    requestAnimationFrame(()=>{
@@ -233,41 +241,202 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
   }).catch(()=>{});
  },[visible,overview,state.selectedSessionId,draft.delivery,draft.permissionHistoryKey]);
  if(!mounted.current)return null;
+
+ const activeDocument=!overview&&!settings&&!usageView&&hasContent;
+ const canReload=usageView||(activeDocument&&RELOADABLE_KINDS.has(canvas.kind));
+ const canToggleSource=activeDocument&&!canvas.app&&RICH_SOURCE_KINDS.has(canvas.kind);
+ const sourceMode=!!(resourceView?.view?.source??canvas.view?.source);
+ const canCopy=activeDocument&&!canvas.app&&COPYABLE_KINDS.has(canvas.kind);
+ const canDownload=activeDocument&&DOWNLOADABLE_KINDS.has(canvas.kind);
+ const usesDirectDownload=canvas.kind==='image'||canvas.kind==='pdf';
+ const reloadLabel=canvasReloadTooltip(),reloadKeyShortcut=canvasReloadAriaKeyShortcut();
+
+ const openOverview=()=>patch(act,{settingsCanvas:false,canvasControlsExpanded:false,canvasDraft:{...draft,library:true,usageView:false,open:false,browser:false}});
+ const openUsage=()=>patch(act,{settingsCanvas:false,canvasControlsExpanded:false,canvasDraft:{...draft,library:false,usageView:true,open:false,browser:false}});
+
+ const handleReload=async()=>{
+  if(usageView){setUsageReloadKey(k=>k+1);return}
+  if(!activeDocument||reloadPending.current)return;
+  if(isCanvasReloadBlocked({view:resourceView,workspace:state.canvasWorkspace})){
+   setHeaderNotice('Save or discard your unfinished Canvas edits before reloading.');return;
+  }
+  if(canvas.kind==='mcp-app'&&!canvas.app&&typeof window!=='undefined'&&typeof window.confirm==='function'){
+   if(!window.confirm('Reload this saved tool view? Unfinished input inside it will be reset. Previous tool calls will not be replayed.'))return;
+  }
+  reloadPending.current=true;setReloading(true);setHeaderNotice('');
+  try{
+   const result=await dispatchCanvasReload({view:resourceView,canvas,workspace:state.canvasWorkspace,dispatch});
+   if(result?.blocked)setHeaderNotice(result.reason||'Save or discard your unfinished Canvas edits before reloading.');
+   else if(result?.result?.status==='deferred')setHeaderNotice(result.result.reason||'');
+  }catch(err){setHeaderNotice(err?.message||'Could not reload the canvas preview.')}
+  finally{reloadPending.current=false;setReloading(false)}
+ };
+
+ const handleToggleSource=()=>{
+  if(!canToggleSource||!canvas.id)return;
+  const nextSource=!sourceMode;
+  if(resourceView){
+   const target=Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(k=>[k,resourceView[k]]));
+   dispatch('canvas.views.command',{...target,action:'canvas.view',args:{id:canvas.id,patch:{source:nextSource}}}).catch(()=>{});
+  }else{
+   act('canvas.view',{id:canvas.id,patch:{source:nextSource}});
+  }
+ };
+
+ const handleCopy=async()=>{
+  if(!canCopy)return;
+  clearTimeout(copyTimer.current);setHeaderNotice('');
+  try{
+   if(canvas.kind==='browser'&&canvas.url){
+    await writeClipboardText(canvas.url);
+   }else if(resourceView){
+    const target=Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(k=>[k,resourceView[k]]));
+    const res=await dispatch('canvas.views.command',{...target,action:'canvas.copy',args:{id:canvas.id}});
+    if(res?.accepted===false&&typeof canvas.content==='string')await writeClipboardText(canvas.content);
+   }else if(typeof canvas.content==='string'){
+    await writeClipboardText(canvas.content);
+   }else{
+    await act('canvas.copy',{id:canvas.id});
+   }
+   setHeaderCopied(true);
+   copyTimer.current=setTimeout(()=>setHeaderCopied(false),1600);
+  }catch(err){
+   setHeaderNotice(err?.message||'Could not copy Canvas content.');
+  }
+ };
+
+ const handleDirectDownload=async()=>{
+  if(!canvas.id)return;
+  try{
+   if(resourceView){
+    const target=Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(k=>[k,resourceView[k]]));
+    await dispatch('canvas.views.command',{...target,action:'canvas.download',args:{id:canvas.id}});
+   }else{
+    await act('canvas.download',{id:canvas.id});
+   }
+  }catch(err){setHeaderNotice(err?.message||'Could not download this artifact.')}
+ };
+
+ const handleCopyPath=async()=>{
+  if(!activeFile?.fullPath)return;
+  clearTimeout(pathTimer.current);
+  try{
+   await writeClipboardText(activeFile.fullPath);
+   setPathCopied(true);
+   pathTimer.current=setTimeout(()=>setPathCopied(false),1600);
+  }catch{}
+ };
+
+ const selectVersion=version=>{
+  setMoreMenuOpen(false);
+  if(!resourceView)return;
+  const executable=['html','babylon'].includes(canvas.kind)&&!canvas.app;
+  if(executable&&(version??resourceView.latestVersion)!==resourceView.runningVersion){
+   openControls('version');
+   return;
+  }
+  dispatch('canvas.select',{id:resourceView.resourceId,...(version!=null?{version}:{})}).catch(()=>{});
+ };
+
  const latestEvent=canvas.events?.at(-1);
- return <CanvasVersionLoadProvider view={resourceView}><CanvasPrimaryActionsHost.Provider value={actionsHost}><CanvasControlsHost.Provider value={controlsHost}><aside ref={panel} id="workspace-canvas" className="a-canvas-panel" hidden={suppressed||!canvas.open||!state.selectedSessionId} inert={suppressed||!canvas.open||!state.selectedSessionId} aria-hidden={suppressed||!canvas.open||!state.selectedSessionId||undefined} data-part="canvas" data-navigation={navigation.mode} data-navigation-preference={navigation.preference} data-mode={overview?'overview':'artifact'} data-focused={focused} data-controls={controls} data-pinned={!!view.canvasControlsPinned} aria-label="Canvas" role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-owns={focused?'canvas-toggle':undefined} onKeyDown={event=>{
-  if(event.key==='Escape'&&navigationMenu.current?.open){event.preventDefault();navigationMenu.current.open=false;navigationMenu.current.querySelector('summary')?.focus();return}
+ const activeViewTitle=usageView?'Usage & budget':settings?'Settings':'';
+ return <CanvasVersionLoadProvider view={resourceView}><CanvasPrimaryActionsHost.Provider value={actionsHost}><CanvasControlsHost.Provider value={controlsHost}><aside ref={panel} id="workspace-canvas" className="a-canvas-panel" hidden={suppressed||!canvas.open||!state.selectedSessionId} inert={suppressed||!canvas.open||!state.selectedSessionId} aria-hidden={suppressed||!canvas.open||!state.selectedSessionId||undefined} data-part="canvas" data-navigation={navigation.mode} data-navigation-preference={navigation.preference} data-mode={overview?'overview':usageView?'usage':'artifact'} data-focused={focused} data-controls={controls} data-pinned={!!view.canvasControlsPinned} aria-label="Canvas" role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-owns={focused?'canvas-toggle':undefined} onKeyDown={event=>{
+  if(event.key==='Escape'&&(addMenuOpen||moreMenuOpen)){event.preventDefault();setAddMenuOpen(false);setMoreMenuOpen(false);return}
   if(controls&&event.key==='Escape'&&!event.defaultPrevented&&!event.target.closest('dialog[open]')){event.preventDefault();closeControls()}
  }}>
 
   {!focused&&!layout.overlay&&<PaneResizer layout={layout} pane="canvas"/>}
   <div className="a-canvas-chrome">
-   <header className="a-canvas-head"><CanvasTabs state={state} act={act} dispatch={dispatch} overview={overview} compact={navigation.mode==='compact'} documentFocusRef={documentFocus} onInteraction={navigation.interaction} onOverview={()=>patch(act,{settingsCanvas:false,canvasControlsExpanded:false,canvasDraft:{...draft,library:true,open:false,browser:false}})}/>
-    <details ref={navigationMenu} className="a-canvas-more" onBlur={event=>{if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false}}><summary aria-label="More canvas options" title="More canvas options"><MoreHorizontal/></summary><div className="a-canvas-more-menu"><label>Navigation<select aria-label="Canvas navigation" value={navigation.preference} onChange={event=>navigation.choose(event.target.value)}><option value="auto">Auto</option><option value="tabs">Tabs</option><option value="compact">Compact</option></select></label><p className="a-caption">Auto uses tabs when this pane is wide and tall. Your choice stays on this browser.</p><button type="button" className="a-soft" onClick={()=>{navigationMenu.current.open=false;openControls()}}>Canvas details</button></div></details>
-    <button type="button" className="a-icon" aria-label={focused?'Exit canvas focus':'Focus canvas'} aria-pressed={focused} data-action="view.update" onClick={()=>patch(act,{canvasFocused:!focused})}>{focused?<Minimize2/>:<Maximize2/>}</button>
+   {/* Single unified 42px flat header row — identical icon-only order in BOTH Sidebar and Focus */}
+   <header className="a-canvas-head" data-part="canvas-header">
+    <CanvasTabs state={state} act={act} dispatch={dispatch} overview={overview} activeViewTitle={activeViewTitle} compact={navigation.mode==='compact'} documentFocusRef={documentFocus} onInteraction={navigation.interaction} onOverview={openOverview}/>
+    <div className="a-canvas-head-right" data-canvas-popover-open={(addMenuOpen||moreMenuOpen)?'true':undefined}>
+     <div ref={setActionsHost} className="a-canvas-primary-actions"/>
+     {/* 3. Plus (+) dropdown: Open workspace file / Open website URL */}
+     <div className="a-canvas-popover-anchor" ref={addWrap}>
+      <button type="button" className="a-icon" aria-label="Open file or website in Canvas" title="Open file or website in Canvas" aria-haspopup="menu" aria-expanded={addMenuOpen} onClick={()=>{setMoreMenuOpen(false);setAddMenuOpen(v=>!v)}}><Plus aria-hidden="true"/></button>
+      {addMenuOpen&&renderAddPopover(<div ref={addPanelRef} className="a-canvas-popover a-canvas-menu-popover" style={addStyle} role="menu" aria-label="Open in Canvas" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setAddMenuOpen(false);addWrap.current?.querySelector('button')?.focus({preventScroll:true})}}}>
+       <div className="a-canvas-popover-group">Open in Canvas</div>
+       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setAddMenuOpen(false);changeDraft({open:true,browser:false})}}>
+        <FolderOpen aria-hidden="true"/>
+        <span className="a-canvas-popover-row-main"><strong>Open workspace file…</strong><small>Preview any file from this workspace</small></span>
+       </button>
+       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setAddMenuOpen(false);changeDraft({browser:true,open:false})}}>
+        <Globe aria-hidden="true"/>
+        <span className="a-canvas-popover-row-main"><strong>Open website URL…</strong><small>Load a local dev preview or web page</small></span>
+       </button>
+      </div>)}
+     </div>
+     {/* 4. Reload */}
+     {canReload&&<button type="button" className="a-icon a-canvas-reload" aria-label="Reload canvas preview" aria-keyshortcuts={reloadKeyShortcut} title={reloadLabel} data-tooltip={reloadLabel} data-action="canvas.view" data-canvas-reload="true" aria-disabled={reloading||undefined} onClick={handleReload}><RotateCw aria-hidden="true"/></button>}
+     {/* 5. Single flat Preview / Source toggle */}
+     {canToggleSource&&<button type="button" className="a-icon a-canvas-source-toggle" aria-label={sourceMode?'Show preview':'View source'} aria-pressed={sourceMode} title={sourceMode?'Show preview':'View source'} data-action="canvas.view" onClick={handleToggleSource}>{sourceMode?<Eye aria-hidden="true"/>:<Code aria-hidden="true"/>}</button>}
+     {/* 6. Copy active Canvas content/source */}
+     {canCopy&&<button type="button" className="a-icon a-canvas-copy" aria-label={headerCopied?'Copied':'Copy canvas content'} title={headerCopied?'Copied':'Copy content'} data-action="canvas.copy" onClick={handleCopy}>{headerCopied?<Check aria-hidden="true"/>:<Copy aria-hidden="true"/>}</button>}
+     {/* 7. Download active Canvas artifact */}
+     {canDownload&&(usesDirectDownload
+      ?<button type="button" className="a-icon a-canvas-download" aria-label="Download canvas artifact" title="Download" data-action="canvas.download" onClick={handleDirectDownload}><Download aria-hidden="true"/></button>
+      :<SavedFileDownload target={{id:canvas.id,version:canvas.selectedVersion??canvas.revision??canvas.latestVersion,sessionId:canvas.sessionId}} dispatch={dispatch} label="Download canvas source" compact detailsFeedback/>)}
+     {/* 8. More (...) dropdown */}
+     <div className="a-canvas-popover-anchor" ref={moreWrap}>
+      <button type="button" className="a-icon" aria-label="More canvas options" title="More canvas options" aria-haspopup="menu" aria-expanded={moreMenuOpen} onClick={()=>{setAddMenuOpen(false);setMoreMenuOpen(v=>!v)}}><MoreHorizontal aria-hidden="true"/></button>
+      {moreMenuOpen&&renderMorePopover(<div ref={morePanelRef} className="a-canvas-popover a-canvas-menu-popover" style={moreStyle} role="menu" aria-label="More canvas options" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();setMoreMenuOpen(false);moreWrap.current?.querySelector('button')?.focus({preventScroll:true})}}}>
+       {activeDocument&&resourceView?.versions?.length>0&&<>
+        <div className="a-canvas-popover-group">Version · {canvasVersionLabel(resourceView,canvas.kind)}</div>
+        <button type="button" className={`a-canvas-popover-row ${resourceView.selectedVersion==null?'is-selected':''}`} role="menuitemradio" aria-checked={resourceView.selectedVersion==null} onClick={()=>selectVersion(null)}>
+         <History aria-hidden="true"/>
+         <span className="a-canvas-popover-row-main"><strong>v{resourceView.latestVersion} · Latest</strong></span>
+         {resourceView.selectedVersion==null&&<Check className="a-canvas-popover-check" aria-hidden="true"/>}
+        </button>
+        {resourceView.versions.slice().reverse().filter(v=>v.version!==resourceView.latestVersion).slice(0,6).map(v=>(
+         <button key={v.version} type="button" className={`a-canvas-popover-row ${resourceView.selectedVersion===v.version?'is-selected':''}`} role="menuitemradio" aria-checked={resourceView.selectedVersion===v.version} onClick={()=>selectVersion(v.version)}>
+          <History aria-hidden="true"/>
+          <span className="a-canvas-popover-row-main"><strong>v{v.version}</strong>{v.createdAt&&<small>{new Date(v.createdAt*1000).toLocaleString()}</small>}</span>
+          {resourceView.selectedVersion===v.version&&<Check className="a-canvas-popover-check" aria-hidden="true"/>}
+         </button>
+        ))}
+        <div className="a-canvas-popover-hr"/>
+       </>}
+       {activeFile?.fullPath&&<button type="button" className="a-canvas-popover-row" role="menuitem" onClick={handleCopyPath}>
+        {pathCopied?<Check aria-hidden="true"/>:<Copy aria-hidden="true"/>}
+        <span className="a-canvas-popover-row-main"><strong>{pathCopied?'Path copied':'Copy path'}</strong><small>{activeFile.displayPath}</small></span>
+       </button>}
+       {activeDocument&&canvas.kind==='browser'&&canvas.url&&<a className="a-canvas-popover-row" role="menuitem" href={canvas.url} target="_blank" rel="noopener noreferrer" data-action="canvas.openExternal" onClick={()=>setMoreMenuOpen(false)}>
+        <ExternalLink aria-hidden="true"/>
+        <span className="a-canvas-popover-row-main"><strong>Open external</strong><small>{canvas.url}</small></span>
+       </a>}
+       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setMoreMenuOpen(false);controls?closeControls():openControls()}}>
+        <Info aria-hidden="true"/>
+        <span className="a-canvas-popover-row-main"><strong>Document details &amp; metadata</strong></span>
+       </button>
+       <div className="a-canvas-popover-hr"/>
+       <div className="a-canvas-popover-group">Header tab mode</div>
+       <div className="a-canvas-popover-seg" role="radiogroup" aria-label="Canvas navigation">
+        {[['auto','Auto'],['tabs','Tabs'],['compact','Compact']].map(([val,lbl])=>(
+         <button key={val} type="button" role="radio" aria-checked={navigation.preference===val} className={navigation.preference===val?'is-active':''} onClick={()=>navigation.choose(val)}>{lbl}</button>
+        ))}
+       </div>
+       <p className="a-canvas-popover-foot">Auto uses tabs when Canvas is wide enough. Your choice stays on this browser.</p>
+      </div>)}
+     </div>
+     <span className="a-canvas-head-sep" aria-hidden="true"/>
+     {/* 9. Focus / Exit Focus — ALWAYS anchored far-right */}
+     <button type="button" className="a-icon a-canvas-focus-toggle" aria-label={focused?'Exit canvas focus':'Focus canvas'} title={focused?'Exit canvas focus':'Focus canvas'} aria-pressed={focused} data-action="view.update" onClick={()=>patch(act,{canvasFocused:!focused})}>{focused?<Minimize2 aria-hidden="true"/>:<Maximize2 aria-hidden="true"/>}</button>
+    </div>
    </header>
-   <div className="a-canvas-artifact-toolbar" hidden={overview||!hasContent||canvas.kind==='context-inspector'}>
-    {activeFile&&<button type="button" className="a-canvas-active-file" data-part="canvas-active-file" aria-label={`File details: ${activeFile.displayPath}`} aria-expanded={controls} aria-controls="canvas-options" data-tooltip={activeFile.fullPath} onClick={()=>controls?closeControls():openControls()}><FileText aria-hidden="true"/><span className="a-canvas-active-file-path">{activeFile.dirPath&&<span className="a-canvas-active-file-dir">{activeFile.dirPath}</span>}<span className="a-canvas-active-file-name">{activeFile.leaf}</span></span></button>}
-    {resourceView?.versions?.length>0&&canvas.kind!=='context-inspector'&&<button type="button" className="a-canvas-version-shortcut a-soft" aria-label="Choose artifact version" aria-expanded={controls} aria-controls="canvas-options" onClick={()=>openControls('version')}>{canvasVersionLabel(resourceView,canvas.kind)}</button>}
-    <div ref={setActionsHost} className="a-canvas-primary-actions"/>
-    <button type="button" className="a-soft a-canvas-details" aria-label="Canvas details" aria-expanded={controls} aria-controls="canvas-options" onClick={()=>controls?closeControls():openControls()}><Info/><span>Details</span></button>
-   </div>
+   {headerNotice&&<p role="alert" className="a-canvas-navigation-error">{headerNotice}</p>}
   </div>
   <CanvasDetailsAction.Provider value={{expanded:controls,toggle:()=>controls?closeControls():openControls()}}><div ref={contentRef} className="a-canvas-content" data-details-overlay={detailsOverlay}>
    <div ref={readerRef} className="a-canvas-reader" inert={covered} aria-hidden={covered||undefined}>
-   {resourceView?.versions?.length>0&&!canvas.app&&!['settings','context-inspector','browser','mcp-app'].includes(canvas.kind)&&<CanvasDocumentRefresh key={state.selectedSessionId+':'+resourceView.resourceId+':'+(resourceView.selectedVersion??'latest')} view={resourceView} dispatch={dispatch}/>}
+   {activeDocument&&resourceView?.versions?.length>0&&!canvas.app&&!['settings','context-inspector','browser','mcp-app'].includes(canvas.kind)&&<CanvasDocumentRefresh key={state.selectedSessionId+':'+resourceView.resourceId+':'+(resourceView.selectedVersion??'latest')} view={resourceView} dispatch={dispatch}/>}
   <div className="a-canvas-body">
    {settings&&<div className="a-settings-canvas">{settingsSurface}</div>}
    <div hidden={settings} className="a-canvas-session-body">
-   <McpAppVisibilityProvider visible={!suppressed&&!!canvas.open&&!overview&&!settings}><CanvasWorkspace state={state} dispatch={dispatch} hidden={overview}/></McpAppVisibilityProvider>
+   <McpAppVisibilityProvider visible={!suppressed&&!!canvas.open&&!overview&&!settings&&!usageView}><CanvasWorkspace state={state} dispatch={dispatch} hidden={overview||usageView}/></McpAppVisibilityProvider>
+   {usageView&&<CanvasUsageView session={session} act={act} reloadKey={usageReloadKey} onBack={openOverview}/>}
    <div key={state.selectedSessionId??'draft'} ref={overviewRef} className="a-canvas-overview-page" role="region" aria-label="Chat overview" tabIndex={0} hidden={!overview} inert={!overview}>
-    <ChatOverview state={overviewState} act={act} changeDraft={changeDraft} onSectionChange={sectionChange} onFilter={filter=>setOverviewDraft({filter})}/>
-    <div className="a-chat-overview"><CanvasOverviewSection id="permissions" title="Permissions history" summary={approvalGroups(state.sessions?.find(row=>row.id===state.selectedSessionId)).history.length} draft={overviewDraft} onChange={sectionChange} defaultOpen={false} lazy><PermissionHistory session={state.sessions?.find(row=>row.id===state.selectedSessionId)}/></CanvasOverviewSection></div>
-    <section className="a-canvas-delivery" aria-label="Output actions">
-     <CanvasOverviewSection id="review" title="Outputs & review" draft={overviewDraft} onChange={sectionChange} defaultOpen={draft.delivery==='outputs'} lazy><OutputSettings session={state.sessions?.find(row=>row.id===state.selectedSessionId)} state={state} act={act}/></CanvasOverviewSection>
-     <CanvasOverviewSection id="publishing" title="Publishing" draft={overviewDraft} onChange={sectionChange} defaultOpen={draft.delivery==='publishing'} lazy><PublishingSettings session={state.sessions?.find(row=>row.id===state.selectedSessionId)} state={state} act={dispatch}/></CanvasOverviewSection>
-    </section>
+    <ChatOverview state={overviewState} act={act} dispatch={dispatch} changeDraft={changeDraft} onSectionChange={sectionChange} onFilter={filter=>setOverviewDraft({filter})} onOpenUsage={openUsage}/>
    </div>
-
   </div>
   </div>
    </div>

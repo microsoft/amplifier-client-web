@@ -15,6 +15,7 @@ export function normalizeChatSearchScope(scope, hasWorkspace) {
 
 export function buildChatSearchRequest({
  query = '',
+ agent = '',
  scope = 'workspace',
  workspaceId = null,
  workspace = null,
@@ -23,6 +24,7 @@ export function buildChatSearchRequest({
  includeArchived = false,
 } = {}) {
  const text = typeof query === 'string' ? query.trim() : '';
+ const agentValue = typeof agent === 'string' ? agent.trim() : '';
  const hasWorkspace = Boolean(workspaceId || workspace);
  const effectiveScope = normalizeChatSearchScope(scope, hasWorkspace);
  const normalizedOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
@@ -35,6 +37,7 @@ export function buildChatSearchRequest({
   includeArchived: Boolean(includeArchived),
   includeChildren: false,
  };
+ if (agentValue) args.agent = agentValue;
  if (effectiveScope === 'workspace') {
   if (workspaceId) args.workspaceId = workspaceId;
   if (workspace) args.workspace = workspace;
@@ -107,6 +110,7 @@ export function unwrapChatSearchReceipt(response) {
    hasMore: nextOffset !== null,
    // Missing coverage is unknown coverage: never claim the search was complete.
    coverage: isRecord(payload.coverage) ? payload.coverage : { complete: false },
+   agentCoverage: isRecord(payload.agentCoverage) ? payload.agentCoverage : null,
   },
  };
 }
@@ -232,6 +236,226 @@ export function chatSearchResultAction(item) {
  return { action: 'session.select', args: { id: sessionId } };
 }
 
-export function shouldUseSavedChatSearch(query) {
- return typeof query === 'string' && query.trim().length > 0;
+export function shouldUseSavedChatSearch(query, agent = '') {
+ return (typeof query === 'string' && query.trim().length > 0)
+  || (typeof agent === 'string' && agent.trim().length > 0);
+}
+
+export function chatSearchAgentCoverageNotice(agentCoverage) {
+ if (!isRecord(agentCoverage)) return null;
+ const explicit = typeof agentCoverage.notice === 'string' && agentCoverage.notice.trim()
+  ? agentCoverage.notice.trim()
+  : typeof agentCoverage.message === 'string' && agentCoverage.message.trim()
+   ? agentCoverage.message.trim()
+   : typeof agentCoverage.note === 'string' && agentCoverage.note.trim()
+    ? agentCoverage.note.trim()
+    : '';
+ const incomplete = Boolean(
+  agentCoverage.complete === false ||
+  agentCoverage.coverage === 'partial' ||
+  agentCoverage.coverage === 'unknown' ||
+  agentCoverage.partial ||
+  agentCoverage.unknown ||
+  Number(agentCoverage.unknownSessions) > 0,
+ );
+ if (!explicit && !incomplete) return null;
+ return {
+  incomplete,
+  text: explicit || 'Some older conversations do not have recorded participant metadata and may not appear in agent-filtered results.',
+ };
+}
+
+function cleanText(value) {
+ return typeof value === 'string' ? value.trim() : '';
+}
+
+function normalizeParticipantEntry(entry, defaultRole = '') {
+ if (!entry) return null;
+ if (typeof entry === 'string') {
+  const name = entry.trim();
+  if (!name) return null;
+  return {
+   id: name,
+   name,
+   kind: 'agent',
+   role: defaultRole,
+   meta: defaultRole,
+   initial: name[0].toUpperCase(),
+   subagents: [],
+  };
+ }
+ if (typeof entry !== 'object') return null;
+ const id = cleanText(entry.id || entry.agentId || entry.key || entry.slug || entry.name || entry.label);
+ const name = cleanText(entry.label || entry.displayName || entry.name || entry.id || entry.agentId);
+ if (!name) return null;
+ const kind = entry.kind === 'human' || entry.role === 'human' || entry.type === 'human' ? 'human' : 'agent';
+ const rawSubagents = Array.isArray(entry.subagents) ? entry.subagents : [];
+ const subagents = rawSubagents
+  .map(sub => {
+   if (!sub) return null;
+   if (typeof sub === 'string') return { id: sub.trim(), name: sub.trim(), runs: 1 };
+   const subName = cleanText(sub.label || sub.displayName || sub.name || sub.agent || sub.id);
+   if (!subName) return null;
+   const subId = cleanText(sub.id || sub.agentId || sub.key || subName);
+   const runs = Number.isFinite(Number(sub.runs ?? sub.count)) && Number(sub.runs ?? sub.count) > 0
+    ? Number(sub.runs ?? sub.count)
+    : 1;
+   return { id: subId, name: subName, runs };
+  })
+  .filter(Boolean);
+ const turns = Number(entry.turns ?? entry.messages ?? entry.count);
+ const meta = cleanText(entry.meta || entry.activity || entry.statusLabel)
+  || (Number.isFinite(turns) && turns > 0 ? `Spoke ${turns}\u00d7` : '')
+  || cleanText(entry.roleLabel || entry.role)
+  || defaultRole
+  || (kind === 'human' ? 'Person' : '');
+ return {
+  id: id || name,
+  name,
+  kind,
+  role: cleanText(entry.role) || defaultRole,
+  meta,
+  initial: cleanText(entry.initial) || name[0].toUpperCase(),
+  subagents,
+ };
+}
+
+// Normalizes session participants from agentSummary (preferring participants[],
+// falling back to primary + participating, or externalAgent / workers).
+// Honors coverage === 'unknown' by returning { known: false, participants: [] }.
+export function sessionAgentParticipants(session) {
+ if (!session || typeof session !== 'object') return { known: true, participants: [] };
+ const summary = session.agentSummary;
+ if (summary && typeof summary === 'object') {
+  if (summary.coverage === 'unknown') return { known: false, participants: [] };
+  if (Array.isArray(summary.participants) && summary.participants.length > 0) {
+   return {
+    known: true,
+    participants: summary.participants.map(entry => normalizeParticipantEntry(entry)).filter(Boolean),
+   };
+  }
+  const list = [];
+  const primary = normalizeParticipantEntry(summary.primary, 'Primary');
+  if (primary) list.push(primary);
+  const participating = Array.isArray(summary.participating) ? summary.participating : [];
+  for (const item of participating) {
+   const parsed = normalizeParticipantEntry(item);
+   if (parsed && !list.some(existing => existing.id.toLowerCase() === parsed.id.toLowerCase())) {
+    list.push(parsed);
+   }
+  }
+  if (Array.isArray(summary.subagents) && summary.subagents.length > 0 && list.length > 0) {
+   const subs = summary.subagents.map(sub => {
+    if (typeof sub === 'string') return { id: sub.trim(), name: sub.trim(), runs: 1 };
+    const name = cleanText(sub?.label || sub?.name || sub?.agent || sub?.id);
+    if (!name) return null;
+    const runs = Number(sub?.runs ?? sub?.count);
+    return { id: cleanText(sub?.id || name), name, runs: Number.isFinite(runs) && runs > 0 ? runs : 1 };
+   }).filter(Boolean);
+   if (subs.length && !list[0].subagents.length) {
+    list[0] = { ...list[0], subagents: subs };
+   }
+  }
+  if (list.length > 0) return { known: true, participants: list };
+ }
+ // Fallback when backend has not yet populated agentSummary.
+ const list = [];
+ if (session.externalAgent) {
+  const ext = session.externalAgent;
+  const rows = Array.isArray(ext.participants) && ext.participants.length ? ext.participants : [ext];
+  for (const row of rows) {
+   const parsed = normalizeParticipantEntry(row, rows.length === 1 ? 'Primary' : '');
+   if (parsed) list.push(parsed);
+  }
+ } else if (cleanText(session.bundle)) {
+  const workers = Array.isArray(session.workers) ? session.workers : [];
+  const subMap = new Map();
+  for (const worker of workers) {
+   const wName = cleanText(worker?.agent || worker?.name);
+   if (!wName) continue;
+   const key = wName.toLowerCase();
+   const existing = subMap.get(key) || { id: wName, name: wName, runs: 0 };
+   existing.runs += 1;
+   subMap.set(key, existing);
+  }
+  list.push({
+   id: cleanText(session.bundle),
+   name: cleanText(session.bundle),
+   kind: 'agent',
+   role: 'primary',
+   meta: 'Primary',
+   initial: cleanText(session.bundle)[0].toUpperCase(),
+   subagents: [...subMap.values()],
+  });
+ }
+ return { known: true, participants: list };
+}
+
+export function sessionAgentSummaryLine(session) {
+ const { known, participants } = sessionAgentParticipants(session);
+ if (!known || !participants.length) return '';
+ const agents = participants.filter(p => p.kind !== 'human');
+ if (!agents.length) return '';
+ const names = agents.map(a => a.name);
+ const subCount = agents.reduce((acc, a) => acc + (a.subagents?.length || 0), 0);
+ const primaryText = names.length <= 2 ? names.join(', ') : `${names[0]}, ${names[1]} +${names.length - 2}`;
+ return subCount > 0 ? `${primaryText} \u00b7 +${subCount} ${subCount === 1 ? 'subagent' : 'subagents'}` : primaryText;
+}
+
+export function sessionMatchesAgent(session, agentFilter) {
+ const target = cleanText(agentFilter).toLowerCase();
+ if (!target) return true;
+ const { known, participants } = sessionAgentParticipants(session);
+ if (!known) return false;
+ for (const p of participants) {
+  if (p.kind === 'human') continue;
+  if (p.id.toLowerCase() === target || p.name.toLowerCase() === target) return true;
+  for (const sub of p.subagents || []) {
+   if (sub.id.toLowerCase() === target || sub.name.toLowerCase() === target) return true;
+  }
+ }
+ const bundle = cleanText(session?.bundle).toLowerCase();
+ if (bundle && bundle === target) return true;
+ return false;
+}
+
+export function collectAvailableAgents(state) {
+ const byKey = new Map();
+ const add = (id, label) => {
+  const cleanId = cleanText(id);
+  const cleanLabel = cleanText(label || id);
+  if (!cleanId && !cleanLabel) return;
+  const key = (cleanId || cleanLabel).toLowerCase();
+  if (!byKey.has(key)) byKey.set(key, { id: cleanId || cleanLabel, label: cleanLabel || cleanId });
+ };
+ const catalog = state?.agentCatalog || state?.agents || [];
+ if (Array.isArray(catalog)) {
+  for (const entry of catalog) {
+   if (typeof entry === 'string') add(entry, entry);
+   else if (entry && typeof entry === 'object') add(entry.id || entry.name, entry.label || entry.displayName || entry.name || entry.id);
+  }
+ }
+ const external = state?.setup?.externalAgents || state?.externalAgents || [];
+ if (Array.isArray(external)) {
+  for (const entry of external) {
+   if (entry && typeof entry === 'object') add(entry.id || entry.name, entry.label || entry.name || entry.id);
+  }
+ }
+ const sessionSources = [
+  ...(state?.sessions || []),
+  ...(state?.recentNavigation?.items || []),
+  ...(state?.sidebarNavigation?.recent?.items || []),
+  ...(state?.sidebarNavigation?.pinned?.items || []),
+  ...(state?.sidebarNavigation?.search?.items || []),
+ ];
+ for (const session of sessionSources) {
+  const { known, participants } = sessionAgentParticipants(session);
+  if (!known) continue;
+  for (const p of participants) {
+   if (p.kind === 'human') continue;
+   add(p.id, p.name);
+   for (const sub of p.subagents || []) add(sub.id, sub.name);
+  }
+ }
+ return [...byKey.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
 }

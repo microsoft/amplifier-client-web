@@ -20,7 +20,7 @@ for(const failed of [false,true])test(`native ${failed?'failed':'healthy'} chat 
   const locations=info.findAllByType('details').find(node=>text(node.findByType('summary'))==='Locations & identifiers');
   assert.equal(locations.props.open,undefined,'The existing native disclosure stays closed by default');
   const copies=info.findAll(node=>node.type==='button'&&/^Copy /.test(node.props['aria-label']||''));
-  for(const label of ['session id','app record id','history folder on disk','execution folder']){
+  for(const label of ['session link','app record id','history folder on disk','execution folder']){
    assert.ok(inside(copies.find(node=>node.props['aria-label']==='Copy '+label),locations),label+' remains copyable inside the disclosure');
   }
   assert.match(text(locations),/synthetic-runtime/);assert.match(text(locations),/synthetic-record/);

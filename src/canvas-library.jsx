@@ -1,22 +1,29 @@
 import {CanvasControl} from './canvas-controls';
 import React,{useEffect,useImperativeHandle,useLayoutEffect,useRef,useState} from 'react';
-import {FileText,Globe,Settings,X,ExternalLink,RotateCw,ArrowRight,Library,PanelsTopLeft,ChevronLeft,ChevronRight,ChevronDown} from 'lucide-react';
+import {FileText,Globe,Settings,X,ExternalLink,RotateCw,ArrowRight,Library,ChevronLeft,ChevronRight,ChevronDown,Check,Layers} from 'lucide-react';
 import {activeCanvasFilePath,canvasDocumentIdentities} from './canvas-navigation.js';
 import {filterList} from './list-filter';
 import {useCanvasReading} from './canvas-overview-state';
+import {useComposerPopover} from './composer-popover';
+import {useOutsideDismiss} from './use-outside-dismiss';
 const inChat=(state,row)=>row.sessionId===state.selectedSessionId&&row.workspaceId===state.selectedWorkspaceId;
 const workspacePathFor=state=>(state.workspaces||[]).find(row=>row.id===state.selectedWorkspaceId)?.path||'';
 export function chatArtifacts(state){return (state.canvasArtifacts||[]).filter(r=>inChat(state,r))}
 const artifactDescription=row=>row.kind==='browser'?'Saved address':row.kind==='settings'?'Live settings':row.kind==='context-inspector'?'Live request inspector':row.app?'Interactive surface':'Saved snapshot';
-// Native close removes modal inertness and restores its previous focus first.
-// A React state update alone does neither until the passive effect has run.
+export function prefersCanvasReducedMotion(node){
+ if(typeof window!=='undefined'&&window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)return true;
+ const app=node?.closest?.('#amp-one')||(typeof document!=='undefined'?document.getElementById('amp-one'):null);
+ return app?.dataset?.motion==='reduced'||app?.dataset?.reducedMotion==='true';
+}
+// Retained helper for native dialog close ordering compatibility.
 export function closeCanvasDialog(dialog,focus){
  if(dialog?.open)dialog.close();
  requestAnimationFrame(focus);
 }
-export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,compact=false,onInteraction,documentFocusRef}){
- const allRows=chatArtifacts(state),rows=allRows.filter(r=>r.tabOpen),closedRows=allRows.filter(r=>!r.tabOpen).slice().reverse(),strip=useRef(null),tabs=useRef(null),dialog=useRef(null),trigger=useRef(null);
+export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitle='',onOverview,compact=false,onInteraction,documentFocusRef}){
+ const allRows=chatArtifacts(state),rows=allRows.filter(r=>r.tabOpen),closedRows=allRows.filter(r=>!r.tabOpen).slice().reverse(),strip=useRef(null),tabs=useRef(null),pickerWrap=useRef(null),trigger=useRef(null),searchInput=useRef(null);
  const [scrolled,setScrolled]=useState(false),[open,setOpen]=useState(false),[query,setQuery]=useState(''),[error,setError]=useState(''),[pending,setPending]=useState(false);
+ const openRef=useRef(open);openRef.current=open;
  const [focusId,setFocusId]=useState(null),selectedId=overview?'overview':state.canvas?.id;
  const compactRef=useRef(compact);compactRef.current=compact;
  const identityOptions={workspacePath:workspacePathFor(state),activeId:state.canvas?.id,activePath:activeCanvasFilePath(state)};
@@ -28,12 +35,19 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
  const identitySignature=identities.map(item=>item.label+'\u0000'+item.qualifier).join('\u0001');
  const [edges,setEdges]=useState({left:false,right:false});
  const updateEdges=()=>{const node=strip.current;if(node)setEdges({left:node.scrollLeft>1,right:node.scrollLeft<node.scrollWidth-node.clientWidth-1})};
+ const {style:popoverStyle,panelRef,renderPopover}=useComposerPopover(open,pickerWrap,{preferBelow:true});
  useEffect(()=>{onInteraction?.(open||pending);return()=>onInteraction?.(false)},[open,pending]);
  useLayoutEffect(()=>{
   const node=strip.current;if(!node)return;
   updateEdges();const observer=new ResizeObserver(updateEdges);observer.observe(node);return()=>observer.disconnect();
  },[rows.length,compact,identitySignature]);
- const scroll=direction=>{const node=strip.current;if(node){node.scrollLeft+=direction*Math.max(120,node.clientWidth*.75);updateEdges()}};
+ const scroll=direction=>{
+  const node=strip.current;if(!node)return;
+  const delta=direction*220;
+  if(typeof node.scrollBy==='function')node.scrollBy({left:delta,behavior:prefersCanvasReducedMotion(node)?'auto':'smooth'});
+  else node.scrollLeft+=delta;
+  updateEdges();
+ };
  useEffect(()=>{
   const node=strip.current;if(!node)return;
   const wheel=event=>{
@@ -48,9 +62,8 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
  useEffect(()=>{const focused=tabs.current?.querySelector('[role=tab]:focus');setFocusId(focused?focused.dataset.artifactId||'overview':selectedId)},[selectedId,state.selectedSessionId]);
  const focusIntent=useRef(0),dialogGeneration=useRef(0),pendingClose=useRef(null),pendingCollapseFocus=useRef(null),pendingTabFocus=useRef(null);
  useEffect(()=>{
+  if(typeof document==='undefined')return;
   const advance=event=>{
-   // Repeating Delete on the same pending close is not a new navigation.
-   // Keep its eventual refusal visible; other keys/targets still own focus.
    if(event?.key==='Delete'&&pendingClose.current&&(event.target?.closest?.('[role=tab]')?.dataset.artifactId===pendingClose.current||event.target===trigger.current&&current.current.canvas?.id===pendingClose.current))return;
    focusIntent.current++;
   };
@@ -68,13 +81,13 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
   return true;
  };
  useImperativeHandle(documentFocusRef,()=>id=>{
-  if(active?.id===id&&!open&&!dialog.current?.open)focusDocument(id);
+  if(active?.id===id&&!openRef.current)focusDocument(id);
  });
  useLayoutEffect(()=>{if(state.canvas?.open&&!overview){reveal(state.canvas?.id);updateEdges()}},[state.canvas?.id,compact]);
  useLayoutEffect(()=>{
   const pendingFocus=pendingTabFocus.current;
   if(!pendingFocus)return;
-  if(focusIntent.current!==pendingFocus.intent||state.selectedSessionId!==pendingFocus.sessionId||dialog.current?.open||!state.canvas?.open){pendingTabFocus.current=null;return}
+  if(focusIntent.current!==pendingFocus.intent||state.selectedSessionId!==pendingFocus.sessionId||openRef.current||!state.canvas?.open){pendingTabFocus.current=null;return}
   if(focusDocument(pendingFocus.id))pendingTabFocus.current=null;
  },[rows.length,state.canvas?.id,state.canvas?.open,overview,state.selectedSessionId]);
  useLayoutEffect(()=>{
@@ -83,10 +96,9 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
   return()=>observer.disconnect();
  },[state.canvas?.id,state.canvas?.open,overview]);
  useLayoutEffect(()=>{if(strip.current)setScrolled(strip.current.scrollLeft>4)},[state.selectedSessionId,state.canvas?.open]);
- useEffect(()=>{if(open&&!dialog.current?.open)dialog.current?.showModal();else if(!open&&dialog.current?.open)dialog.current.close()},[open]);
+ useEffect(()=>{if(open&&typeof requestAnimationFrame==='function')requestAnimationFrame(()=>searchInput.current?.focus({preventScroll:true}))},[open]);
  useEffect(()=>{
   if(!state.canvas?.open){
-   if(dialog.current?.open)dialog.current.close();
    if(open)setOpen(false);
    const pendingCollapse=pendingCollapseFocus.current;
    if(pendingCollapse){
@@ -97,21 +109,22 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
   }
  },[state.canvas?.open,open,state.selectedSessionId,state.selectedWorkspaceId,rows.length]);
  useEffect(()=>{focusIntent.current++;dialogGeneration.current++;pendingCollapseFocus.current=null;pendingTabFocus.current=null;setOpen(false);setQuery('');setError('')},[state.selectedSessionId,state.selectedWorkspaceId]);
- const close=()=>{const intent=++focusIntent.current;dialogGeneration.current++;setOpen(false);closeCanvasDialog(dialog.current,()=>{if(focusIntent.current===intent)trigger.current?.focus({preventScroll:true})})};
+ const close=(restoreFocus=true)=>{
+  const intent=++focusIntent.current;dialogGeneration.current++;setOpen(false);
+  if(restoreFocus)requestAnimationFrame(()=>{if(focusIntent.current===intent)trigger.current?.focus({preventScroll:true})});
+ };
+ useOutsideDismiss(open,pickerWrap,reason=>close(reason!=='outside'),panelRef);
  async function choose(row){
-  if(pending)return;setPending(true);setError('');const sessionId=state.selectedSessionId,fromDialog=!!dialog.current?.open,intent=focusIntent.current,generation=dialogGeneration.current;
+  if(pending)return;setPending(true);setError('');const sessionId=state.selectedSessionId,fromDialog=openRef.current,intent=focusIntent.current,generation=dialogGeneration.current;
   try{
    const result=await dispatch('canvas.select',{id:row.id,...(row.id===state.canvas?.id&&state.canvas.selectedVersion!=null?{version:state.canvas.selectedVersion}:{})});
    if(current.current.selectedSessionId!==sessionId)return;
    if(!result?.accepted){setError(String(result?.error?.message||result?.error||'The document was not changed. Your current view was kept.'));return}
-   // Direct tabs already have focus. A delayed acceptance must not overtake
-   // Home/arrow navigation; only the still-current modal interaction restores it.
-   if(!fromDialog||dialogGeneration.current!==generation||!dialog.current?.open)return;
-   setOpen(false);closeCanvasDialog(dialog.current,()=>{
+   if(!fromDialog||dialogGeneration.current!==generation||!openRef.current)return;
+   setOpen(false);
+   requestAnimationFrame(()=>{
     const latest=current.current;
-    // The receipt is accepted; its React state commit may follow this frame.
-    // The requested tab already exists when open; closed tabs focus once mounted.
-    if(focusIntent.current!==intent||latest.selectedSessionId!==sessionId||dialog.current?.open||!latest.canvas?.open)return;
+    if(focusIntent.current!==intent||latest.selectedSessionId!==sessionId||openRef.current||!latest.canvas?.open)return;
     if(!focusDocument(row.id))pendingTabFocus.current={id:row.id,intent,sessionId};
    });
   }catch(err){setError(err.message)}finally{setPending(false)}
@@ -119,27 +132,25 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
  async function remove(row){
   if(pending)return;setPending(true);setError('');
   pendingClose.current=row.id;
-  const sessionId=state.selectedSessionId,workspaceId=state.selectedWorkspaceId,intent=focusIntent.current,generation=dialogGeneration.current,fromDialog=!!dialog.current?.open,wasLastOpen=rows.length===1&&rows[0].id===row.id;
+  const sessionId=state.selectedSessionId,workspaceId=state.selectedWorkspaceId,intent=focusIntent.current,generation=dialogGeneration.current,fromDialog=openRef.current,wasLastOpen=rows.length===1&&rows[0].id===row.id;
   const closedPanel=()=>wasLastOpen&&!current.current.canvas?.open&&!chatArtifacts(current.current).some(item=>item.tabOpen);
-  // The receipt may change selection, but it does not own a later interaction.
-  // Fence both errors and deferred focus, including dismiss/reopen of the list.
   const ownsInteraction=()=>focusIntent.current===intent&&dialogGeneration.current===generation&&
    current.current.selectedSessionId===sessionId&&current.current.selectedWorkspaceId===workspaceId&&
-   (closedPanel()||(!!current.current.canvas?.open&&!!dialog.current?.open===fromDialog));
+   (closedPanel()||(!!current.current.canvas?.open&&openRef.current===fromDialog));
   try{
    const result=await dispatch('canvas.tabClose',{id:row.id});
    if(!ownsInteraction())return;
    if(result?.accepted){
     if(wasLastOpen)pendingCollapseFocus.current={intent,sessionId,workspaceId};
-    if(closedPanel()&&fromDialog){setOpen(false);if(dialog.current?.open)dialog.current.close();}
+    if(closedPanel()&&fromDialog)setOpen(false);
     requestAnimationFrame(()=>{
      if(!ownsInteraction())return;
      if(closedPanel()){
       pendingCollapseFocus.current=null;
-      if(dialog.current?.open){setOpen(false);dialog.current.close();}
+      if(openRef.current)setOpen(false);
       document.querySelector('#canvas-toggle')?.focus({preventScroll:true});
      }
-     else if(fromDialog)dialog.current?.querySelector('input,button')?.focus({preventScroll:true});
+     else if(fromDialog)panelRef.current?.querySelector('input,button')?.focus({preventScroll:true});
      else if(compactRef.current)trigger.current?.focus({preventScroll:true});
      else tabs.current?.querySelector('[aria-selected=true]')?.focus({preventScroll:true});
     });
@@ -161,33 +172,37 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,onOverview,com
   const next=event.key==='ArrowRight'?(index+1)%list.length:event.key==='ArrowLeft'?(index+list.length-1)%list.length:event.key==='Home'?0:event.key==='End'?list.length-1:null;
   if(next===null)return;event.preventDefault();setFocusId(list[next].dataset.artifactId||'overview');list[next].focus({preventScroll:true});if(list[next].dataset.artifactId)reveal(list[next].dataset.artifactId);
  };
- const rowIcon=row=>row.kind==='browser'?<Globe/>:row.kind==='settings'?<Settings/>:<FileText/>;
- return <><div ref={tabs} className="a-canvas-navigation" role={compact?'group':'tablist'} aria-label="Canvas views" data-scrolled={scrolled} onKeyDown={keyboard}>
-  <div className="a-canvas-overview-slot"><button type="button" className="a-chat-overview-trigger" role={compact?undefined:'tab'} aria-label="Chat overview" aria-selected={compact?undefined:overview} aria-pressed={compact?overview:undefined} tabIndex={compact||tabFocus==='overview'?0:-1} onClick={()=>{setError('');onOverview?.()}}><Library aria-hidden="true"/><span>Overview</span></button></div>
-  <div ref={strip} className="a-canvas-document-tabs" hidden={compact} onScroll={event=>{setScrolled(event.currentTarget.scrollLeft>4);updateEdges()}}>{rows.map((row,index)=>{const item=identities[index];return <div key={row.id} className="a-canvas-document-entry" role="presentation" data-selected={!overview&&row.id===state.canvas?.id}>
-   <button type="button" role="tab" className="a-canvas-document-tab" aria-label={item.accessibleTitle} aria-selected={!overview&&row.id===state.canvas?.id} tabIndex={tabFocus===row.id?0:-1} data-artifact-id={row.id} data-tooltip={item.tooltip} data-action="canvas.select" onClick={()=>choose(row)} onMouseDown={event=>{if(event.button===1)event.preventDefault()}} onAuxClick={event=>{if(event.button===1){event.preventDefault();remove(row)}}}>{rowIcon(row)}<span className="a-canvas-tab-label"><span className="a-canvas-tab-title">{item.label}</span>{item.qualifier&&<span className="a-canvas-tab-qualifier">{item.qualifier}</span>}</span></button>
+ const rowIcon=row=>row.kind==='browser'?<Globe aria-hidden="true"/>:row.kind==='settings'?<Settings aria-hidden="true"/>:row.kind==='context-inspector'?<Layers aria-hidden="true"/>:<FileText aria-hidden="true"/>;
+ const showScrollArrows=!compact&&(edges.left||edges.right);
+ return <div className="a-canvas-head-left" data-canvas-popover-open={open?'true':undefined}><div ref={tabs} className="a-canvas-navigation" role={compact?'group':'tablist'} aria-label="Canvas views" data-scrolled={scrolled} onKeyDown={keyboard}>
+  <div className="a-canvas-overview-slot"><button type="button" className="a-chat-overview-trigger" role={compact?undefined:'tab'} aria-label="Chat overview" title="Chat overview" aria-selected={compact?undefined:overview} aria-pressed={compact?overview:undefined} tabIndex={compact||tabFocus==='overview'?0:-1} onClick={()=>{setError('');setOpen(false);onOverview?.()}}><Library aria-hidden="true"/><span>Overview</span></button></div>
+  <div ref={strip} className="a-canvas-document-tabs" hidden={compact} onScroll={event=>{setScrolled(event.currentTarget.scrollLeft>4);updateEdges()}}>{rows.map((row,index)=>{const item=identities[index];return <div key={row.id} className="a-canvas-document-entry" role="presentation" data-selected={!overview&&!activeViewTitle&&row.id===state.canvas?.id}>
+   <button type="button" role="tab" className="a-canvas-document-tab" aria-label={item.accessibleTitle} aria-selected={!overview&&!activeViewTitle&&row.id===state.canvas?.id} tabIndex={tabFocus===row.id?0:-1} data-artifact-id={row.id} data-tooltip={item.tooltip} data-action="canvas.select" onClick={()=>choose(row)} onMouseDown={event=>{if(event.button===1)event.preventDefault()}} onAuxClick={event=>{if(event.button===1){event.preventDefault();remove(row)}}}>{rowIcon(row)}<span className="a-canvas-tab-label"><span className="a-canvas-tab-title">{item.label}</span>{item.qualifier&&<span className="a-canvas-tab-qualifier">{item.qualifier}</span>}</span></button>
    <button type="button" className="a-icon a-canvas-tab-close" aria-label={`Close tab ${item.accessibleTitle}`} data-tooltip={`Close tab ${item.accessibleTitle} — keeps saved output`} data-action="canvas.tabClose" aria-disabled={pending} onClick={()=>remove(row)}><X aria-hidden="true"/></button>
   </div>})}</div>
- </div><div className="a-canvas-tab-scroll" hidden={compact}><button type="button" className="a-icon" aria-label="Scroll document tabs left" disabled={!edges.left} onClick={()=>scroll(-1)}><ChevronLeft/></button><button type="button" className="a-icon" aria-label="Scroll document tabs right" disabled={!edges.right} onClick={()=>scroll(1)}><ChevronRight/></button></div>
- <button ref={trigger} type="button" className="a-open-documents a-soft" aria-label={`Open documents, ${rows.length} open${compact&&activeIdentity?`, ${activeIdentity.accessibleTitle}`:''}`} data-tooltip={compact&&!overview?activeIdentity?.tooltip:undefined} aria-haspopup="dialog" aria-expanded={open} onKeyDown={event=>{if(compact&&event.key==='Delete'&&active){event.preventDefault();remove(active)}}} onClick={()=>{dialogGeneration.current++;setOpen(true)}}><PanelsTopLeft aria-hidden="true"/><span className="a-open-documents-label">{compact?(overview?<span className="a-canvas-tab-title">Chat overview</span>:activeIdentity?<><span className="a-canvas-tab-title">{activeIdentity.title}</span>{activeIdentity.qualifier&&<span className="a-canvas-tab-qualifier">{activeIdentity.qualifier}</span>}</>:<span className="a-canvas-tab-title">Open documents</span>):'All documents'}</span><small>{rows.length}</small>{compact&&<ChevronDown/>}</button>
- {compact&&active&&<button type="button" className="a-icon a-canvas-close-current" aria-label={`Close tab ${activeIdentity.accessibleTitle}`} data-tooltip="Close current document — keeps saved output" aria-disabled={pending} onClick={()=>remove(active)}><X/></button>}
- <dialog ref={dialog} className="a-open-documents-dialog" aria-label="Open documents" onClick={event=>{if(event.target===event.currentTarget){const r=event.currentTarget.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)close()}}} onCancel={event=>{event.preventDefault();close()}} onClose={()=>setOpen(false)}>
-  <header><h2>Documents in this chat</h2><button type="button" className="a-icon" aria-label="Close open documents" onClick={close}><X/></button></header>
-  <input type="search" aria-label="Find an open document" placeholder="Find an open or saved document…" value={query} onChange={event=>setQuery(event.target.value)}/>
-  {error&&<p role="alert">{error}</p>}
-  <div className="a-canvas-dialog-lists">
-   {!!filtered.length&&<>
-    {closedRows.length>0&&<h3 className="a-canvas-dialog-section">Open tabs <small>{filtered.length}</small></h3>}
-    <ul className="a-canvas-open-list" data-section="open">{filtered.map(row=>{const item=dialogIdentityById.get(row.id);return <li key={row.id} aria-current={!overview&&row.id===state.canvas?.id?'true':undefined}><button type="button" data-tooltip={item?.fullPath?item.tooltip:undefined} onClick={()=>choose(row)} disabled={pending}>{rowIcon(row)}<span><strong>{row.title}</strong>{item?.dialogPath&&<small className="a-canvas-document-path">{item.dialogPath}</small>}<small>{row.kind==='mcp-app'?'MCP App':row.kind}{!overview&&row.id===state.canvas?.id?' · Selected':''}</small></span></button><button type="button" className="a-icon" disabled={pending} aria-label={`Close tab ${item?.accessibleTitle||row.title}`} onClick={()=>remove(row)}><X/></button></li>})}</ul>
-   </>}
-   {!!filteredClosed.length&&<>
-    <h3 className="a-canvas-dialog-section">Saved in this chat <small>{filteredClosed.length}</small></h3>
-    <ul className="a-canvas-saved-list" data-section="saved">{filteredClosed.map(row=>{const item=dialogIdentityById.get(row.id);return <li key={row.id}><button type="button" data-tooltip={item?.fullPath?item.tooltip:undefined} onClick={()=>choose(row)} disabled={pending}>{rowIcon(row)}<span><strong>{row.title}</strong>{item?.dialogPath&&<small className="a-canvas-document-path">{item.dialogPath}</small>}<small>{row.kind==='mcp-app'?'MCP App':row.kind} · Closed · Reopen</small></span><ArrowRight aria-hidden="true"/></button></li>})}</ul>
-   </>}
-  </div>
-  {!filtered.length&&!filteredClosed.length&&<p>{allRows.length?'No matching documents.':'No documents are open. Saved outputs remain in Overview.'}</p>}
-  <p className="a-caption" role="status">{query?`${filtered.length+filteredClosed.length} matching · `:''}{rows.length} open · {allRows.length} saved outputs</p>
- </dialog>{error&&!open&&<p role="alert" className="a-canvas-navigation-error">{error}</p>}</>;
+ </div>
+ <div className="a-canvas-tab-scroll" hidden={compact} data-overflow={showScrollArrows?'true':'false'}><button type="button" className="a-icon" aria-label="Scroll document tabs left" disabled={!edges.left} onClick={()=>scroll(-1)}><ChevronLeft aria-hidden="true"/></button><button type="button" className="a-icon" aria-label="Scroll document tabs right" disabled={!edges.right} onClick={()=>scroll(1)}><ChevronRight aria-hidden="true"/></button></div>
+ <div className="a-canvas-docs-anchor" ref={pickerWrap}>
+  <button ref={trigger} type="button" className="a-open-documents" aria-label={`Open documents, ${rows.length} open${compact&&activeViewTitle?`, ${activeViewTitle}`:compact&&activeIdentity?`, ${activeIdentity.accessibleTitle}`:''}`} data-tooltip={compact&&!overview&&!activeViewTitle?activeIdentity?.tooltip:undefined} aria-haspopup="dialog" aria-expanded={open} onKeyDown={event=>{if(compact&&event.key==='Delete'&&active){event.preventDefault();remove(active)}}} onClick={()=>{dialogGeneration.current++;setOpen(v=>!v)}}><span className="a-open-documents-label">{compact?(activeViewTitle?<span className="a-canvas-tab-title">{activeViewTitle}</span>:overview?<span className="a-canvas-tab-title">Chat overview</span>:activeIdentity?<><span className="a-canvas-tab-title">{activeIdentity.title}</span>{activeIdentity.qualifier&&<span className="a-canvas-tab-qualifier">{activeIdentity.qualifier}</span>}</>:<span className="a-canvas-tab-title">Open documents</span>):<span className="a-sr-only">All documents</span>}</span><small className="a-open-documents-count">{rows.length}</small><ChevronDown aria-hidden="true"/></button>
+  {open&&renderPopover(<div ref={panelRef} className="a-canvas-popover a-canvas-docs-popover" style={popoverStyle} role="dialog" aria-label="Documents in this chat" onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true)}}}>
+   <div className="a-canvas-popover-search"><input ref={searchInput} type="search" aria-label="Find an open document" placeholder="Find an open or saved document…" value={query} onChange={event=>setQuery(event.target.value)}/></div>
+   {error&&<p className="a-canvas-popover-error" role="alert">{error}</p>}
+   <div className="a-canvas-dialog-lists">
+    {!!filtered.length&&<>
+     <div className="a-canvas-popover-group">Open tabs <small>{filtered.length}</small></div>
+     <ul className="a-canvas-open-list" data-section="open">{filtered.map(row=>{const item=dialogIdentityById.get(row.id);const selected=!overview&&!activeViewTitle&&row.id===state.canvas?.id;return <li key={row.id} aria-current={selected?'true':undefined}><button type="button" className={`a-canvas-popover-row ${selected?'is-selected':''}`} data-tooltip={item?.fullPath?item.tooltip:undefined} onClick={()=>choose(row)} disabled={pending}>{rowIcon(row)}<span className="a-canvas-popover-row-main"><strong>{row.title}</strong>{item?.dialogPath&&<small className="a-canvas-document-path">{item.dialogPath}</small>}<small>{row.kind==='mcp-app'?'MCP App':row.kind}{selected?' · Selected':''}</small></span>{selected&&<Check className="a-canvas-popover-check" aria-hidden="true"/>}</button><button type="button" className="a-icon a-canvas-popover-close" disabled={pending} aria-label={`Close tab ${item?.accessibleTitle||row.title}`} onClick={()=>remove(row)}><X aria-hidden="true"/></button></li>})}</ul>
+    </>}
+    {!!filteredClosed.length&&<>
+     <div className="a-canvas-popover-group">Saved outputs <small>{filteredClosed.length}</small></div>
+     <ul className="a-canvas-saved-list" data-section="saved">{filteredClosed.map(row=>{const item=dialogIdentityById.get(row.id);return <li key={row.id}><button type="button" className="a-canvas-popover-row" data-tooltip={item?.fullPath?item.tooltip:undefined} onClick={()=>choose(row)} disabled={pending}>{rowIcon(row)}<span className="a-canvas-popover-row-main"><strong>{row.title}</strong>{item?.dialogPath&&<small className="a-canvas-document-path">{item.dialogPath}</small>}<small>{row.kind==='mcp-app'?'MCP App':row.kind} · Closed · Reopen</small></span><ArrowRight aria-hidden="true"/></button></li>})}</ul>
+    </>}
+   </div>
+   {!filtered.length&&!filteredClosed.length&&<p className="a-canvas-popover-empty">{allRows.length?'No matching documents.':'No documents are open. Saved outputs remain in Overview.'}</p>}
+   <p className="a-canvas-popover-foot" role="status">{query?`${filtered.length+filteredClosed.length} matching · `:''}{rows.length} open · {allRows.length} saved outputs</p>
+  </div>)}
+ </div>
+ {compact&&active&&!overview&&!activeViewTitle&&<button type="button" className="a-icon a-canvas-close-current" aria-label={`Close tab ${activeIdentity.accessibleTitle}`} data-tooltip="Close current document — keeps saved output" aria-disabled={pending} onClick={()=>remove(active)}><X aria-hidden="true"/></button>}
+ {error&&!open&&<p role="alert" className="a-canvas-navigation-error">{error}</p>}</div>;
 }
 export function SavedArtifacts({state,act,compact=false,onFilter}){
  const draft=state.view?.canvasDraft||{},rows=chatArtifacts(state);

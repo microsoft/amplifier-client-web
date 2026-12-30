@@ -466,10 +466,10 @@ test('foldable navigation fits measured space without squeezing chat or forcing 
  }
  assert.equal(fitPanels({available:580,navPinned:true}).docked,false,'Actual available width still governs docking');
 });
-test('collapsed sidebar toggle lives in the header without duplicate chat controls',()=>{
+test('collapsed sidebar toggle lives in the header without duplicate chat controls or header "i"',()=>{
  const html=renderToStaticMarkup(render(React.createElement(WorkHeader,{state:{view:{}},session:{id:'a',title:'Chat'},presentation:{},act:host.dispatch})));
  assert.match(html,/Open navigation/);assert.doesNotMatch(html,/Chat controls/);
- assert.match(html,/aria-label="Chat"[^>]*><svg[^>]*lucide-info/);
+ assert.doesNotMatch(html,/aria-label="Chat"[^>]*><svg[^>]*lucide-info/,'Header "i" menu is retired');
  assert.doesNotMatch(html,/<span>Overview<\/span>|lucide-ellipsis/);
  const expanded=renderToStaticMarkup(render(React.createElement(WorkHeader,{state:{view:{navPinned:true}},presentation:{},act:host.dispatch})));
  assert.doesNotMatch(expanded,/Open navigation/);
@@ -524,78 +524,29 @@ test('App options keeps builtin slot, destinations and badges in the requested d
   React.createElement(AppFooter,{state,connected:true,open(){}}))));
  assert.equal(root.root.findAllByProps({'aria-label':'App options'}).length,0);
 });
-async function sessionCopyFixture(t,initial={id:'managed-record',runtimeSessionId:'runtime-id',nativeIdentity:'native-id',title:'Fixture',sessionKind:'root',location:{kind:'managed'}}){
+test('ChatDetails provides Copy link, Copy session ID, Copy working directory and Share or save without a server command',async t=>{
  const restoreDocument=menuDocument();
- const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator'),writes=[],gates=[],calls=[];
- let session=initial,root;
- const clipboard={writeText:text=>{writes.push(text);return new Promise((resolve,reject)=>gates.push({resolve,reject}))}};
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'navigator'),writes=[],calls=[];
+ const clipboard={writeText:async text=>{writes.push(text)}};
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard}});
- const element=()=>render(React.createElement(WorkHeader,{state:{view:{}},session,presentation:{},act:(...args)=>calls.push(args),open:(...args)=>calls.push(args)}));
+ const chat={id:'managed-record',runtimeSessionId:'runtime-id',title:'Fixture',workspace:'/work/proj',recentActivityAt:100};
+ const state={selectedSessionId:'managed-record',instanceBranding:{name:'Amplifier · Thinkstation',defaultName:'Amplifier · Thinkstation'},view:{},sessions:[chat]};
+ const model={state,act:async(...args)=>{calls.push(args);return {accepted:true}},draft:{},setDraft:async()=>({accepted:true}),choose:async()=>({accepted:true}),prefix:'test'};
+ let root;
  t.after(async()=>{try{if(root)await act(async()=>root.unmount())}finally{
   restoreDocument();if(previous)Object.defineProperty(globalThis,'navigator',previous);else delete globalThis.navigator;
  }});
- await act(async()=>{root=create(element())});
- const trigger=()=>root.root.find(node=>node.type==='button'&&node.props['aria-label']==='Chat');
- const group=()=>root.root.findByProps({role:'group','aria-label':'Chat'});
- return {writes,gates,calls,clipboard,root,trigger,group,
-  notice:()=>root.root.findByProps({className:'a-session-copy-notice'}).props.children,
-  open:async()=>{if(!trigger().props['aria-expanded'])await act(async()=>trigger().props.onClick())},
-  change:async next=>{session=next;await act(async()=>root.update(element()))},
-  begin:async(twice=false)=>{let completion;await act(async()=>{
-   const button=group().findAllByType('button')[0];
-   assert.equal(button.props.type,'button');completion=button.props.onClick();if(twice)button.props.onClick();
-   group().props.onClick({target:{closest:()=>true}});
-  });return {completion}},
- };
-}
-for(const [session,expected] of [
- [{id:'managed-record',runtimeSessionId:'runtime-id',nativeIdentity:'ignored-native',sessionKind:'root',location:{kind:'managed'}},'runtime-id'],
- [{id:'import-record',nativeIdentity:'native-id'},'native-id'],
- [{id:'record-only'},'record-only'],
-])test('Chat copies the underlying ID without a server command: '+expected,async t=>{
- const f=await sessionCopyFixture(t,session);await f.open();
- assert.deepEqual(f.group().findAllByType('button').map(menuText),[
-  'Copy session ID','Rename','Pin','Share or save','Chat info','Help & diagnostics','Advanced','Archive','Delete',
- ]);
- assert.equal(f.group().findAllByType('hr').length,1,'Only the App options divider is removed');
- const {completion}=await f.begin(true);
- assert.deepEqual(f.writes,[expected]);assert.equal(f.trigger().props['aria-expanded'],false);
- assert.equal(f.notice(),'Copying session ID…');
- await f.open();assert.equal(f.group().findAllByType('button')[0].props.disabled,true);
- await act(async()=>{f.gates[0].resolve();await completion});
- assert.equal(f.notice(),'Session ID copied.');assert.equal(f.group().findAllByType('button')[0].props.disabled,false);
- assert.deepEqual(f.calls,[]);
-});
-for(const [name,error,expected] of [
- ['unavailable',null,'Clipboard is unavailable in this browser. Session ID was not copied.'],
- ['denied',{name:'NotAllowedError'},'Clipboard access was denied. Session ID was not copied.'],
- ['security',{name:'SecurityError'},'Clipboard access was denied. Session ID was not copied.'],
- ['failed',Error('synthetic failure'),'Session ID could not be copied.'],
-])test('Chat copy reports '+name+' after closing the menu without a fallback',async t=>{
- const f=await sessionCopyFixture(t);if(!error)delete f.clipboard.writeText;
- await f.open();const {completion}=await f.begin();
- if(error)await act(async()=>f.gates[0].reject(error));
- await act(async()=>completion);
- assert.equal(f.trigger().props['aria-expanded'],false);assert.equal(f.notice(),expected);
- assert.deepEqual(f.calls,[]);assert.equal(f.writes.length,error?1:0);
- const status=f.root.root.findByProps({className:'a-session-copy-notice'});
- assert.equal(status.props.role,'status');assert.equal(status.props['aria-live'],'polite');assert.equal(status.props['aria-atomic'],'true');
-});
-for(const changedRuntime of [false,true])for(const failure of [false,true])test('late copy '+(failure?'failure':'success')+' cannot announce after changing '+(changedRuntime?'the runtime ID':'the session')+' and returning',async t=>{
- const original={id:'record-a',runtimeSessionId:'runtime-a'};
- const f=await sessionCopyFixture(t,original);await f.open();const {completion}=await f.begin();
- await f.change({id:changedRuntime?'record-a':'record-b',runtimeSessionId:'runtime-b'});assert.equal(f.notice(),'');
- await f.change(original);assert.equal(f.notice(),'');
- await f.open();const next=await f.begin();
- await act(async()=>{failure?f.gates[0].reject({name:'NotAllowedError'}):f.gates[0].resolve();await completion});
- assert.equal(f.notice(),'Copying session ID…','Old completion cannot clear the new pending result');
- await act(async()=>{f.gates[1].resolve();await next.completion});assert.equal(f.notice(),'Session ID copied.');
- await f.change({...original,runtimeSessionId:'restarted-runtime'});assert.equal(f.notice(),'');
- await f.open();const latest=await f.begin();
- assert.deepEqual(f.writes,['runtime-a','runtime-a','restarted-runtime']);assert.deepEqual(f.calls,[]);
- await f.change(undefined);assert.equal(f.root.root.findAllByProps({'aria-label':'Chat'}).length,0);
- await f.change(original);assert.equal(f.notice(),'');
- await act(async()=>{f.gates[2].resolve();await latest.completion});assert.equal(f.notice(),'');
+ await act(async()=>{root=create(React.createElement(ChatDetails,{chat,model,now:200,close:()=>{}}))});
+ const copyGroup=root.root.findByProps({className:'a-chat-copy-items'});
+ const buttons=copyGroup.findAllByType('button');
+ assert.deepEqual(buttons.map(menuText),['Copy link','Copy session ID','Copy working directory']);
+ await act(async()=>{await buttons[0].props.onClick()});
+ await act(async()=>{await buttons[1].props.onClick()});
+ await act(async()=>{await buttons[2].props.onClick()});
+ assert.deepEqual(writes,['amplifier://sessions/Thinkstation/runtime-id','runtime-id','/work/proj']);
+ assert.deepEqual(calls,[]);
+ const shareBtn=root.root.findAllByType('button').find(b=>menuText(b)==='Share or save');
+ assert.ok(shareBtn,'ChatDetails exposes Share or save');
 });
 test('browsing headers have no return control with or without a retained chat',()=>{
  for(const surface of ['home','workspace','workspaces','chats'])for(const narrow of [false,true])for(const session of [undefined,{id:'a',title:'Retained chat',status:'working'}]){

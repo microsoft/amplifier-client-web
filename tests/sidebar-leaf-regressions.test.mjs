@@ -9,6 +9,9 @@ import {transformSync} from 'esbuild';
 import {activityFor,relativeActivity,sessionIdentity} from '../src/navigation-presentation.js';
 import {hasNavigationResource,statusGroupBadgeCount} from '../src/shell/navigation-demand.js';
 import {workGroups} from '../src/work-status.js';
+import {sessionAgentSummaryLine} from '../src/chat-search.js';
+import {buildSessionUri} from '../src/session-link.js';
+import {writeClipboardText} from '../src/clipboard-copy.js';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 function between(source,start,end){
@@ -30,9 +33,10 @@ const compiled=transformSync([
 const opaque=()=>null;
 const dependencies={
  activityFor,relativeActivity,sessionIdentity,hasNavigationResource,statusGroupBadgeCount,workGroups,
+ sessionAgentSummaryLine,buildSessionUri,writeClipboardText,
  ...Object.fromEntries([
-  'MessageCircle','Check','RefreshCw','X','Pin','Pencil','ArrowUpRight','Trash2','ChevronRight',
-  'NavigationStatus','CopyDetail','DependencyWaitingContent','ArchiveButton','ChatRow','NavigationResourceStatus',
+  'MessageCircle','Check','RefreshCw','X','Pin','Pencil','ArrowUpRight','Trash2','ChevronRight','Share2','Copy','Link2','Folder',
+  'NavigationStatus','CopyDetail','SessionLink','DependencyWaitingContent','ArchiveButton','ChatRow','NavigationResourceStatus',
  ].map(name=>[name,opaque])),
 };
 function deferred(){

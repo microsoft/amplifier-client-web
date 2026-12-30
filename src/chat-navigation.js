@@ -1,5 +1,6 @@
 import {filterList} from './list-filter.js';
 import {activityFor,sessionIdentity} from './navigation-presentation.js';
+import {sessionMatchesAgent} from './chat-search.js';
 
 export const CHAT_PAGE_SIZE=100;
 export const CHAT_AGES=['24h','7d','14d','30d','90d','all'];
@@ -8,10 +9,10 @@ export function chatAge(view){
  return CHAT_AGES.includes(view?.navAge)||view?.navAge==='1y'?view.navAge:DEFAULT_CHAT_AGE;
 }
 export function chatFiltersActive(view){
- return chatAge(view)!=='all'||view?.navShowAgentCreated!==true||view?.navHidePinned===true;
+ return chatAge(view)!=='all'||view?.navShowAgentCreated!==true||view?.navHidePinned===true||Boolean(view?.navAgentFilter);
 }
 export function workspaceFiltersActive(view){
- return chatAge(view)!=='all'||view?.navShowAgentCreated!==true;
+ return chatAge(view)!=='all'||view?.navShowAgentCreated!==true||Boolean(view?.navAgentFilter);
 }
 const ageLimits={'24h':86400,'7d':7*86400,'14d':14*86400,'30d':30*86400,'90d':90*86400,'1y':365*86400};
 // Date groups retain their established boundaries independently of slider stops.
@@ -79,6 +80,7 @@ export function chatPage(state,workspace,{section=null}={}){
  if(mode==='all'&&view.navLocationFilter==='managed')scope.locationFilter='managed';
  const statusFilter=view.navStatusFilter||'all';
  if(statusFilter!=='all')scope.statusFilter=statusFilter;
+ if(view.navAgentFilter)scope.agent=view.navAgentFilter;
  if(view.navArchive&&view.navArchive!=='active')scope.archive=view.navArchive;
  const projection=section?state.sidebarNavigation?.[section]:state.chatNavigation;
  const sameSort=value=>(value?.sort||'activity')===(scope.sort||'activity');
@@ -97,6 +99,7 @@ export function chatPage(state,workspace,{section=null}={}){
  if(section==='pinned')chats=chats.filter(chat=>chat.pinned);
  const unfilteredTotal=chats.length;
  if(section==='recent')chats=chats.filter(chat=>(scope.showAgentCreated||chat.agentCreated!==true)&&(!scope.hidePinned||!chat.pinned));
+ if(view.navAgentFilter)chats=chats.filter(chat=>sessionMatchesAgent(chat,view.navAgentFilter));
  const seconds=section==='recent'?ageLimits[age]:undefined;
  if(seconds)chats=chats.filter(chat=>chat.recentActivityAt>0&&chat.recentActivityAt>=now-seconds);
  const activityCounts={attention:0,working:0,unread:0,idle:0};

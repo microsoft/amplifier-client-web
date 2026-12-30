@@ -46,6 +46,6 @@ export function useComposerPopover(open,ref,{preferBelow=false}={}){
  },[open,ref,host]);
  // Non-DOM renderers retain the component tree; browsers still wait for the
  // shell host and must never render a fixed menu inline in the conversation.
- const renderPopover=content=>typeof document==='undefined'?content:host?createPortal(content,host):null;
+ const renderPopover=content=>typeof document==='undefined'||typeof document.createElement!=='function'?content:host?createPortal(content,host):null;
  return {style,panelRef,renderPopover};
 }

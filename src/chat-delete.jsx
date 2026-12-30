@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {SessionLink} from './session-link.jsx';
 
 // Single-chat deletion uses a concise, instant confirmation without a blocking
 // pre-scan. Storage settings bulk/history cleanups (historySelection or
@@ -63,7 +64,7 @@ export function ChatDelete({id,title,managed,act,cancel,onDeleted,onBusyChange,h
   {preview?<><p>Permanently delete <strong>{preview.title||'this chat'}</strong>?</p><p>{preview.description}</p>
    {identity&&<div data-part="deletion-review-identity"><p>Workspace: <strong className="a-wrap">{identity.workspace}</strong></p>
     {activity&&Number.isFinite(activity.getTime())&&<p>Last recorded activity: <time dateTime={activity.toISOString()}>{activity.toLocaleString()}</time></p>}
-    <details><summary>Exact data being removed</summary>{identity.scope==='project'?<p>All saved sessions in this workspace, including their worker history.</p>:<p>Session ID: <code className="a-wrap">{identity.sessionId}</code>. This includes its worker history.</p>}</details>
+    <details><summary>Exact data being removed</summary>{identity.scope==='project'?<p>All saved sessions in this workspace, including their worker history.</p>:<><SessionLink sessionId={identity.sessionId} label="Session link"/><p className="a-caption">This includes its worker history.</p></>}</details>
    </div>}
    {summary&&<p className="a-caption">{summary.conversationCount} saved conversation{summary.conversationCount===1?'':'s'} · {summary.fileCount} file{summary.fileCount===1?'':'s'} · {summary.attachmentCount} attachment{summary.attachmentCount===1?'':'s'} · {summary.artifactCount} artifact{summary.artifactCount===1?'':'s'} · {summary.shareCount} published link{summary.shareCount===1?'':'s'}</p>}
    <p><strong>This cannot be undone.</strong></p>

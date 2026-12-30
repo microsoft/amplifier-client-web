@@ -1,0 +1,17 @@
+/* Universal amplifier://sessions/<machine>/<id> inline link pills & copyable bars */
+#amp-one .a-session-uri-wrap{display:inline-flex;align-items:center;vertical-align:baseline}
+#amp-one .a-session-uri-pill{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:1px 8px;border:1px solid color-mix(in srgb,var(--a-accent) 35%,var(--a-line));border-radius:999px;background:var(--a-tint);color:var(--a-accent);font:inherit;font-size:.9em;font-weight:500;line-height:1.45;text-decoration:none;cursor:pointer;vertical-align:baseline}
+#amp-one .a-session-uri-pill:hover{background:color-mix(in srgb,var(--a-accent) 16%,var(--a-surface))}
+#amp-one .a-session-uri-pill.is-remote{border-color:var(--a-line);background:var(--a-soft);color:var(--a-ink)}
+#amp-one .a-session-uri-pill.is-remote:hover{background:var(--a-surface)}
+#amp-one .a-session-uri-pill>svg{width:13px;height:13px;flex:none}
+#amp-one .a-session-uri-pill>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#amp-one .a-session-link-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#amp-one .a-session-link-actions{display:inline-flex;align-items:center;gap:2px;flex:none}
+#amp-one .a-session-link-code{font-family:var(--a-font-code);font-size:12px;user-select:all;cursor:text;overflow-wrap:anywhere}
+#amp-one .a-session-link.is-compact{display:flex;flex-direction:column;gap:4px;min-width:0}
+#amp-one .a-session-link-bar{display:flex;align-items:center;gap:4px;min-width:0;padding:3px 4px 3px 9px;border:1px solid color-mix(in srgb,var(--a-line) 80%,transparent);border-radius:var(--a-control-radius,7px);background:color-mix(in srgb,var(--a-surface) 75%,transparent)}
+#amp-one .a-session-link-bar .a-session-link-code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--a-ink)}
+#amp-one .a-session-link-bar .a-icon{width:26px;min-width:26px;height:26px;min-height:26px;padding:4px;flex:none}
+#amp-one .a-session-link-bar .a-icon svg{width:14px;height:14px}
+#amp-one .a-session-link-status{font-size:11.5px;color:var(--a-muted)}

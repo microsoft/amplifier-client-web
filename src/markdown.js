@@ -9,6 +9,7 @@ import {writingParts} from './writing-blocks.js';
 import {WritingBlock} from './writing-block.js';
 import {canvasReference,CanvasReferenceLink} from './canvas-links.js';
 import {localFilePath,LocalFileLink,remarkLocalFiles} from './local-file-links.js';
+import {parseSessionUri,remarkSessionLinks,SessionUriInline} from './session-link.js';
 import {BlockCopy,CopyControl,copySourceBlocks} from './block-copy.js';
 import {GFM_OPTIONS,remarkSafeHtml} from './markdown-plugins.js';
 import {registerStickyTable} from './transcript-overflow.js';
@@ -430,6 +431,7 @@ const CopyQuote=props=>React.createElement(CopyableMarkdownBlock,{...props,tag:'
 const CopyTable=props=>React.createElement(CopyableMarkdownBlock,{...props,tag:'table'});
 function FileAnchor({node,href,children,...props}){
  const context=useContext(FileContext),reference=context&&canvasReference(href),path=context?.workspace&&localFilePath(href);
+ if(parseSessionUri(href))return React.createElement(SessionUriInline,{key:href,href,context},children);
  if(reference)return React.createElement(CanvasReferenceLink,{key:href,reference,context},children);
  return path?React.createElement(LocalFileLink,{key:JSON.stringify([context.sessionId,context.workspace,path]),path,context},children):React.createElement(components.a,{href,...props},children);
 }
@@ -441,11 +443,11 @@ export const Markdown=memo(function Markdown({text,className='',overrides={},wri
  const render=(value,offset,copySource=value)=>{
   const payloads=new Map();
   return React.createElement(BlockContext.Provider,{value:{payloads,overrides,userContent,inlineMermaid}},React.createElement(ReactMarkdown,{
-   remarkPlugins:[[remarkGfm,GFM_OPTIONS],...(!userContent?[remarkSafeHtml]:[]),copySourceBlocks(copySource,payloads),...(mapSource&&Number.isInteger(offset)?[sourceSpans(value,offset),quoteSourceSpans(value,offset,quoteMap)]:[]),...(fileActions?[remarkLocalFiles]:[])],
+   remarkPlugins:[[remarkGfm,GFM_OPTIONS],...(!userContent?[remarkSafeHtml]:[]),copySourceBlocks(copySource,payloads),...(mapSource&&Number.isInteger(offset)?[sourceSpans(value,offset),quoteSourceSpans(value,offset,quoteMap)]:[]),remarkSessionLinks,...(fileActions?[remarkLocalFiles]:[])],
    remarkRehypeOptions:{clobberPrefix:`md-${instanceId}-`},
    skipHtml:!userContent,
-   urlTransform:url=>canvasActions&&canvasReference(url)||fileActions&&localFilePath(url)?url:defaultUrlTransform(url),
-   components:{...components,...(canvasActions?{a:FileAnchor}:{}),...overrides,pre:CopyPre,blockquote:CopyQuote,table:CopyTable},
+   urlTransform:url=>parseSessionUri(url)||canvasActions&&canvasReference(url)||fileActions&&localFilePath(url)?url:defaultUrlTransform(url),
+   components:{...components,a:FileAnchor,...overrides,pre:CopyPre,blockquote:CopyQuote,table:CopyTable},
   },value));
  };
  return React.createElement(FileContext.Provider,{value:canvasActions?fileContext:null},React.createElement('div',{className:`a-markdown ${userContent?'a-markdown-user-content ':''}${className}`.trim(),...(mapSource?{'data-message-quote-source':'',ref:node=>bindQuoteSource(node,quoteMap)}:{})},

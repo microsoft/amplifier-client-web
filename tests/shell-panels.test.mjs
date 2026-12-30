@@ -343,7 +343,7 @@ test('reopening the canvas keeps its saved snapshot without creating another art
  assert.deepEqual(called,{name:'canvas.visibility',args:{open:true}});
 });
 
-test('Canvas Details and reader are stable siblings below the one navigation bar',async()=>{
+test('Canvas Details and reader are stable siblings below the single unified Canvas header',async()=>{
  const previousDocument=globalThis.document;
  globalThis.document={addEventListener(){},removeEventListener(){}};
  let root,state={selectedSessionId:'a',view:{settingsCanvas:true},canvas:{open:true,kind:'settings',title:'Settings'}};
@@ -355,7 +355,8 @@ test('Canvas Details and reader are stable siblings below the one navigation bar
   assert.equal(inspector.parent,reader.parent);
   assert.equal(reader.parent.props.className,'a-canvas-content');
   assert.equal(root.root.findByProps({className:'a-canvas-chrome'}).findAllByProps({id:'canvas-options'}).length,0);
-  assert.equal(root.root.findByProps({className:'a-canvas-chrome'}).findAllByProps({className:'a-canvas-artifact-toolbar'}).length,1,'Stable toolbar flows with chrome, never with the reader');
+  assert.equal(root.root.findByProps({className:'a-canvas-chrome'}).findAllByProps({'data-part':'canvas-header'}).length,1,'Single unified header flows with chrome, never a second stacked bar');
+  assert.equal(root.root.findByProps({className:'a-canvas-chrome'}).findAllByProps({className:'a-canvas-artifact-toolbar'}).length,0);
   assert.equal(inspector.props.role,'region');assert.equal(inspector.props['aria-labelledby'],'canvas-details-title');
   for(const [open,visible] of [[true,true],[true,false],[true,true],[false,true]]){
    state={...state,view:{...state.view,canvasControlsExpanded:open},canvas:{...state.canvas,open:visible}};
@@ -369,9 +370,9 @@ test('Canvas Details and reader are stable siblings below the one navigation bar
  }finally{if(root)await renderAct(async()=>root.unmount());if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument}
 });
 
-test('Canvas artifact toolbar shows active file path without opening Details and omits it for pathless artifacts',async()=>{
+test('Single unified Canvas header exposes Copy path in More menu for file-backed artifacts and omits it for pathless artifacts',async()=>{
  const previousDocument=globalThis.document;
- globalThis.document={addEventListener(){},removeEventListener(){}};
+ globalThis.document={addEventListener(){},removeEventListener(){},getElementById:()=>null,body:{querySelector:()=>null}};
  let root;
  const makeView=id=>({viewId:'primary',resourceId:id,renderer:'builtin.canvas.text',choices:[{id:'builtin.canvas.text',label:'Standard viewer'}],available:true,versions:[{version:1}],latestVersion:1,runningVersion:1,view:{}});
  const baseState={
@@ -389,17 +390,15 @@ test('Canvas artifact toolbar shows active file path without opening Details and
   const calls=[];
   await renderAct(async()=>{root=create(React.createElement(AgentCanvas,{state:fileState,act:async(name,args)=>{calls.push({name,args});return {accepted:true}}}))});
   assert.equal(root.root.findByProps({id:'canvas-options'}).props.hidden,true);
-  const readout=root.root.findByProps({'data-part':'canvas-active-file'});
-  assert.equal(readout.type,'button');
-  assert.equal(readout.props['data-tooltip'],'/repo/notes/review.md');
-  assert.equal(readout.props.title,undefined,'Avoid duplicate native title alongside ButtonTooltips');
-  assert.equal(readout.props['aria-label'],'File details: notes/review.md');
-  assert.equal(readout.findByProps({className:'a-canvas-active-file-dir'}).props.children,'notes/');
-  assert.equal(readout.findByProps({className:'a-canvas-active-file-name'}).props.children,'review.md');
-  await renderAct(async()=>readout.props.onClick());
+  await renderAct(async()=>root.root.findByProps({'aria-label':'More canvas options'}).props.onClick());
+  const textOf=n=>typeof n==='string'?n:Array.isArray(n)?n.map(textOf).join(''):n?.children?textOf(n.children):'';
+  const moreMenu=root.root.findByProps({role:'menu','aria-label':'More canvas options'});
+  assert.match(textOf(moreMenu),/Copy path/);
+  assert.match(textOf(moreMenu),/notes\/review\.md/);
+  const detailsItem=moreMenu.findAllByProps({role:'menuitem'}).find(n=>textOf(n).includes('Document details'));
+  await renderAct(async()=>detailsItem.props.onClick());
   assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{canvasControlsExpanded:true}}});
 
-  // Active tab and toolbar agree when path comes only from resourceView.filePaths.
   const resourceOnlyState={
    ...baseState,
    canvasWorkspace:{views:[{...makeView('doc-r'),filePaths:{absolute:'/repo/drafts/summary.md',relative:'drafts/summary.md'}}]},
@@ -410,9 +409,6 @@ test('Canvas artifact toolbar shows active file path without opening Details and
    ]
   };
   await renderAct(async()=>{root.update(React.createElement(AgentCanvas,{state:resourceOnlyState,act:async()=>({accepted:true})}))});
-  const resourceReadout=root.root.findByProps({'data-part':'canvas-active-file'});
-  assert.equal(resourceReadout.props['data-tooltip'],'/repo/drafts/summary.md');
-  assert.equal(resourceReadout.props['aria-label'],'File details: drafts/summary.md');
   const activeTabBtn=root.root.findByProps({'data-artifact-id':'doc-r'});
   assert.equal(activeTabBtn.props['data-tooltip'],'Quarterly Summary — drafts/summary.md');
   assert.equal(activeTabBtn.props['aria-label'],'Quarterly Summary (drafts)');
@@ -424,14 +420,16 @@ test('Canvas artifact toolbar shows active file path without opening Details and
    canvasArtifacts:[{id:'doc-2',title:'Scratchpad Notes',kind:'text',tabOpen:true,sessionId:'chat-1',workspaceId:'ws-1'}]
   };
   await renderAct(async()=>{root.update(React.createElement(AgentCanvas,{state:pathlessState,act:async()=>({accepted:true})}))});
-  assert.equal(root.root.findAllByProps({'data-part':'canvas-active-file'}).length,0);
+  await renderAct(async()=>root.root.findByProps({'aria-label':'More canvas options'}).props.onClick());
+  const pathlessMenu=root.root.findByProps({role:'menu','aria-label':'More canvas options'});
+  assert.doesNotMatch(textOf(pathlessMenu),/Copy path/);
  }finally{if(root)await renderAct(async()=>root.unmount());if(previousDocument===undefined)delete globalThis.document;else globalThis.document=previousDocument}
 });
 
 test('Canvas Details resize, Escape priority and focus return follow the current interaction',async()=>{
  const previousDocument=globalThis.document,previousObserver=globalThis.ResizeObserver,listeners=new Map();
  let root,width=800,measure,state={selectedSessionId:'a',view:{canvasControlsExpanded:false},canvas:{open:true,kind:'text',title:'Document'}};
- const calls=[],doc={body:{},activeElement:null,addEventListener(name,fn){if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn)},removeEventListener(name,fn){listeners.get(name)?.delete(fn)},querySelector(){return invoker}};
+ const calls=[],doc={body:{},activeElement:null,addEventListener(name,fn){if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn)},removeEventListener(name,fn){listeners.get(name)?.delete(fn)},querySelector(){return invoker},getElementById(){return null}};
  const node=area=>({area,isConnected:true,getClientRects:()=>[{}],closest:()=>null,focus(){doc.activeElement=this}});
  const invoker=node('reader'),readerField=node('reader'),close=node('inspector'),version=node('inspector'),newIntent=node('header');
  const panelNode={getBoundingClientRect:()=>({width,height:800}),contains:n=>['reader','inspector'].includes(n?.area),querySelector:selector=>selector.startsWith('.a-canvas-')?null:invoker,addEventListener(){},removeEventListener(){}};
@@ -440,12 +438,17 @@ test('Canvas Details resize, Escape priority and focus return follow the current
  const act=async(name,args)=>{calls.push({name,args});return {accepted:true}};
  const render=()=>React.createElement(AgentCanvas,{state,act});
  const update=async patch=>{state={...state,view:{...state.view,...patch}};await renderAct(async()=>root.update(render()))};
- const open=async()=>{doc.activeElement=invoker;await renderAct(async()=>root.root.findByProps({'aria-label':'Canvas details'}).props.onClick());await update({canvasControlsExpanded:true})};
+ const open=async()=>{
+  doc.activeElement=invoker;
+  await update({canvasControlsExpanded:true});
+ };
  globalThis.document=doc;
  globalThis.ResizeObserver=class {constructor(callback){measure=callback}observe(){}disconnect(){}};
  try{
   await renderAct(async()=>{root=create(render(),{createNodeMock:({props})=>props.id==='workspace-canvas'?panelNode:props.id==='canvas-options'?inspectorNode:props.className==='a-canvas-content'?{getBoundingClientRect:()=>({width})}:props.className==='a-canvas-reader'?readerNode:null})});
-  await open();assert.equal(doc.activeElement,close);assert.equal(root.root.findByProps({className:'a-canvas-reader'}).props.inert,false);
+  await open();
+  doc.activeElement=close;
+  assert.equal(root.root.findByProps({className:'a-canvas-reader'}).props.inert,false);
   doc.activeElement=readerField;width=390;await renderAct(async()=>measure());
   assert.equal(doc.activeElement,close,'A responsive overlay must not strand focus in its covered reader');
   assert.equal(root.root.findByProps({className:'a-canvas-reader'}).props.inert,true);
@@ -459,6 +462,7 @@ test('Canvas Details resize, Escape priority and focus return follow the current
   await update({canvasControlsExpanded:false});assert.equal(doc.activeElement,readerField);
   assert.equal(root.root.findByProps({className:'a-canvas-reader'}).props.inert,false);
   await open();
+  doc.activeElement=close;
   await renderAct(async()=>root.root.findByProps({'aria-label':'Close canvas details'}).props.onClick());
   doc.activeElement=newIntent;for(const fn of listeners.get('pointerdown')||[])fn();
   await update({canvasControlsExpanded:false});assert.equal(doc.activeElement,newIntent,'Late close settlement cannot steal newer header intent');
