@@ -15,7 +15,7 @@ export function useCanvasNavigation(panel,visible){
    if(next===modeRef.current)return;
    const focused=node.querySelector('.a-canvas-chrome')?.contains(document.activeElement);
    if(preference==='auto'){
-    if(busy.current||pressed||node.querySelector('.a-canvas-more[open]'))return;
+    if(busy.current||pressed||node.querySelector('.a-canvas-more[open],[data-canvas-popover-open="true"]'))return;
     // Finish a burst of tab keys/clicks before switching, but do not wait forever
     // for an idle focused tab to blur. The stable picker receives hidden focus.
     if(focused&&!settled){timer=setTimeout(()=>update(true),600);return}

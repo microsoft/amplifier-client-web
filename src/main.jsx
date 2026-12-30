@@ -101,6 +101,8 @@ import {draftExternalAgentIds,externalParticipants,externalAgentLabel,isSharedEx
 import {CoordinationPanel,selectWorkspaceChat} from './coordination';
 import {ActivityPanel,useReadCompletion} from './attention';
 import {ChatDelete} from './chat-delete';
+import {SessionLinkContext} from './session-link.jsx';
+import {sessionMachineName} from './session-link.js';
 import React,{useId,useState,useEffect,useLayoutEffect,useRef,useCallback,useMemo} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Phone,MessageCircle,Bell,ArrowUp,X,GitBranch,Download,ChevronRight,AudioLines} from 'lucide-react';
@@ -628,6 +630,10 @@ function App(){
      if(action==='canvas.views.loadVersion'&&result.accepted===true)
       return {...result,stateConfirmation:{status:'unconfirmed',message:error.message}};
      throw error;
+    }
+    if(result?.accepted===true&&!presentationOnly&&['canvas.select','canvas.show','canvas.openFile','canvas.openAttachment','canvas.openGif'].includes(action)){
+     const currentDraft=latest.current?.view?.canvasDraft;
+     if(currentDraft?.usageView)void dispatch('view.update',{patch:{canvasDraft:{...currentDraft,usageView:false,library:false}}});
     }
     if(historyVisit){
      // awaitState's recovery may return without the receipt's revision. The
@@ -1751,7 +1757,7 @@ function App(){
  ]);
  if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><WorkspaceEntry authenticationRequired={authenticationRequired} error={error||shell.error} retry={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}><AppReloadNotice/></WorkspaceEntry></AppReloadContext.Provider>;
  if(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed')return <div className="boot" role="alert"><h1>Appearance unavailable</h1><p>{state.appearance?.error||'Appearance preferences could not be loaded. Your saved data was not replaced.'}</p><button type="button" onClick={()=>setBootAttempt(value=>value+1)}>Retry connection</button></div>;
- return <UpdateActionContext.Provider value={updateAction}><ComputersProvider state={state} session={session} act={dispatch} integrated={typeof window!=='undefined'&&!!nativeSettingsAdapter(window)} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={setRoot} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...accentTokens}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
+ return <SessionLinkContext.Provider value={{state,act,machine:sessionMachineName(state)}}><UpdateActionContext.Provider value={updateAction}><ComputersProvider state={state} session={session} act={dispatch} integrated={typeof window!=='undefined'&&!!nativeSettingsAdapter(window)} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={setRoot} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...accentTokens}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
   {activeCss&&<style>{activeCss}</style>}<ButtonTooltips rootRef={root}/>
   <style>{responsiveNavigation}</style><style>{workShellCss}</style><style>{windowControlsOverlayCss}</style><style>{chatPresentationCss}</style><style>{mainRefreshCss}</style><style>{canvasExperienceCss}</style><style>{compactComposerCss}</style>
   <div className="a-window-chrome-blend" aria-hidden="true"/>
@@ -1873,6 +1879,6 @@ function App(){
    <button type="button" className="a-soft" data-action="state.export" onClick={()=>act('state.export')}><Download/>Export app state</button><p className="a-caption">Also available to integrations as window.amplifier.getState(), getActions(), and dispatch().</p></>}
    {panel==='delete-session'&&effectiveDeleteTarget&&<ChatDelete key={effectiveDeleteTarget.id} id={effectiveDeleteTarget.id} title={effectiveDeleteTarget.title} managed={effectiveDeleteTarget.managed} act={dispatch} cancel={close} onBusyChange={setDeleteBusy}/>}{(panel==='settings'||panel==='appearance')&&settingsSurface }
   </section></div>}
- </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider></UpdateActionContext.Provider>;
+ </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider></UpdateActionContext.Provider></SessionLinkContext.Provider>;
 }
 createRoot(document.getElementById('root')).render(<NativeViewEntry fallback={props=><WorkspaceEntry {...props}/>}><App/></NativeViewEntry>);

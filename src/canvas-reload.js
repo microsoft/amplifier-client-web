@@ -37,10 +37,10 @@ export function isFocusInsideCanvas(container,activeElement=typeof document!=='u
  if(isEditableTarget(target)||isEditableTarget(activeElement))return false;
  const panel=container.closest?.('.a-canvas-panel')||null;
  if(panel&&(panel.hidden||panel.inert||panel.closest?.('[hidden],[inert]')))return false;
- const toolbar=panel?.querySelector?.('.a-canvas-artifact-toolbar:not([hidden]):not([inert])')||null;
+ const header=panel?.querySelector?.('.a-canvas-chrome:not([hidden]):not([inert]),.a-canvas-head:not([hidden]):not([inert]),.a-canvas-artifact-toolbar:not([hidden]):not([inert])')||null;
  const win=typeof window!=='undefined'?window:null;
  const doc=typeof document!=='undefined'?document:null;
- const inside=el=>!!(el&&el!==win&&el!==doc&&el!==doc?.body&&el!==doc?.documentElement&&(container.contains(el)||toolbar?.contains?.(el)));
+ const inside=el=>!!(el&&el!==win&&el!==doc&&el!==doc?.body&&el!==doc?.documentElement&&(container.contains(el)||header?.contains?.(el)));
  if(target&&target!==win&&target!==doc)return inside(target);
  return inside(activeElement);
 }

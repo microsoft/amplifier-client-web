@@ -28,7 +28,7 @@ test('dismissal does not remove settings details; active work cannot be recovere
  assert.equal(root.toJSON(),null);
  await renderAct(async()=>root.update(React.createElement(ConversationDetails,{session,act,initiallyOpen:true})));
  assert.equal(root.root.findByProps({'data-action':'session.recover'}).props.disabled,true);
- assert.match(JSON.stringify(root.toJSON()),/Copy session ID/);
+ assert.match(JSON.stringify(root.toJSON()),/Copy session link/);
  await renderAct(async()=>root.update(React.createElement(ConversationDetails,{session:{...session,status:'error',workers:[{status:'working'}]},act,initiallyOpen:true})));
  assert.equal(root.root.findByProps({'data-action':'session.recover'}).props.disabled,true);
  await renderAct(async()=>root.unmount());

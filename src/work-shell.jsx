@@ -1,12 +1,11 @@
 import {WorkspaceWork,SharedWorkBrowser} from './workspace-work';
 import {NativeComputerButton} from './native-window.jsx';
 import {nativeWindowEvent} from './native-window.js';
-import {ArchiveButton} from './archive-feedback.jsx';
 import {WorkspaceConfiguration,WorkspaceSettingsBoundary} from './workspace-configuration';
 import {useChatTitle} from './use-chat-title';
 import React,{useContext,useEffect,useLayoutEffect,useRef,useState,useId} from 'react';
 import {createPortal} from 'react-dom';
-import {Home as HomeIcon,Folder,Plus,Search,ChevronRight,ArrowLeft,Settings,Info,MoreHorizontal,MessageCircle,Pin,Archive,Bug,Pencil,Share2,ChevronDown,Trash2,ScanEye,PanelLeft,FileText,Copy,X,AudioLines,Mic,MicOff,Volume2,VolumeX,Bell,SlidersHorizontal,CalendarClock} from 'lucide-react';
+import {Home as HomeIcon,Folder,Plus,Search,ChevronRight,ArrowLeft,Settings,MoreHorizontal,MessageCircle,Bug,ChevronDown,ScanEye,PanelLeft,FileText,Copy,X,AudioLines,Mic,MicOff,Volume2,VolumeX,Bell,SlidersHorizontal,CalendarClock} from 'lucide-react';
 import {WorkNavigationContext,workSurface} from './work-navigation';
 import {AdaptiveWorkHome,AdaptiveWorkChats} from './adaptive-work.jsx';
 import {WorkLandingFrame,LandingToolbar,useLandingLayout,useWorkspaceChatView} from './work-landing';
@@ -23,14 +22,12 @@ import {useInertWhile,useModalFocus,useNarrowScreen,navigationExpanded,NAVIGATIO
 import {ShellSlot} from './shell/runtime';
 import {CanvasToggle} from './shell-panels';
 import {AttentionBadge} from './attention';
-import {chatPage,isTopLevelChat,searchView,searchViewPatch} from './chat-navigation';
+import {chatPage,searchView,searchViewPatch} from './chat-navigation';
 import {sessionStatus} from './session-status';
 import {ownershipState} from './ownership';
 import {hasNavigationResource} from './shell/navigation-demand';
 import {NavigationResourceStatus} from './shell/navigation-resource-status';
 import {DestinationHistory} from './destination-history.jsx';
-import {sessionIdentity} from './navigation-presentation';
-import {writeClipboardText} from './clipboard-copy';
 import {instanceIcon,instanceLabel} from './instance-branding.js';
 
 export function WorkDialog({label,onClose,children,initialFocus}){
@@ -61,33 +58,6 @@ export function AppFooter({state,connected,open,act}){
    <button onClick={()=>open('agent')}><ScanEye/>What agents see</button>
    <button onClick={()=>open('settings')}><Settings/><span>Settings</span><AttentionBadge state={state} settings/></button>
   </ActionMenu></ShellSlot></div>
- </div>;
-}
-function SessionActionMenu({session,children}){
- const operation=useRef(null),[pending,setPending]=useState(false),[notice,setNotice]=useState('');
- // The keyed owner is replaced on session/underlying-ID changes. An old write
- // may still settle, but must not announce success or failure in a newer visit.
- useLayoutEffect(()=>()=>{operation.current=null},[]);
- async function copy(){
-  if(operation.current)return;
-  const current={};operation.current=current;setPending(true);setNotice('Copying session ID…');
-  try{
-   await writeClipboardText(sessionIdentity(session));
-   if(operation.current===current)setNotice('Session ID copied.');
-  }catch(error){
-   if(operation.current===current)setNotice(error?.name==='ClipboardUnavailable'
-    ?'Clipboard is unavailable in this browser. Session ID was not copied.'
-    :error?.name==='NotAllowedError'||error?.name==='SecurityError'
-     ?'Clipboard access was denied. Session ID was not copied.'
-     :'Session ID could not be copied.');
-  }finally{if(operation.current===current){operation.current=null;setPending(false)}}
- }
- return <div className="a-session-action-menu">
-  <ActionMenu label="Chat" icon={<Info/>}>
-   <button type="button" onClick={copy} disabled={pending} aria-busy={pending}><Copy/>Copy session ID</button>
-   {children}
-  </ActionMenu>
-  <span className="a-session-copy-notice" role="status" aria-live="polite" aria-atomic="true">{notice}</span>
  </div>;
 }
 export function WorkHeader({state,session,act,open,narrow,presentation,fileDropHandlers,instanceAccent,panelOpen=!!state.view?.panel}){
@@ -133,18 +103,7 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
   <ShellSlot name="conversation.header">{surface!=='home'&&<div className="a-work-heading"><strong ref={heading} title={title} aria-current="page" {...(surface==='chat'&&session?{role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session.id,tabIndex:headingOverflow?0:-1}:surface==='chat'?{role:'heading','aria-level':1,'data-part':'new-draft-heading',tabIndex:-1}:{})}>{title}</strong></div>}</ShellSlot>
   <div className="a-work-header-actions">
    <button type="button" className="a-icon" aria-label="Settings" title="Settings" onClick={()=>open('settings')}><Settings aria-hidden="true"/><AttentionBadge state={state} settings/></button>
-   {!browsing&&session&&<><SessionActionMenu key={JSON.stringify([session.id,sessionIdentity(session)])} session={session}>
-    <button onClick={()=>open('chat-rename')}><Pencil/>Rename</button>
-    <button data-action="session.pin" onClick={()=>act('session.pin',{id:session.id,pinned:!(state.pinnedSessionIds||[]).includes(session.id)})}><Pin/>{(state.pinnedSessionIds||[]).includes(session.id)?'Unpin':'Pin'}</button>
-    {!session.externalAgent&&<button onClick={()=>open('chat-share')}><Share2/>Share or save</button>}
-    <button onClick={()=>open('session-details')}><Info/>Chat info</button>
-    {session.externalAgent&&<button onClick={()=>open('chat-write-files')}><Settings/>Access &amp; approvals</button>}
-    <button onClick={()=>open('chat-help')}><Bug/>Help &amp; diagnostics</button>
-    {!session.externalAgent&&<button onClick={()=>open('chat-advanced')}><Settings/>Advanced<ChevronRight/></button>}
-    <hr/>
-    <ArchiveButton chat={session} archived={Object.hasOwn(state.conversationOrganization?.archived||{},session.id)}/>
-    {isTopLevelChat(session)&&<button className="a-danger" onClick={()=>{if(nav?.deleteChat)nav.deleteChat({id:session.id,title:displayTitle||session.title,managed:session.location?.kind==='managed'});else open('delete-session')}}><Trash2/>Delete</button>}
-   </SessionActionMenu><CanvasToggle state={state} act={act} layout={presentation.layout}/></>}
+   {!browsing&&session&&<CanvasToggle state={state} act={act} layout={presentation.layout}/>}
   </div>
  </header>;
 }

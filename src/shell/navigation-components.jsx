@@ -5,7 +5,7 @@ import {WorkNavigationContext,workSurface} from '../work-navigation';
 import {ArchiveButton,ArchiveContext,ArchiveRowFocus} from '../archive-feedback.jsx';
 import React,{useEffect,useLayoutEffect,useRef,useState,useContext,useId,useSyncExternalStore} from 'react';
 import {ShellContext} from './runtime';
-import {MessageCircle,Search,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus} from 'lucide-react';
+import {MessageCircle,Search,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus,Share2,Copy,Link2} from 'lucide-react';
 import {chatPage,chatAgentOptions,visibleWorkspaces,movePin,recentLimit,recentPageMatches,DEFAULT_CHAT_AGE,chatAge,chatFiltersActive} from '../chat-navigation';
 import {ChatAgeFilter,ChatFilterToggle,ChatFilterTray} from '../chat-filters';
 export {ChatAgeFilter};
@@ -36,20 +36,27 @@ import {
  CHAT_SEARCH_INDEX_MAX_POLLS,
  CHAT_SEARCH_INDEX_POLL_MS,
  buildChatSearchRequest,
+ chatSearchAgentCoverageNotice,
  chatSearchCoverageNotice,
  chatSearchDateTimeIso,
  chatSearchMatchLabel,
  chatSearchResultAction,
  chatSearchTimestamp,
  chatSearchWorkspaceLabel,
+ collectAvailableAgents,
  highlightQueryParts,
  mergeChatSearchItems,
  normalizeChatSearchScope,
  recallStatusProblem,
+ sessionAgentSummaryLine,
+ sessionMatchesAgent,
  shouldUseSavedChatSearch,
  unwrapChatSearchReceipt,
  unwrapRecallReceipt,
 } from '../chat-search';
+import {SessionLink} from '../session-link.jsx';
+import {buildSessionUri} from '../session-link.js';
+import {writeClipboardText} from '../clipboard-copy';
 const patch=(act,value)=>act('view.update',{patch:value});
 // Sidebar and main browsing are two presentations of the same host draft.
 // Keep its in-flight save and edit revision with that host, not with either view.
@@ -397,11 +404,32 @@ export function ChatDetails({chat,model,now,close}){
   }catch(error){if(pinAlive.current&&reviewOwner.current===requested.owner)setReviewError(error.message||'Could not mark this error reviewed.')}
   finally{if(reviewFlight.current===requested)reviewFlight.current=null;if(pinAlive.current&&reviewOwner.current===requested.owner)setReviewing(false)}
  };
+ const [copyNotice,setCopyNotice]=useState('');
+ const copyAction=async(text,label)=>{
+  setCopyNotice('');
+  try{await writeClipboardText(text);setCopyNotice(`${label} copied.`)}
+  catch{setCopyNotice(`Could not copy ${label.toLowerCase()}.`)}
+ };
+ const agentLine=sessionAgentSummaryLine(chat);
+ const sessionUri=buildSessionUri(chat,state);
+ const rawSessionId=sessionIdentity(chat);
+ const workingDir=chat.workingDirectory||'';
+ const copyDirPath=workingDir||chat.workspace||'';
+ const copyDirLabel=workingDir?'Working directory':'Workspace path';
+ const copyDirButtonLabel=workingDir?'Copy working directory':'Copy workspace path';
+ const shareOrSave=async()=>{
+  close();
+  if(state.selectedSessionId!==chat.id){
+   const res=await choose(chat.id);
+   if(res?.accepted===false)return;
+  }
+  await act('view.update',{patch:{panel:'chat-share'}});
+ };
  return <><div className="a-navigation-detail-heading"><MessageCircle/>Chat details</div><h3>{title}</h3>
   {chat.titlePreviewSource==='first-message'&&<p className="a-caption">Preview from the first message. Rename this chat to give it a permanent name.</p>}
   <div className="a-navigation-detail-status">{activity.waiting?.targets?.length?<DependencyWaitingContent activity={activity} act={act}/>:<><NavigationStatus activity={activity}/><strong>{activity.label}</strong></>}</div>
-  <dl><dt>{activity.step?.label||(activity.kind==='working'?'Last conversation update':'Last activity')}</dt><dd>{relativeActivity(activity.step?.at??chat.recentActivityAt,now).long}</dd></dl>
-  <CopyDetail label="Session ID" value={sessionIdentity(chat)}/>
+  <dl><dt>{activity.step?.label||(activity.kind==='working'?'Last conversation update':'Last activity')}</dt><dd>{relativeActivity(activity.step?.at??chat.recentActivityAt,now).long}</dd>{agentLine&&<><dt>Agent</dt><dd>{agentLine}</dd></>}</dl>
+  <SessionLink session={chat} state={state} label="Session link"/>
   <dl><dt>Workspace</dt><dd>{managed?'No workspace':chat.workspaceName||chat.workspace?.split(/[\\/]/).filter(Boolean).at(-1)}</dd></dl>
   <CopyDetail label={managed?"Chat files":"Full workspace path"} value={chat.workspace||'Unavailable'}/>
   {managed&&<p className="a-caption">Files stored in this chat’s managed folder.</p>}
@@ -409,6 +437,16 @@ export function ChatDetails({chat,model,now,close}){
    <button type="button" className="a-link" data-action="session.select" onClick={()=>{close();choose(chat.id)}}><ArrowUpRight/>Open chat</button>
    {errorItem&&<button type="button" className="a-link" data-action="attention.read" disabled={reviewing} onClick={review}>{reviewing?'Marking reviewed…':'Mark error reviewed'}</button>}
    {reviewError&&<span role="alert">{reviewError}</span>}
+   {!chat.externalAgent&&<button type="button" onClick={shareOrSave}><Share2/>Share or save</button>}
+   <details className="a-chat-copy-group">
+    <summary><Copy aria-hidden="true"/>Copy</summary>
+    <div className="a-chat-copy-items">
+     <button type="button" onClick={()=>copyAction(sessionUri,'Session link')}><Link2 aria-hidden="true"/>Copy link</button>
+     <button type="button" onClick={()=>copyAction(rawSessionId,'Session ID')}><Copy aria-hidden="true"/>Copy session ID</button>
+     {copyDirPath&&<button type="button" onClick={()=>copyAction(copyDirPath,copyDirLabel)}><Folder aria-hidden="true"/>{copyDirButtonLabel}</button>}
+    </div>
+   </details>
+   {copyNotice&&<span role="status" className="a-caption">{copyNotice}</span>}
    <button type="button" aria-label={`${chat.pinned?'Unpin':'Pin'} ${title}`} aria-pressed={!!chat.pinned} aria-busy={pinning||undefined} disabled={pinning} data-action="session.pin" onClick={togglePin}><Pin/>{chat.pinned?'Unpin':'Pin'}</button>
    {pinError&&<span role="alert">{pinError}</span>}
    <button ref={renameInvoker} type="button" aria-label={'Rename '+title} data-action="view.update" onClick={()=>setDraft({mode:'chat-rename',id:chat.id,name:title})}><Pencil/>Rename</button>
@@ -638,10 +676,12 @@ function RecentShortcuts({host,model,now}){
   follower.current=following;
   return()=>{following.dispose();follower.current=null};
  },[host]);
+ const agentFilter=model.state.view?.navAgentFilter||'';
+ const visibleItems=agentFilter?page.items.filter(chat=>sessionMatchesAgent(chat,agentFilter)):page.items;
  return <div ref={root} tabIndex={-1} className="a-recent-shortcuts" aria-busy={busy} onFocusCapture={e=>{focused.current=e.target}} onBlurCapture={e=>{if(e.relatedTarget&&!root.current?.contains(e.relatedTarget))focused.current=null}}>
   {!error&&<NavigationResourceStatus state={model.state} resource="recentNavigation" label="recent chats" refresh={model.refreshResources}/>}
-  {page.items.map(chat=><ChatRow key={chat.id} chat={chat} model={model} now={now}/>)}
-  {!page.items.length&&!busy&&!error&&!model.state.navigationResourcePending?.recentNavigation&&<p className="a-nav-empty">{chatFiltersActive(model.state.view||{})&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':'Your recent chats appear here.'}</p>}
+  {visibleItems.map(chat=><ChatRow key={chat.id} chat={chat} model={model} now={now}/>)}
+  {!visibleItems.length&&!busy&&!error&&!model.state.navigationResourcePending?.recentNavigation&&<p className="a-nav-empty">{agentFilter?'No recently loaded chats match this agent \u2014 use Search chats for older history.':chatFiltersActive(model.state.view||{})&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':'Your recent chats appear here.'}</p>}
   {(page.remaining>0||busy||error)&&<div className="a-recent-controls">
    {busy&&!model.state.navigationResourcePending?.recentNavigation&&<small role="status">Loading recent chats…</small>}
    {page.remaining>0&&<button ref={more} type="button" className="a-sidebar-all a-link a-recent-control" style={{minHeight:44}} aria-disabled={busy||blocked} data-action="view.update" onClick={load}>Load older chats</button>}
@@ -728,18 +768,27 @@ function LandingChats({page,model,now,showLocation,planAct,layout,identity,onPag
  const {selectedSessionId,clientId,instanceId,generation,...query}=page.scope;
  return <LandingCollection page={page} layout={layout} identity={identity} queryKey={query} onPage={onPage} className="a-nav-chats" groupHeading={chat=>chat.group&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>} wrap={planAct?(nodes,rows)=><WorkspacePlans ids={rows.map(chat=>chat.id).slice(0,50)} act={planAct}>{nodes}</WorkspacePlans>:undefined}>{chat=><div className="a-landing-chat-item"><ChatRow chat={chat} model={model} now={now} showLocation={showLocation} landing/>{planAct&&<WorkspacePlan id={chat.id}/>}</div>}</LandingCollection>;
 }
-export function ChatListViews({page,view,act}){
+export function ChatListViews({page,view,act,agents=null,onAgentChange=null}){
  const change=value=>patch(act,{...value,navChatPage:{...page.scope,
   group:value.navGroup??view.navGroup??'recent',index:0}});
+ const rawSelectedAgent=(view.navAgentFilter||'').trim();
+ const matchedViewAgent=Array.isArray(agents)&&rawSelectedAgent
+  ?agents.find(item=>item.id.toLowerCase()===rawSelectedAgent.toLowerCase()||item.label.toLowerCase()===rawSelectedAgent.toLowerCase())
+  :null;
+ const selectedAgent=matchedViewAgent?matchedViewAgent.id:rawSelectedAgent;
+ const agentOptions=Array.isArray(agents)
+  ?(selectedAgent&&!matchedViewAgent?[{id:selectedAgent,label:selectedAgent},...agents]:agents)
+  :null;
  return <div className="a-chat-list-views" role="group" aria-label="Conversation grouping">
   <label>Group by<select aria-label="Group conversations" value={view.navGroup||'recent'} data-action="view.update" onChange={e=>change({navGroup:e.target.value})}><option value="recent">Recent / date</option><option value="workspace">Workspace</option><option value="status">Status</option></select></label>
+  {agentOptions!==null&&<label>Agent<select aria-label="Filter conversations by agent" value={selectedAgent} data-action="view.update" onChange={e=>onAgentChange?onAgentChange(e.target.value):change({navAgentFilter:e.target.value})}><option value="">All agents</option>{agentOptions.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
  </div>;
 }
 function SearchHighlightedText({text,query}){
  const parts=highlightQueryParts(text,query);
  return <>{parts.map((part,index)=>part.match?<mark key={index} className="a-search-mark">{part.text}</mark>:<React.Fragment key={index}>{part.text}</React.Fragment>)}</>;
 }
-const IDLE_SAVED_SEARCH={status:'idle',items:[],total:0,nextOffset:null,coverage:null,error:'',loadingMore:false};
+const IDLE_SAVED_SEARCH={status:'idle',items:[],total:0,nextOffset:null,coverage:null,agentCoverage:null,error:'',loadingMore:false};
 const IDLE_INDEX_REFRESH={busy:false,error:''};
 export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',dispatch,activeWorkspace,onRevealError}){
  const root=useRef(null),input=useRef(null),results=useRef(null),archiveFocus=useRef(null);
@@ -764,9 +813,12 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
  const [revealError,setRevealError]=useState('');
  const searchSeq=useRef(0),refreshRun=useRef(null),debounce=useRef(null),openSeq=useRef(0),latestSearch=useRef(null);
  const queryText=view.navFilter||'';
- const usingSavedSearch=shouldUseSavedChatSearch(queryText);
+ const activeAgent=(view.navAgentFilter||'').trim();
+ const availableAgents=React.useMemo(()=>collectAvailableAgents(model.state),[model.state]);
+ const activeAgentLabel=availableAgents.find(item=>item.id.toLowerCase()===activeAgent.toLowerCase()||item.label.toLowerCase()===activeAgent.toLowerCase())?.label||activeAgent;
+ const usingSavedSearch=shouldUseSavedChatSearch(queryText,activeAgent);
  const effectiveScope=normalizeChatSearchScope(searchScope,hasWorkspace);
- const requestParams=buildChatSearchRequest({query:queryText,scope:effectiveScope,workspaceId,workspace:workspacePath,includeArchived});
+ const requestParams=buildChatSearchRequest({query:queryText,agent:activeAgent,scope:effectiveScope,workspaceId,workspace:workspacePath,includeArchived});
  // One token per exact request. Rows and offsets belong to their token, so a
  // changed input hides them in the same render, before any debounce expires.
  const searchToken=React.useMemo(()=>({params:requestParams}),[JSON.stringify(requestParams),model.host]);
@@ -795,6 +847,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
     total:payload.total,
     nextOffset:payload.nextOffset,
     coverage:payload.coverage,
+    agentCoverage:payload.agentCoverage||null,
     error:'',
     loadingMore:false,
    }));
@@ -853,7 +906,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
   target?.focus();
  },[focusScope,model.host,notice,page]);
  const counts=page.activityCounts||{};
- const agentFilter=typeof view.navAgentFilter==='string'?view.navAgentFilter.trim():'';
+ const agentFilter=activeAgent;
  const knownAgents=chatAgentOptions(model.state,page);
  const matchedAgent=agentFilter?knownAgents.find(item=>item.value.toLowerCase()===agentFilter.toLowerCase()||item.id.toLowerCase()===agentFilter.toLowerCase()):null;
  const selectedAgentValue=matchedAgent?matchedAgent.value:agentFilter;
@@ -941,6 +994,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
  const searchReady=savedSearch.status==='ready';
  const searchPending=savedSearch.status==='idle'||savedSearch.status==='loading';
  const coverageNotice=usingSavedSearch&&savedSearch.coverage?chatSearchCoverageNotice(savedSearch.coverage):null;
+ const agentCoverageNotice=usingSavedSearch&&activeAgent&&savedSearch.agentCoverage?chatSearchAgentCoverageNotice(savedSearch.agentCoverage):null;
  const incompleteCoverage=Boolean(coverageNotice?.incomplete);
  const resultCount=savedSearch.total||savedSearch.items.length;
  const resultCountLabel=!resultCount&&incompleteCoverage?'No indexed matches yet'
@@ -958,7 +1012,8 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
  };
  return <section className="a-chat-search-page" aria-label="Chat search" ref={root} onKeyDown={keyboard}>
   <div className="a-nav-search"><Search/><input ref={input} type="search" aria-label="Search chats" placeholder="Search saved chats and messages" maxLength={500} value={queryText} data-action="view.update" onChange={e=>update({navFilter:e.target.value})}/>{queryText&&<button className="a-icon" type="button" aria-label="Clear search" onClick={()=>{update({navFilter:''});input.current?.focus()}}><X/></button>}</div>
-  <ChatListViews page={page} view={view} act={viewAct}/>
+  <ChatListViews page={page} view={view} act={viewAct} agents={availableAgents} onAgentChange={navAgentFilter=>update({navAgentFilter})}/>
+  {activeAgent&&<div className="a-agent-filter-bar"><button type="button" className="a-agent-filter-pill" aria-label={`Remove agent filter ${activeAgentLabel}`} onClick={()=>update({navAgentFilter:''})}><span>Agent: {activeAgentLabel}</span><X aria-hidden="true"/></button></div>}
   <div className="a-search-tools">
    <details className="a-search-filters"><summary>Filters{active?' · active':''}</summary><div className="a-search-filter-fields">
     <LibraryFilters state={{...model.state,view}} act={viewAct}/>
@@ -987,6 +1042,9 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
    {coverageNotice&&<div className="a-chat-search-coverage" role="note">
     <p>{coverageNotice.text}</p>
     {coverageNotice.incomplete&&<button type="button" className="a-soft" data-action="recall.refresh" disabled={refreshState.busy} onClick={refreshSearchIndex}><RefreshCw/>{refreshState.busy?'Refreshing index\u2026':'Refresh index'}</button>}
+   </div>}
+   {agentCoverageNotice&&<div className="a-chat-search-coverage a-chat-search-agent-coverage" role="note">
+    <p>{agentCoverageNotice.text}</p>
    </div>}
    {refreshState.error&&<div className="a-chat-search-error" role="alert"><span>{refreshState.error}</span><button type="button" className="a-link" onClick={refreshSearchIndex}>Try again</button></div>}
    {savedSearch.error&&<div className="a-chat-search-error" role="alert"><span>{savedSearch.error}</span><button type="button" className="a-link" onClick={retrySavedSearch}>Try again</button></div>}
@@ -1024,7 +1082,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
     })}
    </div>
    {searchReady&&!savedSearch.items.length&&<div className="a-chat-search-none">
-    <h3>{incompleteCoverage?`No indexed matches yet for \u201c${searchQuery}\u201d`:`No saved message matches for \u201c${searchQuery}\u201d`}</h3>
+    <h3>{searchQuery?(incompleteCoverage?`No indexed matches yet for \u201c${searchQuery}\u201d`:`No saved message matches for \u201c${searchQuery}\u201d`):`No saved chats found for agent \u201c${activeAgentLabel}\u201d`}</h3>
     <p>{incompleteCoverage?'Content indexing is incomplete, so a matching conversation may still exist. Refresh the index to search all saved message content.':effectiveScope==='workspace'?'Try searching across all workspaces, including archived chats, or using different words.':'Try different words or include archived chats.'}</p>
     <div className="a-chat-search-empty-actions">
      {incompleteCoverage&&<button type="button" className="a-soft" data-action="recall.refresh" disabled={refreshState.busy} onClick={refreshSearchIndex}><RefreshCw/>{refreshState.busy?'Refreshing index\u2026':'Refresh index'}</button>}
@@ -1061,7 +1119,7 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
   {page.pending&&<p role="status">Loading conversations…</p>}
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>patch(viewAct,{navStatusFilter})}/>}
   {layout?<LandingChats {...{page,model,now,showLocation,planAct,layout,identity}} onPage={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>:<WorkspacePlans ids={page.items.map(chat=>chat.id).slice(0,50)} act={planAct}><div className="a-nav-chats">{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<div><ChatRow chat={chat} model={model} now={now} showLocation={showLocation}/>{planAct&&<WorkspacePlan id={chat.id}/>}</div></React.Fragment>)}</div></WorkspacePlans>}
-  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&chatFiltersActive(view)&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'||agentFilter?'No matching chats.':'Your conversations will appear here.'}</p>}
+  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&agentFilter?'No recently loaded chats match this agent \u2014 use Search chats for older history.':page.scope?.section==='recent'&&chatFiltersActive(view)&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'||agentFilter?'No matching chats.':'Your conversations will appear here.'}</p>}
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>}
  </>;
 }
@@ -1103,7 +1161,7 @@ function LegacyConversationList({host,workspaceHost}){
    </div>}
   </SidebarSection>
   <SidebarSection id="recent" title="Recent chats" count={recent.total} model={model} actions={<ChatFilterToggle open={recentFiltersOpen} controlsId={recentFilterId} view={recentView} onToggle={()=>setRecentFiltersOpen(value=>!value)}/>}>
-   <ChatFilterTray id={recentFilterId} open={recentFiltersOpen} view={recentView} act={act}/>
+   <ChatFilterTray id={recentFilterId} open={recentFiltersOpen} view={recentView} act={act} agents={collectAvailableAgents(state)}/>
    <ChatList page={recent} model={model} view={recentView} viewAct={recentAct} now={now} showLocation/>
   </SidebarSection>
   {history.loading&&!recent.items.length&&!workspaceChats.items.length&&<p role="status">Finding existing chats…</p>}{history.error&&<p role="alert" className="a-danger">{history.error}</p>}
@@ -1160,7 +1218,7 @@ function QuietSidebar({host,workspaceHost,navigation}){
  const [recentFiltersOpen,setRecentFiltersOpen]=useState(false),recentFilterId=useId();
  // These disclosures belong to the shared sidebar, not a module instance's
  // search/editor view. Use the same browser-local root view as Browse/Status.
- const filterView={...view,navAge:view.navAge??model.state.view?.navAge,navShowAgentCreated:view.navShowAgentCreated??model.state.view?.navShowAgentCreated,navHidePinned:view.navHidePinned??model.state.view?.navHidePinned};
+ const filterView={...view,navAge:view.navAge??model.state.view?.navAge,navShowAgentCreated:view.navShowAgentCreated??model.state.view?.navShowAgentCreated,navHidePinned:view.navHidePinned??model.state.view?.navHidePinned,navAgentFilter:view.navAgentFilter??model.state.view?.navAgentFilter};
  const sectionModel={view,act:(name,args)=>name==='view.update'?navigation.updateSidebar(args.patch):model.act(name,args)};
  const shortcutSource=workspaceState.workspaceShortcuts||[];
  const promotedWorkspaceIds=workspaceLocation==='workspaces'
@@ -1179,7 +1237,7 @@ function QuietSidebar({host,workspaceHost,navigation}){
   <SidebarSection id="recent" title="Recent chats" model={sectionModel} actions={
    <ChatFilterToggle open={recentFiltersOpen} controlsId={recentFilterId} view={filterView} onToggle={()=>setRecentFiltersOpen(value=>!value)}/>
   } banner={<SidebarHistoryError error={model.history.error} act={model.act}/>}>
-   <ChatFilterTray id={recentFilterId} open={recentFiltersOpen} view={filterView} act={sectionModel.act}/>
+   <ChatFilterTray id={recentFilterId} open={recentFiltersOpen} view={filterView} act={sectionModel.act} agents={collectAvailableAgents(model.state)}/>
    <RecentShortcuts host={host} model={model} now={now}/>
   </SidebarSection>
   </>}

@@ -133,11 +133,14 @@ async function journey(name,width,scheme='light',hasTouch=false){
   await expect(editor).toHaveText(draft);
   const canvas=page.locator('#workspace-canvas'),toggle=page.getByRole('button',{name:'Open canvas',exact:true});
   await tabTo(page,toggle);await page.keyboard.press('Enter');
-  // The empty Canvas overview has the explicit Open file entry.
-  const opener=canvas.getByRole('button',{name:'Open file',exact:true});
+  // Open a workspace file via the unified Canvas header + menu.
+  const opener=canvas.getByRole('button',{name:'Open file or website in Canvas',exact:true});
   await tabTo(page,opener);await page.keyboard.press('Enter');
+  const openWorkspaceFileItem=page.getByRole('menuitem',{name:/Open workspace file/});
+  await expect(openWorkspaceFileItem).toBeFocused();
+  await page.keyboard.press('Enter');
   const input=canvas.getByRole('textbox',{name:'File in this workspace'});
-  await tabTo(page,input);
+  await expect(input).toBeFocused();
   if(name!=='passive'){
    await page.keyboard.type(title);await expect(input).toHaveValue(title);
    await expect.poll(()=>state.view.canvasDraft.path).toBe(title);
@@ -197,12 +200,27 @@ async function journey(name,width,scheme='light',hasTouch=false){
     const next=await active(page);assert.ok(next.hit&&!next.inert&&next.tag!=='BODY');
     await page.keyboard.press('Shift+Tab');await expect(target).toBeFocused();
     record.nextTab=next;
-    const source=canvas.getByRole('button',{name:'Source',exact:true});
-    await tabTo(page,source);await page.keyboard.press('Enter');await expect(source).toBeFocused();
-    await expect.poll(async()=>(await projection(page)).canvas.view.source).toBe(true);
-    const preview=canvas.getByRole('button',{name:'Preview',exact:true});
-    await page.keyboard.press('Shift+Tab');await expect(preview).toBeFocused();
-    await page.keyboard.press('Enter');await expect(canvas.getByText('Saved file canary',{exact:true})).toBeVisible();
+    const compactHeader=await canvas.getAttribute('data-compact-actions')==='true';
+    if(compactHeader){
+     const moreBtn=canvas.getByRole('button',{name:'More canvas options',exact:true});
+     await tabTo(page,moreBtn);await page.keyboard.press('Enter');
+     const sourceItem=page.getByRole('menuitem',{name:'View source',exact:true});
+     await expect(sourceItem).toBeVisible();await sourceItem.focus();await page.keyboard.press('Enter');
+     await expect.poll(async()=>(await projection(page)).canvas.view.source).toBe(true);
+     await expect(moreBtn).toBeFocused();
+     await page.keyboard.press('Enter');
+     const previewItem=page.getByRole('menuitem',{name:'Show preview',exact:true});
+     await expect(previewItem).toBeVisible();await previewItem.focus();await page.keyboard.press('Enter');
+     await expect(canvas.getByText('Saved file canary',{exact:true})).toBeVisible();
+     await expect(moreBtn).toBeFocused();
+    }else{
+     const source=canvas.getByRole('button',{name:'View source',exact:true});
+     await tabTo(page,source);await page.keyboard.press('Enter');
+     await expect.poll(async()=>(await projection(page)).canvas.view.source).toBe(true);
+     const preview=canvas.getByRole('button',{name:'Show preview',exact:true});
+     await expect(preview).toBeFocused();
+     await page.keyboard.press('Enter');await expect(canvas.getByText('Saved file canary',{exact:true})).toBeVisible();
+    }
     assert.equal((await projection(page)).canvas.content,content);await expect(editor).toHaveText(draft);
    }
   }else{

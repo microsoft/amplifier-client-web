@@ -4,6 +4,7 @@ import './conversation-controls.css';
 import {readItems} from './attention';
 import {isTopLevelChat} from './chat-navigation';
 import {sessionIdentity} from './navigation-presentation';
+import {SessionLink} from './session-link.jsx';
 import {ConversationUsage} from './conversation-usage.jsx';
 import {settingsPatch} from './settings-navigation';
 import {openProblemReport} from './feedback';
@@ -134,7 +135,7 @@ export function ConversationDetails({session,act,focused=false,open}){
  return <div className="a-conversation-details" aria-busy={!!busy}>
   {focused&&!failure&&!session.error&&!moduleFailures.length&&<p>No current error is recorded for this chat.</p>}
   {focused&&<ConversationFailure session={session} failure={failure} moduleFailures={moduleFailures}/>}
-  <p><strong>Session ID</strong><span className="a-session-identity"><code>{identity}</code><button type="button" className="a-icon" aria-label="Copy session ID" title="Copy session ID" onClick={()=>copy(identity,'Session ID copied')}><Copy/></button></span></p>
+  <SessionLink session={session} label="Session link"/>
   {!focused&&<>
    {identity!==session.id&&<p>App ID: <code style={{overflowWrap:'anywhere'}}>{session.id}</code></p>}
    <p style={{overflowWrap:'anywhere'}}>{session.workspace}<br/>Bundle: {session.bundle} · Status: {session.status}</p>

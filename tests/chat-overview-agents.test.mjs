@@ -40,7 +40,7 @@ function makeState(overrides={}){
  };
 }
 
-test('ChatOverview keeps compact Workspace and Activity sections in order after Outputs, Sources and Agents',()=>{
+test('ChatOverview renders flat hairline sections in order (header, participants, outputs/sources, context, activity) without legacy chat list',()=>{
  const state=makeState({
   sessions:[
    makeSession({
@@ -55,12 +55,14 @@ test('ChatOverview keeps compact Workspace and Activity sections in order after 
  });
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
  assert.match(html,/Context inspector/);
- assert.deepEqual([...html.matchAll(/data-overview-section="([^"]+)"/g)].map(match=>match[1]),['outputs','sources','agents','workspace','activity']);
- for(const label of ['View workspace chats','Chat coordination review','Chat info'])assert.match(html,new RegExp(label+'</button>'));
+ assert.deepEqual([...html.matchAll(/data-overview-section="([^"]+)"/g)].map(match=>match[1]),['header','participants','outputs','sources','context','activity']);
+ assert.match(html,/Chat coordination review/);
+ assert.match(html,/Usage, budget &amp; quota/);
+ assert.match(html,/aria-label="Chat actions"/);
  assert.doesNotMatch(html,/a-overview-chat\b|Recent chats in this workspace/);
 });
 
-test('ChatOverview renders Primary agent and Participating agents distinctly from object agentSummary contract (even with zero workers)',()=>{
+test('ChatOverview renders Primary agent and deduplicated Participating agents from object agentSummary contract (even with zero workers)',()=>{
  const state=makeState({
   sessions:[
    makeSession({
@@ -80,12 +82,13 @@ test('ChatOverview renders Primary agent and Participating agents distinctly fro
   ]
  });
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
- assert.match(html,/data-overview-section="agents"[^>]*open=""/);
- assert.match(html,/<span class="a-overview-summary">Amplifier · \+2<\/span>/);
- assert.match(html,/<dt>Primary agent<\/dt><dd><button[^>]*data-agent-id="work"[^>]*>Amplifier<\/button><\/dd>/);
- assert.match(html,/<dt>Participating agents<\/dt>/);
- assert.match(html,/data-agent-id="codex"[^>]*>Codex \(3\)<\/button>/);
- assert.match(html,/data-agent-id="explorer"[^>]*>Explorer<\/button>/);
+ assert.match(html,/data-overview-section="participants"/);
+ assert.match(html,/<span class="a-ov-meta">3 in conversation<\/span>/);
+ assert.match(html,/data-agent-id="work"[^>]*>[\s\S]*?Amplifier[\s\S]*?Primary<\/span><\/button>/);
+ assert.match(html,/data-agent-id="codex"[^>]*>[\s\S]*?Codex[\s\S]*?\u00d73<\/span><\/button>/);
+ assert.match(html,/data-agent-id="explorer"[^>]*>[\s\S]*?Explorer[\s\S]*?<\/button>/);
+ assert.equal(html.match(/data-agent-id="work"/g).length,1);
+ assert.equal(html.match(/data-agent-id="codex"/g).length,1);
  assert.doesNotMatch(html,/finished observations/);
 });
 
@@ -107,9 +110,9 @@ test('ChatOverview falls back to catalog agentSummary from chatNavigation when s
   }
  });
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
- assert.match(html,/data-overview-section="agents"/);
- assert.match(html,/data-agent-id="claude"[^>]*>Claude<\/button>/);
- assert.match(html,/data-agent-id="reviewer"[^>]*>Reviewer<\/button>/);
+ assert.match(html,/data-overview-section="participants"/);
+ assert.match(html,/data-agent-id="claude"[^>]*>[\s\S]*?Claude[\s\S]*?<\/button>/);
+ assert.match(html,/data-agent-id="reviewer"[^>]*>[\s\S]*?Reviewer[\s\S]*?<\/button>/);
 });
 
 test('ChatOverview renders honest unavailable/unknown note when participantsKnown === false instead of a fake 0',()=>{
@@ -127,10 +130,9 @@ test('ChatOverview renders honest unavailable/unknown note when participantsKnow
   ]
  });
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
- assert.match(html,/data-overview-section="agents"[^>]*open=""/);
+ assert.match(html,/data-overview-section="participants"/);
  assert.match(html,/data-participants-unknown="true"[^>]*>Unavailable for older chat</);
  assert.doesNotMatch(html,/0 participants|0 participating|0 agents/i);
- assert.doesNotMatch(html,/data-agents-compact="true"/);
 
  const noPrimaryLegacy=makeState({
   sessions:[
@@ -141,19 +143,18 @@ test('ChatOverview renders honest unavailable/unknown note when participantsKnow
   ]
  });
  const htmlLegacy=renderToStaticMarkup(React.createElement(ChatOverview,{state:noPrimaryLegacy,act:()=>{},changeDraft:()=>{}}));
- assert.match(htmlLegacy,/data-overview-section="agents"/);
+ assert.match(htmlLegacy,/data-overview-section="participants"/);
  assert.match(htmlLegacy,/data-participants-unknown="true"[^>]*>Unavailable for older chat</);
 });
 
 test('ChatOverview keeps the incomplete-history note beside partial participants',()=>{
  const state=makeState({sessions:[makeSession({agentSummary:{primary:{id:'work',label:'Amplifier'},participants:[{id:'codex',label:'Codex',count:1}],participantsKnown:false,nonDefault:true}})]});
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
- assert.match(html,/data-agent-id="codex"[^>]*>Codex<\/button>/);
+ assert.match(html,/data-agent-id="codex"[^>]*>[\s\S]*?Codex[\s\S]*?<\/button>/);
  assert.match(html,/data-participants-unknown="true"[^>]*>Older history is unavailable; this list may be incomplete</);
- assert.equal(html.match(/<dt>Participating agents<\/dt>/g).length,1);
 });
 
-test('ChatOverview keeps default-only chats compact (collapsed disclosure + compact primary row, no Participating section)',()=>{
+test('ChatOverview keeps single-agent chats concise and omits Participants when neither agentSummary nor workers exist',()=>{
  const state=makeState({
   sessions:[
    makeSession({
@@ -168,20 +169,18 @@ test('ChatOverview keeps default-only chats compact (collapsed disclosure + comp
   ]
  });
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
- assert.match(html,/data-overview-section="agents"/);
- // Collapsed by default for default-only chats (no open="" attribute on the <details>)
- assert.doesNotMatch(html,/<details[^>]*data-overview-section="agents"[^>]*open=""/);
- assert.match(html,/<span class="a-overview-summary">Amplifier<\/span>/);
- assert.match(html,/data-agents-compact="true"/);
- assert.doesNotMatch(html,/<dt>Participating agents<\/dt>/);
+ assert.match(html,/data-overview-section="participants"/);
+ assert.match(html,/<span class="a-ov-meta">1 agent<\/span>/);
+ assert.match(html,/data-agent-id="work"[^>]*>[\s\S]*?Amplifier[\s\S]*?Primary<\/span><\/button>/);
+ assert.doesNotMatch(html,/data-participants-unknown="true"/);
 
  // Also stays omitted when neither agentSummary nor workers exist
  const empty=makeState({sessions:[makeSession({workers:[],agentSummary:undefined})]});
  const htmlEmpty=renderToStaticMarkup(React.createElement(ChatOverview,{state:empty,act:()=>{},changeDraft:()=>{}}));
- assert.doesNotMatch(htmlEmpty,/data-overview-section="agents"/);
+ assert.doesNotMatch(htmlEmpty,/data-overview-section="participants"/);
 });
 
-test('ChatOverview Agents section preserves active workers, attention status, and finished observations alongside agentSummary',()=>{
+test('ChatOverview preserves active/attention worker indicators and finished observations alongside agentSummary',()=>{
  const state=makeState({
   sessions:[
    makeSession({
@@ -199,13 +198,11 @@ test('ChatOverview Agents section preserves active workers, attention status, an
   ]
  });
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
- assert.match(html,/<span class="a-overview-summary">1 needs attention<\/span>/);
- assert.match(html,/data-agent-id="work"[^>]*>Amplifier<\/button>/);
- assert.match(html,/data-agent-id="codex"[^>]*>Codex<\/button>/);
- assert.match(html,/Build check/);
- assert.match(html,/An agent observation needs attention/);
+ assert.match(html,/1 working \u00b7 1 needs attention/);
+ assert.match(html,/data-agent-id="work"[^>]*>[\s\S]*?Amplifier[\s\S]*?<\/button>/);
+ assert.match(html,/data-agent-id="codex"[^>]*>[\s\S]*?Codex[\s\S]*?<\/button>/);
  assert.match(html,/1 finished observations/);
- assert.match(html,/Security audit · error/);
+ assert.match(html,/Security audit \u00b7 error/);
 });
 
 // The app view and the Chats instance view are separate stores on a real host.

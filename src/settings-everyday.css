@@ -295,15 +295,17 @@
 #amp-one :is(.a-testing-settings,.a-testing-section) .a-dialog-actions{gap:10px;margin-top:16px}
 @media(max-width:600px){#amp-one .a-voice-connection{padding:14px}#amp-one .a-testing-settings dl{grid-template-columns:minmax(0,1fr);gap:4px}#amp-one .a-testing-settings dd+dt{margin-top:12px}}
 
-/* Chat helpers and writing settings share the everyday form rhythm:
-   readable measure, distinct groups and label/control proximity, not tiny type. */
-#amp-one :is(.a-chat-helpers,.a-writing-settings){max-width:46rem;min-width:0}
-#amp-one :is(.a-chat-helpers,.a-writing-settings) h4{margin:0 0 12px}
-#amp-one :is(.a-chat-helpers,.a-writing-settings) p{margin:6px 0 12px;line-height:1.5;overflow-wrap:anywhere}
-#amp-one .a-chat-helpers>.a-settings-row{margin:0 0 10px;gap:24px}
-#amp-one .a-chat-helpers-subrow{padding-left:20px;margin-top:-2px}
+/* Chat helpers and writing settings share the uniform Settings row rhythm and
+   full right-edge alignment with App & startup, with visual sub-item hierarchy. */
+#amp-one :is(.a-chat-helpers,.a-writing-settings){min-width:0}
+#amp-one :is(.a-chat-helpers,.a-writing-settings) h4{font-size:var(--a-text-lg,18px);margin:0 0 12px}
+#amp-one :is(.a-chat-helpers,.a-writing-settings) p{margin:5px 0 0;color:var(--a-muted);font-size:var(--a-text-sm,13px);line-height:1.5;overflow-wrap:anywhere}
+#amp-one .a-chat-helpers>.a-settings-row{margin:0;padding:12px 0;gap:20px;border-top:1px solid color-mix(in srgb,var(--a-line) 70%,transparent)}
+#amp-one .a-chat-helpers>.a-settings-row:first-of-type{border-top:0;padding-top:4px}
+#amp-one .a-chat-helpers>.a-settings-row>div>label,#amp-one .a-chat-helpers>.a-settings-row>div>strong,#amp-one .a-writing-settings .a-settings-row>div>label,#amp-one .a-writing-settings .a-settings-row>div>strong{display:block;margin:0;color:var(--a-ink);font-size:var(--a-text-base,14px);font-weight:600;line-height:1.4}
+#amp-one .a-chat-helpers>.a-chat-helpers-subrow{border-top:0;margin:0 0 6px 12px;padding:4px 0 6px 14px;border-left:2px solid var(--a-line)}
 #amp-one .a-chat-helpers-subrow .a-caption{margin:4px 0 0}
-#amp-one .a-chat-helpers-model-row{margin-top:14px}
+#amp-one .a-chat-helpers-model-row{margin-top:4px}
 #amp-one .a-helper-model-trigger{display:inline-flex;align-items:center;gap:8px;min-height:40px;max-width:100%;padding:6px 12px;border:1px solid var(--a-line);border-radius:var(--a-control-radius,8px);background:var(--a-surface);color:var(--a-ink);font:inherit;cursor:pointer}
 #amp-one .a-helper-model-trigger:hover{background:var(--a-tint)}
 #amp-one .a-helper-model-trigger>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -317,8 +319,8 @@
 #amp-one .a-helper-auto-option strong,#amp-one .a-helper-auto-option small{display:block}
 #amp-one .a-helper-auto-option small{color:var(--a-muted);font-size:var(--a-text-sm,13px);font-weight:400;margin-top:2px}
 #amp-one .a-helper-divider{border:0;border-top:1px solid var(--a-line);margin:14px 0 8px}
-#amp-one .a-suggestion-switch{display:flex;align-items:center;justify-content:center;flex:none;min-width:44px;min-height:44px;margin:0}
-#amp-one .a-suggestion-switch>input{flex:none;width:20px;height:20px;margin:0}
+#amp-one label.a-suggestion-switch{display:inline-flex;align-items:center;justify-content:flex-end;flex:none;min-width:44px;min-height:44px;margin:0;padding:0;cursor:pointer}
+#amp-one label.a-suggestion-switch>input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--a-accent)}
 #amp-one .a-writing-settings{margin-top:28px;padding-top:24px;border-top:1px solid var(--a-line)}
 #amp-one .a-writing-settings .a-settings-row{align-items:flex-start;margin-top:16px}
 #amp-one .a-writing-settings select{max-width:100%;min-height:44px}

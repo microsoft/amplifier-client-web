@@ -43,8 +43,8 @@ export function NativeSettingsContent({native,group,offline=false,onOpenCompanio
  const s=native.state;if(!s)return native.available?<p role="status">Loading local settings…</p>:null;
  const service=s.localService,scope=<p className="a-native-setting-scope">On {s.deviceName}</p>;
  if(group==='general')return <section className="a-native-settings-block" aria-label="App startup"><h4>App & startup</h4>{scope}
-  <Toggle native={native} name="openAtLogin" title="Open Amplifier at sign-in"/>
-  {s.login?.detail&&<p>{s.login.detail}</p>}{s.login?.needsApproval&&<Action native={native} action="login-settings">Open sign-in settings</Action>}
+  <Toggle native={native} name="openAtLogin" title="Open Amplifier at sign-in" detail={s.login?.detail}/>
+  {s.login?.needsApproval&&<Action native={native} action="login-settings">Open sign-in settings</Action>}
   <Row title="Amplifier service" detail={service.summary}><ServiceActions native={native}/></Row>
   <Row title="About Amplifier" detail={s.appVersion}/>
  </section>;

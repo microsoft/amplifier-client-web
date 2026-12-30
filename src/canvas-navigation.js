@@ -4,10 +4,9 @@ export const canvasNavigationChoices=['auto','tabs','compact'];
 export function readCanvasNavigation(storage){
  try{const value=storage?.getItem(canvasNavigationKey);return canvasNavigationChoices.includes(value)?value:'auto'}catch{return 'auto'}
 }
-export function resolveCanvasNavigation(preference,width,height,previous){
+export function resolveCanvasNavigation(preference,width){
  if(preference!=='auto')return preference;
- if(previous==='tabs')return width<900||height<560?'compact':'tabs';
- return width>=980&&height>=640?'tabs':'compact';
+ return width>=620?'tabs':'compact';
 }
 // Remove only a shared, word-delimited project prefix. Full titles remain in
 // tooltips and the searchable list; distinct suffixes get the scarce tab space.

@@ -325,6 +325,9 @@ async function runScenario({ name, width, height, colorScheme }) {
         };
         return route.fulfill({ json: { accepted: true, operationId: envelope.id, state: shell.state() } });
       }
+      if (action === 'chats.search') {
+        return route.fulfill({ json: { accepted: true, operationId: envelope.id, result: { items: [], total: 0, nextOffset: null, coverage: { complete: true } } } });
+      }
       if (action === 'session.select') {
         state = {
           ...state,
@@ -342,26 +345,24 @@ async function runScenario({ name, width, height, colorScheme }) {
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
 
-  // 1. Verify Canvas overview sections and contract-shaped agentSummary display
+  // 1. Verify Canvas overview hairline sections and contract-shaped agentSummary display
   const overview = page.locator('.a-chat-overview').first();
   await expect(overview).toBeVisible({ timeout: 10000 });
+  await expect(overview.locator('[data-overview-section="header"]')).toBeVisible();
+  await expect(overview.locator('[data-overview-section="participants"]')).toBeVisible();
   await expect(overview.locator('[data-overview-section="outputs"]')).toBeVisible();
   await expect(overview.locator('[data-overview-section="sources"]')).toBeVisible();
-  await expect(overview.locator('[data-overview-section="agents"]')).toBeVisible();
-  const workspaceSection = overview.locator('[data-overview-section="workspace"]');
-  await expect(workspaceSection.getByRole('button', { name: 'View workspace chats', exact: true })).toBeVisible();
-  await expect(workspaceSection.getByRole('button', { name: 'Chat coordination review', exact: true })).toBeVisible();
-  await expect(
-    overview.locator('[data-overview-section="activity"]').getByRole('button', { name: 'Chat info', exact: true }),
-  ).toBeVisible();
+  await expect(overview.locator('[data-overview-section="context"]')).toBeVisible();
+  const activitySection = overview.locator('[data-overview-section="activity"]');
+  await expect(activitySection.getByRole('button', { name: /Chat coordination review/ })).toBeVisible();
+  await expect(activitySection.locator('.a-overview-history > summary')).toContainText('1 finished observations');
 
-  const agentsSection = overview.locator('[data-overview-section="agents"]');
-  await expect(agentsSection.locator('dt', { hasText: 'Primary agent' })).toBeVisible();
-  await expect(agentsSection.locator('[data-agent-id="work"]')).toHaveText('Amplifier');
-  await expect(agentsSection.locator('dt', { hasText: 'Participating agents' })).toBeVisible();
-  await expect(agentsSection.locator('[data-agent-id="codex"]')).toHaveText('Codex (2)');
-  await expect(agentsSection.locator('[data-agent-id="reviewer"]')).toHaveText('Reviewer');
-  await expect(agentsSection.locator('.a-overview-history > summary')).toContainText('1 finished observations');
+  const agentsSection = overview.locator('[data-overview-section="participants"]');
+  await expect(agentsSection.locator('[data-agent-id="work"]')).toContainText('Amplifier');
+  await expect(agentsSection.locator('[data-agent-id="work"]')).toContainText('Primary');
+  await expect(agentsSection.locator('[data-agent-id="codex"]')).toContainText('Codex');
+  await expect(agentsSection.locator('[data-agent-id="codex"]')).toContainText('\u00d72');
+  await expect(agentsSection.locator('[data-agent-id="reviewer"]')).toContainText('Reviewer');
 
   const overviewShot = join(out, `${name}-canvas-overview.png`);
   await page.screenshot({ path: overviewShot });
@@ -427,17 +428,17 @@ async function runScenario({ name, width, height, colorScheme }) {
   await expect(legacyOverview.locator('[data-participants-unknown="true"]')).toHaveText('Unavailable for older chat');
   report.checks.push(`${name}:legacy-participants-unknown`);
 
-  // 5. Select default-only chat through All chats navigation and verify compact (collapsed) Agents disclosure
+  // 5. Select default-only chat through All chats navigation and verify concise single-agent Participants section
   // The sidebar's "Search chats" launcher opens All chats.
   const searchChats = page.getByRole('button', { name: 'Search chats', exact: true });
   if (!(await searchChats.isVisible())) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
   await searchChats.click();
   await expect(searchRegion).toBeVisible({ timeout: 10000 });
   await searchRegion.getByRole('button', { name: 'Quick Scratchpad', exact: true }).click();
-  const compactAgents = page.locator('.a-chat-overview [data-overview-section="agents"]').first();
+  const compactAgents = page.locator('.a-chat-overview [data-overview-section="participants"]').first();
   await expect(compactAgents).toBeVisible({ timeout: 10000 });
-  await expect(compactAgents).not.toHaveAttribute('open', '');
-  await expect(compactAgents.locator('.a-overview-summary')).toHaveText('Amplifier');
+  await expect(compactAgents.locator('.a-ov-meta')).toHaveText('1 agent');
+  await expect(compactAgents.locator('[data-agent-id="work"]')).toContainText('Amplifier');
   report.checks.push(`${name}:default-only-compact`);
 
   await context.close();

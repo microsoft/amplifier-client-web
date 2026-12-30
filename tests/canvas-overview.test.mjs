@@ -10,7 +10,7 @@ import {createServer} from 'vite';
 const source=await readFile(new URL('../src/canvas-library.jsx',import.meta.url),'utf8');
 const oldId=resolve('src/canvas-library-focus-negative.jsx');
 const oldRemoveId=resolve('src/canvas-library-remove-negative.jsx');
-const originGate='if(!fromDialog||dialogGeneration.current!==generation||!dialog.current?.open)return;';
+const originGate='if(!fromDialog||dialogGeneration.current!==generation||!openRef.current)return;';
 const intentGate='focusIntent.current!==intent||latest.selectedSessionId';
 assert.ok(source.includes(originGate)&&source.includes(intentGate),'Negative control must mutate the actual guards');
 const removeGate='if(!ownsInteraction())return;';
@@ -24,7 +24,7 @@ test.after(()=>vite.close());
 const {overviewSectionOpen,overviewSectionPatch,CanvasOverviewSection}=await vite.ssrLoadModule('/src/canvas-overview-state.jsx');
 const {ChatOverview}=await vite.ssrLoadModule('/src/work-overview.jsx');
 const {CanvasTabs,SavedArtifacts,closeCanvasDialog}=await vite.ssrLoadModule('/src/canvas-library.jsx');
-const state={selectedSessionId:'chat-a',selectedWorkspaceId:'workspace-a',view:{canvasDraft:{filter:'retained'}},canvas:{open:true,placeholder:true},canvasArtifacts:[],sessions:[{id:'chat-a',status:'idle',messages:[{attachments:[{id:'source',name:'Source.txt'}]}],workers:[{id:'worker',status:'error',name:'Source check'}]}],workspaces:[{id:'workspace-a',name:'Ideas',path:'/example/ideas',available:true}],recentNavigation:{items:[],total:0}};
+const state={selectedSessionId:'chat-a',selectedWorkspaceId:'workspace-a',view:{canvasDraft:{filter:'retained'}},canvas:{open:true,placeholder:true},canvasArtifacts:[],sessions:[{id:'chat-a',status:'idle',agentSummary:{primary:{id:'amplifier-work',name:'Amplifier (Work)',subagents:[{id:'explorer',name:'Explorer',runs:2}]}},messages:[{attachments:[{id:'source',name:'Source.txt'}]}],workers:[{id:'worker',status:'completed',name:'Source check'}]}],workspaces:[{id:'workspace-a',name:'Ideas',path:'/example/ideas',available:true}],recentNavigation:{items:[],total:0}};
 test('section choices preserve the draft shape, sibling choices and search',()=>{
  assert.equal(overviewSectionOpen(state.view.canvasDraft,'outputs'),true);
  assert.equal(overviewSectionOpen(state.view.canvasDraft,'publishing',false),false);
@@ -41,10 +41,13 @@ test('native disclosure retains heading/status while content is collapsed',()=>{
  assert.match(html,/<summary[^>]*>.*Agents.*1 needs attention/s);
  assert.match(html,/Observation detail/);
 });
-test('overview includes actual content in named top-level disclosures',()=>{
+test('flat hairline overview includes header, participants, outputs (without Open file/website), context and activity',()=>{
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
- for(const id of ['outputs','sources','agents','workspace','activity'])assert.match(html,new RegExp('data-overview-section="'+id+'"'));
- assert.match(html,/Source\.txt/);assert.match(html,/Source check/);assert.match(html,/needs attention/);assert.match(html,/Chat coordination review/);
+ for(const id of ['header','participants','outputs','context','activity'])assert.match(html,new RegExp('data-overview-section="'+id+'"'));
+ assert.match(html,/amplifier:\/\/sessions\/local\/chat-a/);
+ assert.match(html,/Amplifier \(Work\)/);assert.match(html,/Explorer/);
+ assert.match(html,/Source\.txt/);assert.match(html,/Context inspector/);assert.match(html,/Usage, budget/);assert.match(html,/Chat coordination review/);
+ assert.doesNotMatch(html,/>Open file<|>Open website</,'Open file/website live in header Plus dropdown, not inside Outputs');
  assert.doesNotMatch(html,/role="region"/,'outer shell owns the single overview scroll region');
 });
 test('one pinned overview and explicit document list affordance even without open tabs',()=>{
@@ -76,6 +79,7 @@ async function controlledTabs(Component,run,{compact=false}={}){
  const keys=['window','document','requestAnimationFrame','ResizeObserver','IS_REACT_ACT_ENVIRONMENT'];
  const previous=Object.fromEntries(keys.map(key=>[key,globalThis[key]]));
  const listeners=new Map(),stripListeners=new Map(),frames=[],calls=[],events=[];
+ const emit=(type,event={composedPath:()=>[]})=>{for(const fn of [...(listeners.get(type)||[])])fn(event)};
  let focused=null,root,pending,model={...state,canvas:{open:true,id:'a',selectedVersion:2},canvasArtifacts:['a','b'].map(id=>({id,title:'Document '+id,kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'}))};
  const nodes=new Map();
  const node=id=>{if(!nodes.has(id))nodes.set(id,{dataset:id==='overview'?{}:{artifactId:id},focus(){focused=this;events.push('focus:'+id)},closest:selector=>['.a-canvas-document-entry','[role=tab]'].includes(selector)?node(id):null,getClientRects:()=>[{}],getBoundingClientRect(){return {left:0,right:100}}});return nodes.get(id)};
@@ -83,25 +87,27 @@ async function controlledTabs(Component,run,{compact=false}={}){
  const strip={scrollLeft:0,clientWidth:300,scrollWidth:900,querySelectorAll:()=>tabNodes().slice(1),getBoundingClientRect:()=>({left:0,right:300}),addEventListener(name,fn){stripListeners.set(name,fn)},removeEventListener(name){stripListeners.delete(name)}};
  const tabs={querySelectorAll:tabNodes,querySelector:selector=>selector==='[aria-selected=true]'?node(model.canvas.id||'overview'):selector.includes(':focus')&&tabNodes().includes(focused)?focused:null};
  const search={focus(){focused=this;events.push('focus:search')}};
- const dialog={open:false,showModal(){this.open=true;events.push('open')},close(){this.open=false;events.push('close')},querySelector:()=>search};
- const trigger={focus(){focused=this;events.push('focus:trigger')},getClientRects:()=>[{}],closest:()=>null};
+ const panel={querySelector:()=>search,getBoundingClientRect:()=>({width:320,height:240}),contains:()=>false};
+ const trigger={focus(){focused=this;events.push('focus:trigger')},getClientRects:()=>[{}],getBoundingClientRect:()=>({left:0,top:40,bottom:70,right:120}),closest:()=>null};
+ const anchor={querySelector:()=>trigger,closest:()=>null,contains:()=>false};
+ const dialog={get open(){return root?root.root.findAllByProps({role:'dialog','aria-label':'Documents in this chat'}).length>0:false}};
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;
- globalThis.window={addEventListener(){},removeEventListener(){}};
- globalThis.document={get activeElement(){return focused},addEventListener(type,fn){listeners.set(type,fn)},removeEventListener(type){listeners.delete(type)}};
+ globalThis.window={innerWidth:1200,innerHeight:800,addEventListener(){},removeEventListener(){}};
+ globalThis.document={get activeElement(){return focused},getElementById:()=>null,body:{querySelector:()=>null},addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,new Set());listeners.get(type).add(fn)},removeEventListener(type,fn){listeners.get(type)?.delete(fn)}};
  globalThis.requestAnimationFrame=fn=>{frames.push(fn);return frames.length};
  globalThis.ResizeObserver=class{observe(){}disconnect(){}};
  const dispatch=(action,args)=>{calls.push({action,args});return new Promise((resolve,reject)=>{pending={resolve,reject,args,action}})};
  const render=()=>React.createElement(Component,{state:model,dispatch,compact});
  const findTab=id=>root.root.findAllByType('button').find(n=>id==='overview'?n.props['aria-label']==='Chat overview':n.props['data-artifact-id']===id);
- const key=async(value)=>{listeners.get('keydown')?.();await act(async()=>root.root.findByProps({className:'a-canvas-navigation'}).props.onKeyDown({key:value,target:focused,preventDefault(){}}))};
+ const key=async(value)=>{emit('keydown',{key:value,composedPath:()=>[]});await act(async()=>root.root.findByProps({className:'a-canvas-navigation'}).props.onKeyDown({key:value,target:focused,preventDefault(){}}))};
+ const openList=async()=>{if(!dialog.open)await act(async()=>root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick())};
  const choose=async(id,modal=false)=>{
-  if(modal){await act(async()=>root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick());listeners.get('pointerdown')?.();
+  if(modal){await openList();emit('pointerdown',{composedPath:()=>[panel]});
    await act(async()=>{root.root.findAllByType('li').find(n=>n.findAllByType('strong')[0].children.join('')==='Document '+id).findAllByType('button')[0].props.onClick()});
-  }else{node(id).focus();listeners.get('keydown')?.();await act(async()=>{findTab(id).props.onClick()})}
+  }else{node(id).focus();emit('keydown',{key:'Enter',composedPath:()=>[]});await act(async()=>{findTab(id).props.onClick()})}
  };
- const openList=async()=>act(async()=>root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick());
  const remove=async(id,modal=false)=>{
-  if(modal){await openList();listeners.get('pointerdown')?.();await act(async()=>{root.root.findByType('dialog').findByProps({'aria-label':'Close tab Document '+id}).props.onClick()})}
+  if(modal){await openList();emit('pointerdown',{composedPath:()=>[panel]});await act(async()=>{root.root.findByProps({role:'dialog','aria-label':'Documents in this chat'}).findByProps({'aria-label':'Close tab Document '+id}).props.onClick()})}
   else{node(id).focus();await key('Delete')}
  };
  const settle=async(receipt={accepted:true})=>{await act(async()=>{
@@ -113,19 +119,19 @@ async function controlledTabs(Component,run,{compact=false}={}){
  })};
  const flush=async()=>{await act(async()=>{while(frames.length)frames.shift()()})};
  try{
-  await act(async()=>{root=create(render(),{createNodeMock:element=>element.type==='dialog'?dialog:element.props.className==='a-canvas-document-tabs'?strip:element.props.className==='a-canvas-navigation'?tabs:element.props['aria-haspopup']==='dialog'?trigger:null})});
+  await act(async()=>{root=create(render(),{createNodeMock:element=>element.props.role==='dialog'?panel:element.props.type==='search'?search:element.props.className==='a-canvas-docs-anchor'?anchor:element.props.className==='a-canvas-document-tabs'?strip:element.props.className==='a-canvas-navigation'?tabs:element.props['aria-haspopup']==='dialog'?trigger:null})});
   await run({choose,remove,openList,key,settle,flush,calls,events,dialog,node,findTab,
    closeButton:id=>root.root.findByProps({className:'a-canvas-document-tabs'}).findByProps({'aria-label':'Close tab Document '+id}),
-   async clickClose(id){listeners.get('pointerdown')?.();await act(async()=>{root.root.findByProps({className:'a-canvas-document-tabs'}).findByProps({'aria-label':'Close tab Document '+id}).props.onClick()})},
-   get focused(){return focused},get errors(){return root.root.findAllByProps({role:'alert'}).map(n=>n.children.join(''))},newKey(){listeners.get('keydown')?.()},supersede(){listeners.get('pointerdown')?.();trigger.focus()},
+   async clickClose(id){emit('pointerdown',{composedPath:()=>[]});await act(async()=>{root.root.findByProps({className:'a-canvas-document-tabs'}).findByProps({'aria-label':'Close tab Document '+id}).props.onClick()})},
+   get focused(){return focused},get errors(){return root.root.findAllByProps({role:'alert'}).map(n=>n.children.join(''))},newKey(){emit('keydown',{key:'a',composedPath:()=>[]})},supersede(){emit('pointerdown',{composedPath:()=>[]});trigger.focus()},
    async reject(){await act(async()=>pending.reject(Error('Close failed')))},
    async scope(sessionId,workspaceId=model.selectedWorkspaceId){await act(async()=>{model={...model,selectedSessionId:sessionId,selectedWorkspaceId:workspaceId};root.update(render())})},
    async hide(){await act(async()=>{model={...model,canvas:{...model.canvas,open:false}};root.update(render())})},
-   async cancel(){await act(async()=>root.root.findByType('dialog').props.onCancel({preventDefault(){}}))},
+   async cancel(){await act(async()=>root.root.findByProps({role:'dialog','aria-label':'Documents in this chat'}).props.onKeyDown({key:'Escape',preventDefault(){},stopPropagation(){}}))},
    get root(){return root},get trigger(){return trigger},get strip(){return strip},
    async wheel(patch={}){let prevented=false;await act(async()=>stripListeners.get('wheel')({...{deltaX:0,deltaY:60,deltaMode:0,ctrlKey:false,metaKey:false},...patch,preventDefault(){prevented=true}}));return prevented},
    async scrollRight(){await act(async()=>root.root.findByProps({'aria-label':'Scroll document tabs right'}).props.onClick())},
-   async closeCurrent(){listeners.get('pointerdown')?.();await act(async()=>{root.root.findByProps({className:'a-icon a-canvas-close-current'}).props.onClick()})}
+   async closeCurrent(){emit('pointerdown',{composedPath:()=>[]});await act(async()=>{root.root.findByProps({className:'a-icon a-canvas-close-current'}).props.onClick()})}
   });
  }finally{if(root)await act(async()=>root.unmount());for(const key of keys)if(previous[key]===undefined)delete globalThis[key];else globalThis[key]=previous[key]}
 }
@@ -159,9 +165,9 @@ test('actual choose negative control rejects the previous unconditional deferred
  const {CanvasTabs:OldTabs}=await vite.ssrLoadModule(oldId);
  await assert.rejects(()=>retainsNewerHome(OldTabs),/late acceptance must not steal newer Home focus/);
 });
-test('actual modal choose closes before focus and keeps an exact selected version',()=>controlledTabs(CanvasTabs,async h=>{
+test('actual dropdown choose closes before focus and keeps an exact selected version',()=>controlledTabs(CanvasTabs,async h=>{
  await h.choose('a',true);await h.settle();assert.equal(h.dialog.open,false);await h.flush();
- assert.equal(h.focused,h.node('a'));assert.ok(h.events.indexOf('close')<h.events.indexOf('focus:a'));
+ assert.equal(h.focused,h.node('a'));
  assert.deepEqual(h.calls,[{action:'canvas.select',args:{id:'a',version:2}}]);
 }));
 test('actual modal choose never overrides a newer input or Escape',async()=>{
@@ -213,7 +219,7 @@ test('actual removal cannot focus or show old errors in another scope or reopene
    if(newer==='chat')await h.scope('chat-b');
    if(newer==='workspace')await h.scope('chat-a','workspace-b');
    if(newer==='roundtrip'){await h.scope('chat-b');await h.scope('chat-a')}
-   if(newer==='reopened'){await h.cancel();await h.flush();await h.openList()}
+   if(newer==='reopened'){await h.cancel();await h.flush();await h.openList();await h.flush()}
    if(newer==='hidden')await h.hide();
    if(newer==='pointer')h.supersede();
    const focus=h.focused;
@@ -229,7 +235,7 @@ test('actual current removal surfaces refusal and failure without dropping the t
   await h.flush();assert.equal(h.dialog.open,true);assert.ok(h.findTab('b'));assert.deepEqual(h.errors,[outcome==='thrown'?'Close failed':'Close refused']);
  });
 });
-test('duplicate file-backed documents disambiguate tabs, compact picker, dialog and saved outputs',()=>{
+test('duplicate file-backed documents disambiguate tabs, compact picker, dropdown and saved outputs',async()=>{
  const dupState={
   ...state,
   view:{canvasDraft:{}},
@@ -247,8 +253,17 @@ test('duplicate file-backed documents disambiguate tabs, compact picker, dialog 
  assert.match(tabsHtml,/aria-label="Close tab README\.md \(web\)"/);
  assert.match(tabsHtml,/aria-label="notes\.md"[^>]*data-tooltip="notes\/notes\.md"/);
  assert.doesNotMatch(tabsHtml,/notes\.md \(notes\)/);
- assert.match(tabsHtml,/class="a-canvas-document-path">docs\/README\.md</);
- assert.match(tabsHtml,/class="a-canvas-document-path">packages\/web\/README\.md</);
+
+ const prevAct=globalThis.IS_REACT_ACT_ENVIRONMENT;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+ const textOf=n=>typeof n==='string'?n:Array.isArray(n)?n.map(textOf).join(''):n?.children?textOf(n.children):'';
+ let root;
+ try{
+  await act(async()=>{root=create(React.createElement(CanvasTabs,{state:dupState,act:()=>{},compact:false}))});
+  await act(async()=>{root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick()});
+  const dropdown=textOf(root.root.findByProps({role:'dialog','aria-label':'Documents in this chat'}));
+  assert.match(dropdown,/docs\/README\.md/);
+  assert.match(dropdown,/packages\/web\/README\.md/);
+ }finally{if(root)await act(async()=>root.unmount());globalThis.IS_REACT_ACT_ENVIRONMENT=prevAct}
 
  const compactHtml=renderToStaticMarkup(React.createElement(CanvasTabs,{state:dupState,act:()=>{},compact:true}));
  assert.match(compactHtml,/aria-label="Open documents, 3 open, README\.md \(web\)"[^>]*data-tooltip="packages\/web\/README\.md"/);
@@ -285,7 +300,7 @@ test('duplicate basenames with distinct long titles disambiguate tabs and compac
  assert.match(compactHtml,/class="a-canvas-tab-qualifier">drafts</);
 });
 
-test('documents dialog lists both open tabs and closed saved artifacts and filters across both',()=>{
+test('documents dropdown lists both open tabs and closed saved artifacts and filters across both',async()=>{
  const mixedState={
   ...state,
   view:{canvasDraft:{}},
@@ -295,38 +310,48 @@ test('documents dialog lists both open tabs and closed saved artifacts and filte
    {id:'open-1',title:'Active triage',kind:'mcp-app',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'},
   ]
  };
- const html=renderToStaticMarkup(React.createElement(CanvasTabs,{state:mixedState,act:()=>{},compact:true}));
- assert.match(html,/data-section="open"[^>]*>.*Active triage.*MCP App/s);
- assert.match(html,/data-section="saved"[^>]*>.*Closed spec.*Closed · Reopen/s);
- assert.match(html,/1 open · 2 saved outputs/);
+ const prevAct=globalThis.IS_REACT_ACT_ENVIRONMENT;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+ const textOf=n=>typeof n==='string'?n:Array.isArray(n)?n.map(textOf).join(''):n?.children?textOf(n.children):'';
+ let root;
+ try{
+  await act(async()=>{root=create(React.createElement(CanvasTabs,{state:mixedState,act:()=>{},compact:true}))});
+  await act(async()=>{root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick()});
+  const dropdown=root.root.findByProps({role:'dialog','aria-label':'Documents in this chat'});
+  assert.match(textOf(dropdown.findByProps({'data-section':'open'})),/Active triage.*MCP App/);
+  assert.match(textOf(dropdown.findByProps({'data-section':'saved'})),/Closed spec.*Closed · Reopen/);
+  assert.match(textOf(dropdown),/1 open · 2 saved outputs/);
+ }finally{if(root)await act(async()=>root.unmount());globalThis.IS_REACT_ACT_ENVIRONMENT=prevAct}
  const savedHtml=renderToStaticMarkup(React.createElement(SavedArtifacts,{state:mixedState,act:()=>{},compact:true}));
  assert.match(savedHtml,/Active triage.*Open tab/s);
 });
 
-test('closing the last open tab when Canvas collapses closes the modal dialog and focuses #canvas-toggle regardless of frame-vs-commit order',async()=>{
+test('closing the last open tab when Canvas collapses closes the dropdown and focuses #canvas-toggle regardless of frame-vs-commit order',async()=>{
  for(const order of ['commit-then-frame','frame-then-commit','newer-input-wins']){
   const keys=['window','document','requestAnimationFrame','ResizeObserver','IS_REACT_ACT_ENVIRONMENT'];
   const previous=Object.fromEntries(keys.map(key=>[key,globalThis[key]]));
   const listeners=new Map(),frames=[],calls=[],events=[];
+  const emit=(type,event={composedPath:()=>[]})=>{for(const fn of [...(listeners.get(type)||[])])fn(event)};
   let focused=null,root,pending;
   let model={...state,canvas:{open:true,id:'only',title:'Only doc',kind:'markdown'},canvasArtifacts:[{id:'only',title:'Only doc',kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'}]};
   const toggle={id:'canvas-toggle',focus(){focused=this;events.push('focus:toggle')}};
   const other={id:'other',focus(){focused=this;events.push('focus:other')}};
-  const dialog={open:false,showModal(){this.open=true;events.push('open')},close(){this.open=false;events.push('close')},querySelector:()=>null};
-  const trigger={focus(){focused=this;events.push('focus:trigger')},getClientRects:()=>[{}],closest:()=>null};
+  const panel={querySelector:()=>null,getBoundingClientRect:()=>({width:320,height:240}),contains:()=>false};
+  const trigger={focus(){focused=this;events.push('focus:trigger')},getClientRects:()=>[{}],getBoundingClientRect:()=>({left:0,top:40,bottom:70,right:120}),closest:()=>null};
+  const anchor={querySelector:()=>trigger,closest:()=>null,contains:()=>false};
+  const isOpen=()=>root?root.root.findAllByProps({role:'dialog','aria-label':'Documents in this chat'}).length>0:false;
   globalThis.IS_REACT_ACT_ENVIRONMENT=true;
-  globalThis.window={addEventListener(){},removeEventListener(){}};
-  globalThis.document={get activeElement(){return focused},querySelector:sel=>sel==='#canvas-toggle'?toggle:null,addEventListener(type,fn){listeners.set(type,fn)},removeEventListener(type){listeners.delete(type)}};
+  globalThis.window={innerWidth:1200,innerHeight:800,addEventListener(){},removeEventListener(){}};
+  globalThis.document={get activeElement(){return focused},getElementById:()=>null,body:{querySelector:()=>null},querySelector:sel=>sel==='#canvas-toggle'?toggle:null,addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,new Set());listeners.get(type).add(fn)},removeEventListener(type,fn){listeners.get(type)?.delete(fn)}};
   globalThis.requestAnimationFrame=fn=>{frames.push(fn);return frames.length};
   globalThis.ResizeObserver=class{observe(){}disconnect(){}};
   const dispatch=(action,args)=>{calls.push({action,args});return new Promise(resolve=>{pending={resolve,action,args}})};
   const render=()=>React.createElement(CanvasTabs,{state:model,dispatch,compact:true});
   try{
-   await act(async()=>{root=create(render(),{createNodeMock:el=>el.type==='dialog'?dialog:el.props['aria-haspopup']==='dialog'?trigger:null})});
+   await act(async()=>{root=create(render(),{createNodeMock:el=>el.props.role==='dialog'?panel:el.props.className==='a-canvas-docs-anchor'?anchor:el.props['aria-haspopup']==='dialog'?trigger:null})});
    await act(async()=>{root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick()});
-   assert.equal(dialog.open,true);
-   listeners.get('pointerdown')?.();
-   await act(async()=>{root.root.findByType('dialog').findByProps({'aria-label':'Close tab Only doc'}).props.onClick()});
+   assert.equal(isOpen(),true);
+   emit('pointerdown',{composedPath:()=>[panel]});
+   await act(async()=>{root.root.findByProps({role:'dialog','aria-label':'Documents in this chat'}).findByProps({'aria-label':'Close tab Only doc'}).props.onClick()});
    assert.deepEqual(calls,[{action:'canvas.tabClose',args:{id:'only'}}]);
    if(order==='frame-then-commit'){
     await act(async()=>{pending.resolve({accepted:true})});
@@ -335,18 +360,18 @@ test('closing the last open tab when Canvas collapses closes the modal dialog an
      model={...model,canvas:{open:false,placeholder:true},canvasArtifacts:[{...model.canvasArtifacts[0],tabOpen:false}]};
      root.update(render());
     });
-    assert.equal(dialog.open,false);
+    assert.equal(isOpen(),false);
     assert.equal(focused,toggle,'frame-then-commit still focuses #canvas-toggle once collapsed state commits');
    }else if(order==='newer-input-wins'){
     await act(async()=>{pending.resolve({accepted:true})});
-    listeners.get('pointerdown')?.();
+    emit('pointerdown',{composedPath:()=>[]});
     other.focus();
     await act(async()=>{
      model={...model,canvas:{open:false,placeholder:true},canvasArtifacts:[{...model.canvasArtifacts[0],tabOpen:false}]};
      root.update(render());
      while(frames.length)frames.shift()();
     });
-    assert.equal(dialog.open,false);
+    assert.equal(isOpen(),false);
     assert.equal(focused,other,'newer user input owns focus over late collapse');
    }else{
     await act(async()=>{
@@ -354,7 +379,7 @@ test('closing the last open tab when Canvas collapses closes the modal dialog an
      root.update(render());
      pending.resolve({accepted:true});
     });
-    assert.equal(dialog.open,false);
+    assert.equal(isOpen(),false);
     await act(async()=>{while(frames.length)frames.shift()()});
     assert.equal(focused,toggle);
    }

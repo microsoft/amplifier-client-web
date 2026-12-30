@@ -29,11 +29,11 @@ test('single title is a heading container rather than a breadcrumb navigation la
  assert.match(header,/role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session\.id,tabIndex:headingOverflow\?0:-1/);
 });
 
-test('header keeps Home, history, navigation, chat actions and its adaptive measurement',()=>{
+test('header keeps Home, history, navigation, Canvas toggle and adaptive measurement without redundant header "i"',()=>{
  assert.match(header,/aria-label="Home"[^]*?onClick=\{\(\)=>nav\.home\(/);
  assert.match(header,/<DestinationHistory history=\{nav\.history\} onVisit=\{nav\.visitHistory\} onRecent=\{nav\.visitRecent\}/);
  assert.match(header,/id="navigation-toggle"[^]*?aria-controls="workspace-navigation"/);
- assert.match(header,/<SessionActionMenu[^]*?<button onClick=\{\(\)=>open\('session-details'\)\}/);
+ assert.doesNotMatch(header,/<SessionActionMenu|aria-label="Chat"/,'Header "i" menu is retired in favor of Canvas Overview and sidebar chat menus');
  assert.match(header,/<CanvasToggle state=\{state\} act=\{act\} layout=\{presentation\.layout\}/);
  assert.match(header,/const observer=new ResizeObserver\(measure\);observer\.observe\(node\)/);
  assert.match(header,/style\.setProperty\('--a-navigation-top',`\$\{node\.getBoundingClientRect\(\)\.bottom\}px`\)/);

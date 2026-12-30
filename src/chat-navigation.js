@@ -1,5 +1,6 @@
 import {filterList} from './list-filter.js';
 import {activityFor,sessionIdentity} from './navigation-presentation.js';
+import {sessionMatchesAgent} from './chat-search.js';
 
 export const CHAT_PAGE_SIZE=100;
 export const CHAT_AGES=['24h','7d','14d','30d','90d','all'];
@@ -8,10 +9,10 @@ export function chatAge(view){
  return CHAT_AGES.includes(view?.navAge)||view?.navAge==='1y'?view.navAge:DEFAULT_CHAT_AGE;
 }
 export function chatFiltersActive(view){
- return chatAge(view)!=='all'||view?.navShowAgentCreated!==true||view?.navHidePinned===true;
+ return chatAge(view)!=='all'||view?.navShowAgentCreated!==true||view?.navHidePinned===true||Boolean(view?.navAgentFilter);
 }
 export function workspaceFiltersActive(view){
- return chatAge(view)!=='all'||view?.navShowAgentCreated!==true;
+ return chatAge(view)!=='all'||view?.navShowAgentCreated!==true||Boolean(view?.navAgentFilter);
 }
 const ageLimits={'24h':86400,'7d':7*86400,'14d':14*86400,'30d':30*86400,'90d':90*86400,'1y':365*86400};
 // Date groups retain their established boundaries independently of slider stops.
@@ -109,7 +110,7 @@ function normalizeAgentFilter(value){
 }
 function chatMatchesAgent(chat,agentFilter){
  const target=agentFilter.toLowerCase();
- return chatAgentEntries(chat).some(entry=>entry.id.toLowerCase()===target||entry.label.toLowerCase()===target);
+ return chatAgentEntries(chat).some(entry=>entry.id.toLowerCase()===target||entry.label.toLowerCase()===target)||sessionMatchesAgent(chat,agentFilter);
 }
 export function chatAgentOptions(state,page){
  const byKey=new Map();
