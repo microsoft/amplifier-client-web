@@ -31,6 +31,25 @@ import {ChatShortcutBadge} from '../chat-shortcuts';
 import {workGroups} from '../work-status';
 import {LandingCollection,WorkStatusFilters} from '../work-landing';
 import {workspaceEditorFocus} from '../navigation-editor-focus';
+import {
+ CHAT_SEARCH_DEBOUNCE_MS,
+ CHAT_SEARCH_INDEX_MAX_POLLS,
+ CHAT_SEARCH_INDEX_POLL_MS,
+ buildChatSearchRequest,
+ chatSearchCoverageNotice,
+ chatSearchDateTimeIso,
+ chatSearchMatchLabel,
+ chatSearchResultAction,
+ chatSearchTimestamp,
+ chatSearchWorkspaceLabel,
+ highlightQueryParts,
+ mergeChatSearchItems,
+ normalizeChatSearchScope,
+ recallStatusProblem,
+ shouldUseSavedChatSearch,
+ unwrapChatSearchReceipt,
+ unwrapRecallReceipt,
+} from '../chat-search';
 const patch=(act,value)=>act('view.update',{patch:value});
 // Sidebar and main browsing are two presentations of the same host draft.
 // Keep its in-flight save and edit revision with that host, not with either view.
@@ -716,9 +735,90 @@ export function ChatListViews({page,view,act}){
   <label>Group by<select aria-label="Group conversations" value={view.navGroup||'recent'} data-action="view.update" onChange={e=>change({navGroup:e.target.value})}><option value="recent">Recent / date</option><option value="workspace">Workspace</option><option value="status">Status</option></select></label>
  </div>;
 }
-export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}){
+function SearchHighlightedText({text,query}){
+ const parts=highlightQueryParts(text,query);
+ return <>{parts.map((part,index)=>part.match?<mark key={index} className="a-search-mark">{part.text}</mark>:<React.Fragment key={index}>{part.text}</React.Fragment>)}</>;
+}
+const IDLE_SAVED_SEARCH={status:'idle',items:[],total:0,nextOffset:null,coverage:null,error:'',loadingMore:false};
+const IDLE_INDEX_REFRESH={busy:false,error:''};
+export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',dispatch,activeWorkspace,onRevealError}){
  const root=useRef(null),input=useRef(null),results=useRef(null),archiveFocus=useRef(null);
  const archive=useContext(ArchiveContext),nav=useContext(WorkNavigationContext),notice=archive?.notice;
+ const workspaceContext=activeWorkspace||model.workspace||null;
+ const workspaceId=workspaceContext?.id||null;
+ const workspacePath=workspaceContext?workspaceContext.path||null:model.state?.settings?.workspace||null;
+ const hasWorkspace=Boolean(workspaceId||workspacePath);
+ const searchDispatch=dispatch||model.act;
+ const [searchScope,setSearchScope]=useState('workspace');
+ // The archive view sets the default; a new view value replaces the earlier choice
+ // during render, so rows from the old choice are never shown.
+ const navArchive=view.navArchive||'active',archiveDefault=navArchive==='archived'||navArchive==='all';
+ const [archiveChoice,setArchiveChoice]=useState(()=>({navArchive,include:archiveDefault}));
+ if(archiveChoice.navArchive!==navArchive)setArchiveChoice({navArchive,include:archiveDefault});
+ const includeArchived=archiveChoice.include;
+ const setIncludeArchived=include=>setArchiveChoice({navArchive,include});
+ const [storedSearch,setSavedSearch]=useState(IDLE_SAVED_SEARCH);
+ const [refreshState,setRefreshState]=useState(IDLE_INDEX_REFRESH);
+ const [revealError,setRevealError]=useState('');
+ const searchSeq=useRef(0),refreshRun=useRef(null),debounce=useRef(null),openSeq=useRef(0),latestSearch=useRef(null);
+ const queryText=view.navFilter||'';
+ const usingSavedSearch=shouldUseSavedChatSearch(queryText);
+ const effectiveScope=normalizeChatSearchScope(searchScope,hasWorkspace);
+ const requestParams=buildChatSearchRequest({query:queryText,scope:effectiveScope,workspaceId,workspace:workspacePath,includeArchived});
+ // One token per exact request. Rows and offsets belong to their token, so a
+ // changed input hides them in the same render, before any debounce expires.
+ const searchToken=React.useMemo(()=>({params:requestParams}),[JSON.stringify(requestParams),model.host]);
+ const savedSearch=storedSearch.owner===searchToken?storedSearch:IDLE_SAVED_SEARCH;
+ latestSearch.current={token:searchToken,using:usingSavedSearch};
+ const runSavedSearch=async(token,{offset=0,append=false}={})=>{
+  const seq=++searchSeq.current;
+  const requestArgs={...token.params,offset};
+  setSavedSearch(prev=>{
+   const owned=prev.owner===token?prev:{...IDLE_SAVED_SEARCH,owner:token};
+   return append?{...owned,loadingMore:true,error:''}:{...owned,status:'loading',error:'',loadingMore:false};
+  });
+  const fail=error=>setSavedSearch(prev=>append
+   ?{...prev,loadingMore:false,error}
+   :{...IDLE_SAVED_SEARCH,owner:token,status:'error',error});
+  try{
+   const response=await searchDispatch('chats.search',requestArgs,{propagateError:true});
+   if(searchSeq.current!==seq)return;
+   const parsed=unwrapChatSearchReceipt(response);
+   if(!parsed.ok)return fail(parsed.error);
+   const payload=parsed.payload;
+   setSavedSearch(prev=>({
+    owner:token,
+    status:'ready',
+    items:append?mergeChatSearchItems(prev.items,payload.items):payload.items,
+    total:payload.total,
+    nextOffset:payload.nextOffset,
+    coverage:payload.coverage,
+    error:'',
+    loadingMore:false,
+   }));
+  }catch(error){
+   if(searchSeq.current===seq)fail(error?.message||'Could not search saved chats. Try again.');
+  }
+ };
+ const cancelIndexRefresh=()=>{
+  const run=refreshRun.current;
+  if(!run)return;
+  refreshRun.current=null;clearTimeout(run.timer);run.wake?.();
+ };
+ useLayoutEffect(()=>{
+  searchSeq.current++;
+  setRevealError('');
+  if(!usingSavedSearch){
+   cancelIndexRefresh();
+   setSavedSearch(IDLE_SAVED_SEARCH);
+   setRefreshState(IDLE_INDEX_REFRESH);
+   return;
+  }
+  setRefreshState(prev=>prev.busy?prev:IDLE_INDEX_REFRESH);
+  debounce.current=setTimeout(()=>runSavedSearch(searchToken),CHAT_SEARCH_DEBOUNCE_MS);
+  return()=>{clearTimeout(debounce.current);searchSeq.current++};
+ },[searchToken,usingSavedSearch]);
+ useEffect(()=>()=>{openSeq.current++;cancelIndexRefresh()},[]);
  const focusScope=JSON.stringify([identity,layout,model.state.navigationResourceScope,
   navigationDetailsContext(model.state),view.panel,view.navChatPage?.index,Object.entries(page.scope||{}).sort()]);
  const rows=()=>[...results.current.querySelectorAll('.a-nav-chat[data-session-id]')];
@@ -754,17 +854,167 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}
  const active=(view.navArchive||'active')!=='active'||(view.navStatusFilter||'all')!=='all'||view.navLocationFilter==='managed';
  useEffect(()=>{input.current?.focus({preventScroll:true})},[]);
  const update=value=>patch(viewAct,value);
- const clear=()=>{update({navFilter:'',navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'});input.current?.focus()};
+ // Reset the local archive choice too: the view may already be 'active', or not updated yet.
+ const clearFilters=extra=>{
+  setIncludeArchived(false);
+  update({...extra,navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'});
+ };
+ const clear=()=>{
+  clearFilters({navFilter:''});
+  input.current?.focus();
+ };
+ const openSearchResult=async item=>{
+  const target=chatSearchResultAction(item);
+  if(!target)return;
+  const attempt=++openSeq.current;
+  setRevealError('');
+  if(target.action==='session.select'){
+   model.act(target.action,target.args);
+   return;
+  }
+  const token=searchToken,current=()=>openSeq.current===attempt&&latestSearch.current.token===token;
+  let failure;
+  try{
+   const receipt=await searchDispatch(target.action,target.args,{propagateError:true});
+   if(receipt?.accepted===true)return;
+   failure=receipt?.error||'The request was not confirmed.';
+  }catch(error){failure=error?.message||'The request failed.'}
+  // A newer click or a changed search owns navigation now.
+  if(!current())return;
+  setRevealError(`Could not jump to that message. Opening the chat instead. ${failure}`);
+  try{
+   const selected=await model.act('session.select',{id:target.args.sessionId});
+   if(selected?.accepted===false)throw Error(selected.error||'The chat was not opened.');
+   // Opening the chat leaves this view, so the app keeps the explanation visible.
+   onRevealError?.(Error(`Could not jump to that message, so the chat was opened instead. ${failure}`));
+  }catch(error){
+   if(current())setRevealError(`Could not jump to that message or open the chat. ${error?.message||failure}`);
+  }
+ };
+ const retrySavedSearch=()=>{
+  if(!usingSavedSearch)return;
+  // Only a failed "Load more" keeps earlier rows.
+  if(savedSearch.items.length&&savedSearch.nextOffset!==null)loadMoreSavedSearch();
+  else runSavedSearch(searchToken);
+ };
+ const loadMoreSavedSearch=()=>{
+  if(savedSearch.status!=='ready'||savedSearch.nextOffset===null||savedSearch.loadingMore)return;
+  runSavedSearch(searchToken,{offset:savedSearch.nextOffset,append:true});
+ };
+ const refreshSearchIndex=async()=>{
+  if(refreshRun.current)return;
+  const run=refreshRun.current={};
+  const current=()=>refreshRun.current===run;
+  const read=async(action,meta)=>{
+   const parsed=unwrapRecallReceipt(await searchDispatch(action,{},meta));
+   if(!parsed.ok)throw Error(parsed.error);
+   return parsed.payload;
+  };
+  setRefreshState({busy:true,error:''});
+  let problem='';
+  try{
+   let index=await read('recall.refresh',{propagateError:true});
+   for(let polls=0;current()&&index.status==='indexing'&&polls<CHAT_SEARCH_INDEX_MAX_POLLS;polls++){
+    await new Promise(resolve=>{run.wake=resolve;run.timer=setTimeout(resolve,CHAT_SEARCH_INDEX_POLL_MS)});
+    if(current())index=await read('recall.status',{propagateError:true,feedback:false});
+   }
+   problem=index.status==='indexing'
+    ?'The search index is still updating. Results may be incomplete; try again in a moment.'
+    :recallStatusProblem(index);
+  }catch(error){problem=error?.message||'Could not refresh search index. Try again.'}
+  if(!current())return;
+  refreshRun.current=null;
+  setRefreshState({busy:false,error:problem});
+  const latest=latestSearch.current;
+  if(!latest.using)return;
+  clearTimeout(debounce.current);
+  await runSavedSearch(latest.token);
+ };
+ const searchReady=savedSearch.status==='ready';
+ const searchPending=savedSearch.status==='idle'||savedSearch.status==='loading';
+ const coverageNotice=usingSavedSearch&&savedSearch.coverage?chatSearchCoverageNotice(savedSearch.coverage):null;
+ const incompleteCoverage=Boolean(coverageNotice?.incomplete);
+ const resultCount=savedSearch.total||savedSearch.items.length;
+ const resultCountLabel=!resultCount&&incompleteCoverage?'No indexed matches yet'
+  :resultCount>savedSearch.items.length
+   ?`${savedSearch.items.length} of ${resultCount} matches shown`
+   :`${resultCount} ${resultCount===1?'match':'matches'} found`;
+ const searchQuery=searchToken.params.query;
  const keyboard=event=>{
   if(event.key==='Escape'&&event.target===input.current){event.preventDefault();if(view.navFilter)update({navFilter:''});return}
-  if(!['ArrowDown','ArrowUp'].includes(event.key)||!(event.target===input.current||event.target.matches('.a-nav-chat-select')))return;
-  const rows=[...root.current.querySelectorAll('.a-nav-chat-select')],index=rows.indexOf(event.target);
+  if(!['ArrowDown','ArrowUp'].includes(event.key)||!(event.target===input.current||event.target.matches('.a-nav-chat-select,.a-chat-search-hit')))return;
+  const rows=[...root.current.querySelectorAll('.a-nav-chat-select,.a-chat-search-hit')],index=rows.indexOf(event.target);
   event.preventDefault();
   const next=event.key==='ArrowDown'?index+1:index-1;
   (next<0?input.current:rows[Math.min(next,rows.length-1)])?.focus();
  };
  return <section className="a-chat-search-page" aria-label="Chat search" ref={root} onKeyDown={keyboard}>
-  <div className="a-nav-search"><Search/><input ref={input} type="search" aria-label="Search chats" placeholder="Search chat names, workspaces and descriptions" maxLength={500} value={view.navFilter||''} data-action="view.update" onChange={e=>update({navFilter:e.target.value})}/>{view.navFilter&&<button className="a-icon" type="button" aria-label="Clear search" onClick={()=>{update({navFilter:''});input.current?.focus()}}><X/></button>}</div>
+  <div className="a-nav-search"><Search/><input ref={input} type="search" aria-label="Search chats" placeholder="Search saved chats and messages" maxLength={500} value={queryText} data-action="view.update" onChange={e=>update({navFilter:e.target.value})}/>{queryText&&<button className="a-icon" type="button" aria-label="Clear search" onClick={()=>{update({navFilter:''});input.current?.focus()}}><X/></button>}</div>
+  {usingSavedSearch?<>
+   <div className="a-chat-search-bar" role="region" aria-label="Saved chat search options">
+    <div className="a-chat-search-scope" role="group" aria-label="Search scope">
+     {hasWorkspace&&<button type="button" className="a-chip" aria-pressed={effectiveScope==='workspace'} onClick={()=>setSearchScope('workspace')}>Current workspace</button>}
+     <button type="button" className="a-chip" aria-pressed={effectiveScope==='all'} onClick={()=>setSearchScope('all')}>All workspaces</button>
+    </div>
+    <label className="a-chat-search-archived"><input type="checkbox" checked={includeArchived} onChange={e=>setIncludeArchived(e.target.checked)}/>Include archived</label>
+   </div>
+   <div className="a-search-result-summary">
+    <span role="status">{searchPending?'Searching saved chats\u2026':savedSearch.status==='error'?'Search failed':resultCountLabel}</span>
+    {effectiveScope==='workspace'&&workspaceContext?.name&&<span className="a-chat-search-scope-note">in {workspaceContext.name}</span>}
+    {active&&<button className="a-link" type="button" onClick={()=>clearFilters()}>Clear filters</button>}
+    {active&&searchPending&&!savedSearch.items.length&&<button className="a-link" type="button" onClick={clear}>Clear search and filters</button>}
+   </div>
+   {coverageNotice&&<div className="a-chat-search-coverage" role="note">
+    <p>{coverageNotice.text}</p>
+    {coverageNotice.incomplete&&<button type="button" className="a-soft" data-action="recall.refresh" disabled={refreshState.busy} onClick={refreshSearchIndex}><RefreshCw/>{refreshState.busy?'Refreshing index\u2026':'Refresh index'}</button>}
+   </div>}
+   {refreshState.error&&<div className="a-chat-search-error" role="alert"><span>{refreshState.error}</span><button type="button" className="a-link" onClick={refreshSearchIndex}>Try again</button></div>}
+   {savedSearch.error&&<div className="a-chat-search-error" role="alert"><span>{savedSearch.error}</span><button type="button" className="a-link" onClick={retrySavedSearch}>Try again</button></div>}
+   {revealError&&<div className="a-chat-search-error" role="alert"><span>{revealError}</span></div>}
+   <div ref={results} aria-label="Search results" className="a-chat-search-results" aria-busy={savedSearch.status==='loading'||savedSearch.loadingMore||undefined}>
+    {savedSearch.items.map((item,index)=>{
+     const title=item.title||'Untitled conversation';
+     const matchLabel=chatSearchMatchLabel(item);
+     const workspaceLabel=chatSearchWorkspaceLabel(item);
+     const epochSeconds=chatSearchTimestamp(item);
+     const nowSeconds=typeof now==='number'&&now>1e11?now/1000:now;
+     const timeInfo=epochSeconds!==null?relativeActivity(epochSeconds,nowSeconds):null;
+     const timeText=timeInfo&&timeInfo.short!=='\u2014'?timeInfo.short:'';
+     const timeIso=chatSearchDateTimeIso(epochSeconds);
+     const snippet=typeof item.snippet==='string'?item.snippet:'';
+     return <button
+      key={`${item.sessionId}:${item.messageId||item.matchKind||'hit'}:${index}`}
+      type="button"
+      className="a-chat-search-hit"
+      data-session-id={item.sessionId}
+      data-hit-message-id={item.messageId||undefined}
+      data-match-kind={item.matchKind||(item.messageId?'content':'title')}
+      onClick={()=>openSearchResult(item)}>
+      <span className="a-chat-search-hit-head">
+       <strong className="a-chat-search-hit-title"><SearchHighlightedText text={title} query={searchQuery}/></strong>
+       <span className="a-chat-search-hit-meta">
+        {item.archived&&<span className="a-chat-search-badge">Archived</span>}
+        <span className="a-chat-search-badge">{matchLabel}</span>
+        {timeText&&<time dateTime={timeIso} title={timeInfo?.long}>{timeText}</time>}
+       </span>
+      </span>
+      {workspaceLabel&&<span className="a-chat-search-hit-workspace">{workspaceLabel}</span>}
+      {snippet&&<span className="a-chat-search-hit-snippet"><SearchHighlightedText text={snippet} query={searchQuery}/></span>}
+     </button>;
+    })}
+   </div>
+   {searchReady&&!savedSearch.items.length&&<div className="a-search-empty">
+    <h2>{incompleteCoverage?`No indexed matches yet for \u201c${searchQuery}\u201d`:`No saved chats matched \u201c${searchQuery}\u201d`}</h2>
+    <p>{incompleteCoverage?'Content indexing is incomplete, so a matching conversation may still exist. Refresh the index to search all saved message content.':effectiveScope==='workspace'?'Try searching across all workspaces, including archived chats, or using different words.':'Try different words or include archived chats.'}</p>
+    <div className="a-chat-search-empty-actions">
+     {incompleteCoverage&&<button type="button" className="a-soft" data-action="recall.refresh" disabled={refreshState.busy} onClick={refreshSearchIndex}><RefreshCw/>{refreshState.busy?'Refreshing index\u2026':'Refresh index'}</button>}
+     {effectiveScope==='workspace'&&<button type="button" className="a-soft" onClick={()=>setSearchScope('all')}>Search all workspaces</button>}
+     {!includeArchived&&<button type="button" className="a-soft" onClick={()=>setIncludeArchived(true)}>Include archived</button>}
+     <button type="button" className="a-link" onClick={clear}>{active?'Clear search and filters':'Clear search'}</button>
+    </div>
+   </div>}
+   {searchReady&&savedSearch.nextOffset!==null&&<div className="a-chat-search-more"><button type="button" className="a-soft" disabled={savedSearch.loadingMore} onClick={loadMoreSavedSearch}>{savedSearch.loadingMore?'Loading more\u2026':'Load more results'}</button></div>}
+  </>:<>
   <ChatListViews page={page} view={view} act={viewAct}/>
   <div className="a-search-tools">
    <details className="a-search-filters"><summary>Filters{active?' · active':''}</summary><div className="a-search-filter-fields">
@@ -775,11 +1025,12 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats'}
    </div></details>
    <label className="a-search-sort">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} onChange={e=>update({navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
   </div>
-  <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>update({navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'})}>Clear filters</button>}</div>
+  <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>clearFilters()}>Clear filters</button>}</div>
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>update({navStatusFilter})}/>}
   <div ref={results} aria-label="Search results"><ArchiveRowFocus.Provider value={captureArchiveFocus}>{layout?<LandingChats page={page} model={model} now={now} showLocation layout={layout} identity={identity} onPage={index=>update({navChatPage:{...page.scope,index}})}/>:<div className="a-nav-chats" aria-busy={!!page.pending}>{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<ChatRow chat={chat} model={model} now={now} showLocation/></React.Fragment>)}</div>}</ArchiveRowFocus.Provider></div>
   {!page.total&&!page.pending&&!page.unavailable&&<div className="a-search-empty"><h2>No chats found</h2><p>Try another name or workspace, or clear your filters.</p><button type="button" className="a-soft" onClick={clear}>Clear search and filters</button></div>}
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>update({navChatPage:{...page.scope,index}})}/>}
+  </>}
  </section>;
 }
 export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layout,identity}){
