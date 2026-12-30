@@ -1,14 +1,15 @@
 // Headless Chromium browser verification for Canvas overview cleanup and
 // agent participation visibility + navigation Agent filtering:
 // - Opens the real app with Canvas overview active and verifies Outputs, Sources,
-//   and Agents (with Primary and Participating rows from agentSummary) render
-//   while duplicate Workspace and Activity sections are absent.
-// - Opens the Chats / Search navigation view, expands Filters, selects an Agent
-//   filter option (matching both primary and participating chats), verifies the
-//   filtered list and active indicator, and verifies Clear filters resets
-//   navAgentFilter and restores all chats.
-// - Captures screenshots and asserts zero console/page errors across desktop
-//   and mobile viewports.
+//   and Agents (with Primary agent and Participating agents from contract-shaped
+//   agentSummary) render while duplicate Workspace and Activity sections are absent.
+// - Verifies legacy `participantsKnown: false` renders an honest unavailable note
+//   (no fake `0`) and default-only chats render compactly (collapsed disclosure).
+// - Clicks / keyboard-activates an agent directly in Canvas overview to trigger
+//   `view.update` with `navAgentFilter`, verifies the filtered chat list, Filters
+//   disclosure Agent selector + Clear filters reset round-trip.
+// - Verifies across desktop (1280x900) and mobile (390x844) in both light and dark
+//   color schemes, capturing screenshots and asserting zero console/page errors.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -88,7 +89,15 @@ function makeInitialState() {
             createdAt: new Date((nowEpoch - 1100) * 1000).toISOString(),
           },
         ],
-        agentSummary: { primary: 'Amplifier', participating: ['Codex', 'Reviewer'] },
+        agentSummary: {
+          primary: { id: 'work', label: 'Amplifier' },
+          participants: [
+            { id: 'codex', label: 'Codex', count: 2 },
+            { id: 'reviewer', label: 'Reviewer', count: 1 },
+          ],
+          participantsKnown: true,
+          nonDefault: true,
+        },
         workers: [
           { id: 'w-finished', name: 'Smoke validation', status: 'completed' },
         ],
@@ -113,7 +122,12 @@ function makeInitialState() {
             createdAt: new Date((nowEpoch - 2400) * 1000).toISOString(),
           },
         ],
-        agentSummary: { primary: 'Codex', participating: [] },
+        agentSummary: {
+          primary: { id: 'codex', label: 'Codex' },
+          participants: [],
+          participantsKnown: true,
+          nonDefault: true,
+        },
         workers: [],
         artifacts: [],
         recentActivityAt: nowEpoch - 900,
@@ -136,10 +150,71 @@ function makeInitialState() {
             createdAt: new Date((nowEpoch - 3600) * 1000).toISOString(),
           },
         ],
-        agentSummary: { primary: 'Claude', participating: [] },
+        agentSummary: {
+          primary: { id: 'claude', label: 'Claude' },
+          participants: [],
+          participantsKnown: true,
+          nonDefault: true,
+        },
         workers: [],
         artifacts: [],
         recentActivityAt: nowEpoch - 1800,
+      },
+      {
+        id: 'chat-legacy-unknown',
+        sessionKind: 'root',
+        title: 'Older Archived Notes',
+        description: 'Legacy chat without participant telemetry',
+        workspace: alphaWorkspace.path,
+        workspaceId: alphaWorkspace.id,
+        status: 'idle',
+        historyManaged: true,
+        historyLoaded: true,
+        messages: [
+          {
+            id: 'm-l1',
+            role: 'user',
+            text: 'Older discussion.',
+            createdAt: new Date((nowEpoch - 5000) * 1000).toISOString(),
+          },
+        ],
+        agentSummary: {
+          primary: { id: 'work', label: 'Amplifier' },
+          participants: [],
+          participantsKnown: false,
+          nonDefault: false,
+        },
+        workers: [],
+        artifacts: [],
+        recentActivityAt: nowEpoch - 2400,
+      },
+      {
+        id: 'chat-default-compact',
+        sessionKind: 'root',
+        title: 'Quick Scratchpad',
+        description: 'Default single-agent chat',
+        workspace: alphaWorkspace.path,
+        workspaceId: alphaWorkspace.id,
+        status: 'idle',
+        historyManaged: true,
+        historyLoaded: true,
+        messages: [
+          {
+            id: 'm-d1',
+            role: 'user',
+            text: 'Quick question.',
+            createdAt: new Date((nowEpoch - 6000) * 1000).toISOString(),
+          },
+        ],
+        agentSummary: {
+          primary: { id: 'work', label: 'Amplifier' },
+          participants: [],
+          participantsKnown: true,
+          nonDefault: false,
+        },
+        workers: [],
+        artifacts: [],
+        recentActivityAt: nowEpoch - 3000,
       },
     ],
     conversationOrganization: { archived: {}, archivedCount: 0 },
@@ -159,7 +234,7 @@ const report = {
   consoleErrors: [],
 };
 
-async function runViewport({ name, width, height }) {
+async function runScenario({ name, width, height, colorScheme }) {
   let state = makeInitialState();
   const pageErrors = [];
   const consoleErrors = [];
@@ -187,7 +262,7 @@ async function runViewport({ name, width, height }) {
 
   const context = await browser.newContext({
     viewport: { width, height },
-    colorScheme: 'light',
+    colorScheme,
     hasTouch: width <= 420,
     serviceWorkers: 'block',
   });
@@ -249,7 +324,7 @@ async function runViewport({ name, width, height }) {
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
   await page.goto(origin, { waitUntil: 'domcontentloaded' });
 
-  // 1. Verify Canvas overview sections and agent participation rows
+  // 1. Verify Canvas overview sections and contract-shaped agentSummary display
   const overview = page.locator('.a-chat-overview').first();
   await expect(overview).toBeVisible({ timeout: 10000 });
   await expect(overview.locator('[data-overview-section="outputs"]')).toBeVisible();
@@ -259,10 +334,11 @@ async function runViewport({ name, width, height }) {
   await expect(page.locator('[data-overview-section="activity"]')).toHaveCount(0);
 
   const agentsSection = overview.locator('[data-overview-section="agents"]');
-  await expect(agentsSection.locator('dt', { hasText: 'Primary' })).toBeVisible();
-  await expect(agentsSection.locator('dd', { hasText: 'Amplifier' })).toBeVisible();
-  await expect(agentsSection.locator('dt', { hasText: 'Participating' })).toBeVisible();
-  await expect(agentsSection.locator('dd', { hasText: 'Codex, Reviewer' })).toBeVisible();
+  await expect(agentsSection.locator('dt', { hasText: 'Primary agent' })).toBeVisible();
+  await expect(agentsSection.locator('[data-agent-id="work"]')).toHaveText('Amplifier');
+  await expect(agentsSection.locator('dt', { hasText: 'Participating agents' })).toBeVisible();
+  await expect(agentsSection.locator('[data-agent-id="codex"]')).toHaveText('Codex (2)');
+  await expect(agentsSection.locator('[data-agent-id="reviewer"]')).toHaveText('Reviewer');
   await expect(agentsSection.locator('.a-overview-history > summary')).toContainText('1 finished observations');
 
   const overviewShot = join(out, `${name}-canvas-overview.png`);
@@ -270,43 +346,60 @@ async function runViewport({ name, width, height }) {
   report.screenshots.push(overviewShot);
   report.checks.push(`${name}:canvas-overview-agents-and-cleanup`);
 
-  // 2. Switch to All chats / search view and exercise the Agent filter
-  const searchButton = page.getByRole('button', { name: /All chats|Chats/i }).first();
-  if (await searchButton.isVisible().catch(() => false)) {
-    await searchButton.click();
-  } else {
-    const openNav = page.getByRole('button', { name: /Open navigation|Navigation|Menu/i }).first();
-    if (await openNav.isVisible().catch(() => false)) {
-      await openNav.click();
-      await page.getByRole('button', { name: /All chats|Chats/i }).first().click();
-    }
-  }
+  // 2. Click / keyboard-activate Codex right in Canvas overview to filter chats via navAgentFilter
+  const codexChip = agentsSection.locator('[data-agent-id="codex"]');
+  await codexChip.focus();
+  await page.keyboard.press('Enter');
 
   const searchRegion = page.getByRole('region', { name: 'Chat search' });
-  const filterSummary = searchRegion.locator('.a-search-filters > summary');
-  await expect(filterSummary).toBeVisible({ timeout: 10000 });
-  await filterSummary.click();
-
-  const agentSelect = searchRegion.getByLabel('Filter chats by agent');
-  await expect(agentSelect).toBeVisible();
-  await agentSelect.selectOption('Codex');
-
+  await expect(searchRegion).toBeVisible({ timeout: 10000 });
   await expect(searchRegion.getByRole('button', { name: 'Release Checklist', exact: true })).toBeVisible();
   await expect(searchRegion.getByRole('button', { name: 'Codex Refactor Plan', exact: true })).toBeVisible();
   await expect(searchRegion.getByRole('button', { name: 'Operator Guide Draft', exact: true })).toHaveCount(0);
+
+  const filterSummary = searchRegion.locator('.a-search-filters > summary');
   await expect(filterSummary).toContainText('active');
+  await filterSummary.click();
+  const agentSelect = searchRegion.getByLabel('Filter chats by agent');
+  await expect(agentSelect).toHaveValue('Codex');
 
   const filteredShot = join(out, `${name}-agent-filter-codex.png`);
   await page.screenshot({ path: filteredShot });
   report.screenshots.push(filteredShot);
-  report.checks.push(`${name}:agent-filter-codex`);
+  report.checks.push(`${name}:overview-agent-click-filter-roundtrip`);
+
+  // 3. Switch Agent filter in Filters <details> to Claude, then Clear filters
+  await agentSelect.selectOption('Claude');
+  await expect(searchRegion.getByRole('button', { name: 'Operator Guide Draft', exact: true })).toBeVisible();
+  await expect(searchRegion.getByRole('button', { name: 'Release Checklist', exact: true })).toHaveCount(0);
 
   const clearButton = searchRegion.getByRole('button', { name: 'Clear filters' });
   await expect(clearButton).toBeVisible();
   await clearButton.click();
+  await expect(searchRegion.getByRole('button', { name: 'Release Checklist', exact: true })).toBeVisible();
   await expect(searchRegion.getByRole('button', { name: 'Operator Guide Draft', exact: true })).toBeVisible();
   await expect(agentSelect).toHaveValue('');
-  report.checks.push(`${name}:agent-filter-reset`);
+  report.checks.push(`${name}:filters-select-and-clear`);
+
+  // 4. Select legacy chat (participantsKnown: false) and verify honest unavailable note
+  await searchRegion.getByRole('button', { name: 'Older Archived Notes', exact: true }).click();
+  const legacyOverview = page.locator('.a-chat-overview').first();
+  await expect(legacyOverview.locator('[data-participants-unknown="true"]')).toHaveText('Unavailable for older chat');
+  report.checks.push(`${name}:legacy-participants-unknown`);
+
+  // 5. Select default-only chat and verify compact (collapsed) Agents disclosure
+  state = {
+    ...state,
+    revision: state.revision + 1,
+    selectedSessionId: 'chat-default-compact',
+    view: { ...state.view, workSurface: 'chat', canvasDraft: { open: true, library: false } },
+  };
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const compactAgents = page.locator('.a-chat-overview [data-overview-section="agents"]').first();
+  await expect(compactAgents).toBeVisible({ timeout: 10000 });
+  await expect(compactAgents).not.toHaveAttribute('open', '');
+  await expect(compactAgents.locator('.a-overview-summary')).toHaveText('Amplifier');
+  report.checks.push(`${name}:default-only-compact`);
 
   await context.close();
   report.pageErrors.push(...pageErrors);
@@ -333,11 +426,13 @@ try {
   browser = await chromium.launch(launchOptions);
   report.browserVersion = browser.version();
 
-  await runViewport({ name: 'desktop-1280', width: 1280, height: 900 });
-  await runViewport({ name: 'mobile-390', width: 390, height: 844 });
+  await runScenario({ name: 'desktop-light', width: 1280, height: 900, colorScheme: 'light' });
+  await runScenario({ name: 'desktop-dark', width: 1280, height: 900, colorScheme: 'dark' });
+  await runScenario({ name: 'mobile-light', width: 390, height: 844, colorScheme: 'light' });
+  await runScenario({ name: 'mobile-dark', width: 390, height: 844, colorScheme: 'dark' });
 
   await writeFile(join(out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  console.log(`chat-overview-agents-browser passed: ${JSON.stringify({ browserVersion: report.browserVersion, checks: report.checks })}`);
+  console.log(`chat-overview-agents-browser passed: ${JSON.stringify({ browserVersion: report.browserVersion, checks: report.checks.length })}`);
 } finally {
   await browser?.close();
   await vite?.close();

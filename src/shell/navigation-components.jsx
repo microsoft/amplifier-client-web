@@ -855,7 +855,9 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
  const counts=page.activityCounts||{};
  const agentFilter=typeof view.navAgentFilter==='string'?view.navAgentFilter.trim():'';
  const knownAgents=chatAgentOptions(model.state,page);
- const agentOptions=agentFilter&&!knownAgents.some(name=>name.toLowerCase()===agentFilter.toLowerCase())?[agentFilter,...knownAgents]:knownAgents;
+ const matchedAgent=agentFilter?knownAgents.find(item=>item.value.toLowerCase()===agentFilter.toLowerCase()||item.id.toLowerCase()===agentFilter.toLowerCase()):null;
+ const selectedAgentValue=matchedAgent?matchedAgent.value:agentFilter;
+ const agentOptions=selectedAgentValue&&!matchedAgent?[{value:selectedAgentValue,id:selectedAgentValue,label:selectedAgentValue},...knownAgents]:knownAgents;
  const active=(view.navArchive||'active')!=='active'||(view.navStatusFilter||'all')!=='all'||view.navLocationFilter==='managed'||Boolean(agentFilter);
  useEffect(()=>{input.current?.focus({preventScroll:true})},[]);
  const update=value=>patch(viewAct,value);
@@ -960,7 +962,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
    <details className="a-search-filters"><summary>Filters{active?' · active':''}</summary><div className="a-search-filter-fields">
     <LibraryFilters state={{...model.state,view}} act={viewAct}/>
     <label>Location<select aria-label="Filter chats by location" value={view.navLocationFilter||'all'} onChange={e=>update({navLocationFilter:e.target.value})}><option value="all">All locations</option><option value="managed">No workspace</option></select></label>
-    {agentOptions.length>0&&<label>Agent<select aria-label="Filter chats by agent" value={agentFilter} data-action="view.update" onChange={e=>update({navAgentFilter:e.target.value})}><option value="">Any agent</option>{agentOptions.map(name=><option key={name} value={name}>{name}</option>)}</select></label>}
+    {agentOptions.length>0&&<label>Agent<select aria-label="Filter chats by agent" value={selectedAgentValue} data-action="view.update" onChange={e=>update({navAgentFilter:e.target.value})}><option value="">Any agent</option>{agentOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}
     {!layout&&<label>Status<select aria-label="Filter chats by status" value={view.navStatusFilter||'all'} onChange={e=>update({navStatusFilter:e.target.value})}><option value="all">Any status</option><option value="attention">Needs attention{counts.attention?` (${counts.attention})`:''}</option><option value="working">Working{counts.working?` (${counts.working})`:''}</option><option value="unread">Ready for you</option><option value="idle">Pick up again</option></select></label>}
     <small>Use * and ? for patterns in names and paths.</small>
    </div></details>
@@ -1037,7 +1039,9 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
  const counts=page.activityCounts||{};
  const agentFilter=typeof view.navAgentFilter==='string'?view.navAgentFilter.trim():'';
  const knownAgents=chatAgentOptions(model.state,page);
- const agentOptions=agentFilter&&!knownAgents.some(name=>name.toLowerCase()===agentFilter.toLowerCase())?[agentFilter,...knownAgents]:knownAgents;
+ const matchedAgent=agentFilter?knownAgents.find(item=>item.value.toLowerCase()===agentFilter.toLowerCase()||item.id.toLowerCase()===agentFilter.toLowerCase()):null;
+ const selectedAgentValue=matchedAgent?matchedAgent.value:agentFilter;
+ const agentOptions=selectedAgentValue&&!matchedAgent?[{value:selectedAgentValue,id:selectedAgentValue,label:selectedAgentValue},...knownAgents]:knownAgents;
  const filtersActive=Boolean(view.navFilter||view.navArchive&&view.navArchive!=='active'||view.navStatusFilter&&view.navStatusFilter!=='all'||view.navLocationFilter==='managed'||agentFilter);
  return <>
   <div className="a-nav-search"><Search/><input aria-label="Filter conversations" maxLength={500} type="search" value={view.navFilter||''} placeholder={showLocation?'Find chats or paths · * ?':'Find chats · * ? patterns'} data-action="view.update" onChange={e=>patch(viewAct,{navFilter:e.target.value})}/></div>
@@ -1046,7 +1050,7 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
    <LibraryFilters state={{...model.state,view}} act={viewAct}/>
    <label className="a-managed-chat-filter">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} data-action="view.update" onChange={e=>patch(viewAct,{navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
    {showLocation&&<label className="a-managed-chat-filter">Location<select aria-label="Filter chats by location" value={view.navLocationFilter||'all'} data-action="view.update" onChange={e=>patch(viewAct,{navLocationFilter:e.target.value})}><option value="all">All locations</option><option value="managed">No workspace</option></select></label>}
-   {agentOptions.length>0&&<label className="a-managed-chat-filter">Agent<select aria-label="Filter chats by agent" value={agentFilter} data-action="view.update" onChange={e=>patch(viewAct,{navAgentFilter:e.target.value})}><option value="">Any agent</option>{agentOptions.map(name=><option key={name} value={name}>{name}</option>)}</select></label>}
+   {agentOptions.length>0&&<label className="a-managed-chat-filter">Agent<select aria-label="Filter chats by agent" value={selectedAgentValue} data-action="view.update" onChange={e=>patch(viewAct,{navAgentFilter:e.target.value})}><option value="">Any agent</option>{agentOptions.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select></label>}
    {!layout&&<div className="a-navigation-filters" role="group" aria-label="Conversation activity filters">
     <button type="button" aria-pressed={view.navStatusFilter==='attention'} data-action="view.update" onClick={()=>patch(viewAct,{navStatusFilter:view.navStatusFilter==='attention'?'all':'attention'})}><AlertCircle/>{counts.attention??0} need attention</button>
     <button type="button" aria-pressed={view.navStatusFilter==='working'} data-action="view.update" onClick={()=>patch(viewAct,{navStatusFilter:view.navStatusFilter==='working'?'all':'working'})}><LoaderCircle/>{counts.working??0} working</button>

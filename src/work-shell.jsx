@@ -286,7 +286,8 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
   if(!Object.hasOwn(patch,'navChatPage'))delete next.navChatPage;
   const owner=host,token=++searchUpdateSequence.current,clearing=['navArchive','navStatusFilter','navLocationFilter','navAgentFilter'].some(key=>Object.hasOwn(patch,key));
   setSearchUpdate(clearing?{owner,pending:true}:null);
-  return Promise.resolve(model.act(name,{patch:{navRecentView:next}})).then(receipt=>{
+  const outerPatch=Object.hasOwn(patch,'navAgentFilter')&&snapshot.view?.navAgentFilter!==undefined?{navAgentFilter:patch.navAgentFilter,navRecentView:next}:{navRecentView:next};
+  return Promise.resolve(model.act(name,{patch:outerPatch})).then(receipt=>{
    if(searchUpdateSequence.current===token)setSearchUpdate(receipt?.accepted===false?{owner,error:receipt.error||'Search filters were not saved.'}:null);
    return receipt;
   },error=>{

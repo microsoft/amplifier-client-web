@@ -141,10 +141,16 @@
 #amp-one .a-chat-overview .a-saved-artifact{min-height:52px}
 #amp-one .a-chat-overview :is(button,summary){min-height:44px}
 #amp-one .a-chat-plan-overview ol{max-height:none;overflow:visible}
-#amp-one .a-overview-agents{display:grid;gap:6px;margin:0 0 8px}
-#amp-one .a-overview-agent-row{display:flex;align-items:baseline;gap:8px;min-width:0}
-#amp-one .a-overview-agent-row dt{flex:none;color:var(--a-muted);font-size:12px;font-weight:600}
+#amp-one .a-overview-agents{display:grid;gap:8px;margin:0 0 8px}
+#amp-one .a-overview-agent-row{display:grid;gap:4px;min-width:0}
+#amp-one .a-overview-agent-row dt,#amp-one .a-overview-agent-label{color:var(--a-muted);font-size:12px;font-weight:600}
 #amp-one .a-overview-agent-row dd{margin:0;min-width:0;overflow-wrap:anywhere}
+#amp-one .a-overview-agent-list{display:flex;flex-wrap:wrap;gap:6px}
+#amp-one .a-overview-agents-compact{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+#amp-one .a-overview-agent-chip{display:inline-flex;align-items:center;min-height:36px;padding:4px 10px;border:1px solid var(--a-line);border-radius:999px;background:var(--a-panel,transparent);color:inherit;font-size:13px;font-weight:500;line-height:1.2;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+#amp-one .a-overview-agent-chip:hover{border-color:var(--a-accent);color:var(--a-accent)}
+#amp-one .a-overview-agent-chip[aria-pressed="true"]{border-color:var(--a-accent);background:color-mix(in srgb,var(--a-accent) 14%,transparent);color:var(--a-accent)}
+#amp-one .a-overview-agent-unknown{color:var(--a-muted);font-size:13px}
 #amp-one .a-chat-overview .a-navigation-more{opacity:1;width:44px;min-width:44px;height:44px}
 #amp-one :is(.a-canvas-panel,.a-open-documents-dialog) :is(button,summary,input,select,[tabindex]):focus-visible{outline:2px solid var(--a-accent);outline-offset:-2px}
 /* Focus includes the genuine container toggle; do not leave it behind inert UI. */

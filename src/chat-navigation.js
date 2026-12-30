@@ -53,39 +53,90 @@ export function isTopLevelChat(chat){
 function recentActivity(chat){
  return [chat.navigationActivityAt,chat.recentActivityAt,chat.createdAt].find(value=>typeof value==='number'&&Number.isFinite(value)&&value>=0)??0;
 }
-function chatAgentNames(chat){
- const summary=chat?.agentSummary;
- if(!summary||typeof summary!=='object')return [];
- const seen=new Set(),names=[];
- const add=raw=>{
-  if(typeof raw!=='string')return;
-  const label=raw.trim(),key=label.toLowerCase();
-  if(!label||seen.has(key))return;
-  seen.add(key);
-  names.push(label);
+function agentEntry(raw){
+ if(typeof raw==='string'){
+  const label=raw.trim();
+  return label?{id:label,label,count:null}:null;
+ }
+ if(!raw||typeof raw!=='object')return null;
+ const id=typeof raw.id==='string'?raw.id.trim():'';
+ const label=typeof raw.label==='string'?raw.label.trim():(typeof raw.name==='string'?raw.name.trim():'');
+ const display=label||id;
+ if(!display)return null;
+ const count=Number.isInteger(raw.count)&&raw.count>0?raw.count:null;
+ return {id:id||display,label:display,count};
+}
+export function normalizeAgentSummary(summary){
+ if(!summary||typeof summary!=='object')return null;
+ const primary=agentEntry(summary.primary);
+ const seen=new Set();
+ const addKey=entry=>{
+  if(entry.id)seen.add(entry.id.toLowerCase());
+  if(entry.label)seen.add(entry.label.toLowerCase());
  };
- add(summary.primary);
- if(Array.isArray(summary.participating))for(const item of summary.participating)add(item);
- return names;
+ if(primary)addKey(primary);
+ const rawList=Array.isArray(summary.participants)?summary.participants:Array.isArray(summary.participating)?summary.participating:[];
+ const participants=[];
+ for(const raw of rawList){
+  const entry=agentEntry(raw);
+  if(!entry)continue;
+  if(seen.has(entry.id.toLowerCase())||seen.has(entry.label.toLowerCase()))continue;
+  addKey(entry);
+  participants.push(entry);
+ }
+ const participantsKnown=summary.participantsKnown!==false;
+ const nonDefault=typeof summary.nonDefault==='boolean'
+  ?summary.nonDefault
+  :participants.length>0||(Boolean(primary)&&!['work','amplifier'].includes(primary.id.toLowerCase())&&!['work','amplifier'].includes(primary.label.toLowerCase()));
+ if(!primary&&!participants.length&&participantsKnown)return null;
+ return {primary,participants,participantsKnown,nonDefault};
+}
+function chatAgentEntries(chat){
+ const summary=normalizeAgentSummary(chat?.agentSummary);
+ if(!summary)return [];
+ return [...(summary.primary?[summary.primary]:[]),...summary.participants];
+}
+function chatAgentSearchTerms(chat){
+ const terms=[];
+ for(const entry of chatAgentEntries(chat)){
+  terms.push(entry.label);
+  if(entry.id&&entry.id.toLowerCase()!==entry.label.toLowerCase())terms.push(entry.id);
+ }
+ return terms;
 }
 function normalizeAgentFilter(value){
- return typeof value==='string'?value.trim():'';
+ return typeof value==='string'?value.trim().slice(0,200):'';
 }
 function chatMatchesAgent(chat,agentFilter){
  const target=agentFilter.toLowerCase();
- return chatAgentNames(chat).some(name=>name.toLowerCase()===target);
+ return chatAgentEntries(chat).some(entry=>entry.id.toLowerCase()===target||entry.label.toLowerCase()===target);
 }
 export function chatAgentOptions(state,page){
  const byKey=new Map();
  const add=raw=>{
-  if(typeof raw!=='string')return;
-  const label=raw.trim(),key=label.toLowerCase();
-  if(!label||byKey.has(key))return;
-  byKey.set(key,label);
+  const entry=agentEntry(raw);
+  if(!entry)return;
+  const key=entry.label.toLowerCase();
+  const existing=byKey.get(key);
+  if(!existing||(existing.id.toLowerCase()===existing.label.toLowerCase()&&entry.id.toLowerCase()!==entry.label.toLowerCase())||(existing.label===existing.label.toLowerCase()&&entry.label!==entry.label.toLowerCase())){
+   byKey.set(key,entry);
+  }
  };
  for(const item of page?.agentOptions||[])add(item);
- for(const chat of [...(state?.sessions||[]),...(page?.items||[])])for(const name of chatAgentNames(chat))add(name);
- return [...byKey.values()].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
+ for(const item of state?.sidebarNavigation?.search?.agentOptions||[])add(item);
+ for(const item of state?.chatNavigation?.agentOptions||[])add(item);
+ for(const chat of [
+  ...(state?.sessions||[]),
+  ...(page?.items||[]),
+  ...(state?.chatNavigation?.items||[]),
+  ...(state?.recentNavigation?.items||[]),
+  ...(state?.sidebarNavigation?.recent?.items||[]),
+  ...(state?.sidebarNavigation?.workspace?.items||[]),
+  ...(state?.sidebarNavigation?.pinned?.items||[])
+ ])for(const entry of chatAgentEntries(chat))add(entry);
+ return [...byKey.values()]
+  .sort((a,b)=>a.label.localeCompare(b.label,undefined,{sensitivity:'base'}))
+  .map(entry=>({value:entry.label,id:entry.id,label:entry.label}));
 }
 function orderedChats(state,workspace,mode='workspace',pinFirst=true){
  const workspaces=visibleWorkspaces(state),byId=new Map(workspaces.map(row=>[row.id,row])),byPath=new Map(workspaces.map(row=>[row.path,row]));
@@ -130,12 +181,13 @@ export function chatPage(state,workspace,{section=null}={}){
   const unavailable=state.navigationResourcePending?.[resource]?.status==='retry';
   return {items:[],total:0,index:0,pages:1,start:0,end:0,scope,pending:!unavailable,...(unavailable?{unavailable:true}:{})};
  }
- let chats=filterList(orderedChats(state,workspace,mode,section!=='recent'),filter,chat=>[chat.title||'Untitled conversation',chat.description||'',chat.id,sessionIdentity(chat),chat.workspace,chat.workspaceName]);
+ let chats=filterList(orderedChats(state,workspace,mode,section!=='recent'),filter,chat=>[chat.title||'Untitled conversation',chat.description||'',chat.id,sessionIdentity(chat),chat.workspace,chat.workspaceName,...chatAgentSearchTerms(chat)]);
  if(section==='pinned')chats=chats.filter(chat=>chat.pinned);
  const unfilteredTotal=chats.length;
  if(section==='recent')chats=chats.filter(chat=>(scope.showAgentCreated||chat.agentCreated!==true)&&(!scope.hidePinned||!chat.pinned));
  const seconds=section==='recent'?ageLimits[age]:undefined;
  if(seconds)chats=chats.filter(chat=>chat.recentActivityAt>0&&chat.recentActivityAt>=now-seconds);
+ const agentOptions=chatAgentOptions({sessions:chats},null);
  if(agentFilter)chats=chats.filter(chat=>chatMatchesAgent(chat,agentFilter));
  const activityCounts={attention:0,working:0,unread:0,idle:0};
  chats=chats.map(chat=>({...chat,activity:activityFor(chat,state)}));
@@ -152,7 +204,7 @@ export function chatPage(state,workspace,{section=null}={}){
  const requested=section==='pinned'?(view.navPinnedPage||0):matches&&Number.isSafeInteger(saved.index)?saved.index:inferred;
  const pages=Math.max(1,Math.ceil(chats.length/pageSize)),index=Math.max(0,Math.min(pages-1,requested));
  const start=index*pageSize,end=Math.min(chats.length,start+pageSize);
- return {items:chats.slice(start,end),total:chats.length,unfilteredTotal,index,pages,start,end,scope,activityCounts};
+ return {items:chats.slice(start,end),total:chats.length,unfilteredTotal,index,pages,start,end,scope,activityCounts,agentOptions};
 }
 export function subagentCount(state,parent){
  return Number.isSafeInteger(parent?.subagentCount)&&parent.subagentCount>=0?parent.subagentCount:0;
