@@ -9,6 +9,7 @@ import {connectionTestability} from './setup-data';
 import {useConfigurationTarget} from './configuration-scope';
 import {
  buildNewChatDefaultClearPayload,
+ buildNewChatDefaultGetPayload,
  buildNewChatDefaultSetPayload,
  providerDefaultModel,
  resolveNewChatDefaultView,
@@ -69,6 +70,8 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
  const [error,setError]=useState('');
  const [notice,setNotice]=useState('');
  const [fetched,setFetched]=useState({data:null,error:''});
+ const [reads,setReads]=useState(0);
+ const [draft,setDraft]=useState(null);
 
  // state.newChatDefaults describes one workspace. A settings target for any
  // other workspace must read that workspace's own snapshot.
@@ -85,7 +88,7 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
   labels,
   session,
   configurationTarget:target,
-  defaults:unresolved?null:foreign?fetched.data:stateDefaults,
+  defaults:unresolved?null:foreign?fetched.data:fetched.data||stateDefaults,
   formatModel:(modelId,provider)=>describeModelLabel(state,modelId,provider),
  });
  const chat=view.chatProviders;
@@ -96,24 +99,42 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
  // A removed connection's model is never carried over to its replacement.
  const initialProvider=(scopedSaved?.available&&scopedSaved.provider)||chat[0]||null;
  const initialModel=scopedSaved?.available?scopedSaved.model:defaultModelFor(initialProvider);
- const [selectedInstance,setSelectedInstance]=useState(initialProvider?.id||'');
- const [selectedModel,setSelectedModel]=useState(initialModel);
+ // Only what the person changed is held; the rest follows the latest saved default.
+ const edited=draft&&chat.some(row=>row.id===draft.instance)?draft:null;
+ const selectedInstance=edited?edited.instance:initialProvider?.id||'';
+ const selectedModel=edited?edited.model:initialModel;
 
+ // Damaged saved defaults are refused with 409. That is this workspace's
+ // errored snapshot, so the person is offered the repair.
  async function readDefaults(){
-  const receipt=await act('newChat.default.get',workspacePath?{workspace:workspacePath}:{},{propagateError:true});
-  if(receipt?.accepted!==true)throw new Error(receipt?.error||'The saved default could not be read.');
-  return receipt.result;
+  const payload=buildNewChatDefaultGetPayload({workspacePath});
+  if(!payload.ok)throw new Error(payload.error);
+  const unreadable='The saved default could not be read.';
+  try{
+   const receipt=await act('newChat.default.get',payload.args,{propagateError:true});
+   if(receipt?.accepted!==true)throw new Error(receipt?.error||unreadable);
+   if(!isDefaultsSnapshot(receipt.result))throw new Error(unreadable);
+   return receipt.result;
+  }catch(err){
+   if(err?.status!==409)throw err;
+   return {app:null,workspace:null,effective:null,source:null,workspacePath:workspacePath||null,error:err.message||unreadable};
+  }
  }
 
  async function loadDefaults(){
   const version=++readVersion.current;
+  setReads(count=>count+1);
   setFetched(previous=>({data:previous.data,error:''}));
   try{
    const data=await readDefaults();
-   if(!isDefaultsSnapshot(data))throw new Error('The saved default could not be read.');
    if(mounted.current&&version===readVersion.current)setFetched({data,error:''});
   }catch(err){
-   if(mounted.current&&version===readVersion.current)setFetched({data:null,error:err?.message||'The saved default could not be read.'});
+   if(!mounted.current||version!==readVersion.current)return;
+   const message=err?.message||'The saved default could not be read.';
+   if(foreign)setFetched({data:null,error:message});
+   else setError(message);
+  }finally{
+   if(mounted.current)setReads(count=>count-1);
   }
  }
 
@@ -122,13 +143,14 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
   return()=>{mounted.current=false;readVersion.current++;};
  },[]);
 
- // App-wide changes and errors also change what the target workspace resolves to.
- const sharedDefaultsKey=JSON.stringify([stateDefaults?.app??null,stateDefaults?.error??null]);
+ // A newer state snapshot replaces what was read for this workspace. For another
+ // workspace, only app-wide changes and errors change what it resolves to.
+ const stateKey=JSON.stringify(foreign?[stateDefaults?.app??null,stateDefaults?.error??null]:stateDefaults??null);
  useEffect(()=>{
   if(foreign){loadDefaults();return;}
   readVersion.current++;
   setFetched(previous=>previous.data||previous.error?{data:null,error:''}:previous);
- },[foreign,sharedDefaultsKey]);
+ },[foreign,stateKey]);
 
  useEffect(()=>{
   if(!view.hasWorkspaceContext&&editScope==='workspace')setEditScope('app');
@@ -139,11 +161,6 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
    setEditScope(defaultScope);
   }
  },[defaultScope,editing]);
-
- useEffect(()=>{
-  setSelectedInstance(initialProvider?.id||'');
-  setSelectedModel(initialModel);
- },[editScope,editing,scopedSaved?.instance,scopedSaved?.model,scopedSaved?.available,initialProvider?.id,chat.map(row=>row.id).join(',')]);
 
  // Saving disables the focused control, so return focus once it can take it,
  // unless the person has already moved somewhere else.
@@ -162,6 +179,8 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
  const catalog=activeProvider?modelCatalogFor(state,activeProvider):null;
  const modelChoices=Array.isArray(catalog?.models)?catalog.models:[];
  const disabled=busy||saving||unconfirmed;
+ // Nothing is written while a newer read of the saved default is pending.
+ const writeBlocked=disabled||reads>0;
 
  const activeSetPayload=buildNewChatDefaultSetPayload({
   scope:editScope,
@@ -172,30 +191,31 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
   workspacePath:view.workspacePath,
   providers,
  });
- const canSave=activeSetPayload.ok&&!disabled;
+ const canSave=activeSetPayload.ok&&!writeBlocked;
 
  async function mutate(payload,{repair=false,message,failure}){
-  if(disabled||flight.current)return;
+  if(writeBlocked||flight.current)return;
   if(!payload.ok){
    setError(payload.error);
    return;
   }
   flight.current=true;setSaving(true);setError('');setNotice('');
   let accepted=false;
+  const submittedVersion=readVersion.current;
   try{
    const receipt=await act('newChat.default.set',payload.args,{propagateError:true});
    if(receipt?.accepted!==true)throw new Error(receipt?.error||failure);
    accepted=true;
    let confirmed=isDefaultsSnapshot(receipt.result)&&(!workspacePath||receipt.result.workspacePath===workspacePath)?receipt.result:null;
    // A repair is only done once a snapshot shows the error is gone.
-   if(repair&&!confirmed){
-    confirmed=await readDefaults();
-    if(!isDefaultsSnapshot(confirmed))throw new Error('The saved default could not be read.');
-   }
+   if(repair&&!confirmed)confirmed=await readDefaults();
    if(!mounted.current)return;
    if(foreign){
     if(confirmed){readVersion.current++;setFetched({data:confirmed,error:''});}
     else loadDefaults();
+   }else if(submittedVersion===readVersion.current){
+    // No newer state arrived, so the receipt replaces anything read earlier.
+    setFetched({data:confirmed,error:''});
    }
    if(repair&&confirmed.error){
     setError(`The saved default still needs repair: ${confirmed.error}`);
@@ -234,18 +254,17 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
   className="a-soft"
   data-action="newChat.default.set"
   data-clear="true"
-  disabled={disabled}
+  disabled={writeBlocked}
   onClick={()=>clear(scope)}
  >{scope==='workspace'?'Clear workspace default':'Clear app default'}</button>;
 
  function toggleEditor(){
   setError('');
   setNotice('');
+  setDraft(null);
   const next=!editing;
   setEditing(next);
-  if(!next)return;
-  if(foreign){loadDefaults();return;}
-  readDefaults().catch(err=>{if(mounted.current)setError(err?.message||'The saved default could not be read.');});
+  if(next)loadDefaults();
  }
 
  const canEdit=chat.length>0||Boolean(view.app||view.workspace);
@@ -317,7 +336,7 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
      className="a-soft"
      data-action="newChat.default.set"
      data-repair={scope}
-     disabled={disabled}
+     disabled={writeBlocked}
      onClick={()=>clear(scope,true)}
     >{scope==='workspace'?'Clear workspace default':'Clear app-wide default'}</button>)}
    </div>
@@ -335,7 +354,7 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
        id={`${idPrefix}-scope`}
        disabled={disabled}
        value={editScope}
-       onChange={event=>{setError('');setEditScope(event.target.value);}}
+       onChange={event=>{setError('');setDraft(null);setEditScope(event.target.value);}}
       >
        <option value="app">App-wide (all workspaces without a workspace default)</option>
        <option value="workspace">{workspaceName} ({view.workspacePath})</option>
@@ -357,8 +376,7 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
       onChange={event=>{
        const nextId=event.target.value;
        setError('');
-       setSelectedInstance(nextId);
-       setSelectedModel(defaultModelFor(chat.find(row=>row.id===nextId)||null));
+       setDraft({instance:nextId,model:defaultModelFor(chat.find(row=>row.id===nextId)||null)});
       }}
      >{chat.map(row=><option key={row.id} value={row.id}>{labels?.get(row.id)||row.displayName||row.id}</option>)}</select>
     </div>
@@ -377,14 +395,14 @@ function NewChatDefaultPanel({idPrefix='new-chat-default',state,session=null,pro
       state={state}
       act={act}
       disabled={disabled}
-      onChange={value=>{setError('');setSelectedModel(typeof value==='string'?value.trim():'');}}
+      onChange={value=>{setError('');setDraft({instance:selectedInstance,model:typeof value==='string'?value.trim():''});}}
      />:<input
       id={`${idPrefix}-model`}
       type="text"
       value={selectedModel}
       placeholder={providerDefaultModel(activeProvider)||'Enter a model ID'}
       disabled={disabled}
-      onChange={event=>{setError('');setSelectedModel(event.target.value);}}
+      onChange={event=>{setError('');setDraft({instance:selectedInstance,model:event.target.value});}}
      />}
     </div>
    </>:<p className="a-caption" data-part="new-chat-default-no-providers">Add or enable a chat connection to choose a new default.</p>}

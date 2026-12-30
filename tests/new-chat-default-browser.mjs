@@ -138,7 +138,12 @@ function Scene(){
    window.fixtureFailNext=null;
    throw new Error('Fixture refused '+action);
   }
-  if(action==='newChat.default.get')return {accepted:true,result:snapshot()};
+  if(action==='newChat.default.get'){
+   const current=snapshot();
+   // Like the host: damaged defaults are refused, not returned.
+   if(current.error)throw Object.assign(new Error(current.error),{status:409,accepted:false});
+   return {accepted:true,result:current};
+  }
   if(action==='newChat.default.set'){
    host.current[args.scope]=args.selection;
    if(args.scope===host.current.damaged)Object.assign(host.current,{damaged:null,error:''});
@@ -359,6 +364,17 @@ try{
   const repairWorkspace=diag.getByRole('button',{name:'Clear workspace default',exact:true});
   const notice=card.locator('[data-part="new-chat-default-notice"]');
   const failure=card.locator('[data-part="new-chat-default-action-error"]');
+
+  // Opening the editor reads the damaged file, is refused with 409, and keeps the repair
+  const readsBefore=await page.evaluate(()=>window.fixtureCalls.filter(c=>c.action==='newChat.default.get').length);
+  await changeBtn.click();
+  await expect(card.locator('[data-part="new-chat-default-editor"]')).toBeVisible();
+  await expect(repairWorkspace).toBeEnabled();
+  await expect(diag).toContainText('Corrupt new-chat defaults file: invalid JSON');
+  await expect(failure).toHaveCount(0);
+  assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(c=>c.action==='newChat.default.get').length),readsBefore+1);
+  await card.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(changeBtn).toBeFocused();
 
   // A rejected mutation is reported, never announced as a repair
   await page.evaluate(()=>{window.fixtureFailNext='newChat.default.set'});

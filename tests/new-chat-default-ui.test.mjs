@@ -7,6 +7,7 @@ import {createServer} from 'vite';
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {
  buildNewChatDefaultClearPayload,
+ buildNewChatDefaultGetPayload,
  buildNewChatDefaultSetPayload,
  chatEligibleProviders,
  normalizeNewChatSelection,
@@ -382,6 +383,9 @@ const corrupt=(workspacePath='/repo/alpha',error='Corrupt new-chat defaults file
 const saved=(workspacePath,{app=null,workspace=null}={})=>(
  {app,workspace,effective:workspace||app,source:workspace?'workspace':app?'app':null,workspacePath}
 );
+// The host refuses to read damaged defaults with HTTP 409.
+const refusal=(status,message)=>Object.assign(new Error(message),{status,accepted:false});
+const readReceipt=snapshot=>{if(snapshot.error)throw refusal(409,snapshot.error);return {accepted:true,result:snapshot}};
 // Mirrors main.jsx `act`: a refused action resolves undefined unless the caller propagates errors.
 const hostAct=dispatch=>(action,args,meta={})=>dispatch(action,args,meta).catch(error=>{if(meta.propagateError)throw error;});
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}};
@@ -438,7 +442,7 @@ test('corrupt defaults block the fallback and offer explicit scoped repair that 
  let host=corrupt();
  const actStub=hostAct(async(action,args)=>{
   calls.push({action,args});
-  if(action==='newChat.default.get')return {accepted:true,result:host};
+  if(action==='newChat.default.get')return readReceipt(host);
   // Only the workspace file is damaged: clearing app-wide leaves the error.
   if(args.scope==='workspace'){host=saved('/repo/alpha');return {accepted:true,result:host};}
   return {accepted:true,result:host};
@@ -464,7 +468,7 @@ test('corrupt defaults block the fallback and offer explicit scoped repair that 
 
 test('repair without a returned snapshot is confirmed by a follow-up read',async t=>{
  const calls=[];
- let reread=async()=>({accepted:true,result:corrupt(null,'Still unreadable')});
+ let reread=async()=>readReceipt(corrupt(null,'Still unreadable'));
  const actStub=hostAct(async(action,args)=>{
   calls.push({action,args});
   return action==='newChat.default.get'?reread():{accepted:true};
@@ -632,4 +636,146 @@ test('payload builders refuse unknown scopes and values longer than the host sch
  assert.equal(set({effort:'e'.repeat(101)}).ok,false);
  assert.equal(set({workspacePath:'/'.repeat(4001)}).ok,false);
  assert.equal(buildNewChatDefaultClearPayload({scope:'workspace',workspacePath:'/'.repeat(4001)}).ok,false);
+});
+
+const repairScopes=view=>view.part('new-chat-default-error').findAllByType('button').map(b=>textOf(b.children));
+const repair=(view,scope)=>act(async()=>view.root.root.findByProps({'data-repair':scope}).props.onClick());
+const foreignProps=(actStub,extra={})=>({
+ act:actStub,
+ configurationTarget:{kind:'workspace',workspaceId:'ws-b'},
+ state:{modelCatalogs:sampleCatalogs,newChatDefaults:saved('/repo/alpha'),workspaces:[{id:'ws-b',path:'/repo/beta'}],setup:{providersLoadedAt:1}},
+ ...extra,
+});
+
+test('a 409 read of another workspace shows the repair diagnostic and scoped repair works',async t=>{
+ const calls=[];
+ let host=corrupt('/repo/beta');
+ const actStub=hostAct(async(action,args)=>{
+  calls.push({action,args});
+  if(action==='newChat.default.get')return readReceipt(host);
+  // Only the workspace file is damaged: clearing app-wide leaves the error.
+  if(args.scope==='workspace')host=saved('/repo/beta');
+  return {accepted:true};
+ });
+ const view=await mount(t,foreignProps(actStub));
+ assert.equal(view.text('new-chat-default-source'),'Saved default needs repair');
+ assert.equal(view.part('new-chat-default-load-error'),null,'not a Retry-only failure');
+ assert.equal(view.part('new-chat-default-model'),null);
+ assert.match(view.text('new-chat-default-error'),/Corrupt new-chat defaults file/);
+ assert.deepEqual(repairScopes(view),['Clear app-wide default','Clear workspace default']);
+
+ await repair(view,'app');
+ assert.equal(view.part('new-chat-default-notice'),null);
+ assert.match(view.text('new-chat-default-action-error'),/still needs repair: Corrupt/);
+
+ await repair(view,'workspace');
+ assert.deepEqual(calls.filter(c=>c.action==='newChat.default.set').map(c=>c.args),[
+  {scope:'app',selection:null},
+  {scope:'workspace',workspace:'/repo/beta',selection:null},
+ ]);
+ assert.equal(view.part('new-chat-default-error'),null);
+ assert.match(view.text('new-chat-default-notice'),/Workspace default for new chats cleared/);
+});
+
+test('a non-409 read failure of another workspace stays Retry-only',async t=>{
+ const view=await mount(t,foreignProps(hostAct(async()=>{throw refusal(500,'Host failed.')})));
+ assert.match(view.text('new-chat-default-load-error'),/Host failed/);
+ assert.equal(view.part('new-chat-default-error'),null);
+ assert.equal(view.root.root.findAll(node=>node.props['data-repair']).length,0);
+});
+
+const appSaved=(model='gpt-5.4')=>saved('/repo/alpha',{app:{instance:'openai-work',model}});
+function pendingReads(){
+ const reads=[],writes=[];
+ const actStub=hostAct((action,args)=>{
+  if(action!=='newChat.default.get'){writes.push(args);return Promise.resolve({accepted:true});}
+  const read=deferred();reads.push(read);return read.promise;
+ });
+ return {reads,writes,actStub};
+}
+const answerWith=(read,snapshot)=>act(async()=>read.resolve({accepted:true,result:snapshot}));
+const sameProps=(actStub,defaults=appSaved(),extra={})=>({act:actStub,state:{modelCatalogs:sampleCatalogs,newChatDefaults:defaults,setup:{providersLoadedAt:1},...extra}});
+
+test('Save and Clear wait for every pending read and the editor uses what was read',async t=>{
+ const {reads,writes,actStub}=pendingReads();
+ const view=await mount(t,sameProps(actStub));
+ await view.click('Change');
+ assert.equal(view.button('Save app default').props.disabled,true);
+ assert.equal(view.button('Clear app default').props.disabled,true);
+ assert.equal(view.button('Close').props.disabled,false,'the editor can still be closed');
+
+ // Reopening starts a newer read; the older one is still pending too.
+ await view.click('Close');
+ await view.click('Change');
+ assert.equal(reads.length,2);
+ await answerWith(reads[1],appSaved('gpt-5.4-mini'));
+ assert.equal(view.button('Save app default').props.disabled,true,'an older read is still in flight');
+ await answerWith(reads[0],appSaved('gpt-5.4'));
+ assert.equal(view.button('Save app default').props.disabled,false);
+ assert.equal(view.field('model'),'gpt-5.4-mini');
+ assert.equal(view.text('new-chat-default-model'),'GPT-5.4 Mini');
+ assert.deepEqual(writes,[]);
+
+ // A later state snapshot replaces the one that was read.
+ await view.update(sameProps(actStub,saved('/repo/alpha',{app:{instance:'anthropic-team',model:'claude-opus-4-6'}})));
+ assert.equal(view.text('new-chat-default-model'),'Claude Opus 4.6');
+});
+
+test('a 409 read while opening the editor offers repair and the receipt clears it',async t=>{
+ let host=corrupt();
+ const actStub=hostAct(async(action)=>{
+  if(action==='newChat.default.get')return readReceipt(host);
+  host=saved('/repo/alpha');
+  return {accepted:true,result:host};
+ });
+ const view=await mount(t,sameProps(actStub));
+ await view.click('Change');
+ assert.equal(view.text('new-chat-default-source'),'Saved default needs repair');
+ await repair(view,'workspace');
+ assert.equal(view.part('new-chat-default-error'),null);
+ assert.match(view.text('new-chat-default-notice'),/cleared/);
+});
+
+test('in-progress edits survive the read and unrelated state pushes',async t=>{
+ const {reads,writes,actStub}=pendingReads();
+ const view=await mount(t,sameProps(actStub));
+ await view.click('Change');
+ await view.choose('provider','anthropic-team');
+ await view.choose('model','claude-opus-4-6');
+ await answerWith(reads[0],appSaved('gpt-5.4-mini'));
+ await view.update(sameProps(actStub,appSaved('gpt-5.4-mini'),{revision:2}));
+ await view.update({...sameProps(actStub,appSaved('gpt-5.4-mini')),providers:[...sampleProviders].reverse()});
+ assert.equal(view.field('provider'),'anthropic-team');
+ assert.equal(view.field('model'),'claude-opus-4-6');
+ await view.click('Save app default');
+ assert.deepEqual(writes,[{scope:'app',selection:{instance:'anthropic-team',model:'claude-opus-4-6'}}]);
+});
+
+test('another workspace\u2019s refresh blocks writes until it settles',async t=>{
+ const {reads,actStub}=pendingReads();
+ const view=await mount(t,foreignProps(actStub));
+ const beta=saved('/repo/beta',{workspace:{instance:'openai-work',model:'gpt-5.4-mini'}});
+ await answerWith(reads[0],beta);
+ await view.click('Change');
+ assert.equal(view.button('Save workspace default').props.disabled,true);
+ assert.equal(view.button('Clear workspace default').props.disabled,true);
+ await answerWith(reads[1],beta);
+ assert.equal(view.button('Save workspace default').props.disabled,false);
+ assert.equal(view.button('Clear workspace default').props.disabled,false);
+});
+
+test('the read payload enforces the workspace length cap before dispatch',async t=>{
+ assert.deepEqual(buildNewChatDefaultGetPayload(),{ok:true,args:{}});
+ assert.deepEqual(buildNewChatDefaultGetPayload({workspacePath:' /repo/alpha '}),{ok:true,args:{workspace:'/repo/alpha'}});
+ // Code points, not UTF-16 units.
+ assert.equal(buildNewChatDefaultGetPayload({workspacePath:'\u{1F600}'.repeat(4000)}).ok,true);
+ assert.equal(buildNewChatDefaultGetPayload({workspacePath:'/'.repeat(4001)}).ok,false);
+
+ const calls=[];
+ const view=await mount(t,foreignProps(async action=>{calls.push(action);return {accepted:true}},{
+  configurationTarget:{kind:'workspace',workspaceId:'long',workspacePath:'/'.repeat(4001)},
+ }));
+ assert.deepEqual(calls,[]);
+ assert.match(view.text('new-chat-default-load-error'),/longer than 4000 characters/);
+ assert.equal(view.button('Change').props.disabled,true);
 });

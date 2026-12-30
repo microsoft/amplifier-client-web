@@ -126,6 +126,13 @@ function newChatTarget(scope,workspacePath,missingWorkspace){
  return {args:{scope,workspace}};
 }
 
+// Without a folder the host reads its own current workspace.
+export function buildNewChatDefaultGetPayload({workspacePath=''}={}){
+ if(!nonEmpty(workspacePath))return {ok:true,args:{}};
+ const target=newChatTarget('workspace',workspacePath,'');
+ return target.error?{ok:false,error:target.error}:{ok:true,args:{workspace:target.args.workspace}};
+}
+
 export function buildNewChatDefaultSetPayload({scope,instance='',model='',effort='',workspacePath='',providers=[]}){
  const target=newChatTarget(scope,workspacePath,'Open a workspace to set a workspace new-chat default.');
  if(target.error)return {ok:false,error:target.error};
