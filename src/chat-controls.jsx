@@ -71,10 +71,9 @@ export function AttachmentStrip({items=[],remove,act,sessionId,privateDraft=fals
   return <div className="a-attachment" key={file.id} data-attachment-id={file.id} data-transcript-image={!!group||undefined}>
    {group?<button type="button" className="a-attachment-preview-button a-transcript-image-preview" aria-haspopup="dialog" aria-label={`Preview ${position?`${position}: `:''}${file.name}`} title={file.name} onClick={e=>showImage(file,e,position)}>
     <img src={file.url} alt=""/><span className="a-transcript-image-caption"><small>{position?`Preview ${position}`:'Preview image'}</small><span className="a-attachment-label">{file.name}</span><small>{size}</small></span>
-   </button>:isImage?<>
-    <button type="button" className="a-attachment-preview-button" aria-haspopup="dialog" aria-label={'Preview '+file.name} onClick={e=>showImage(file,e)}><img src={file.url} alt={file.name}/></button>
-    <button type="button" className="a-attachment-preview-button a-attachment-preview-name" aria-haspopup="dialog" aria-label={'Preview '+file.name} title={file.name} onClick={e=>showImage(file,e)}><span className="a-attachment-label">{file.name}</span><small>{size}</small></button>
-   </>:<><Paperclip/>{act&&sessionId&&file.mime==='text/plain'&&file.size<=1000000?
+   </button>:isImage?<button type="button" className="a-attachment-preview-button a-attachment-preview-name" aria-haspopup="dialog" aria-label={'Preview '+file.name} title={file.name} onClick={e=>showImage(file,e)}>
+    <img src={file.url} alt=""/><span className="a-attachment-label">{file.name}</span><small>{size}</small>
+   </button>:<><Paperclip/>{act&&sessionId&&file.mime==='text/plain'&&file.size<=1000000?
     <button type="button" className="a-link" disabled={!!pending} data-action="canvas.openAttachment" title={file.name} onClick={()=>preview(file)}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{size}</small></button>
     :<a href={file.url} target="_blank" rel="noopener noreferrer" title={file.name}><span className="a-attachment-label">{file.source==='clipboard-text'?(file.preview||'Pasted text'):file.name}</span><small>{file.source==='clipboard-text'?'Pasted text · ':''}{size}</small></a>}</>}
    {act&&sessionId&&<a href={file.url} download={file.name} aria-label={'Download '+label}><Download size={14}/></a>}

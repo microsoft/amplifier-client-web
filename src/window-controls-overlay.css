@@ -50,6 +50,9 @@
 #amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header .a-icon{
   height:32px!important;min-height:32px!important;padding:4px!important;box-sizing:border-box!important;
 }
+#amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header .a-icon:has(>.a-attention-badge){
+  width:auto!important;padding:4px 7px!important;
+}
 /* A compact native strip can start its full-size controls at the window edge.
    Keep the keyboard ring inside each control instead of clipping it there. */
 #amp-one[data-window-controls-overlay=true]:not([data-window-controls-overlay-stacked=true]) .a-work-header:has(.a-native-computer) :focus-visible{

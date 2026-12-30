@@ -33,7 +33,10 @@ test('attachment labels retain complete text with separate metadata and unchange
     await renderAct(async()=>control.props.onClick());
     assert.deepEqual(calls,[{name:'canvas.openAttachment',args:{sessionId:'chat',id:file.id}}]);
     assert.equal(root.root.findByProps({'aria-label':'Download '+name}).props.download,name);
-   }else if(kind==='image'){assert.equal(control.props['aria-haspopup'],'dialog');assert.equal(control.props['aria-label'],'Preview '+name)}
+   }else if(kind==='image'){
+    assert.equal(root.root.findAllByProps({'aria-label':'Preview '+name}).length,1,'Image thumbnail and label share one focusable preview button');
+    assert.equal(control.props['aria-haspopup'],'dialog');assert.equal(control.props['aria-label'],'Preview '+name);
+   }
    else{assert.equal(control.props.href,file.url);assert.equal(control.props.rel,'noopener noreferrer')}
    // No mounted DOM/focus in react-test-renderer. The browser journey covers
    // native focused removal; this unit still verifies exact remove identity.

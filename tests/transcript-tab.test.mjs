@@ -1,0 +1,201 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {handleTranscriptTab} from '../src/transcript-tab.js';
+
+function makeEnv({items, paneRect = {top: 100, bottom: 400, left: 0, right: 600, height: 300, width: 600}, scrollHeight = 1200, clientHeight = 300, activeId = null, blockingOverlay = false}) {
+ const focused = [];
+ const byId = new Map();
+ const allOrdered = [];
+ const paneChildren = [];
+
+ const pane = {
+  isConnected: true,
+  scrollHeight,
+  clientHeight,
+  closest: () => null,
+  getBoundingClientRect: () => paneRect,
+  contains: el => paneChildren.includes(el),
+  querySelectorAll: () => paneChildren,
+  compareDocumentPosition(other) {
+   const paneStart = items.findIndex(i => i.inPane);
+   const paneEnd = items.findLastIndex(i => i.inPane);
+   const oi = items.findIndex(i => i.id === other.id);
+   if (oi < paneStart) return 2; // PRECEDING
+   if (oi > paneEnd) return 4; // FOLLOWING
+   return 0;
+  },
+ };
+
+ for (let idx = 0; idx < items.length; idx++) {
+  const spec = items[idx];
+  const el = {
+   id: spec.id,
+   tagName: spec.tagName || 'BUTTON',
+   tabIndex: spec.tabIndex ?? 0,
+   isConnected: true,
+   parentElement: null,
+   closest: sel => (spec.hidden && sel.includes('[hidden]')) ? {} : null,
+   getClientRects: () => spec.hidden ? [] : [spec.rect],
+   getBoundingClientRect: () => spec.rect,
+   focus(opts) {
+    focused.push({id: spec.id, preventScroll: !!opts?.preventScroll});
+    doc.activeElement = el;
+   },
+   compareDocumentPosition(other) {
+    const oi = items.findIndex(i => i.id === other.id);
+    if (oi < idx) return 2; // PRECEDING
+    if (oi > idx) return 4; // FOLLOWING
+    return 0;
+   },
+  };
+  byId.set(spec.id, el);
+  allOrdered.push(el);
+  if (spec.inPane) paneChildren.push(el);
+ }
+
+ const root = {querySelectorAll: () => allOrdered};
+ pane.closest = sel => sel === '#amp-one' ? root : null;
+
+ const doc = {
+  body: {tagName: 'BODY'},
+  documentElement: {tagName: 'HTML'},
+  activeElement: activeId ? byId.get(activeId) : null,
+  querySelectorAll: () => blockingOverlay ? [{isConnected: true, closest: () => null, getClientRects: () => [{}]}] : [],
+ };
+ pane.ownerDocument = doc;
+
+ const keyEvent = (overrides = {}) => {
+  const ev = {
+   key: 'Tab', shiftKey: false, metaKey: false, ctrlKey: false, altKey: false,
+   isComposing: false, keyCode: 9, defaultPrevented: false,
+   preventDefault() { ev.defaultPrevented = true; },
+   ...overrides,
+  };
+  return ev;
+ };
+
+ return {pane, doc, byId, focused, keyEvent};
+}
+
+test('Tab into transcript skips off-screen top messages and lands on first on-screen control without scrolling', () => {
+ const env = makeEnv({
+  items: [
+   {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
+   {id: 'msg-1-btn', inPane: true, rect: {top: -300, bottom: -270, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-2-btn', inPane: true, rect: {top: 150, bottom: 180, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-3-btn', inPane: true, rect: {top: 320, bottom: 350, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-4-btn', inPane: true, rect: {top: 520, bottom: 550, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'composer', inPane: false, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+  ],
+  activeId: 'rail',
+ });
+ const ev = env.keyEvent({shiftKey: false});
+ assert.equal(handleTranscriptTab(ev, env.pane, env.doc), true);
+ assert.equal(ev.defaultPrevented, true);
+ assert.deepEqual(env.focused, [{id: 'msg-2-btn', preventScroll: true}]);
+
+ // Moving from msg-2-btn to msg-3-btn (adjacent and on-screen) defers to native Tab.
+ const ev2 = env.keyEvent({shiftKey: false});
+ assert.equal(handleTranscriptTab(ev2, env.pane, env.doc), false);
+ assert.equal(ev2.defaultPrevented, false);
+
+ // From last on-screen control (msg-3-btn), Tab exits straight to composer instead of scrolling to msg-4-btn.
+ env.doc.activeElement = env.byId.get('msg-3-btn');
+ const ev3 = env.keyEvent({shiftKey: false});
+ assert.equal(handleTranscriptTab(ev3, env.pane, env.doc), true);
+ assert.equal(ev3.defaultPrevented, true);
+ assert.equal(env.focused.at(-1).id, 'composer');
+});
+
+test('Shift+Tab backwards from composer visits only on-screen controls then exits to rail without walking off-screen history', () => {
+ const env = makeEnv({
+  items: [
+   {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
+   {id: 'msg-1-btn', inPane: true, rect: {top: -500, bottom: -470, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-2-btn', inPane: true, rect: {top: 140, bottom: 170, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-3-btn', inPane: true, rect: {top: 320, bottom: 350, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-4-btn', inPane: true, rect: {top: 600, bottom: 630, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'composer', inPane: false, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+  ],
+  activeId: 'composer',
+ });
+ const ev = env.keyEvent({shiftKey: true});
+ assert.equal(handleTranscriptTab(ev, env.pane, env.doc), true);
+ assert.deepEqual(env.focused, [{id: 'msg-3-btn', preventScroll: true}]);
+
+ // From first on-screen control (msg-2-btn), Shift+Tab exits straight to rail instead of msg-1-btn.
+ env.doc.activeElement = env.byId.get('msg-2-btn');
+ const ev2 = env.keyEvent({shiftKey: true});
+ assert.equal(handleTranscriptTab(ev2, env.pane, env.doc), true);
+ assert.equal(env.focused.at(-1).id, 'rail');
+});
+
+test('skips transcript entirely when no controls are currently on screen', () => {
+ const env = makeEnv({
+  items: [
+   {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
+   {id: 'msg-1-btn', inPane: true, rect: {top: -500, bottom: -470, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-4-btn', inPane: true, rect: {top: 600, bottom: 630, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'composer', inPane: false, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+  ],
+  activeId: 'composer',
+ });
+ assert.equal(handleTranscriptTab(env.keyEvent({shiftKey: true}), env.pane, env.doc), true);
+ assert.equal(env.focused.at(-1).id, 'rail');
+
+ env.doc.activeElement = env.byId.get('rail');
+ assert.equal(handleTranscriptTab(env.keyEvent({shiftKey: false}), env.pane, env.doc), true);
+ assert.equal(env.focused.at(-1).id, 'composer');
+});
+
+test('leaves Tab untouched when transcript does not overflow, event is prevented, or blocking overlay is open', () => {
+ const shortEnv = makeEnv({
+  scrollHeight: 280, clientHeight: 300,
+  items: [
+   {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
+   {id: 'msg-1-btn', inPane: true, rect: {top: 150, bottom: 180, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'composer', inPane: false, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+  ],
+  activeId: 'composer',
+ });
+ assert.equal(handleTranscriptTab(shortEnv.keyEvent({shiftKey: true}), shortEnv.pane, shortEnv.doc), false);
+
+ const modalEnv = makeEnv({
+  blockingOverlay: true,
+  items: [
+   {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
+   {id: 'msg-1-btn', inPane: true, rect: {top: -500, bottom: -470, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'composer', inPane: false, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+  ],
+  activeId: 'composer',
+ });
+ assert.equal(handleTranscriptTab(modalEnv.keyEvent({shiftKey: true}), modalEnv.pane, modalEnv.doc), false);
+ assert.equal(handleTranscriptTab(modalEnv.keyEvent({shiftKey: true, defaultPrevented: true}), modalEnv.pane, modalEnv.doc), false);
+});
+
+test('header DOM order places navigation toggle before NativeComputerButton without CSS order:-1', () => {
+ const jsx = readFileSync(new URL('../src/work-shell.jsx', import.meta.url), 'utf8');
+ const css = readFileSync(new URL('../src/work-shell.css', import.meta.url), 'utf8');
+ const navTogglePos = jsx.indexOf('id="navigation-toggle"');
+ const computerPos = jsx.indexOf('<NativeComputerButton/>');
+ assert.ok(navTogglePos > 0 && computerPos > 0 && navTogglePos < computerPos, 'navigation-toggle must precede NativeComputerButton in DOM');
+ assert.doesNotMatch(css, /\.a-work-nav-toggle\{[^}]*order:\s*-1/);
+});
+
+test('badged icon buttons expand width to fit icon and attention badge inside focus ring', () => {
+ const refCss = readFileSync(new URL('../src/reference.css', import.meta.url), 'utf8');
+ const wcoCss = readFileSync(new URL('../src/window-controls-overlay.css', import.meta.url), 'utf8');
+ assert.match(refCss, /\.a-icon:has\(>\s*\.a-attention-badge\)\s*\{[^}]*width:\s*auto/);
+ assert.match(wcoCss, /\.a-icon:has\(>\s*\.a-attention-badge\)\s*\{[^}]*width:\s*auto!important/);
+});
+
+test('draft image attachment renders a single preview button instead of split thumbnail and label buttons', () => {
+ const jsx = readFileSync(new URL('../src/chat-controls.jsx', import.meta.url), 'utf8');
+ const start = jsx.indexOf(':isImage?');
+ const end = jsx.indexOf(':<><Paperclip/>', start);
+ assert.ok(start > 0 && end > start);
+ const branch = jsx.slice(start, end);
+ assert.equal((branch.match(/<button\b/g) || []).length, 1, 'draft image preview should be one focus target');
+ assert.match(branch, /a-attachment-preview-button a-attachment-preview-name/);
+});
