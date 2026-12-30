@@ -89,7 +89,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  const localDelivery=m.localDelivery,delivery=localDelivery||(m.delivery?.status&&m.delivery.status!=='accepted'?m.delivery:null);
  const quoted=m.replyTo?.version===2;
  const editLocked=saving||pendingEdit.pending||blocked||quoted||!!delivery&&delivery.status!=='failed';
- const external=m.role==='user'&&!!(m.attribution?.caption||['agent','peer','scheduler'].includes(m.inputOrigin)||m.via==='peer'||m.via==='schedule');
+ const external=m.role==='user'&&!!(m.attribution?.caption||['agent','peer','scheduler'].includes(m.inputOrigin)||m.via==='peer'||m.via==='schedule'||isPeerMessage(m));
  const editIdentity=m.role==='user'?JSON.stringify([state.client?.hostInstanceId,state.client?.id,state.client?.historyScope,state.selectedSessionId,session.id,m.id,m.inputId||m.commandId,m.text]):null;
  const failed=inputStatus(m);
  // This is an explicitly confirmed restart through the existing edit owner,

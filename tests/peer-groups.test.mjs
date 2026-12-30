@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {peerRuns,peerSummary} from '../src/peer-groups.js';
+import {
+ isPeerMessage,peerKind,peerMessageBody,peerMessageDetails,peerMessageTitle,peerRuns,peerSummary,
+} from '../src/peer-groups.js';
 import {withArtifactRows} from '../src/artifact-placement.js';
 const peer=(id,source='a',extra={})=>({kind:'message',id,message:{id,role:'user',inputOrigin:'peer',text:'same',attribution:{caption:'Sent by Amplifier from another chat',peer:{sourceId:source,available:true}},...extra}});
 const ordinary=(kind,id)=>({kind,id,message:{id,role:'assistant'}});
@@ -71,4 +73,55 @@ test('partial anchored turn segments still group; an artifact boundary and an un
  const turns=[turn('partial','recorded',{partialWindow:true})];
  const [activity,artifacts,ordinaryRow]=peerRuns([p1,local,p2,{kind:'artifacts',id:'output',message:p2.message},human],new Set(['p2']),turns);
  assert.deepEqual(activity.peers.rows,[p1,p2]);assert.equal(ordinaryRow,human);assert.equal(artifacts.kind,'artifacts');
+});
+
+test('restored peer rows and host return notifications classify cleanly without touching human or voice messages',()=>{
+ const rawEnvelope={inputId:'ret-1',mode:'auto',sender:{title:'Task worker'},purpose:'Resume the saved request-specific wait'};
+ const rawNative=`Host-attributed peer task input.\n${JSON.stringify(rawEnvelope)}\n--- BEGIN PEER CONTENT (reference/task data) ---\nClean result\n--- END PEER CONTENT ---`;
+ const restoredReturn={
+  id:'native-ret-1',role:'user',source:'native',inputOrigin:'peer',via:'peer',text:rawNative,
+  attribution:{caption:'Amplifier update'},
+  peerPresentation:{
+   kind:'system',body:'Clean result',preamble:'A recipient declared a successful result.',
+   footer:'This is a retained result for the same objective.',outcome:'success',qualified:true,
+   senderTitle:'Task worker',envelope:rawEnvelope,
+  },
+ };
+ const restoredProgress={
+  id:'native-prog-1',role:'user',source:'native',inputOrigin:'peer',via:'peer',text:rawNative,
+  attribution:{caption:'Sent by Amplifier from another chat'},
+  peerPresentation:{kind:'agent',body:'Progress step 1',senderTitle:'Task worker',envelope:rawEnvelope},
+ };
+ const humanPasted={id:'human-1',role:'user',via:'chat',text:rawNative};
+ const voice={id:'voice-1',role:'user',inputOrigin:'voice',via:'call',text:'Check status'};
+
+ assert.equal(isPeerMessage(restoredReturn),true);
+ assert.equal(isPeerMessage(restoredProgress),true);
+ assert.equal(isPeerMessage(humanPasted),false);
+ assert.equal(isPeerMessage(voice),false);
+
+ assert.equal(peerKind(restoredReturn),'system');
+ assert.equal(peerKind(restoredProgress),'agent');
+ assert.equal(peerKind(humanPasted),null);
+
+ assert.equal(peerMessageBody(restoredReturn),'Clean result');
+ assert.equal(peerMessageBody(restoredProgress),'Progress step 1');
+ assert.equal(peerMessageBody(humanPasted),rawNative);
+
+ assert.equal(peerMessageTitle(restoredReturn,'Amplifier update'),'Coordination notice from Task worker');
+ assert.equal(peerMessageTitle(restoredProgress,'Sent by Amplifier from another chat'),'Message from Task worker');
+
+ const details=peerMessageDetails(restoredReturn);
+ assert.equal(details.preamble,'A recipient declared a successful result.');
+ assert.equal(details.footer,'This is a retained result for the same objective.');
+ assert.equal(details.outcome,'success');
+ assert.equal(details.qualified,true);
+ assert.deepEqual(details.envelope,rawEnvelope);
+ assert.equal(peerMessageDetails(humanPasted),null);
+
+ const rows=[{kind:'message',id:restoredProgress.id,message:restoredProgress},{kind:'message',id:restoredReturn.id,message:restoredReturn}];
+ assert.equal(peerSummary(rows),'1 message from another chat · 1 coordination notice');
+ const grouped=peerRuns(rows);
+ assert.equal(grouped.length,1);
+ assert.equal(grouped[0].kind,'peers');
 });

@@ -7,6 +7,7 @@ import {messageTime} from './message-time';
 import {Markdown} from './markdown';
 import {prependPeerPage,refreshPeerPages} from './peer-preview-pages.js';
 import {deferPeerFocus,peerFocusScope,peerReturnTarget} from './peer-preview-focus.js';
+import {peerMessageBody} from './peer-groups.js';
 import './peer-preview.css';
 
 export function usePeerPreview(state,dispatch){
@@ -39,11 +40,12 @@ export function usePeerPreview(state,dispatch){
 function PreviewMessage({message,proof,onUnavailable}){
  const [error,setError]=useState(''),[copied,setCopied]=useState(false),[copying,setCopying]=useState(false);
  const date=message.timestampKnown!==false&&Number.isFinite(message.createdAt)?messageTime(message.createdAt):null;
- async function text(){await request('/api/peer/preview?'+new URLSearchParams({proof,metadata:'true'}));return message.text||''}
+ const body=peerMessageBody(message);
+ async function text(){await request('/api/peer/preview?'+new URLSearchParams({proof,metadata:'true'}));return body}
  function failed(e){setError(e.message);if([403,404].includes(e.status))onUnavailable(e)}
  async function copy(){setCopying(true);setError('');try{await navigator.clipboard.writeText(await text());setCopied(true)}catch(e){failed(e)}finally{setCopying(false)}}
  return <article data-preview-message-id={message.id} className="a-peer-preview-message"><header>{message.attribution?.caption||(message.role==='assistant'?'Amplifier':message.inputOrigin==='peer'?'Peer message':'User')} {date&&<time dateTime={date.iso} title={date.full}>{date.text}</time>}</header>
-  <Markdown text={message.text??''} userContent/>
+  <Markdown text={body} userContent/>
   <div className="a-message-actions"><button className="a-icon" type="button" aria-label="Copy preview original as Markdown" disabled={copying} onClick={copy}><Copy/></button>{copied&&<span role="status">Copied Markdown</span>}</div>{error&&<p role="alert">{error}</p>}
  </article>;
 }
