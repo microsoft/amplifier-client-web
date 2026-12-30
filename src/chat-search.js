@@ -30,13 +30,13 @@ export function buildChatSearchRequest({
  const normalizedOffset = Number.isInteger(offset) && offset >= 0 ? offset : 0;
  const normalizedLimit = Number.isInteger(limit) && limit >= 1 && limit <= 50 ? limit : CHAT_SEARCH_DEFAULT_LIMIT;
  const args = {
-  query: text,
   scope: effectiveScope,
   offset: normalizedOffset,
   limit: normalizedLimit,
   includeArchived: Boolean(includeArchived),
   includeChildren: false,
  };
+ if (text) args.query = text;
  if (agentValue) args.agent = agentValue;
  if (effectiveScope === 'workspace') {
   if (workspaceId) args.workspaceId = workspaceId;

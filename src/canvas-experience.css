@@ -223,8 +223,6 @@
  #amp-one .a-canvas-panel[data-navigation=tabs] .a-canvas-navigation,
  #amp-one.a-approachable-shell .a-canvas-panel[data-navigation=tabs] .a-canvas-navigation{flex:0 1 auto;min-width:44px;overflow:hidden}
  #amp-one .a-canvas-popover-row,
- #amp-one .a-canvas-menu-item,
- #amp-one .a-canvas-doc-option,
  #amp-one .a-ov-popover-archive>button,
  #amp-one .a-canvas-popover-seg>button,
  #amp-one .a-canvas-popover-search input{min-height:44px}

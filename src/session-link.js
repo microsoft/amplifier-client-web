@@ -24,10 +24,14 @@ function normalizeMachineSegment(value) {
 }
 
 function encodePathSegment(value) {
- return encodeURIComponent(normalizePathSegment(value)).replace(
-  /[!'()*]/g,
-  c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
- );
+ try {
+  return encodeURIComponent(normalizePathSegment(value)).replace(
+   /[!'()*]/g,
+   c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+ } catch {
+  return '';
+ }
 }
 
 function decodePathSegment(value) {
@@ -74,7 +78,10 @@ export function buildSessionUri(sessionOrId, stateOrMachine) {
  if (!id || CONTROL_CHAR_RE.test(id)) return '';
  const machine = sessionMachineName(stateOrMachine);
  if (!machine || CONTROL_CHAR_RE.test(machine)) return '';
- const uri = `${SESSION_URI_PREFIX}${encodePathSegment(machine)}/${encodePathSegment(id)}`;
+ const encodedMachine = encodePathSegment(machine);
+ const encodedId = encodePathSegment(id);
+ if (!encodedMachine || !encodedId) return '';
+ const uri = `${SESSION_URI_PREFIX}${encodedMachine}/${encodedId}`;
  return parseSessionUri(uri) ? uri : '';
 }
 

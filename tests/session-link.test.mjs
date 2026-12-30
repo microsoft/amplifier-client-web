@@ -58,10 +58,11 @@ test('buildSessionUri and parseSessionUri roundtrip cleanly and reject invalid U
  assert.equal(parseSessionUri('amplifier://sessions/a/b?query=1'), null);
 });
 
-test('buildSessionUri rejects interior control chars in session IDs, normalizes machine control chars, and never emits a URI parseSessionUri rejects', () => {
- for (const badId of ['sess\x00id', 'sess\nid', 'sess\rid', 'sess\tid', 'sess\x7fid', 'a'.repeat(600)]) {
+test('buildSessionUri rejects interior control chars and lone surrogates, normalizes machine control chars, and never emits a URI parseSessionUri rejects', () => {
+ for (const badId of ['sess\x00id', 'sess\nid', 'sess\rid', 'sess\tid', 'sess\x7fid', 'sess\uD800', 'sess\uDC00', 'a'.repeat(600)]) {
   assert.equal(buildSessionUri(badId, 'Thinkstation'), '', `Expected empty URI for invalid sessionId ${JSON.stringify(badId)}`);
  }
+ assert.equal(buildSessionUri('chat-clean-1', 'box\uD800'), '');
  const normalizedMachineUri = buildSessionUri('chat-clean-1', 'Work\tStation\x00\n01');
  assert.ok(normalizedMachineUri.startsWith('amplifier://sessions/'));
  const parsed = parseSessionUri(normalizedMachineUri);

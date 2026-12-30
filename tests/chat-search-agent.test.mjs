@@ -30,9 +30,11 @@ test('chat-search helpers support agent-only search and preserve agentCoverage n
  assert.equal(shouldUseSavedChatSearch('hello', ''), true);
 
  const req = buildChatSearchRequest({ query: '', agent: '  explorer ', scope: 'all' });
- assert.equal(req.query, '');
+ assert.equal('query' in req, false);
+ assert.equal(req.query, undefined);
  assert.equal(req.agent, 'explorer');
  assert.equal(req.scope, 'all');
+ assert.equal('query' in buildChatSearchRequest({ query: '   ', agent: 'explorer', scope: 'all' }), false);
 
  const parsed = unwrapChatSearchReceipt({
   accepted: true,
@@ -126,7 +128,7 @@ test('ChatSearch places Agent side-by-side with Group by, shows dismissible Agen
   assert.equal(searchCalls.length, 1);
   assert.equal(searchCalls[0][0], 'chats.search');
   assert.equal(searchCalls[0][1].agent, 'explorer');
-  assert.equal(searchCalls[0][1].query, '');
+  assert.equal('query' in searchCalls[0][1], false);
 
   // role="note" agentCoverage banner visible
   const note = root.root.findByProps({ className: 'a-chat-search-coverage a-chat-search-agent-coverage', role: 'note' });
