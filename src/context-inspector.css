@@ -110,7 +110,7 @@
 #amp-one .a-context-reader-nav h3{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;font-size:1rem}
 #amp-one .a-context-reader-nav>button{flex:none}
 #amp-one .a-context-reader-actions{display:inline-flex;align-items:center;gap:4px;flex:none}
-#amp-one .a-context-reader-actions .a-icon{width:34px;height:34px}
+#amp-one .a-context-reader-actions .a-icon{width:36px;height:36px}
 #amp-one .a-context-reader-actions .a-icon.is-active{background:var(--a-tint);color:var(--a-accent);border-color:color-mix(in srgb,var(--a-accent) 45%,var(--a-line))}
 #amp-one .a-context-fmt-badge{font-size:.68rem;font-weight:600;text-transform:uppercase;letter-spacing:.02em;padding:2px 6px;border-radius:4px;background:var(--a-soft);color:var(--a-muted);border:1px solid var(--a-line);white-space:nowrap}
 #amp-one .a-context-fmt-badge.is-redacted{color:var(--a-warning,#b46a18);border-color:color-mix(in srgb,var(--a-warning,#b46a18) 45%,var(--a-line))}

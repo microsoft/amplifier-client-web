@@ -92,6 +92,14 @@ test('format detection handles tool envelopes accurately without false OK or dro
  assert.equal(strOut.kind,'tool_envelope');
  const strHtml=renderToStaticMarkup(React.createElement(FormattedBody,{text:'',detected:strOut,rawMode:false}));
  assert.match(strHtml,/line1\nline2/);assert.match(strHtml,/OK/);
+
+ // Contradictory envelopes: failure/error must always override success:true.
+ const badRc=detectFormat({category:'conversation',label:'Tool · bash'},JSON.stringify({error:null,success:true,output:{returncode:2,stdout:'nope'}}));
+ const badRcHtml=renderToStaticMarkup(React.createElement(FormattedBody,{text:'',detected:badRc,rawMode:false}));
+ assert.match(badRcHtml,/Failed/);assert.doesNotMatch(badRcHtml,/Status.*OK/);
+ const badErr=detectFormat({category:'conversation',label:'Tool · bash'},JSON.stringify({error:'boom',success:true,output:{returncode:0,stdout:'hi'}}));
+ const badErrHtml=renderToStaticMarkup(React.createElement(FormattedBody,{text:'',detected:badErr,rawMode:false}));
+ assert.match(badErrHtml,/boom/);assert.doesNotMatch(badErrHtml,/Status.*OK/);
 });
 
 test('format detection avoids Markdown misfires on partial pages, tool outputs, redacted JSON, and deep JSON',()=>{

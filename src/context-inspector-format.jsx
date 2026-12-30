@@ -132,7 +132,7 @@ function ToolEnvelopeView({parsed,rawText}){
  const hasError=parsed.error!=null&&parsed.error!==false&&parsed.error!=='';
  const hasRc=isObjOut&&typeof out.returncode==='number';
  const explicitFailure=parsed.success===false||hasError||(hasRc&&out.returncode!==0);
- const explicitSuccess=parsed.success===true||(!explicitFailure&&hasRc&&out.returncode===0);
+ const explicitSuccess=!explicitFailure&&(parsed.success===true||(hasRc&&out.returncode===0));
 
  const renderedOutKeys=new Set();
  const textStreams=[];

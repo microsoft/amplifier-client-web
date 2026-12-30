@@ -216,7 +216,7 @@ export function ContextInspector({session,act,open}){
   try{
    const next=await read(callId?{callId}:{});
    if(epoch!==requestEpoch.current)return;
-   setResult(next);setSelected(null);setBody(null);setBodyError('');setRawOverride(null);
+   setResult({...next,_ownerSessionId:session.id});setSelected(null);setBody(null);setBodyError('');setRawOverride(null);
    setCategory(restore?.category||null);setQuery(restore?.query||'');setFilter('all');
    setView(restore?.view==='diagnostics'?'diagnostics':'explorer');
    pageOffset.current=0;
@@ -239,7 +239,7 @@ export function ContextInspector({session,act,open}){
  },[session.id]);
 
  useEffect(()=>{
-  if(!result?.selected)return;
+  if(!result?.selected||result._ownerSessionId!==session.id)return;
   selections.delete(session.id);
   selections.set(session.id,{callId:result.selected.callId,category,query,view,itemId:selected?.id,offset:pageOffset.current});
   if(selections.size>16)selections.delete(selections.keys().next().value);
@@ -304,7 +304,7 @@ export function ContextInspector({session,act,open}){
  const shareNoun=omittedTokens>0?'of measured text':'of known text';
 
  return <div className="a-context-inspector" data-selected-call={call?.callId||''} data-reading={!!selected&&view==='explorer'} data-view={view} onKeyDown={event=>{if(event.key==='/'&&!['INPUT','TEXTAREA'].includes(event.target.tagName)){event.preventDefault();if(view==='diagnostics'){setView('explorer');requestAnimationFrame(()=>search.current?.focus())}else if(selected&&event.currentTarget.clientWidth<650){back();requestAnimationFrame(()=>search.current?.focus())}else search.current?.focus()}}}>
-  <div className="a-context-summary" data-expanded={summaryExpanded}>
+  <div className="a-context-summary" data-expanded={summaryExpanded||!call}>
    {call&&view==='explorer'&&<button type="button" className="a-context-summary-toggle" aria-label={summaryExpanded?'Collapse request summary':'Expand request summary'} aria-describedby={`${summaryId}-brief`} aria-expanded={summaryExpanded} aria-controls={summaryId} onClick={()=>setSummaryExpanded(v=>!v)}><span id={`${summaryId}-brief`}>{summaryBrief}</span>{summaryExpanded?<ChevronUp aria-hidden="true"/>:<ChevronDown aria-hidden="true"/>}</button>}
    <div id={summaryId} className="a-context-summary-full">
     <header className="a-context-top">
@@ -391,7 +391,7 @@ export function ContextInspector({session,act,open}){
      </section>}
     </>}
    </div>
-   {selected&&error&&<p className="a-context-summary-error" role="alert">{error} Expand request summary to retry.</p>}
+   {error&&<p className="a-context-summary-error" role="alert">{error} Expand request summary to retry.</p>}
   </div>
 
   {result&&!call&&<section className="a-context-empty" role="status"><h3>No completed request observation</h3><p>{result.reason||'This runtime has not retained a completed foreground request. Unknown is not zero; saved history cannot prove what was sent.'}</p>{result.latest&&<p>Latest attempt: {result.latest.phase} · {new Date(result.latest.startedAt*1000).toLocaleString()}</p>}<p>Opening this view does not start a model or enable recording.</p></section>}
@@ -474,7 +474,7 @@ export function ContextInspector({session,act,open}){
       <div className="a-context-reader-actions">
        {body?.text!=null&&<span className="a-context-fmt-badge">{rawMode?'Raw':detected.label}</span>}
        {selected.redacted&&<span className="a-context-fmt-badge is-redacted">Redacted</span>}
-       {body?.text!=null&&<CopyControl text={body.text} compact label={partialPage?'Copy current page':'Copy captured text'} identity={`${call.callId}:${selected.id}:${body.offset||0}:${body.sha256||''}`}/>}
+       {body?.text!=null&&<CopyControl text={body.text} compact label={partialPage?'Copy current page':'Copy item text'} identity={`${call.callId}:${selected.id}:${body.offset||0}:${body.sha256||''}`}/>}
        {canToggleRaw&&<button type="button" className={`a-icon ${rawMode?'is-active':''}`} aria-label="Raw source" title={rawMode?`Show formatted ${detected.label}`:'Show raw source'} aria-pressed={rawMode} onClick={()=>setRawOverride(v=>!(v===null?detected.autoRaw:v))}><Code2 aria-hidden="true"/></button>}
       </div>
      </div>
