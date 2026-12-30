@@ -63,7 +63,8 @@ export function UpdateAction({continuation=false,embedded=false}){
  const status=request?.status==='unknown'?'Update status needs checking':applying?'Finishing update…':waiting?'Waiting for current work':request?'Update requested…':'Update ready';
  const activate=()=>{if(!exact())return;if(action.canApply&&!request)void submit('wait');else setOpen(true)};
  const quietStatus=embedded&&!request&&!error&&(waiting||applying);
- return <div className={embedded?'a-update-action a-update-action-inline':'a-update-action'} data-part="update-action">
+ const visuallyEmpty=quietStatus&&!action.canCancelWait;
+ return <div className={visuallyEmpty?'a-update-action a-update-action-sr-only':embedded?'a-update-action a-update-action-inline':'a-update-action'} data-part="update-action">
    {waiting||applying||request?<p role="status" className={quietStatus?'a-sr-only':undefined}>{status}</p>:<button type="button" className={continuation?'a-soft':'a-primary'} onClick={activate}><ArrowUpCircle aria-hidden="true"/>{continuation?'Choose when to restart…':'Update Amplifier'}</button>}
    {waiting&&!embedded&&<p className="a-caption">Current work can finish. New work can start after the update. You can close this view.</p>}
    {action.canCancelWait&&<button type="button" className="a-soft" disabled={!!request} data-action="updates.cancelWait" onClick={()=>submit('cancel')}>Cancel update</button>}

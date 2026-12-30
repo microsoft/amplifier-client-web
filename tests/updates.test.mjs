@@ -1569,11 +1569,11 @@ test('waiting hero shows staged version, flags newer release, avoids stuck stepp
   pendingApp:{revision:target.revision,generation:target.generation,attemptId:target.attemptId,latest:'v0.145.32'},
   forceRestartTarget:target,
   updateAction:{target,phase:'waiting',impact:'host-restart',canApply:false,canWait:false,canSuspend:false,canCancelWait:true,blockingWorkCount:1,requestId:'wait-1',cancelTarget:{...target,requestId:'wait-1'}},
-  currentStatus:hostStatus('waiting','Update ready; waiting for work','Amplifier will finish updating when current work is finished.'),
+  currentStatus:hostStatus('waiting','Update ready; waiting for work','Current work can finish; new work is paused until Amplifier restarts.'),
  };
- function Wrapped(){
-  const operation=useUpdateAction({updates,act:()=>{}});
-  return React.createElement(UpdateActionContext.Provider,{value:operation},React.createElement(UpdateSettings,{state:state(updates),act:()=>{}}));
+ function Wrapped({value=updates}){
+  const operation=useUpdateAction({updates:value,act:()=>{}});
+  return React.createElement(UpdateActionContext.Provider,{value:operation},React.createElement(UpdateSettings,{state:state(value),act:()=>{}}));
  }
  const html=renderToStaticMarkup(React.createElement(Wrapped));
  assert.match(html,/Ready v0\.145\.32/);
@@ -1586,4 +1586,15 @@ test('waiting hero shows staged version, flags newer release, avoids stuck stepp
  assert.match(html,/Current work can finish; new work is paused until Amplifier restarts\./);
  assert.match(html,/Cancel update/);
  assert.match(html,/Interrupt work and restart/);
+ // Older published version is never mislabeled as Newer, and hosts without forceRestartTarget omit force restart.
+ const olderHtml=renderToStaticMarkup(React.createElement(Wrapped,{value:{
+  ...updates,
+  application:{...application,current:'0.145.29',latest:'v0.145.31',status:'update'},
+  pendingApp:{revision:target.revision,generation:target.generation,attemptId:target.attemptId,latest:'v0.145.33'},
+  forceRestartTarget:null,
+ }}));
+ assert.match(olderHtml,/Ready v0\.145\.33/);
+ assert.match(olderHtml,/Published v0\.145\.31/);
+ assert.doesNotMatch(olderHtml,/Newer v0\.145\.31/);
+ assert.doesNotMatch(olderHtml,/Interrupt work and restart/);
 });

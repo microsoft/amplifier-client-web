@@ -85,6 +85,13 @@ function downloadProgressView(updates){
  const label=percent!==null?`${percent}% \u00b7 ${formatBytes(downloaded)} of ${formatBytes(total)}`:`${formatBytes(downloaded)} prepared`;
  return {downloaded,total,percent,label};
 }
+function isNewerVersion(candidate,baseline){
+ const parse=value=>{const match=/^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(value||''));return match?match.slice(1).map(Number):null};
+ const a=parse(candidate),b=parse(baseline);
+ if(!a||!b)return false;
+ for(let i=0;i<3;i++){if(a[i]!==b[i])return a[i]>b[i]}
+ return false;
+}
 function activeStepIndex({localAction,updates,overview}){
  if(updates.pendingRestart||updates.activation==='installing'||updates.activation==='starting'||updates.phase==='activating'||updates.phase==='app-staged'||updates.phase==='staged'||overview.waiting)return 3;
  if(updates.phase==='validating')return 2;
@@ -288,7 +295,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const isProcessing=overview.processing||!!updates.applicationCheckPending||localAction!==''||nativeChecking;
  const heroTone=isProcessing?'working':overview.tone;
  const heroTitle=localAction==='check'||nativeChecking?'Checking for updates':localAction==='install'?'Starting update':overview.title;
- const heroDetail=localAction==='check'||nativeChecking?'Checking for the latest Amplifier release\u2026':localAction==='install'?'Preparing the update in the background\u2026':updates.updateAction?.phase==='waiting'&&overview.detail==='Amplifier will finish updating when current work is finished.'?'Current work can finish; new work is paused until Amplifier restarts.':overview.detail;
+ const heroDetail=localAction==='check'||nativeChecking?'Checking for the latest Amplifier release\u2026':localAction==='install'?'Preparing the update in the background\u2026':overview.detail;
  const deviceHeading=nativeState?(nativeLocal?`Amplifier on ${nativeState.deviceName}`:nativeState.connectedHost?.name?`Amplifier on ${nativeState.connectedHost.name}`:null):null;
  const malformedNotes=application.releaseNotes!==undefined&&(!Array.isArray(application.releaseNotes)||application.releaseNotes.some(entry=>!entry||typeof entry!=='object'||!Array.isArray(entry.changes)));
  const hasImportantNotices=releaseUnread.length>0||!!application.releaseNotesWarning||malformedNotes||!!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))||(Array.isArray(application.releaseNotes)&&application.releaseNotes.some(entry=>Array.isArray(entry?.notices)&&entry.notices.length>0));
@@ -300,7 +307,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const stagedVersion=(updates.pendingApp?.latest||updates.pendingApp?.version)?.replace(/^v/,'')||'';
  const latestVersion=application.latest?.replace(/^v/,'')||'';
  const versionSummary=stagedVersion
-  ?` \u00b7 Ready v${stagedVersion}${latestVersion&&latestVersion!==stagedVersion?` \u00b7 Newer v${latestVersion} available`:''}`
+  ?` \u00b7 Ready v${stagedVersion}${latestVersion&&latestVersion!==stagedVersion?(isNewerVersion(latestVersion,stagedVersion)?` \u00b7 Newer v${latestVersion} available`:` \u00b7 Published v${latestVersion}`):''}`
   :latestVersion&&latestVersion!==currentVersion?` \u00b7 Latest ${application.latest}`:'';
  const hasHeroPrimary=(!!updates.updateAction?.target&&updates.updateAction.phase==='ready')||overview.installable||needsNativeRepair||overview.connect;
  const currentSummary=<div ref={statusRef} className="a-app-update a-update-hero" data-tone={heroTone} data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
