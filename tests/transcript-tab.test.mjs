@@ -268,7 +268,7 @@ test('defers to native Tab within the same inline form even when the next button
  // Tab from rail lands on the horizontally-scrolled table link (vertically in view).
  const ev1 = env.keyEvent({shiftKey: false});
  assert.equal(handleTranscriptTab(ev1, env.pane, env.doc), true);
- assert.equal(env.focused.at(-1).id, 'table-link-wide');
+ assert.deepEqual(env.focused.at(-1), {id: 'table-link-wide', preventScroll: false});
 
  // Inside editForm, Tab from textarea to clipped Cancel button defers to native Tab instead of skipping Cancel.
  env.doc.activeElement = env.byId.get('edit-textarea');

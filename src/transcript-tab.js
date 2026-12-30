@@ -91,6 +91,12 @@ export function isInTranscriptViewport(el, paneRect) {
   : (rect.top >= paneRect.top - 1 && rect.bottom <= paneRect.bottom + 1);
 }
 
+// Vertical fit decides eligibility; skip the browser scroll only when the control is also inside the pane sideways.
+function fitsPaneWidth(el, paneRect) {
+ const rect = el.getBoundingClientRect?.();
+ return !!rect && rect.left >= paneRect.left - 1 && rect.right <= paneRect.right + 1;
+}
+
 function isAfter(a, b) {
  return !!(b.compareDocumentPosition(a) & 4); // Node.DOCUMENT_POSITION_FOLLOWING
 }
@@ -160,7 +166,7 @@ export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
     if (!rect || rect.height < paneRect.height) return false;
    }
    event.preventDefault();
-   nextEligible.focus({preventScroll: inView});
+   nextEligible.focus({preventScroll: inView && fitsPaneWidth(nextEligible, paneRect)});
    return true;
   }
 
@@ -195,6 +201,6 @@ export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
 
  if (!desired || desired === nativeNext) return false;
  event.preventDefault();
- desired.focus({preventScroll: pane.contains(desired) && isInTranscriptViewport(desired, paneRect)});
+ desired.focus({preventScroll: pane.contains(desired) && isInTranscriptViewport(desired, paneRect) && fitsPaneWidth(desired, paneRect)});
  return true;
 }
