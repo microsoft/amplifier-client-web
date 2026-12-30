@@ -89,13 +89,13 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
      if(hasNativeViewIdentity())await flushViewStorage();
     },
     assertReady:assertAutoReady,
-    assertBeforeRetire:assertAutoReady,
+    assertBeforeRetire:()=>{
+     assertAutoReady();
+     if(automatic)markAttempted();
+    },
     assertBeforeReload:assertHardReady,
     retire:retireMcpAppsForReload,
-    reload:()=>{
-     if(automatic)markAttempted();
-     window.location.reload();
-    },
+    reload:()=>window.location.reload(),
    });
   }catch(e){
    if(!automatic||!e?.autoReloadDeferred)setError(e.message||'Your changes could not be saved. Try again when connected.');
@@ -105,9 +105,27 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
  };
  const reload=()=>runReload({automatic:false});
  const autoReloadRef=useRef(null);
+ // Track file pickers for the mount lifetime so a picker already open when
+ // a new build is discovered still blocks automatic reload.
+ useEffect(()=>{
+  const isFileInput=node=>node?.tagName==='INPUT'&&node?.type==='file';
+  const onCaptureClick=event=>{if(isFileInput(event.target)){filePickerOpen.current=true;autoReloadRef.current?.activity()}};
+  const onFileDone=event=>{if(isFileInput(event.target)){filePickerOpen.current=false;autoReloadRef.current?.activity()}};
+  const onWindowFocus=()=>{filePickerOpen.current=false;autoReloadRef.current?.refresh()};
+  document.addEventListener('click',onCaptureClick,true);
+  document.addEventListener('change',onFileDone,true);
+  document.addEventListener('cancel',onFileDone,true);
+  window.addEventListener('focus',onWindowFocus);
+  return()=>{
+   filePickerOpen.current=false;
+   document.removeEventListener('click',onCaptureClick,true);
+   document.removeEventListener('change',onFileDone,true);
+   document.removeEventListener('cancel',onFileDone,true);
+   window.removeEventListener('focus',onWindowFocus);
+  };
+ },[]);
  useEffect(()=>{
   if(!installed)return;
-  filePickerOpen.current=false;
   const controller=createAutoReload({
    onReload:(_target,controls)=>runReload({automatic:true,...controls}),
    isBlocked:isAutoBlocked,
@@ -116,27 +134,14 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
   controller.setTarget(installed);
   const onActivity=()=>controller.activity();
   const onRefresh=()=>controller.refresh();
-  const onFocus=()=>{filePickerOpen.current=false;controller.refresh()};
-  const isFileInput=node=>node?.tagName==='INPUT'&&node?.type==='file';
-  const onCaptureClick=event=>{if(isFileInput(event.target)){filePickerOpen.current=true;controller.activity()}};
-  const onFileDone=event=>{if(isFileInput(event.target)){filePickerOpen.current=false;controller.activity()}};
   const activityEvents=['pointerdown','keydown','wheel','touchstart','input'];
   for(const name of activityEvents)window.addEventListener(name,onActivity,{passive:true,capture:true});
-  document.addEventListener('click',onCaptureClick,true);
-  document.addEventListener('change',onFileDone,true);
-  document.addEventListener('cancel',onFileDone,true);
-  window.addEventListener('focus',onFocus);
   window.addEventListener('blur',onRefresh);
   document.addEventListener('visibilitychange',onRefresh);
   return()=>{
    controller.dispose();
    autoReloadRef.current=null;
-   filePickerOpen.current=false;
    for(const name of activityEvents)window.removeEventListener(name,onActivity,{capture:true});
-   document.removeEventListener('click',onCaptureClick,true);
-   document.removeEventListener('change',onFileDone,true);
-   document.removeEventListener('cancel',onFileDone,true);
-   window.removeEventListener('focus',onFocus);
    window.removeEventListener('blur',onRefresh);
    document.removeEventListener('visibilitychange',onRefresh);
   };

@@ -242,11 +242,40 @@ test('createAutoReload prevents infinite reload loops across reloads and disable
   await clock.advance(60_000);
   assert.equal(reloads,1);
  }finally{noStorageCtrl.dispose()}
+ // Readable storage whose setItem throws (e.g. quota exceeded) fails before MCP retirement and navigation.
+ let retires=0;
+ const removeMcp=registerMcpRetirement(()=>{retires++});
+ const writeFailCtrl=createAutoReload({
+  onReload:async(_target,{markAttempted})=>{
+   await reloadWhenSaved({
+    prepare:async()=>{},
+    assertBeforeRetire:()=>markAttempted(),
+    assertBeforeReload:()=>{},
+    retire:retireMcpAppsForReload,
+    reload:()=>{reloads++},
+   });
+  },
+  isFocused:()=>false,
+  isVisible:()=>true,
+  isEditing:()=>false,
+  hasSelection:()=>false,
+  hasOpenDialog:()=>false,
+  readAttempted:()=>({available:true,id:null}),
+  writeAttempted:()=>false,
+  now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
+  unfocusedDelayMs:10_000,idleDelayMs:60_000,
+ });
+ try{
+  writeFailCtrl.setTarget({id:'5555555555555555',version:'0.3.7'});
+  await clock.advance(10_000);
+  assert.equal(retires,0);
+  assert.equal(reloads,1);
+ }finally{writeFailCtrl.dispose();removeMcp()}
 });
 
-test('createAutoReload delays unfocused reload while user scrolls or has a file picker open',async()=>{
+test('createAutoReload delays unfocused reload while user scrolls or has a file picker already open at discovery',async()=>{
  const clock=createClock();
- let pickerOpen=false,reloads=0;
+ let pickerOpen=true,reloads=0;
  const ctrl=createAutoReload({
   onReload:async()=>{reloads++},
   isBlocked:()=>pickerOpen,
@@ -261,18 +290,18 @@ test('createAutoReload delays unfocused reload while user scrolls or has a file 
   unfocusedDelayMs:20_000,idleDelayMs:120_000,blockedRecheckMs:30_000,
  });
  try{
+  // File picker already open before the update target is discovered stays protected.
   ctrl.setTarget({id:'4444444444444444',version:'0.3.6'});
-  // Repeated activity on an unfocused window pushes out the 20s timer.
+  await clock.advance(55_000);
+  assert.equal(reloads,0);
+  // Closing picker plus unfocused scroll activity pushes out the 20s timer cleanly.
+  pickerOpen=false;
+  ctrl.activity();
   await clock.advance(15_000);
   ctrl.activity();
   await clock.advance(15_000);
   assert.equal(reloads,0);
-  // Open OS file picker keeps auto-reload blocked past the unfocused window.
-  pickerOpen=true;
-  await clock.advance(25_000);
-  assert.equal(reloads,0);
-  pickerOpen=false;
-  await clock.advance(30_000);
+  await clock.advance(5_000);
   assert.equal(reloads,1);
  }finally{ctrl.dispose()}
 });
