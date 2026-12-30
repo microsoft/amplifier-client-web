@@ -33,6 +33,7 @@ try{
   if(path==='/api/actions'){
    const body=request.postDataJSON();calls.push(body.action);
    if(body.action==='view.update'){state={...state,revision:state.revision+1,view:{...state.view,...body.args.patch}};return route.fulfill({json:{accepted:true,state:shell.state()}})}
+   if(body.action==='canvas.visibility'){state={...state,revision:state.revision+1,canvas:{...state.canvas,open:body.args.open}};return route.fulfill({json:{accepted:true,state:shell.state()}})}
    const result=body.action==='task.get'?{status:'available',task:null}:
     body.action==='assignment.read'?{assignment:null}:
     body.action==='assignment.tasks.list'?{assignmentId:null,tasks:[],members:[],version:'none'}:
@@ -48,9 +49,13 @@ try{
  await expect(page.locator('#amp-one')).toBeVisible({timeout:30000});
  for(const width of [1440,390]){
   await page.setViewportSize({width,height:1000});
-  const chat=page.getByRole('button',{name:'Chat',exact:true});
-  await chat.focus();await expect(chat).toBeFocused();await page.keyboard.press('Enter');
-  const advanced=page.getByRole('button',{name:'Advanced',exact:true});
+  if(!state.canvas.open){
+   const openCanvas=page.getByRole('button',{name:'Open canvas',exact:true});
+   await openCanvas.focus();await expect(openCanvas).toBeFocused();await page.keyboard.press('Enter');
+  }
+  const chatActions=page.locator('#workspace-canvas').getByRole('button',{name:'Chat actions',exact:true});
+  await chatActions.focus();await expect(chatActions).toBeFocused();await page.keyboard.press('Enter');
+  const advanced=page.getByRole('menuitem',{name:'Advanced',exact:true});
   await advanced.focus();await page.keyboard.press('Enter');
   const work=page.getByRole('button',{name:'Work & automation',exact:false});
   await work.focus();await page.keyboard.press('Enter');
@@ -61,13 +66,12 @@ try{
   await expect(page.getByLabel('Saved instructions',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Cancel',exact:true}).click();
   checkpoints.push({id:'work.visible-entry::'+width,kind:'full-client-synthetic-peer',width,
-   steps:['Chat','Advanced','Work & automation','Load saved task','Create schedule','Cancel'],
+   steps:['Open canvas','Chat actions','Advanced','Work & automation','Load saved task','Create schedule','Cancel'],
    result:'PASS',taskMutation:false,scheduleActivation:false,screenshot:`work-entry-${width}.png`});
   await page.screenshot({path:`${out}/work-entry-${width}.png`,mask:[page.locator('input,textarea,[data-private]')],animations:'disabled'});
   await page.getByRole('button',{name:'Close panel',exact:true}).click();
   // The client removes the panel some tens of milliseconds after the click, and
-  // the header is inert until then. A focus() on "Chat" in that time does nothing
-  // and reports no error, and Enter then reaches "Close panel" a second time.
+  // the header is inert until then. Wait for the dialog to unmount before proceeding.
   await expect(page.getByRole('dialog',{name:'Work & automation',exact:true})).toHaveCount(0);
  }
  assert.deepEqual(errors,[]);

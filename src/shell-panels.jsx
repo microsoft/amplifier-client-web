@@ -11,7 +11,7 @@ export {ChatRename} from './shell/navigation-components';
 import {CanvasTabs,BrowserAddress,chatArtifacts} from './canvas-library';
 import {activeCanvasFilePath,canvasDocumentIdentities,canvasFileIdentity} from './canvas-navigation.js';
 import {useCanvasNavigation} from './canvas-navigation.jsx';
-import {SavedFileDownload} from './artifact-file-details';
+import {SavedFileDownload,downloadSavedArtifact} from './artifact-file-details';
 import {ConversationUsage} from './conversation-usage.jsx';
 import {CapacityControls} from './capacity';
 import {useComposerPopover} from './composer-popover';
@@ -105,6 +105,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  const contentRef=useRef(null),readerRef=useRef(null),inspectorRef=useRef(null),controlsInvoker=useRef(null),controlsFocus=useRef(null),controlsRestore=useRef(null);
  const submitClick=useRef(null),fileOpenIntent=useRef(null),documentFocus=useRef(null),[,commitFileFocus]=useState(0);
  const [detailsOverlay,setDetailsOverlay]=useState(true);
+ const [compactActions,setCompactActions]=useState(false);
  const [overviewDraft,setOverviewDraft]=useCanvasOverviewState(state),overviewState={...state,view:{...view,canvasDraft:overviewDraft}};
  const sectionChange=next=>setOverviewDraft({sections:next.sections});
  const artifacts=chatArtifacts(state),hasContent=!!state.canvasWorkspace?.views?.length&&!canvas.placeholder;
@@ -112,7 +113,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  const [usageReloadKey,setUsageReloadKey]=useState(0);
  const [addMenuOpen,setAddMenuOpen]=useState(false),[moreMenuOpen,setMoreMenuOpen]=useState(false);
  const [headerCopied,setHeaderCopied]=useState(false),[pathCopied,setPathCopied]=useState(false),[reloading,setReloading]=useState(false),[headerNotice,setHeaderNotice]=useState('');
- const addWrap=useRef(null),moreWrap=useRef(null),copyTimer=useRef(null),pathTimer=useRef(null),reloadPending=useRef(false),popoverNodes=useRef(new Set());
+ const addWrap=useRef(null),moreWrap=useRef(null),copyTimer=useRef(null),pathTimer=useRef(null),reloadPending=useRef(false),downloadAbort=useRef(null),popoverNodes=useRef(new Set());
  const registerPopover=useCallback(node=>{
   if(!node)return;
   popoverNodes.current.add(node);
@@ -132,7 +133,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  useOutsideDismiss(moreMenuOpen,moreWrap,reason=>closeMoreMenu(reason!=='outside'),morePanelRef);
  useEffect(()=>{if(addPopoverReady)focusFirstCanvasPopoverItem(addPanelRef.current)},[addPopoverReady]);
  useEffect(()=>{if(morePopoverReady)focusFirstCanvasPopoverItem(morePanelRef.current)},[morePopoverReady]);
- useEffect(()=>()=>{clearTimeout(copyTimer.current);clearTimeout(pathTimer.current)},[]);
+ useEffect(()=>()=>{clearTimeout(copyTimer.current);clearTimeout(pathTimer.current);downloadAbort.current?.abort()},[]);
  useEffect(()=>{setAddMenuOpen(false);setMoreMenuOpen(false);setHeaderCopied(false);setPathCopied(false);setHeaderNotice('')},[state.selectedSessionId,canvas.id,usageView]);
  useEffect(()=>{
   if(!canvas.open&&panel.current?.contains(document.activeElement))document.querySelector('.a-canvas-toggle')?.focus({preventScroll:true});
@@ -141,6 +142,17 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  if(canvas.open)mounted.current=true;
  const focused=!suppressed&&!!state.selectedSessionId&&!!canvas.open&&!!view.canvasFocused,controls=!!view.canvasControlsExpanded;
  const resourceView=state.canvasWorkspace?.views?.find(item=>item.viewId==='primary');
+ const activeCanvasDocKey=hasContent&&canvas.id
+  ?JSON.stringify([canvas.id,canvas.selectedVersion??canvas.revision??canvas.latestVersion??null,canvas.kind||'',resourceView?.resourceRevision??null,resourceView?.generation??null])
+  :null;
+ const prevUsageDoc=useRef({sessionId:state.selectedSessionId,key:activeCanvasDocKey});
+ useEffect(()=>{
+  const prev=prevUsageDoc.current;
+  prevUsageDoc.current={sessionId:state.selectedSessionId,key:activeCanvasDocKey};
+  if(usageView&&activeCanvasDocKey&&prev.sessionId===state.selectedSessionId&&activeCanvasDocKey!==prev.key){
+   patch(actRef.current,{canvasDraft:{...draft,usageView:false,library:false}});
+  }
+ },[state.selectedSessionId,activeCanvasDocKey,usageView]);
  const changeDraft=value=>patch(act,{canvasDraft:{...draft,...value},...((value.open||value.browser)?{canvasControlsExpanded:true}:{})});
  const overview=showingOverview(state);
  const workspacePath=(state.workspaces||[]).find(row=>row.id===state.selectedWorkspaceId)?.path||'';
@@ -197,18 +209,30 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  };
  useLayoutEffect(()=>{
   const node=contentRef.current;if(!node||!visible)return;
+  const mql=typeof window!=='undefined'&&typeof window.matchMedia==='function'?window.matchMedia('(pointer: coarse)'):null;
   const measure=()=>{
-   const narrow=(panel.current||node).getBoundingClientRect().width<720;
+   const width=(panel.current||node).getBoundingClientRect().width;
+   const narrow=width<720;
    if(narrow&&readerRef.current?.contains(document.activeElement)){controlsInvoker.current=document.activeElement;controlsFocus.current='close'}
    setDetailsOverlay(narrow);
+   setCompactActions(width>0&&(width<=400||(!!mql?.matches&&navigation.mode==='compact')));
   };
-  measure();const observer=new ResizeObserver(measure);observer.observe(node);return()=>observer.disconnect();
- },[visible]);
+  measure();
+  const observer=new ResizeObserver(measure);observer.observe(panel.current||node);
+  mql?.addEventListener?.('change',measure);
+  return()=>{observer.disconnect();mql?.removeEventListener?.('change',measure)};
+ },[visible,navigation.mode]);
  useEffect(()=>{
   const supersede=()=>{controlsFocus.current=null;controlsRestore.current=null};
   document.addEventListener('keydown',supersede,true);document.addEventListener('pointerdown',supersede,true);
   return()=>{document.removeEventListener('keydown',supersede,true);document.removeEventListener('pointerdown',supersede,true)};
  },[]);
+ const inspectorSelector=target=>target==='file'?'#canvas-file-path':target==='browser'?'#canvas-browser-url':target==='version'?'[aria-label="Artifact version"]':'[aria-label="Close canvas details"]';
+ const focusInspector=target=>{
+  const el=inspectorRef.current?.querySelector(inspectorSelector(target))||inspectorRef.current?.querySelector('[aria-label="Close canvas details"]');
+  el?.focus?.({preventScroll:true});
+  return !!el;
+ };
  const restoreControlsFocus=()=>{
   const target=controlsInvoker.current;
   if(target?.isConnected&&target.getClientRects().length&&!target.closest('[inert],[hidden]'))target.focus({preventScroll:true});
@@ -219,10 +243,18 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
   controlsRestore.current=inspectorRef.current?.contains(document.activeElement)?state.selectedSessionId:null;
   return patch(act,{canvasControlsExpanded:false});
  };
- const openControls=(target='close')=>{
-  controlsInvoker.current=document.activeElement;
-  if(controls){inspectorRef.current?.querySelector(target==='version'?'[aria-label="Artifact version"]':'[aria-label="Close canvas details"]')?.focus({preventScroll:true});return}
+ const openControls=(target='close',invoker=null)=>{
+  controlsInvoker.current=invoker||document.activeElement;
+  if(controls){focusInspector(target);return}
   controlsFocus.current=target;return patch(act,{canvasControlsExpanded:true});
+ };
+ const openInspectorForm=(target,draftPatch,invoker=null)=>{
+  controlsInvoker.current=invoker||document.activeElement;
+  controlsFocus.current=target;
+  const alreadyVisible=controls&&(target==='file'?!!draft.open:target==='browser'?!!draft.browser:true);
+  const req=changeDraft(draftPatch);
+  if(alreadyVisible)focusInspector(target);
+  return req;
  };
  useLayoutEffect(()=>{
   if(!visible||!controls){
@@ -230,12 +262,15 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
    if(visible&&controlsRestore.current===state.selectedSessionId)restoreControlsFocus();
    controlsRestore.current=null;return;
   }
-  const target=controlsFocus.current;controlsFocus.current=null;
+  const target=controlsFocus.current;
+  if(target==='file'&&!draft.open)return;
+  if(target==='browser'&&!draft.browser)return;
+  controlsFocus.current=null;
   if(target||covered&&readerRef.current?.contains(document.activeElement)){
    if(!target)controlsInvoker.current=document.activeElement;
-   inspectorRef.current?.querySelector(target==='version'?'[aria-label="Artifact version"]':'[aria-label="Close canvas details"]')?.focus({preventScroll:true});
+   focusInspector(target||'close');
   }
- },[controls,covered,visible,state.selectedSessionId]);
+ },[controls,covered,visible,state.selectedSessionId,draft.open,draft.browser]);
  useEffect(()=>{controlsInvoker.current=null;controlsFocus.current=null;controlsRestore.current=null},[state.selectedSessionId]);
  useCanvasReading(overviewRef,state.selectedSessionId,'overview',!!canvas.open&&overview&&!suppressed);
  useModalFocus(panel,focused,()=>controls?closeControls():patch(actRef.current,{canvasFocused:false}),'#canvas-toggle',()=>[addPanelRef.current,morePanelRef.current,...popoverNodes.current]);
@@ -321,9 +356,6 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
     const res=await dispatch('canvas.views.command',{...target,action:'canvas.copy',args:{id:canvas.id}});
     if(res?.accepted===true){
      copied=true;
-    }else if(typeof canvas.content==='string'){
-     const written=await writeClipboardText(canvas.content);
-     copied=written!==false;
     }else{
      throw Error(res?.error?.message||res?.error||'Could not copy Canvas content.');
     }
@@ -367,6 +399,17 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
   }catch(err){setHeaderNotice(err?.message||'Could not download this artifact.')}
  };
 
+ const handleSavedDownload=async()=>{
+  if(!canvas.id)return;
+  downloadAbort.current?.abort();
+  const controller=new AbortController();downloadAbort.current=controller;
+  setHeaderNotice('');
+  try{
+   await downloadSavedArtifact({id:canvas.id,version:canvas.selectedVersion??canvas.revision??canvas.latestVersion,sessionId:canvas.sessionId},dispatch,{signal:controller.signal});
+  }catch(err){if(err?.name!=='AbortError')setHeaderNotice(err?.message||'The saved file could not be downloaded.')}
+  finally{if(downloadAbort.current===controller)downloadAbort.current=null}
+ };
+
  const handleCopyPath=async()=>{
   if(!activeFile?.fullPath)return;
   clearTimeout(pathTimer.current);setHeaderNotice('');
@@ -386,7 +429,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
   if(!resourceView)return;
   const executable=['html','babylon'].includes(canvas.kind)&&!canvas.app;
   if(executable&&(version??resourceView.latestVersion)!==resourceView.runningVersion){
-   openControls('version');
+   openControls('version',moreWrap.current?.querySelector('button'));
    return;
   }
   dispatch('canvas.select',{id:resourceView.resourceId,...(version!=null?{version}:{})}).catch(()=>{});
@@ -394,7 +437,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
 
  const latestEvent=canvas.events?.at(-1);
  const activeViewTitle=usageView?'Usage & budget':settings?'Settings':'';
- return <CanvasModalAllowedContext.Provider value={registerPopover}><CanvasVersionLoadProvider view={resourceView}><CanvasPrimaryActionsHost.Provider value={actionsHost}><CanvasControlsHost.Provider value={controlsHost}><aside ref={panel} id="workspace-canvas" className="a-canvas-panel" hidden={suppressed||!canvas.open||!state.selectedSessionId} inert={suppressed||!canvas.open||!state.selectedSessionId} aria-hidden={suppressed||!canvas.open||!state.selectedSessionId||undefined} data-part="canvas" data-navigation={navigation.mode} data-navigation-preference={navigation.preference} data-mode={overview?'overview':usageView?'usage':'artifact'} data-focused={focused} data-controls={controls} data-pinned={!!view.canvasControlsPinned} aria-label="Canvas" role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-owns={focused?'canvas-toggle':undefined} onKeyDown={event=>{
+ return <CanvasModalAllowedContext.Provider value={registerPopover}><CanvasVersionLoadProvider view={resourceView}><CanvasPrimaryActionsHost.Provider value={actionsHost}><CanvasControlsHost.Provider value={controlsHost}><aside ref={panel} id="workspace-canvas" className="a-canvas-panel" hidden={suppressed||!canvas.open||!state.selectedSessionId} inert={suppressed||!canvas.open||!state.selectedSessionId} aria-hidden={suppressed||!canvas.open||!state.selectedSessionId||undefined} data-part="canvas" data-navigation={navigation.mode} data-navigation-preference={navigation.preference} data-compact-actions={compactActions?'true':'false'} data-mode={overview?'overview':usageView?'usage':'artifact'} data-focused={focused} data-controls={controls} data-pinned={!!view.canvasControlsPinned} aria-label="Canvas" role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-owns={focused?'canvas-toggle':undefined} onKeyDown={event=>{
   if(event.key==='Escape'&&(addMenuOpen||moreMenuOpen)){event.preventDefault();if(addMenuOpen)closeAddMenu(true);if(moreMenuOpen)closeMoreMenu(true);return}
   if(controls&&event.key==='Escape'&&!event.defaultPrevented&&!event.target.closest('dialog[open]')){event.preventDefault();closeControls()}
  }}>
@@ -403,7 +446,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
   <div className="a-canvas-chrome">
    {/* Single unified 42px flat header row — identical icon-only order in BOTH Sidebar and Focus */}
    <header className="a-canvas-head" data-part="canvas-header">
-    <CanvasTabs state={state} act={act} dispatch={dispatch} overview={overview} activeViewTitle={activeViewTitle} compact={navigation.mode==='compact'} documentFocusRef={documentFocus} onInteraction={navigation.interaction} onOverview={openOverview} onDocumentSelected={()=>{if(draft.usageView)changeDraft({usageView:false})}}/>
+    <CanvasTabs state={state} act={act} dispatch={dispatch} overview={overview} activeViewTitle={activeViewTitle} compact={navigation.mode==='compact'} hideCloseCurrent={compactActions} documentFocusRef={documentFocus} onInteraction={navigation.interaction} onOverview={openOverview} onDocumentSelected={()=>{if(draft.usageView)changeDraft({usageView:false})}}/>
     <div className="a-canvas-head-right" data-canvas-popover-open={(addMenuOpen||moreMenuOpen)?'true':undefined}>
      <div ref={setActionsHost} className="a-canvas-primary-actions"/>
      {/* 3. Plus (+) dropdown: Open workspace file / Open website URL */}
@@ -411,30 +454,50 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
       <button type="button" className="a-icon" aria-label="Open file or website in Canvas" title="Open file or website in Canvas" aria-haspopup="menu" aria-expanded={addMenuOpen} onClick={()=>{setMoreMenuOpen(false);setAddMenuOpen(v=>!v)}}><Plus aria-hidden="true"/></button>
       {addMenuOpen&&renderAddPopover(<div ref={addPanelRef} className="a-canvas-popover a-canvas-menu-popover" style={addStyle} role="menu" aria-label="Open in Canvas" onKeyDown={event=>handleCanvasMenuKeyDown(event,addPanelRef.current,closeAddMenu)}>
        <div className="a-canvas-popover-group">Open in Canvas</div>
-       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setAddMenuOpen(false);changeDraft({open:true,browser:false})}}>
+       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setAddMenuOpen(false);openInspectorForm('file',{open:true,browser:false},addWrap.current?.querySelector('button'))}}>
         <FolderOpen aria-hidden="true"/>
         <span className="a-canvas-popover-row-main"><strong>Open workspace file…</strong><small>Preview any file from this workspace</small></span>
        </button>
-       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setAddMenuOpen(false);changeDraft({browser:true,open:false})}}>
+       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setAddMenuOpen(false);openInspectorForm('browser',{browser:true,open:false},addWrap.current?.querySelector('button'))}}>
         <Globe aria-hidden="true"/>
         <span className="a-canvas-popover-row-main"><strong>Open website URL…</strong><small>Load a local dev preview or web page</small></span>
        </button>
       </div>)}
      </div>
      {/* 4. Reload */}
-     {canReload&&<button type="button" className="a-icon a-canvas-reload" aria-label="Reload canvas preview" aria-keyshortcuts={reloadKeyShortcut} title={reloadLabel} data-tooltip={reloadLabel} data-action="canvas.view" data-canvas-reload="true" aria-disabled={reloading||undefined} onClick={handleReload}><RotateCw aria-hidden="true"/></button>}
+     {!compactActions&&canReload&&<button type="button" className="a-icon a-canvas-reload" aria-label="Reload canvas preview" aria-keyshortcuts={reloadKeyShortcut} title={reloadLabel} data-tooltip={reloadLabel} data-action="canvas.view" data-canvas-reload="true" aria-disabled={reloading||undefined} onClick={handleReload}><RotateCw aria-hidden="true"/></button>}
      {/* 5. Single flat Preview / Source toggle */}
-     {canToggleSource&&<button type="button" className="a-icon a-canvas-source-toggle" aria-label={sourceMode?'Show preview':'View source'} aria-pressed={sourceMode} title={sourceMode?'Show preview':'View source'} data-action="canvas.view" onClick={handleToggleSource}>{sourceMode?<Eye aria-hidden="true"/>:<Code aria-hidden="true"/>}</button>}
+     {!compactActions&&canToggleSource&&<button type="button" className="a-icon a-canvas-source-toggle" aria-label={sourceMode?'Show preview':'View source'} aria-pressed={sourceMode} title={sourceMode?'Show preview':'View source'} data-action="canvas.view" onClick={handleToggleSource}>{sourceMode?<Eye aria-hidden="true"/>:<Code aria-hidden="true"/>}</button>}
      {/* 6. Copy active Canvas content/source */}
-     {canCopy&&<button type="button" className="a-icon a-canvas-copy" aria-label={headerCopied?'Copied':'Copy canvas content'} title={headerCopied?'Copied':'Copy content'} data-action="canvas.copy" onClick={handleCopy}>{headerCopied?<Check aria-hidden="true"/>:<Copy aria-hidden="true"/>}</button>}
+     {!compactActions&&canCopy&&<button type="button" className="a-icon a-canvas-copy" aria-label={headerCopied?'Copied':'Copy canvas content'} title={headerCopied?'Copied':'Copy content'} data-action="canvas.copy" onClick={handleCopy}>{headerCopied?<Check aria-hidden="true"/>:<Copy aria-hidden="true"/>}</button>}
      {/* 7. Download active Canvas artifact */}
-     {canDownload&&(usesDirectDownload
+     {!compactActions&&canDownload&&(usesDirectDownload
       ?<button type="button" className="a-icon a-canvas-download" aria-label="Download canvas artifact" title="Download" data-action="canvas.download" onClick={handleDirectDownload}><Download aria-hidden="true"/></button>
       :<SavedFileDownload target={{id:canvas.id,version:canvas.selectedVersion??canvas.revision??canvas.latestVersion,sessionId:canvas.sessionId}} dispatch={dispatch} label="Download canvas source" compact detailsFeedback/>)}
      {/* 8. More (...) dropdown */}
      <div className="a-canvas-popover-anchor" ref={moreWrap}>
       <button type="button" className="a-icon" aria-label="More canvas options" title="More canvas options" aria-haspopup="menu" aria-expanded={moreMenuOpen} onClick={()=>{setAddMenuOpen(false);setMoreMenuOpen(v=>!v)}}><MoreHorizontal aria-hidden="true"/></button>
       {moreMenuOpen&&renderMorePopover(<div ref={morePanelRef} className="a-canvas-popover a-canvas-menu-popover" style={moreStyle} role="menu" aria-label="More canvas options" onKeyDown={event=>handleCanvasMenuKeyDown(event,morePanelRef.current,closeMoreMenu)}>
+       {compactActions&&(canReload||canToggleSource||canCopy||canDownload)&&<>
+        <div className="a-canvas-popover-group">Document actions</div>
+        {canReload&&<button type="button" className="a-canvas-popover-row" role="menuitem" data-action="canvas.view" data-canvas-reload="true" aria-disabled={reloading||undefined} onClick={()=>{setMoreMenuOpen(false);handleReload()}}>
+         <RotateCw aria-hidden="true"/>
+         <span className="a-canvas-popover-row-main"><strong>Reload</strong></span>
+        </button>}
+        {canToggleSource&&<button type="button" className="a-canvas-popover-row" role="menuitem" data-action="canvas.view" onClick={()=>{setMoreMenuOpen(false);handleToggleSource()}}>
+         {sourceMode?<Eye aria-hidden="true"/>:<Code aria-hidden="true"/>}
+         <span className="a-canvas-popover-row-main"><strong>{sourceMode?'Show preview':'View source'}</strong></span>
+        </button>}
+        {canCopy&&<button type="button" className="a-canvas-popover-row" role="menuitem" data-action="canvas.copy" onClick={()=>{setMoreMenuOpen(false);handleCopy()}}>
+         {headerCopied?<Check aria-hidden="true"/>:<Copy aria-hidden="true"/>}
+         <span className="a-canvas-popover-row-main"><strong>{headerCopied?'Copied':'Copy content'}</strong></span>
+        </button>}
+        {canDownload&&<button type="button" className="a-canvas-popover-row" role="menuitem" data-action="canvas.download" onClick={()=>{setMoreMenuOpen(false);usesDirectDownload?handleDirectDownload():handleSavedDownload()}}>
+         <Download aria-hidden="true"/>
+         <span className="a-canvas-popover-row-main"><strong>Download</strong></span>
+        </button>}
+        <div className="a-canvas-popover-hr"/>
+       </>}
        {activeDocument&&resourceView?.versions?.length>0&&<>
         <div className="a-canvas-popover-group">Version · {canvasVersionLabel(resourceView,canvas.kind)}</div>
         <button type="button" className={`a-canvas-popover-row ${resourceView.selectedVersion==null?'is-selected':''}`} role="menuitemradio" aria-checked={resourceView.selectedVersion==null} onClick={()=>selectVersion(null)}>
@@ -459,7 +522,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
         <ExternalLink aria-hidden="true"/>
         <span className="a-canvas-popover-row-main"><strong>Open external</strong><small>{canvas.url}</small></span>
        </a>}
-       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setMoreMenuOpen(false);controls?closeControls():openControls()}}>
+       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setMoreMenuOpen(false);controls?closeControls():openControls('close',moreWrap.current?.querySelector('button'))}}>
         <Info aria-hidden="true"/>
         <span className="a-canvas-popover-row-main"><strong>Document details &amp; metadata</strong></span>
        </button>

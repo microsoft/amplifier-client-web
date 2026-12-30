@@ -61,6 +61,7 @@ const makeState=(scheme='light',kind='html',dirty=false,reload=0,concealed=false
 });
 
 function CanvasReloadFixture(){
+ const initialCanvasWidth=Number(new URLSearchParams(location.search).get('canvasWidth'))||0;
  const [state,setState]=useState(()=>makeState('light','html',false,0,false));
  const callsRef=useRef([]);
  window.__canvasReloadCalls=callsRef.current;
@@ -103,19 +104,23 @@ function CanvasReloadFixture(){
  return (
   <div id="amp-one" className="a-chat-shell a-approachable-shell" data-theme-scheme={state.scheme} style={{
    colorScheme:state.scheme,
-   width:'1200px',
+   width:initialCanvasWidth?`${initialCanvasWidth}px`:'1200px',
    height:'760px',
    padding:0,
-   display:'grid',
-   gridTemplateColumns:'380px 1fr',
+   display:initialCanvasWidth?'flex':'grid',
+   gridTemplateColumns:initialCanvasWidth?undefined:'380px 1fr',
    background:'var(--a-soft)',
    color:'var(--a-ink)',
   }}>
-   <aside aria-label="Chat pane" style={{padding:'16px',borderRight:'1px solid var(--border, #d0cedb)',display:'flex',flexDirection:'column',gap:'12px'}}>
+   {!initialCanvasWidth&&<aside aria-label="Chat pane" style={{padding:'16px',borderRight:'1px solid var(--border, #d0cedb)',display:'flex',flexDirection:'column',gap:'12px'}}>
     <label htmlFor="chat-composer">Chat composer</label>
     <textarea id="chat-composer" placeholder="Focus outside Canvas" rows={4} defaultValue="Draft outside Canvas"/>
-   </aside>
-   <AgentCanvas state={state} act={dispatch} dispatch={dispatch}/>
+   </aside>}
+   {initialCanvasWidth
+    ?<main className="a-layout" data-pane-layout="" style={{'--canvas-width':`${initialCanvasWidth}px`,width:`${initialCanvasWidth}px`,height:'100%',position:'relative',display:'flex'}}>
+      <AgentCanvas state={state} act={dispatch} dispatch={dispatch}/>
+     </main>
+    :<AgentCanvas state={state} act={dispatch} dispatch={dispatch}/>}
   </div>
  );
 }

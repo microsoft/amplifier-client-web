@@ -14,6 +14,21 @@ async function inspect(target,dispatch){
 
 // A saved-version download is not a renderer lease. Fetching as bytes also makes
 // an HTTP refusal visible instead of navigating to an error page (or HTML).
+export async function downloadSavedArtifact(target,dispatch,{signal}={}){
+ const value=await inspect(target,dispatch);
+ if(signal?.aborted)return false;
+ if(!value.download)throw Error('This saved artifact has no downloadable file.');
+ const response=await fetch(clientUrl(value.download.url),{credentials:'same-origin',signal,redirect:'error'});
+ if(!response.ok)throw Error(`The saved file could not be downloaded (${response.status}).`);
+ // Require the guarded attachment response; never save an authentication page.
+ if(!response.headers.get('Content-Disposition')?.startsWith('attachment;'))throw Error('The server did not return a saved file.');
+ const blob=await response.blob();
+ if(signal?.aborted)return false;
+ const url=URL.createObjectURL(blob),link=document.createElement('a');
+ link.href=url;link.download=value.download.filename;link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+ return true;
+}
 export function SavedFileDownload({target,dispatch,label='Download saved file',compact=false,detailsFeedback=false}){
  return <DownloadControl key={identityOf(target)} {...{target,dispatch,label,compact,detailsFeedback}}/>;
 }
@@ -24,18 +39,8 @@ function DownloadControl({target,dispatch,label,compact,detailsFeedback}){
   if(pending.current)return;
   const controller=new AbortController();pending.current=controller;setBusy(true);setFailed(false);setStatus('Preparing download…');
   try{
-   const value=await inspect(target,dispatch);
-   if(!mounted.current)return;
-   if(!value.download)throw Error('This saved artifact has no downloadable file.');
-   const response=await fetch(clientUrl(value.download.url),{credentials:'same-origin',signal:controller.signal,redirect:'error'});
-   if(!response.ok)throw Error(`The saved file could not be downloaded (${response.status}).`);
-   // Require the guarded attachment response; never save an authentication page.
-   if(!response.headers.get('Content-Disposition')?.startsWith('attachment;'))throw Error('The server did not return a saved file.');
-   const blob=await response.blob();
-   if(!mounted.current||controller.signal.aborted)return;
-   const url=URL.createObjectURL(blob),link=document.createElement('a');
-   link.href=url;link.download=value.download.filename;link.click();
-   setTimeout(()=>URL.revokeObjectURL(url),1000);
+   const saved=await downloadSavedArtifact(target,dispatch,{signal:controller.signal});
+   if(!mounted.current||!saved)return;
    setStatus('Download started. Check your browser’s downloads.');
   }catch(error){if(mounted.current){setFailed(true);setStatus(error.message||'The saved file could not be downloaded.')}}
   finally{pending.current=null;if(mounted.current)setBusy(false)}

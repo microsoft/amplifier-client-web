@@ -321,6 +321,79 @@ try{
   results.cases.push({name:`a11y_${scheme}_mode`,pass:true,contrastRatio:ratio?Number(ratio.toFixed(2)):null,withinPanel:a11y.withinPanel,rect:a11y.rect});
  }
 
+ // Case 8: Coarse-pointer / narrow compact Canvas header at 340px and 390px
+ // Secondary actions fold into More (...) leaving 5 crisp non-overlapping >=44px touch buttons
+ for(const width of [340,390]){
+  const touchContext=await browser.newContext({viewport:{width,height:800},hasTouch:true,isMobile:true});
+  try{
+   const touchPage=await touchContext.newPage();
+   touchPage.on('console',msg=>{if(msg.type()==='error')results.consoleErrors.push(msg.text())});
+   touchPage.on('pageerror',err=>results.pageErrors.push(String(err)));
+   await touchPage.goto(`${baseUrl}/tests/canvas-reload-fixture.html?canvasWidth=${width}`,{waitUntil:'networkidle'});
+   await touchPage.waitForSelector('#workspace-canvas[data-compact-actions="true"]');
+   const headerReport=await touchPage.evaluate(()=>{
+    const coarse=window.matchMedia('(pointer: coarse)').matches;
+    const panel=document.querySelector('#workspace-canvas');
+    const head=panel.querySelector('.a-canvas-head');
+    const headRect=head.getBoundingClientRect();
+    const visibleButtons=[...head.querySelectorAll('button')].filter(btn=>{
+     const r=btn.getBoundingClientRect();
+     return r.width>0&&r.height>0&&!btn.closest('[hidden]');
+    }).map(btn=>{
+     const r=btn.getBoundingClientRect();
+     const cx=r.left+r.width/2,cy=r.top+r.height/2;
+     const hit=document.elementFromPoint(cx,cy);
+     return {
+      label:btn.getAttribute('aria-label')||btn.textContent.trim(),
+      left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
+      cx,cy,
+      hitSelf:!!hit&&btn.contains(hit),
+      hitDesc:hit?`${hit.tagName}.${hit.className}`:null,
+     };
+    });
+    return {
+     coarse,
+     navigation:panel.getAttribute('data-navigation'),
+     compactActions:panel.getAttribute('data-compact-actions'),
+     headRect:{left:headRect.left,right:headRect.right,width:headRect.width,height:headRect.height},
+     overflowX:head.scrollWidth>head.clientWidth+1,
+     visibleButtons,
+    };
+   });
+   assert.equal(headerReport.coarse,true,`Expected (pointer: coarse) match at ${width}px`);
+   assert.equal(headerReport.navigation,'compact',`Expected compact navigation at ${width}px`);
+   assert.equal(headerReport.compactActions,'true',`Expected compact actions folded at ${width}px`);
+   assert.equal(headerReport.overflowX,false,`Canvas header must not overflow horizontally at ${width}px`);
+   assert.deepEqual(
+    headerReport.visibleButtons.map(b=>b.label),
+    ['Chat overview','Open documents, 1 open, HTML Preview','Open file or website in Canvas','More canvas options','Focus canvas'],
+    `Expected exactly 5 touch controls at ${width}px, got ${JSON.stringify(headerReport.visibleButtons)}`,
+   );
+   for(let i=0;i<headerReport.visibleButtons.length;i++){
+    const b=headerReport.visibleButtons[i];
+    assert.ok(b.width>=43.5&&b.height>=43.5,`Control "${b.label}" must be >=44px touch target at ${width}px: ${JSON.stringify(b)}`);
+    assert.ok(b.left>=headerReport.headRect.left-0.5&&b.right<=headerReport.headRect.right+0.5,`Control "${b.label}" must stay inside header at ${width}px: ${JSON.stringify(b)} vs ${JSON.stringify(headerReport.headRect)}`);
+    assert.equal(b.hitSelf,true,`Center hit test for "${b.label}" must hit itself at ${width}px (got ${b.hitDesc})`);
+    if(i>0){
+     const prev=headerReport.visibleButtons[i-1];
+     assert.ok(prev.right<=b.left+0.5,`Zero overlap between "${prev.label}" (right=${prev.right}) and "${b.label}" (left=${b.left}) at ${width}px`);
+    }
+   }
+   // Tap center of More (...) button and confirm folded secondary actions appear
+   const moreBtnInfo=headerReport.visibleButtons.find(b=>b.label==='More canvas options');
+   await touchPage.touchscreen.tap(moreBtnInfo.cx,moreBtnInfo.cy);
+   await touchPage.waitForSelector('[role="menu"][aria-label="More canvas options"]');
+   const menuItems=await touchPage.locator('[role="menu"][aria-label="More canvas options"] [role="menuitem"]').allTextContents();
+   assert.ok(menuItems.some(t=>t.includes('Reload')),`Folded Reload must appear in More menu at ${width}px: ${JSON.stringify(menuItems)}`);
+   assert.ok(menuItems.some(t=>t.includes('View source')),`Folded View source must appear in More menu at ${width}px: ${JSON.stringify(menuItems)}`);
+   assert.ok(menuItems.some(t=>t.includes('Copy content')),`Folded Copy content must appear in More menu at ${width}px: ${JSON.stringify(menuItems)}`);
+   assert.ok(menuItems.some(t=>t.includes('Download')),`Folded Download must appear in More menu at ${width}px: ${JSON.stringify(menuItems)}`);
+   results.cases.push({name:`coarse_pointer_compact_header_${width}px`,pass:true,buttonCount:headerReport.visibleButtons.length,buttons:headerReport.visibleButtons.map(b=>({label:b.label,width:Math.round(b.width),height:Math.round(b.height)}))});
+  }finally{
+   await touchContext.close();
+  }
+ }
+
  assert.deepEqual(results.pageErrors,[],'Unexpected page errors during Canvas reload browser check');
  assert.deepEqual(results.consoleErrors,[],'Unexpected console errors during Canvas reload browser check');
  if(outDir){

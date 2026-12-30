@@ -37,7 +37,8 @@
 #amp-one .a-canvas-tab-scroll{display:flex;align-items:center;flex:none}
 #amp-one .a-canvas-tab-scroll[data-overflow=false]{display:none}
 #amp-one .a-canvas-docs-anchor,#amp-one .a-canvas-popover-anchor{position:relative;display:inline-flex;align-items:center;min-width:0}
-#amp-one .a-canvas-panel[data-navigation=compact] .a-canvas-docs-anchor{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden}
+#amp-one .a-canvas-panel[data-navigation=compact] .a-canvas-docs-anchor{flex:1 1 auto;min-width:0;max-width:100%;overflow:hidden}
+#amp-one .a-canvas-panel[data-navigation=compact] .a-open-documents{flex:1 1 auto;min-width:0;max-width:100%;justify-content:flex-start}
 #amp-one .a-canvas-close-current{flex:0 0 auto;flex-shrink:0}
 #amp-one .a-open-documents{flex:0 1 auto;display:inline-flex;align-items:center;gap:5px;height:30px;min-height:30px;padding:0 7px;border:0;border-radius:var(--a-control-radius,7px);background:transparent;color:var(--a-ink);font-size:12.5px;font-weight:600;white-space:nowrap;min-width:0;max-width:100%}
 #amp-one .a-open-documents:hover{background:color-mix(in srgb,var(--a-ink) 6%,transparent)}
@@ -207,10 +208,15 @@
  #amp-one.a-chat-shell .a-canvas-panel[data-focused=true] .a-canvas-head{height:48px;min-height:48px}
  #amp-one .a-canvas-head-left,
  #amp-one .a-canvas-navigation{height:44px}
+ #amp-one .a-canvas-panel .a-canvas-head button,
  #amp-one.a-approachable-shell .a-canvas-panel .a-canvas-head button,
  #amp-one.a-chat-shell .a-canvas-panel .a-canvas-head .a-icon,
+ #amp-one .a-canvas-panel .a-chat-overview-trigger,
  #amp-one.a-approachable-shell .a-canvas-panel .a-chat-overview-trigger{min-height:44px;min-width:44px;height:44px}
+ #amp-one .a-canvas-panel .a-canvas-head .a-icon,
  #amp-one.a-approachable-shell .a-canvas-panel .a-canvas-head .a-icon,
+ #amp-one .a-canvas-panel .a-chat-overview-trigger,
  #amp-one.a-approachable-shell .a-canvas-panel .a-chat-overview-trigger{width:44px}
+ #amp-one .a-canvas-panel[data-navigation=tabs] .a-canvas-navigation,
  #amp-one.a-approachable-shell .a-canvas-panel[data-navigation=tabs] .a-canvas-navigation{min-width:44px}
 }

@@ -631,6 +631,10 @@ function App(){
       return {...result,stateConfirmation:{status:'unconfirmed',message:error.message}};
      throw error;
     }
+    if(result?.accepted===true&&!presentationOnly&&['canvas.select','canvas.show','canvas.openFile','canvas.openAttachment','canvas.openGif'].includes(action)){
+     const currentDraft=latest.current?.view?.canvasDraft;
+     if(currentDraft?.usageView)void dispatch('view.update',{patch:{canvasDraft:{...currentDraft,usageView:false,library:false}}});
+    }
     if(historyVisit){
      // awaitState's recovery may return without the receipt's revision. The
      // history model requires its own exact route/host/revision evidence.

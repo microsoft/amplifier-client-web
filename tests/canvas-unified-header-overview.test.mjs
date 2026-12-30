@@ -366,6 +366,31 @@ test('Overview -> Usage -> existing tab, saved document, workspace file, and web
   });
   assert.ok(calls.some(([a, args]) => a === 'canvas.show' && args.kind === 'browser' && args.url === 'http://localhost:3000'));
   assert.ok(calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false));
+
+  // 5. External artifact open from chat transcript (state canvas.id / revision change) clears usageView without interfering with opening Usage
+  calls.length = 0;
+  const steadyUsageState = baseCanvasState({
+   view: { canvasFocused: false, canvasControlsExpanded: false, canvasDraft: { library: false, usageView: true } },
+  });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state: steadyUsageState, act: actFn, dispatch: actFn }));
+  });
+  assert.equal(calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false), false, 'Opening Usage on existing artifact must not immediately clear usageView');
+
+  const externallyOpenedArtifact = baseCanvasState({
+   view: { canvasFocused: false, canvasControlsExpanded: false, canvasDraft: { library: false, usageView: true } },
+   canvas: { ...baseCanvasState().canvas, id: 'art-from-transcript', title: 'Report.md', revision: 2 },
+   canvasWorkspace: {
+    views: [{ ...baseCanvasState().canvasWorkspace.views[0], resourceId: 'art-from-transcript', resourceRevision: 2 }],
+   },
+  });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state: externallyOpenedArtifact, act: actFn, dispatch: actFn }));
+  });
+  assert.ok(
+   calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false && args.patch?.canvasDraft?.library === false),
+   'External artifact open while usageView is active must clear usageView',
+  );
  } finally {
   if (root) await act(async () => root.unmount());
   if (prevDoc === undefined) delete globalThis.document;
@@ -373,33 +398,36 @@ test('Overview -> Usage -> existing tab, saved document, workspace file, and web
  }
 });
 
-test('Header Copy only reports Copied after verified success, surfaces failure cleanly, and supports gif Download', async () => {
+test('Header Copy only reports Copied after verified success, surfaces host rejection without clipboard fallthrough, and supports gif Download', async () => {
  const prevDoc = globalThis.document;
  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+ const clipboardWrites = [];
  globalThis.document = { addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: { querySelector: () => null } };
- Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+ Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: { clipboard: { writeText: async text => { clipboardWrites.push(text); } } },
+ });
  let root;
  try {
-  // Unaccepted copy without string content must NOT show Copied and must show an alert
-  const noContentState = baseCanvasState({
-   canvas: { ...baseCanvasState().canvas, content: undefined },
-  });
+  // Host-rejected canvas.views.command copy MUST report host error and NOT fall through to clipboard even when canvas.content is a string
+  const stringContentState = baseCanvasState();
   await act(async () => {
    root = create(React.createElement(AgentCanvas, {
-    state: noContentState,
-    act: async () => ({ accepted: false, error: 'Copy blocked' }),
-    dispatch: async () => ({ accepted: false, error: 'Copy blocked' }),
+    state: stringContentState,
+    act: async () => ({ accepted: false, error: 'Host rejected copy' }),
+    dispatch: async () => ({ accepted: false, error: 'Host rejected copy' }),
    }));
   });
   const copyBtn = () => root.root.findByProps({ className: 'a-icon a-canvas-copy' });
   await act(async () => { await copyBtn().props.onClick(); });
+  assert.equal(clipboardWrites.length, 0, 'Must not fall through to local clipboard when canvas.views.command rejects');
   assert.equal(copyBtn().props['aria-label'], 'Copy canvas content');
-  assert.match(textOf(root.root.findByProps({ role: 'alert' })), /Copy blocked/);
+  assert.match(textOf(root.root.findByProps({ role: 'alert' })), /Host rejected copy/);
 
   // Accepted copy reports Copied
   await act(async () => {
    root.update(React.createElement(AgentCanvas, {
-    state: noContentState,
+    state: stringContentState,
     act: async () => ({ accepted: true }),
     dispatch: async () => ({ accepted: true }),
    }));
@@ -499,9 +527,10 @@ test('Overview polish: Copy working directory/workspace path precedence, worker 
  }
 });
 
-test('Canvas popover keyboard helpers keep Tab/Arrows inside menus and support Search ArrowDown/Up/Enter in Documents dropdown', async () => {
+test('Canvas popover keyboard helpers keep Tab/Arrows inside menus, support Search ArrowDown/Up/Enter, and scrollIntoView overflowing items', async () => {
  const { handleCanvasMenuKeyDown, handleCanvasDocsKeyDown } = await server.ssrLoadModule('/src/canvas-popover-focus.js');
  let active = null;
+ const scrollLog = [];
  const makeItem = (name, extra = {}) => ({
   name,
   tabIndex: 0,
@@ -509,6 +538,7 @@ test('Canvas popover keyboard helpers keep Tab/Arrows inside menus and support S
   closest: () => null,
   getClientRects: () => [{}],
   focus() { active = this; },
+  scrollIntoView(opts) { scrollLog.push({ name, opts }); },
   ...extra,
  });
  const m1 = makeItem('m1'), m2 = makeItem('m2'), m3 = makeItem('m3');
@@ -520,33 +550,156 @@ test('Canvas popover keyboard helpers keep Tab/Arrows inside menus and support S
  active = m1;
  handleCanvasMenuKeyDown(ev('ArrowDown'), menuPanel, r => { closedRestore = r; });
  assert.equal(active, m2);
+ assert.deepEqual(scrollLog.at(-1), { name: 'm2', opts: { block: 'nearest', inline: 'nearest' } });
  handleCanvasMenuKeyDown(ev('End'), menuPanel, r => { closedRestore = r; });
  assert.equal(active, m3);
+ assert.deepEqual(scrollLog.at(-1), { name: 'm3', opts: { block: 'nearest', inline: 'nearest' } });
  handleCanvasMenuKeyDown(ev('Tab'), menuPanel, r => { closedRestore = r; });
  assert.equal(active, m1, 'Tab wraps cleanly inside menu');
+ assert.deepEqual(scrollLog.at(-1), { name: 'm1', opts: { block: 'nearest', inline: 'nearest' } });
  const shiftTab = { ...ev('Tab'), shiftKey: true };
  handleCanvasMenuKeyDown(shiftTab, menuPanel, r => { closedRestore = r; });
  assert.equal(active, m3, 'Shift+Tab wraps cleanly inside menu');
  handleCanvasMenuKeyDown(ev('Escape'), menuPanel, r => { closedRestore = r; });
  assert.equal(closedRestore, true);
 
- // Document dropdown: ArrowDown/Up/Enter from search input
+ // Overflowing Documents dropdown: ArrowDown/Up/Home/End/Tab all call scrollIntoView({ block: 'nearest', inline: 'nearest' })
+ scrollLog.length = 0;
  const search = makeItem('search');
- const row1 = makeItem('row1'), row2 = makeItem('row2'), close1 = makeItem('close1');
+ const rows = Array.from({ length: 15 }, (_, i) => makeItem(`row-${i + 1}`));
+ const close1 = makeItem('close1');
  const docsPanel = {
   ownerDocument: doc,
-  querySelectorAll: sel => (sel.includes('.a-canvas-popover-row') ? [row1, row2] : [search, row1, close1, row2]),
+  querySelectorAll: sel => (sel.includes('.a-canvas-popover-row') ? rows : [search, rows[0], close1, ...rows.slice(1)]),
  };
  let selectedFirst = 0;
  active = search;
  handleCanvasDocsKeyDown(ev('ArrowDown'), docsPanel, { searchInput: search, onSelectFirst: () => { selectedFirst++; return true; } });
- assert.equal(active, row1);
- handleCanvasDocsKeyDown(ev('ArrowDown'), docsPanel, { searchInput: search });
- assert.equal(active, row2);
+ assert.equal(active, rows[0]);
+ assert.deepEqual(scrollLog.at(-1), { name: 'row-1', opts: { block: 'nearest', inline: 'nearest' } });
+ handleCanvasDocsKeyDown(ev('End'), docsPanel, { searchInput: search });
+ assert.equal(active, rows[14]);
+ assert.deepEqual(scrollLog.at(-1), { name: 'row-15', opts: { block: 'nearest', inline: 'nearest' } });
  handleCanvasDocsKeyDown(ev('ArrowUp'), docsPanel, { searchInput: search });
- assert.equal(active, row1);
+ assert.equal(active, rows[13]);
+ assert.deepEqual(scrollLog.at(-1), { name: 'row-14', opts: { block: 'nearest', inline: 'nearest' } });
+ handleCanvasDocsKeyDown(ev('Home'), docsPanel, { searchInput: search });
+ assert.equal(active, rows[0]);
+ assert.deepEqual(scrollLog.at(-1), { name: 'row-1', opts: { block: 'nearest', inline: 'nearest' } });
+ handleCanvasDocsKeyDown(ev('Tab'), docsPanel, { searchInput: search });
+ assert.equal(active, close1);
+ assert.deepEqual(scrollLog.at(-1), { name: 'close1', opts: { block: 'nearest', inline: 'nearest' } });
+ active = rows[0];
  handleCanvasDocsKeyDown(ev('ArrowUp'), docsPanel, { searchInput: search });
  assert.equal(active, search);
+ assert.deepEqual(scrollLog.at(-1), { name: 'search', opts: { block: 'nearest', inline: 'nearest' } });
  handleCanvasDocsKeyDown(ev('Enter'), docsPanel, { searchInput: search, onSelectFirst: () => { selectedFirst++; return true; } });
  assert.equal(selectedFirst, 1);
+});
+
+test('Opening inspector forms from + menu and More -> version moves focus to the opened input/select', async () => {
+ const prevDoc = globalThis.document;
+ const prevLoc = globalThis.location;
+ const prevWin = globalThis.window;
+ const focusedTargets = [];
+ const mockInput = id => ({ id, focus() { focusedTargets.push(id); } });
+ const fileInput = mockInput('#canvas-file-path');
+ const browserInput = mockInput('#canvas-browser-url');
+ const versionSelect = mockInput('[aria-label="Artifact version"]');
+ const closeBtn = mockInput('[aria-label="Close canvas details"]');
+ const inspectorNode = {
+  contains: () => false,
+  querySelector: sel => {
+   if (sel === '#canvas-file-path') return fileInput;
+   if (sel === '#canvas-browser-url') return browserInput;
+   if (sel === '[aria-label="Artifact version"]') return versionSelect;
+   if (sel === '[aria-label="Close canvas details"]') return closeBtn;
+   return null;
+  },
+ };
+ globalThis.location = { href: 'http://127.0.0.1/', origin: 'http://127.0.0.1' };
+ globalThis.window = {
+  addEventListener() {},
+  removeEventListener() {},
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+ };
+ globalThis.document = {
+  activeElement: null,
+  addEventListener() {},
+  removeEventListener() {},
+  getElementById: () => null,
+  body: { querySelector: () => null },
+ };
+ let state = baseCanvasState({
+  canvas: { ...baseCanvasState().canvas, kind: 'html' },
+  canvasWorkspace: {
+   views: [{
+    ...baseCanvasState().canvasWorkspace.views[0],
+    renderer: 'builtin.canvas.html',
+    versions: [{ version: 1 }, { version: 2 }],
+    latestVersion: 2,
+    runningVersion: 2,
+   }],
+  },
+ });
+ let root;
+ const actFn = async (action, args) => {
+  if (action === 'view.update') {
+   state = { ...state, view: { ...state.view, ...args.patch } };
+  }
+  return { accepted: true };
+ };
+ try {
+  await act(async () => {
+   root = create(
+    React.createElement(AgentCanvas, { state, act: actFn, dispatch: actFn }),
+    { createNodeMock: el => (el.props.id === 'canvas-options' ? inspectorNode : null) },
+   );
+  });
+
+  // 1. + -> Open workspace file… focuses #canvas-file-path
+  await act(async () => {
+   root.root.findByProps({ 'aria-label': 'Open file or website in Canvas' }).props.onClick();
+  });
+  const fileMenuItem = root.root.findByProps({ role: 'menu', 'aria-label': 'Open in Canvas' }).findAllByProps({ role: 'menuitem' })[0];
+  await act(async () => { fileMenuItem.props.onClick(); });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state, act: actFn, dispatch: actFn }));
+  });
+  assert.equal(focusedTargets.at(-1), '#canvas-file-path');
+
+  // 2. + -> Open website URL… focuses #canvas-browser-url
+  await act(async () => {
+   root.root.findByProps({ 'aria-label': 'Open file or website in Canvas' }).props.onClick();
+  });
+  const urlMenuItem = root.root.findByProps({ role: 'menu', 'aria-label': 'Open in Canvas' }).findAllByProps({ role: 'menuitem' })[1];
+  await act(async () => { urlMenuItem.props.onClick(); });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state, act: actFn, dispatch: actFn }));
+  });
+  assert.equal(focusedTargets.at(-1), '#canvas-browser-url');
+
+  // 3. More -> older version on executable HTML opens inspector and focuses Artifact version
+  state = { ...state, view: { ...state.view, canvasControlsExpanded: false, canvasDraft: {} } };
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state, act: actFn, dispatch: actFn }));
+  });
+  await act(async () => {
+   root.root.findByProps({ 'aria-label': 'More canvas options' }).props.onClick();
+  });
+  const v1Item = root.root.findByProps({ role: 'menu', 'aria-label': 'More canvas options' }).findAllByProps({ role: 'menuitemradio' })[1];
+  await act(async () => { v1Item.props.onClick(); });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state, act: actFn, dispatch: actFn }));
+  });
+  assert.equal(focusedTargets.at(-1), '[aria-label="Artifact version"]');
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document;
+  else globalThis.document = prevDoc;
+  if (prevLoc === undefined) delete globalThis.location;
+  else globalThis.location = prevLoc;
+  if (prevWin === undefined) delete globalThis.window;
+  else globalThis.window = prevWin;
+ }
 });

@@ -21,7 +21,7 @@ export function closeCanvasDialog(dialog,focus){
  if(dialog?.open)dialog.close();
  requestAnimationFrame(focus);
 }
-export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitle='',onOverview,onDocumentSelected,compact=false,onInteraction,documentFocusRef}){
+export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitle='',onOverview,onDocumentSelected,compact=false,hideCloseCurrent=false,onInteraction,documentFocusRef}){
  const allRows=chatArtifacts(state),rows=allRows.filter(r=>r.tabOpen),closedRows=allRows.filter(r=>!r.tabOpen).slice().reverse(),strip=useRef(null),tabs=useRef(null),pickerWrap=useRef(null),trigger=useRef(null),searchInput=useRef(null);
  const [scrolled,setScrolled]=useState(false),[open,setOpen]=useState(false),[query,setQuery]=useState(''),[error,setError]=useState(''),[pending,setPending]=useState(false);
  const openRef=useRef(open);openRef.current=open;
@@ -205,7 +205,7 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
    <p className="a-canvas-popover-foot" role="status">{query?`${filtered.length+filteredClosed.length} matching · `:''}{rows.length} open · {allRows.length} saved outputs</p>
   </div>)}
  </div>
- {compact&&active&&!overview&&!activeViewTitle&&<button type="button" className="a-icon a-canvas-close-current" aria-label={`Close tab ${activeIdentity.accessibleTitle}`} data-tooltip="Close current document — keeps saved output" aria-disabled={pending} onClick={()=>remove(active)}><X aria-hidden="true"/></button>}
+ {compact&&!hideCloseCurrent&&active&&!overview&&!activeViewTitle&&<button type="button" className="a-icon a-canvas-close-current" aria-label={`Close tab ${activeIdentity.accessibleTitle}`} data-tooltip="Close current document — keeps saved output" aria-disabled={pending} onClick={()=>remove(active)}><X aria-hidden="true"/></button>}
  {error&&!open&&<p role="alert" className="a-canvas-navigation-error">{error}</p>}</div>;
 }
 export function SavedArtifacts({state,act,compact=false,onFilter}){

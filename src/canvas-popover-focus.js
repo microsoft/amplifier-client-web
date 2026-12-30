@@ -19,11 +19,17 @@ function visibleElements(root,selector){
  });
 }
 
+function focusItem(target){
+ if(!target)return false;
+ target.focus?.({preventScroll:true});
+ target.scrollIntoView?.({block:'nearest',inline:'nearest'});
+ return true;
+}
+
 export function focusFirstCanvasPopoverItem(panel){
  const items=visibleElements(panel,MENU_FOCUS_SELECTOR);
  const first=items[0]||panel?.querySelector?.(MENU_FOCUS_SELECTOR);
- first?.focus?.({preventScroll:true});
- return !!first;
+ return focusItem(first);
 }
 
 export function handleCanvasMenuKeyDown(event,panel,onClose){
@@ -44,29 +50,29 @@ export function handleCanvasMenuKeyDown(event,panel,onClose){
   const nextIndex=event.shiftKey
    ?(currentIndex<=0?items.length-1:currentIndex-1)
    :(currentIndex<0||currentIndex>=items.length-1?0:currentIndex+1);
-  items[nextIndex]?.focus?.({preventScroll:true});
+  focusItem(items[nextIndex]);
   return;
  }
  if(event.key==='ArrowDown'){
   event.preventDefault();
   const nextIndex=currentIndex<0?0:(currentIndex+1)%items.length;
-  items[nextIndex]?.focus?.({preventScroll:true});
+  focusItem(items[nextIndex]);
   return;
  }
  if(event.key==='ArrowUp'){
   event.preventDefault();
   const nextIndex=currentIndex<=0?items.length-1:currentIndex-1;
-  items[nextIndex]?.focus?.({preventScroll:true});
+  focusItem(items[nextIndex]);
   return;
  }
  if(event.key==='Home'){
   event.preventDefault();
-  items[0]?.focus?.({preventScroll:true});
+  focusItem(items[0]);
   return;
  }
  if(event.key==='End'){
   event.preventDefault();
-  items.at(-1)?.focus?.({preventScroll:true});
+  focusItem(items.at(-1));
   return;
  }
  if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
@@ -79,7 +85,7 @@ export function handleCanvasMenuKeyDown(event,panel,onClose){
   const nextRadio=event.key==='ArrowRight'
    ?(radioIndex+1)%radios.length
    :(radioIndex+radios.length-1)%radios.length;
-  radios[nextRadio]?.focus?.({preventScroll:true});
+  focusItem(radios[nextRadio]);
  }
 }
 
@@ -102,7 +108,7 @@ export function handleCanvasDocsKeyDown(event,panel,{searchInput,onClose,onSelec
   const next=event.shiftKey
    ?(idx<=0?focusables.length-1:idx-1)
    :(idx<0||idx>=focusables.length-1?0:idx+1);
-  focusables[next]?.focus?.({preventScroll:true});
+  focusItem(focusables[next]);
   return;
  }
 
@@ -111,13 +117,13 @@ export function handleCanvasDocsKeyDown(event,panel,{searchInput,onClose,onSelec
   if(event.key==='ArrowDown'){
    if(!rows.length)return;
    event.preventDefault();
-   rows[0]?.focus?.({preventScroll:true});
+   focusItem(rows[0]);
    return;
   }
   if(event.key==='ArrowUp'){
    if(!rows.length)return;
    event.preventDefault();
-   rows.at(-1)?.focus?.({preventScroll:true});
+   focusItem(rows.at(-1));
    return;
   }
   if(event.key==='Enter'){
@@ -133,16 +139,16 @@ export function handleCanvasDocsKeyDown(event,panel,{searchInput,onClose,onSelec
  if(rowIndex<0)return;
  if(event.key==='ArrowDown'){
   event.preventDefault();
-  rows[(rowIndex+1)%rows.length]?.focus?.({preventScroll:true});
+  focusItem(rows[(rowIndex+1)%rows.length]);
  }else if(event.key==='ArrowUp'){
   event.preventDefault();
-  if(rowIndex===0&&searchInput)searchInput.focus?.({preventScroll:true});
-  else rows[(rowIndex+rows.length-1)%rows.length]?.focus?.({preventScroll:true});
+  if(rowIndex===0&&searchInput)focusItem(searchInput);
+  else focusItem(rows[(rowIndex+rows.length-1)%rows.length]);
  }else if(event.key==='Home'){
   event.preventDefault();
-  rows[0]?.focus?.({preventScroll:true});
+  focusItem(rows[0]);
  }else if(event.key==='End'){
   event.preventDefault();
-  rows.at(-1)?.focus?.({preventScroll:true});
+  focusItem(rows.at(-1));
  }
 }

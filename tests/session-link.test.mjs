@@ -132,13 +132,31 @@ test('Markdown pretty-prints local amplifier://sessions links as chat navigation
  }
 });
 
-test('Session URI RFC-3986 segment encoding round-trips spaces, parens, apostrophes, Unicode, and slashes through remarkSessionLinks', async () => {
+test('Session URI RFC-3986 segment encoding round-trips spaces, parens, apostrophes, Unicode, and slashes losslessly through remarkSessionLinks', async () => {
+ // Slashes and backslashes must percent-encode cleanly (%2F / %5C) without colliding with dashes
+ const slashUriA = buildSessionUri('Corp/Dev', 'chat/1');
+ const dashUriA = buildSessionUri('Corp-Dev', 'chat-1');
+ assert.notEqual(slashUriA, dashUriA);
+ assert.equal(slashUriA, 'amplifier://sessions/chat%2F1/Corp%2FDev');
+ assert.equal(dashUriA, 'amplifier://sessions/chat-1/Corp-Dev');
+
+ const slashUriB = buildSessionUri('chat/1', 'Corp/Dev');
+ const dashUriB = buildSessionUri('chat-1', 'Corp-Dev');
+ assert.notEqual(slashUriB, dashUriB);
+ assert.equal(slashUriB, 'amplifier://sessions/Corp%2FDev/chat%2F1');
+ assert.equal(dashUriB, 'amplifier://sessions/Corp-Dev/chat-1');
+ assert.equal(isLocalSessionMachine('Corp/Dev', 'Corp-Dev'), false);
+
  const cases = [
   { machine: 'Pat (Office)', expectedMachine: 'Pat (Office)', id: 'chat-paren-1' },
   { machine: "Pat's Laptop!", expectedMachine: "Pat's Laptop!", id: "sess'1*!" },
   { machine: '東京ワークステーション', expectedMachine: '東京ワークステーション', id: '会話-42' },
-  { machine: 'Corp/Dev\\01', expectedMachine: 'Corp-Dev-01', id: 'sess-slash-1' },
-  { machine: '///', expectedMachine: 'local', id: 'fallback-local-1' },
+  { machine: 'Corp/Dev\\01', expectedMachine: 'Corp/Dev\\01', id: 'sess/slash\\1' },
+  { machine: 'chat/1', expectedMachine: 'chat/1', id: 'Corp/Dev' },
+  { machine: 'chat-1', expectedMachine: 'chat-1', id: 'Corp-Dev' },
+  { machine: 'Corp/Dev', expectedMachine: 'Corp/Dev', id: 'chat/1' },
+  { machine: 'Corp-Dev', expectedMachine: 'Corp-Dev', id: 'chat-1' },
+  { machine: '   ', expectedMachine: 'local', id: 'fallback-local-1' },
  ];
  for (const item of cases) {
   const uri = buildSessionUri(item.id, item.machine);
@@ -149,7 +167,7 @@ test('Session URI RFC-3986 segment encoding round-trips spaces, parens, apostrop
   assert.equal(parsed.machine, item.expectedMachine);
   assert.equal(parsed.sessionId, item.id);
   assert.equal(parsed.uri, uri);
-  assert.equal(isLocalSessionMachine(parsed.machine, item.machine), true);
+  assert.equal(isLocalSessionMachine(parsed.machine, item.expectedMachine), true);
 
   // Round-trip through real Markdown + remarkSessionLinks in prose with trailing punctuation
   let root;
@@ -160,7 +178,7 @@ test('Session URI RFC-3986 segment encoding round-trips spaces, parens, apostrop
     root = create(
      React.createElement(
       SessionLinkContext.Provider,
-      { value: { state, act: async (a, args) => { calls.push([a, args]); return { accepted: true }; }, machine: item.machine } },
+      { value: { state, act: async (a, args) => { calls.push([a, args]); return { accepted: true }; }, machine: item.expectedMachine } },
       React.createElement(Markdown, { text: `Check ${uri}.` }),
      ),
     );
@@ -168,6 +186,9 @@ test('Session URI RFC-3986 segment encoding round-trips spaces, parens, apostrop
    const pill = root.root.findByProps({ 'data-session-uri': uri });
    assert.equal(pill.props['data-session-local'], 'true');
    assert.equal(textOf(pill), `Chat for ${item.expectedMachine}`);
+   const reparsed = parseSessionUri(pill.props['data-session-uri']);
+   assert.equal(reparsed.machine, item.expectedMachine);
+   assert.equal(reparsed.sessionId, item.id);
    await act(async () => { pill.props.onClick(); });
    assert.deepEqual(calls, [['session.select', { id: item.id }]]);
   } finally {

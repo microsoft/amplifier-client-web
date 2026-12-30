@@ -11,10 +11,7 @@ export const SESSION_URI_PREFIX = 'amplifier://sessions/';
 export const SessionLinkContext = createContext(null);
 
 function normalizePathSegment(value) {
- return String(value || '')
-  .trim()
-  .replace(/\s*[\\/]+\s*/g, '-')
-  .replace(/^-+|-+$/g, '');
+ return String(value || '').trim();
 }
 
 function encodePathSegment(value) {
@@ -86,7 +83,7 @@ export function parseSessionUri(value) {
  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
  const machine = decodePathSegment(parts[0]).trim();
  const sessionId = decodePathSegment(parts[1]).trim();
- if (!machine || !sessionId || machine.includes('/') || sessionId.includes('/')) return null;
+ if (!machine || !sessionId || /[\x00-\x1f\x7f]/.test(machine) || /[\x00-\x1f\x7f]/.test(sessionId)) return null;
  return {
   uri: `${SESSION_URI_PREFIX}${parts[0]}/${parts[1]}`,
   machine,
@@ -97,7 +94,7 @@ export function parseSessionUri(value) {
 
 export function isLocalSessionMachine(machine, localMachine) {
  const a = normalizePathSegment(machine).toLowerCase();
- const b = (normalizePathSegment(localMachine) || (typeof localMachine === 'string' && localMachine.trim() ? 'local' : '')).toLowerCase();
+ const b = normalizePathSegment(localMachine).toLowerCase();
  if (!a || !b) return false;
  return a === b;
 }

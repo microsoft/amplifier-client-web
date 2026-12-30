@@ -62,6 +62,62 @@ async function menuRegression({page,scenario,readState,emit}){
  menuPhase='app-menu-escape';
  await page.keyboard.press('Escape');await expect(app).toBeFocused();await expect(appItems).toHaveCount(0);
  await expect(app.locator('.a-attention-badge')).toHaveText('3');
+ const copyStart=calls.length;
+ menuPhase='chat-disclosure';
+ // The retired header "Chat" disclosure is replaced by the sidebar row ... menu and Canvas Overview actions.
+ await expect(page.locator('.a-work-header').getByRole('button',{name:'Chat',exact:true})).toHaveCount(0);
+ if(scenario.navMode!=='status'){
+  const trigger=page.locator('#workspace-navigation').getByRole('button',{name:'Details and actions for Saved synthetic chat',exact:true}).first();
+  const flyout=page.getByRole('dialog',{name:'Details for Saved synthetic chat',exact:true});
+  const copySummary=()=>flyout.locator('.a-chat-copy-group > summary');
+  const copy=()=>flyout.getByRole('button',{name:'Copy session ID',exact:true});
+  const notice=flyout.locator('.a-navigation-actions > [role="status"]');
+  await trigger.focus();await trigger.press('Enter');await expect(flyout).toBeVisible();
+  await expect(flyout.getByRole('button',{name:'Open chat',exact:true})).toBeVisible();
+  await expect(flyout.getByRole('button',{name:'Share or save',exact:true})).toBeVisible();
+  await expect(copySummary()).toBeVisible();
+  await capture('chat-options');
+  menuPhase='chat-menu-escape';
+  await page.keyboard.press('Escape');await expect(flyout).toHaveCount(0);await expect(trigger).toBeFocused();
+  menuPhase='clipboard-granted';
+  await trigger.press('Enter');await expect(flyout).toBeVisible();
+  await copySummary().click();await expect(copy()).toBeVisible();
+  await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
+  await copy().focus();await copy().press('Enter');
+  await expect(notice).toHaveText('Session ID copied.');await expect(notice).toBeVisible();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),original.nativeIdentity);
+  await expect(notice).toHaveAttribute('role','status');
+  await capture('session-id-copied');
+  if(['desktop-320','mobile-390'].includes(scenario.name)){
+   // Deterministic runtime-ID & clipboard error checks supplement the real granted write above.
+   await page.evaluate(()=>{
+    window.fixtureClipboard={writes:[],mode:'ok'};
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:text=>{
+     const fixture=window.fixtureClipboard;fixture.writes.push(text);
+     if(fixture.mode==='denied')return Promise.reject(new DOMException('Fixture denial','NotAllowedError'));
+     if(fixture.mode==='failed')return Promise.reject(Error('Fixture failure'));
+     return Promise.resolve();
+    }}});
+   });
+   menuPhase='clipboard-runtime-id';
+   readState().sessions[0]={...original,runtimeSessionId:'runtime-'+scenario.name,location:{kind:'managed'}};
+   await emit();
+   await copy().focus();await copy().press('Enter');
+   await expect(notice).toHaveText('Session ID copied.');
+   assert.deepEqual(await page.evaluate(()=>window.fixtureClipboard.writes),['runtime-'+scenario.name]);
+   for(const mode of ['denied','failed','unavailable']){
+    menuPhase='clipboard-'+mode;
+    await page.evaluate(mode=>{window.fixtureClipboard.mode=mode;if(mode==='unavailable')Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined})},mode);
+    await copy().focus();await copy().press('Enter');
+    await expect(notice).toHaveText('Could not copy session id.');await expect(notice).toBeVisible();
+    if(mode==='denied')await capture('session-id-denied');
+   }
+   await page.evaluate(()=>delete navigator.clipboard);
+   readState().sessions[0]=original;await emit();
+  }
+  await page.keyboard.press('Escape');await expect(flyout).toHaveCount(0);await expect(trigger).toBeFocused();
+ }
+ const copyEnd=calls.length;
  // The mobile drawer owns focus/inertness until explicitly closed.
  if(scenario.touch){
   menuPhase='mobile-drawer-escape';
@@ -70,89 +126,18 @@ async function menuRegression({page,scenario,readState,emit}){
   await expect(page.locator('#workspace-navigation')).toBeHidden();
   await expect.poll(()=>readState().view.navExpanded).toBe(false);
  }
- const copyStart=calls.length;
- menuPhase='chat-disclosure';
- const trigger=page.getByRole('button',{name:'Chat',exact:true});
- const items=page.getByRole('group',{name:'Chat',exact:true});
- const copy=()=>items.getByRole('button',{name:'Copy session ID',exact:true});
- const notice=page.locator('.a-session-copy-notice');
- const visibleNotice=async checkpoint=>{
-  const geometry=await visibleGeometry(notice,{tolerance:0,header:true,
-   record:geometry=>proof.notices.push({checkpoint,...geometry})});
-  assert.deepEqual(geometry.headerContentOverlaps,[],'Copy feedback does not cover header controls or the chat title');
-  assert.ok(geometry.top>=geometry.header.bottom,'Copy feedback sits below the complete wrapped header');
-  return geometry;
- };
- await expect(trigger.locator('.lucide-info')).toHaveCount(1);
- await trigger.focus();await trigger.press('Enter');await expect(copy()).toBeFocused();
- assert.deepEqual(await labels(items.getByRole('button')),['Copy session ID','Rename','Pin','Share or save','Chat info','Help & diagnostics','Advanced','Archive','Delete']);
- await capture('chat-options');
- menuPhase='chat-menu-escape';
- await page.keyboard.press('Escape');await expect(trigger).toBeFocused();
- menuPhase='clipboard-granted';
- await trigger.press('Enter');await expect(copy()).toBeFocused();
- await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:new URL(page.url()).origin});
- await copy().press('Enter');
- await expect(items).toHaveCount(0);await expect(trigger).toBeFocused();
- await expect(notice).toHaveText('Session ID copied.');await expect(notice).toBeVisible();
- assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),original.nativeIdentity);
- await expect(notice).toHaveAttribute('role','status');await expect(notice).toHaveAttribute('aria-live','polite');
- await expect(notice).toHaveAttribute('aria-atomic','true');
- await visibleNotice('copied');
- await capture('session-id-copied');
  if(['desktop-320','mobile-390'].includes(scenario.name)){
-  // Deterministic pending/errors supplement the real granted write above.
-  // The stub is client-local and records exact bytes; it is not host acceptance.
-  await page.evaluate(()=>{
-   window.fixtureClipboard={writes:[],pending:[],mode:'pending'};
-   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:text=>{
-    const fixture=window.fixtureClipboard;fixture.writes.push(text);
-    if(fixture.mode==='denied')return Promise.reject(new DOMException('Fixture denial','NotAllowedError'));
-    if(fixture.mode==='failed')return Promise.reject(Error('Fixture failure'));
-    return new Promise((resolve,reject)=>fixture.pending.push({resolve,reject}));
-   }}});
-  });
-  menuPhase='clipboard-pending';
-  await trigger.click();await copy().press('Space');
-  await expect(items).toHaveCount(0);await expect(notice).toHaveText('Copying session ID…');
-  await visibleNotice('pending');
-  await capture('session-id-pending');
-  await trigger.click();await expect(copy()).toBeDisabled();await page.keyboard.press('Escape');
-  menuPhase='clipboard-stale-rejection';
-  readState().sessions[0]={...original,runtimeSessionId:'runtime-'+scenario.name,location:{kind:'managed'}};
-  await emit();await expect(notice).toBeEmpty();
-  await page.evaluate(()=>window.fixtureClipboard.pending[0].reject(new DOMException('Old denial','NotAllowedError')));
-  await expect(notice).toBeEmpty();
-  menuPhase='clipboard-runtime-id';
-  await trigger.click();
-  assert.deepEqual(await labels(items.getByRole('button')),['Copy session ID','Rename','Pin','Share or save','Chat info','Help & diagnostics','Advanced','Archive','Delete']);
-  await copy().press('Enter');await expect(notice).toHaveText('Copying session ID…');
-  await page.evaluate(()=>window.fixtureClipboard.pending[1].resolve());
-  await expect(notice).toHaveText('Session ID copied.');
-  await visibleNotice('runtime-id-copied');
-  assert.deepEqual(await page.evaluate(()=>window.fixtureClipboard.writes),[original.nativeIdentity,'runtime-'+scenario.name]);
-  for(const [mode,message] of [
-   ['denied','Clipboard access was denied. Session ID was not copied.'],
-   ['failed','Session ID could not be copied.'],
-   ['unavailable','Clipboard is unavailable in this browser. Session ID was not copied.'],
-  ]){
-   menuPhase='clipboard-'+mode;
-   await page.evaluate(mode=>{window.fixtureClipboard.mode=mode;if(mode==='unavailable')Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined})},mode);
-   await trigger.click();await copy().press('Enter');
-   await expect(items).toHaveCount(0);await expect(notice).toHaveText(message);await expect(notice).toBeVisible();
-   await visibleNotice(mode);
-   if(mode==='denied')await capture('session-id-denied');
-  }
   menuPhase='clipboard-owner-reset';
-  await page.evaluate(()=>delete navigator.clipboard);
-  readState().sessions[0]=original;await emit();await expect(notice).toBeEmpty();
-  readState().selectedSessionId=null;await emit();await expect(trigger).toHaveCount(0);
+  await page.waitForLoadState('networkidle');
+  readState().selectedSessionId=null;await emit();
   await expect(page.getByRole('button',{name:'Choose workspace',exact:true})).toBeVisible();
   await expect.poll(()=>proof.actionTrace.filter(row=>row.call.action==='externalAgents.list').length).toBe(1);
   await expect.poll(()=>proof.actionTrace.filter(row=>row.call.action==='computers.list').length).toBe(1);
-  readState().selectedSessionId=original.id;await emit();await expect(trigger).toHaveCount(1);
+  await page.waitForLoadState('networkidle');
+  readState().selectedSessionId=original.id;await emit();
   await expect.poll(()=>proof.actionTrace.filter(row=>row.call.action==='computers.list').length).toBe(2);
-  proof.syntheticClipboard=['pending','stale rejection','managed runtime ID','denied','failed','unavailable','new draft'];
+  await page.waitForLoadState('networkidle');
+  proof.syntheticClipboard=['managed runtime ID','denied','failed','unavailable','new draft'];
  }
  assert.equal(readState().selectedSessionId,original.id);
  assert.deepEqual(readState().sessions[0],original);
@@ -189,8 +174,8 @@ async function menuRegression({page,scenario,readState,emit}){
    ?[{phase:'clipboard-owner-reset',args:{}},{phase:'clipboard-owner-reset',args:{sessionId:original.id}}]:[]);
  const passiveComputers=new Set(computerReads.map(row=>row.call));
  const interactive=rows=>rows.filter(call=>!['shell.report','externalAgents.list'].includes(call.action)&&!passiveComputers.has(call)).map(({action,args})=>({action,args}));
- assert.deepEqual(interactive(calls.slice(copyStart)),[],
-  'Chat menu disclosure/copy never dispatches an interactive action or changes selection/model/draft: '+actionEvidence);
+ assert.deepEqual(interactive(calls.slice(copyStart,copyEnd)),[],
+  'Sidebar chat menu disclosure/copy never dispatches an interactive action or changes selection/model/draft: '+actionEvidence);
  assert.deepEqual(interactive(calls.slice(start)),scenario.touch?[{action:'view.update',args:{patch:{navExpanded:false}}}]:[],
   'Only the explicit mobile drawer close may dispatch a view update: '+actionEvidence);
  if(scenario.touch){
@@ -583,10 +568,11 @@ async function responsiveRegression({scenario,readState,emit}){
  await expect.poll(()=>readState().view.draft).toBe(draft);
  if(!modal){
   await visibleGeometry(page.locator('[data-part="composer-primary-action"]'));
-  // Header disclosure/Escape is ordinary at these widths, not a navigation modal.
-  const trigger=page.getByRole('button',{name:'Chat',exact:true});
-  await trigger.click();await expect(page.getByRole('button',{name:'Copy session ID',exact:true})).toBeFocused();
-  await page.keyboard.press('Escape');await expect(trigger).toBeFocused();
+  // Sidebar row disclosure/Escape is ordinary at these widths, not a navigation modal.
+  const trigger=nav.getByRole('button',{name:'Details and actions for Saved synthetic chat',exact:true}).first();
+  const flyout=page.getByRole('dialog',{name:'Details for Saved synthetic chat',exact:true});
+  await trigger.click();await expect(flyout).toBeVisible();
+  await page.keyboard.press('Escape');await expect(flyout).toHaveCount(0);await expect(trigger).toBeFocused();
   await page.locator('#navigation-toggle').click();await expect(nav).toBeHidden();
   assert.equal(readState().view.navPinned,false);
   // A closed, unpinned navigation never opens merely because the viewport changes.
