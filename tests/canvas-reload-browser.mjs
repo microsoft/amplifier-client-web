@@ -379,16 +379,117 @@ try{
      assert.ok(prev.right<=b.left+0.5,`Zero overlap between "${prev.label}" (right=${prev.right}) and "${b.label}" (left=${b.left}) at ${width}px`);
     }
    }
-   // Tap center of More (...) button and confirm folded secondary actions appear
+   // Tap center of More (...) button and confirm folded secondary actions appear with >=44px touch rows
    const moreBtnInfo=headerReport.visibleButtons.find(b=>b.label==='More canvas options');
    await touchPage.touchscreen.tap(moreBtnInfo.cx,moreBtnInfo.cy);
    await touchPage.waitForSelector('[role="menu"][aria-label="More canvas options"]');
-   const menuItems=await touchPage.locator('[role="menu"][aria-label="More canvas options"] [role="menuitem"]').allTextContents();
+   const menuRows=await touchPage.locator('[role="menu"][aria-label="More canvas options"] [role="menuitem"]').evaluateAll(els=>els.map(el=>({
+    text:el.textContent.trim(),
+    height:el.getBoundingClientRect().height,
+   })));
+   const menuItems=menuRows.map(r=>r.text);
    assert.ok(menuItems.some(t=>t.includes('Reload')),`Folded Reload must appear in More menu at ${width}px: ${JSON.stringify(menuItems)}`);
    assert.ok(menuItems.some(t=>t.includes('View source')),`Folded View source must appear in More menu at ${width}px: ${JSON.stringify(menuItems)}`);
    assert.ok(menuItems.some(t=>t.includes('Copy content')),`Folded Copy content must appear in More menu at ${width}px: ${JSON.stringify(menuItems)}`);
    assert.ok(menuItems.some(t=>t.includes('Download')),`Folded Download must appear in More menu at ${width}px: ${JSON.stringify(menuItems)}`);
-   results.cases.push({name:`coarse_pointer_compact_header_${width}px`,pass:true,buttonCount:headerReport.visibleButtons.length,buttons:headerReport.visibleButtons.map(b=>({label:b.label,width:Math.round(b.width),height:Math.round(b.height)}))});
+   for(const row of menuRows){
+    assert.ok(row.height>=43.5,`Folded More menu item "${row.text}" must be >=44px tall on coarse pointer at ${width}px, got ${row.height}`);
+   }
+   await touchPage.keyboard.press('Escape');
+   // Open Documents popover and confirm its document option rows are also >=44px tall
+   const docsBtnInfo=headerReport.visibleButtons.find(b=>b.label.startsWith('Open documents'));
+   await touchPage.touchscreen.tap(docsBtnInfo.cx,docsBtnInfo.cy);
+   await touchPage.waitForSelector('[role="dialog"][aria-label="Documents in this chat"] .a-canvas-popover-row');
+   const docRows=await touchPage.locator('[role="dialog"][aria-label="Documents in this chat"] .a-canvas-popover-row').evaluateAll(els=>els.map(el=>({
+    text:el.textContent.trim(),
+    height:el.getBoundingClientRect().height,
+   })));
+   assert.ok(docRows.length>=1,`Expected at least 1 document row in popover at ${width}px`);
+   for(const row of docRows){
+    assert.ok(row.height>=43.5,`Documents popover row "${row.text}" must be >=44px tall on coarse pointer at ${width}px, got ${row.height}`);
+   }
+   results.cases.push({name:`coarse_pointer_compact_header_${width}px`,pass:true,buttonCount:headerReport.visibleButtons.length,minMenuRowHeight:Math.min(...menuRows.map(r=>r.height)),minDocRowHeight:Math.min(...docRows.map(r=>r.height)),buttons:headerReport.visibleButtons.map(b=>({label:b.label,width:Math.round(b.width),height:Math.round(b.height)}))});
+  }finally{
+   await touchContext.close();
+  }
+ }
+
+ // Case 9: Coarse-pointer tabs-mode touch geometry at 620px, 700px, 768px, and 900px (with overflowing tabs)
+ // Open documents button must stay inside .a-canvas-head-left and NEVER overlap + or other controls
+ for(const {width,extraTabs} of [{width:620,extraTabs:0},{width:620,extraTabs:4},{width:700,extraTabs:4},{width:768,extraTabs:4},{width:900,extraTabs:4}]){
+  const touchContext=await browser.newContext({viewport:{width,height:900},hasTouch:true,isMobile:true});
+  try{
+   const touchPage=await touchContext.newPage();
+   touchPage.on('console',msg=>{if(msg.type()==='error')results.consoleErrors.push(msg.text())});
+   touchPage.on('pageerror',err=>results.pageErrors.push(String(err)));
+   await touchPage.goto(`${baseUrl}/tests/canvas-reload-fixture.html?canvasWidth=${width}&extraTabs=${extraTabs}`,{waitUntil:'networkidle'});
+   await touchPage.waitForSelector('#workspace-canvas[data-navigation="tabs"]');
+   const tabsReport=await touchPage.evaluate(()=>{
+    const coarse=window.matchMedia('(pointer: coarse)').matches;
+    const panel=document.querySelector('#workspace-canvas');
+    const head=panel.querySelector('.a-canvas-head');
+    const left=head.querySelector('.a-canvas-head-left');
+    const right=head.querySelector('.a-canvas-head-right');
+    const nav=head.querySelector('.a-canvas-navigation');
+    const docs=head.querySelector('.a-open-documents');
+    const plus=head.querySelector('button[aria-label="Open file or website in Canvas"]');
+    const headRect=head.getBoundingClientRect();
+    const leftRect=left.getBoundingClientRect();
+    const rightRect=right.getBoundingClientRect();
+    const navRect=nav.getBoundingClientRect();
+    const docsRect=docs.getBoundingClientRect();
+    const plusRect=plus.getBoundingClientRect();
+    const visibleButtons=[...head.querySelectorAll('button')].filter(btn=>{
+     const r=btn.getBoundingClientRect();
+     if(r.width<=0||r.height<=0||btn.closest('[hidden]'))return false;
+     // Exclude tabs scrolled outside the horizontally clipped .a-canvas-document-tabs viewport
+     if(btn.closest('.a-canvas-document-tabs')){
+      const stripRect=btn.closest('.a-canvas-document-tabs').getBoundingClientRect();
+      return r.left>=stripRect.left-0.5&&r.right<=stripRect.right+0.5;
+     }
+     return true;
+    }).map(btn=>{
+     const r=btn.getBoundingClientRect();
+     const cx=r.left+r.width/2,cy=r.top+r.height/2;
+     const hit=document.elementFromPoint(cx,cy);
+     return {
+      label:btn.getAttribute('aria-label')||btn.textContent.trim(),
+      left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
+      hitSelf:!!hit&&btn.contains(hit),
+      hitDesc:hit?`${hit.tagName}.${hit.className}`:null,
+     };
+    });
+    return {
+     coarse,
+     navigation:panel.getAttribute('data-navigation'),
+     overflowX:head.scrollWidth>head.clientWidth+1,
+     headRect:{left:headRect.left,right:headRect.right,width:headRect.width,height:headRect.height},
+     leftRect:{left:leftRect.left,right:leftRect.right,width:leftRect.width},
+     rightRect:{left:rightRect.left,right:rightRect.right,width:rightRect.width},
+     navRect:{left:navRect.left,right:navRect.right,width:navRect.width},
+     docsRect:{left:docsRect.left,right:docsRect.right,width:docsRect.width,height:docsRect.height},
+     plusRect:{left:plusRect.left,right:plusRect.right,width:plusRect.width,height:plusRect.height},
+     visibleButtons,
+    };
+   });
+   const tag=`${width}px(${extraTabs+1}tabs)`;
+   assert.equal(tabsReport.coarse,true,`Expected (pointer: coarse) match at ${tag}`);
+   assert.equal(tabsReport.navigation,'tabs',`Expected tabs navigation at ${tag}`);
+   assert.equal(tabsReport.overflowX,false,`Canvas tabs header must not overflow horizontally at ${tag}`);
+   assert.ok(tabsReport.leftRect.right<=tabsReport.rightRect.left+0.5,`Left nav (right=${tabsReport.leftRect.right}) must not overlap right actions (left=${tabsReport.rightRect.left}) at ${tag}`);
+   assert.ok(tabsReport.docsRect.right<=tabsReport.leftRect.right+0.5,`Open documents (right=${tabsReport.docsRect.right}) must stay inside left nav (right=${tabsReport.leftRect.right}) at ${tag}`);
+   assert.ok(tabsReport.docsRect.right<=tabsReport.plusRect.left+0.5,`Open documents (right=${tabsReport.docsRect.right}) must NEVER overlap + button (left=${tabsReport.plusRect.left}) at ${tag}`);
+   for(let i=0;i<tabsReport.visibleButtons.length;i++){
+    const b=tabsReport.visibleButtons[i];
+    assert.ok(b.width>=43.5&&b.height>=43.5,`Tabs control "${b.label}" must be >=44px touch target at ${tag}: ${JSON.stringify(b)}`);
+    assert.ok(b.left>=tabsReport.headRect.left-0.5&&b.right<=tabsReport.headRect.right+0.5,`Tabs control "${b.label}" must stay inside header at ${tag}: ${JSON.stringify(b)} vs ${JSON.stringify(tabsReport.headRect)}`);
+    assert.equal(b.hitSelf,true,`Center hit test for "${b.label}" must hit itself at ${tag} (got ${b.hitDesc})`);
+    if(i>0){
+     const prev=tabsReport.visibleButtons[i-1];
+     assert.ok(prev.right<=b.left+0.5,`Zero overlap between "${prev.label}" (right=${prev.right}) and "${b.label}" (left=${b.left}) at ${tag}`);
+    }
+   }
+   results.cases.push({name:`coarse_pointer_tabs_header_${tag}`,pass:true,docsRight:Math.round(tabsReport.docsRect.right),plusLeft:Math.round(tabsReport.plusRect.left),buttonCount:tabsReport.visibleButtons.length});
   }finally{
    await touchContext.close();
   }

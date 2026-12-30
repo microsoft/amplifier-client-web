@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
  Bug,
  Check,
@@ -31,18 +31,71 @@ import { SubagentHistoryButton } from './subagent-history';
 import { openContextInspector } from './context-inspector';
 import { SessionLink } from './session-link.jsx';
 import { buildSessionUri } from './session-link.js';
-import { sessionAgentParticipants } from './chat-search.js';
+import { resolveSessionAgentSummary, sessionAgentParticipants } from './chat-search.js';
 import { useDeveloperMode } from './developer-mode.jsx';
 import { useComposerPopover } from './composer-popover';
 import { useOutsideDismiss } from './use-outside-dismiss';
 import { focusFirstCanvasPopoverItem, handleCanvasMenuKeyDown } from './canvas-popover-focus.js';
 import { ArchiveButton } from './archive-feedback.jsx';
-import { isTopLevelChat } from './chat-navigation';
+import { isTopLevelChat, searchView, searchViewPatch } from './chat-navigation';
 import { WorkNavigationContext } from './work-navigation';
 import { writeClipboardText } from './clipboard-copy';
 import { useShellContext } from './shell/runtime';
 import { metricsVisible } from './execution-observability.js';
 import { overviewSectionOpen, overviewSectionPatch } from './canvas-overview-state';
+
+const noSubscription = () => () => {}, noSnapshot = () => null;
+
+// Participant rows filter All chats, reading and writing the Chats instance view
+// when mounted inside ShellContext (with a fallback for standalone tests).
+function useAgentChatFilter(sessionId, state, act) {
+ const shell = useShellContext();
+ const chats = shell?.composition?.instances?.find(row => row.package === 'builtin.chats');
+ const host = chats ? shell.hostFor(chats) : null;
+ const snapshot = useSyncExternalStore(
+  host?.subscribe || noSubscription,
+  host?.getSnapshot || noSnapshot,
+  host?.getSnapshot || noSnapshot,
+ );
+ const [error, setError] = useState('');
+ const visit = useRef(sessionId);
+ visit.current = sessionId;
+ useEffect(() => { setError(''); }, [sessionId]);
+ const active = host ? (searchView(snapshot).navAgentFilter || '').trim().toLowerCase() : '';
+ const isActive = agent => Boolean(
+  active && (active === (agent.name || '').toLowerCase() || active === (agent.id || '').toLowerCase()),
+ );
+ const select = async agent => {
+  if (!agent?.id && !agent?.name) return;
+  if (!host) {
+   const value = agent.id || agent.name;
+   act('view.update', {
+    patch: {
+     workSurface: 'chats',
+     navAgentFilter: value,
+     navRecentView: { ...(state?.view?.navRecentView || {}), navAgentFilter: value },
+    },
+   });
+   return;
+  }
+  const failed = 'The chat filter was not saved. Try again.';
+  setError('');
+  try {
+   const nextValue = isActive(agent) ? '' : (agent.name || agent.id);
+   const patch = searchViewPatch(host.getSnapshot(), { navAgentFilter: nextValue });
+   const receipt = await host.dispatch('view.update', { patch });
+   if (receipt?.accepted === false) {
+    setError(receipt.error || failed);
+    return;
+   }
+   // Open All chats after the save, unless the reader already moved on.
+   if (visit.current === sessionId) await act('view.update', { patch: { workSurface: 'chats' } });
+  } catch (err) {
+   setError(err?.message || failed);
+  }
+ };
+ return { isActive, select, error };
+}
 
 function formatCompactTokens(value) {
  if (!Number.isFinite(value) || value < 0) return '';
@@ -366,7 +419,11 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
   ...new Map((session?.messages || []).flatMap(row => row.attachments || []).map(row => [row.id || row.name, row])).values(),
  ];
 
- const { known: participantsKnown, participants } = sessionAgentParticipants(session);
+ const rawAgentSummary = resolveSessionAgentSummary(session, state);
+ const { known: participantsKnown, participants } = sessionAgentParticipants(session, state);
+ const historyIncomplete = Boolean(rawAgentSummary && rawAgentSummary.coverage !== 'unknown' && rawAgentSummary.participantsKnown === false);
+ const nonPrimaryParticipantCount = participants.filter(p => p.kind !== 'human' && (p.role || '').toLowerCase() !== 'primary').length;
+ const { isActive: isAgentActive, select: filterByAgent, error: filterError } = useAgentChatFilter(session?.id, state, act);
  const hasActivePlan = Boolean(
   session?.execution?.plan && !session.execution.plan.unavailable && Array.isArray(session.execution.plan.items) && session.execution.plan.items.length > 0,
  );
@@ -377,17 +434,6 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
  const workspaceOpen = () => {
   if (!workspace) return;
   act('view.update', { patch: { workSurface: 'workspace', workWorkspaceId: workspace.id, workWorkspaceTab: 'chats' } });
- };
-
- const filterByAgent = agentId => {
-  if (!agentId) return;
-  act('view.update', {
-   patch: {
-    workSurface: 'chats',
-    navAgentFilter: agentId,
-    navRecentView: { ...(state.view?.navRecentView || {}), navAgentFilter: agentId },
-   },
-  });
  };
 
  return (
@@ -424,8 +470,8 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
     </section>
    )}
 
-   {/* 3. Participants (Constellation-aligned vertical list — honest omission when coverage === 'unknown') */}
-   {((participantsKnown && participants.length > 0) || activeWorkers.length > 0 || attentionWorkers.length > 0) && (
+   {/* 3. Participants (Constellation-aligned vertical list — honest omission when coverage === 'unknown', honest note when participantsKnown === false) */}
+   {((participantsKnown && (participants.length > 0 || historyIncomplete)) || activeWorkers.length > 0 || attentionWorkers.length > 0) && (
     <section className="a-ov-section" data-overview-section="participants" aria-label="Participants">
      <div className="a-ov-head">
       <h3 className="a-ov-title">Participants</h3>
@@ -437,52 +483,74 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
      </div>
      {participantsKnown && participants.length > 0 && (
       <div className="a-ov-list">
-       {participants.map(participant => (
-        <React.Fragment key={participant.id}>
-         {participant.kind === 'human' ? (
-          <div className="a-ov-row is-static">
-           <span className="a-ov-row-left">
-            <span className="a-avatar-sq is-human" aria-hidden="true">{participant.initial}</span>
-            <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
-           </span>
-           {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
-          </div>
-         ) : (
-          <button
-           type="button"
-           className="a-ov-row"
-           data-participant-agent={participant.id}
-           title={`Find chats with ${participant.name}`}
-           onClick={() => filterByAgent(participant.id)}
-          >
-           <span className="a-ov-row-left">
-            <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
-            <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
-           </span>
-           {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
-          </button>
-         )}
-         {participant.subagents?.length > 0 && (
-          <div className="a-ov-subagents">
-           {participant.subagents.map(sub => (
-            <button
-             key={sub.id}
-             type="button"
-             className="a-ov-row is-subagent"
-             data-participant-agent={sub.id}
-             title={`Find chats with ${sub.name}`}
-             onClick={() => filterByAgent(sub.id)}
-            >
-             <span className="a-ov-row-left"><span className="a-ov-row-sub">{sub.name}</span></span>
-             <span className="a-ov-row-right">&times;{sub.runs}</span>
-            </button>
-           ))}
-          </div>
-         )}
-        </React.Fragment>
-       ))}
+       {participants.map(participant => {
+        const active = participant.kind !== 'human' && isAgentActive(participant);
+        return (
+         <React.Fragment key={participant.id}>
+          {participant.kind === 'human' ? (
+           <div className="a-ov-row is-static">
+            <span className="a-ov-row-left">
+             <span className="a-avatar-sq is-human" aria-hidden="true">{participant.initial}</span>
+             <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
+            </span>
+            {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
+           </div>
+          ) : (
+           <button
+            type="button"
+            className="a-ov-row"
+            data-action="view.update"
+            data-participant-agent={participant.id}
+            data-agent-id={participant.id}
+            aria-pressed={active || undefined}
+            aria-label={active ? `Clear ${participant.name} chat filter` : `Filter chats by ${participant.name}`}
+            title={active ? `Clear ${participant.name} chat filter` : `Find chats with ${participant.name}`}
+            onClick={() => filterByAgent(participant)}
+           >
+            <span className="a-ov-row-left">
+             <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
+             <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
+            </span>
+            {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
+           </button>
+          )}
+          {participant.subagents?.length > 0 && (
+           <div className="a-ov-subagents">
+            {participant.subagents.map(sub => {
+             const subActive = isAgentActive(sub);
+             return (
+              <button
+               key={sub.id}
+               type="button"
+               className="a-ov-row is-subagent"
+               data-action="view.update"
+               data-participant-agent={sub.id}
+               data-agent-id={sub.id}
+               aria-pressed={subActive || undefined}
+               aria-label={subActive ? `Clear ${sub.name} chat filter` : `Filter chats by ${sub.name}`}
+               title={subActive ? `Clear ${sub.name} chat filter` : `Find chats with ${sub.name}`}
+               onClick={() => filterByAgent(sub)}
+              >
+               <span className="a-ov-row-left"><span className="a-ov-row-sub">{sub.name}</span></span>
+               <span className="a-ov-row-right">&times;{sub.runs}</span>
+              </button>
+             );
+            })}
+           </div>
+          )}
+         </React.Fragment>
+        );
+       })}
       </div>
      )}
+     {historyIncomplete && (
+      <p className="a-ov-agent-unknown" data-participants-unknown="true">
+       {nonPrimaryParticipantCount > 0
+        ? 'Older history is unavailable; this list may be incomplete'
+        : 'Unavailable for older chat'}
+      </p>
+     )}
+     {filterError && <p role="alert">{filterError}</p>}
      {(activeWorkers.length > 0 || attentionWorkers.length > 0) && (
       <p className="a-ov-worker-indicator" role="status">
        <span className={`a-ov-dot is-${attentionWorkers.length > 0 ? 'danger' : 'accent'}`} aria-hidden="true" />

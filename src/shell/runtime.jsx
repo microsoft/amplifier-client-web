@@ -38,7 +38,8 @@ export function acceptedNavigationReadQueries(bootstrap,envelope,demand,snapshot
    const view={...base,...snapshot.sidebarNavigation?.recentView,...base.navRecentView,navAge:base.navAge||DEFAULT_CHAT_AGE,navChatScope:'all'};
    const scope=chatPage({...snapshot,...context,view,library:{bounded:true},sidebarNavigation:undefined},undefined,{section:'search'}).scope;
    const saved=view.navChatPage,matches=saved&&(saved.sort||'activity')===(scope.sort||'activity')
-    &&(saved.locationFilter||'all')===(scope.locationFilter||'all')&&Object.entries(scope).every(([key,value])=>saved[key]===value);
+    &&(saved.locationFilter||'all')===(scope.locationFilter||'all')
+    &&((typeof saved.agentFilter==='string'?saved.agentFilter.trim():'')===(scope.agentFilter||''))&&Object.entries(scope).every(([key,value])=>saved[key]===value);
    queries.push([...identity,resource,scope,matches&&Number.isSafeInteger(saved.index)?Math.max(0,saved.index):null]);
   }else queries.push([...identity,resource,base.navWorkspaceMode||'recent',base.navWorkspaceFilter||'',base.navWorkspacePath??null,
    base.navWorkspaceArchive||'active',base.navWorkspacePage||1]);

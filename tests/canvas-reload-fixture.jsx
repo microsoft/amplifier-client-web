@@ -5,7 +5,7 @@ import '../src/canvas-workspace.css';
 import '../src/canvas-experience.css';
 import {AgentCanvas} from '../src/shell-panels.jsx';
 
-const makeState=(scheme='light',kind='html',dirty=false,reload=0,concealed=false)=>({
+const makeState=(scheme='light',kind='html',dirty=false,reload=0,concealed=false,extraTabs=0)=>({
  scheme,
  selectedSessionId:'sess-1',
  selectedWorkspaceId:'ws-1',
@@ -39,7 +39,14 @@ const makeState=(scheme='light',kind='html',dirty=false,reload=0,concealed=false
   kind,
   title:`${kind.toUpperCase()} Preview`,
   tabOpen:true,
- }],
+ },...Array.from({length:extraTabs},(_,i)=>({
+  id:`art-extra-${i+1}`,
+  sessionId:'sess-1',
+  workspaceId:'ws-1',
+  kind:'markdown',
+  title:`Long Architecture Document ${i+1}.md`,
+  tabOpen:true,
+ }))],
  canvasWorkspace:{
   activeViewId:'primary',
   views:[{
@@ -61,8 +68,10 @@ const makeState=(scheme='light',kind='html',dirty=false,reload=0,concealed=false
 });
 
 function CanvasReloadFixture(){
- const initialCanvasWidth=Number(new URLSearchParams(location.search).get('canvasWidth'))||0;
- const [state,setState]=useState(()=>makeState('light','html',false,0,false));
+ const params=new URLSearchParams(location.search);
+ const initialCanvasWidth=Number(params.get('canvasWidth'))||0;
+ const initialExtraTabs=Math.max(0,Number(params.get('extraTabs'))||0);
+ const [state,setState]=useState(()=>makeState('light','html',false,0,false,initialExtraTabs));
  const callsRef=useRef([]);
  window.__canvasReloadCalls=callsRef.current;
 

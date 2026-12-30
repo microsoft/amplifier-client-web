@@ -58,6 +58,22 @@ test('buildSessionUri and parseSessionUri roundtrip cleanly and reject invalid U
  assert.equal(parseSessionUri('amplifier://sessions/a/b?query=1'), null);
 });
 
+test('buildSessionUri rejects interior control chars in session IDs, normalizes machine control chars, and never emits a URI parseSessionUri rejects', () => {
+ for (const badId of ['sess\x00id', 'sess\nid', 'sess\rid', 'sess\tid', 'sess\x7fid', 'a'.repeat(600)]) {
+  assert.equal(buildSessionUri(badId, 'Thinkstation'), '', `Expected empty URI for invalid sessionId ${JSON.stringify(badId)}`);
+ }
+ const normalizedMachineUri = buildSessionUri('chat-clean-1', 'Work\tStation\x00\n01');
+ assert.ok(normalizedMachineUri.startsWith('amplifier://sessions/'));
+ const parsed = parseSessionUri(normalizedMachineUri);
+ assert.ok(parsed, `parseSessionUri must accept ${normalizedMachineUri}`);
+ assert.equal(parsed.machine, 'Work Station 01');
+ assert.equal(parsed.sessionId, 'chat-clean-1');
+
+ const controlOnlyMachineUri = buildSessionUri('chat-clean-2', '\x00\x07\x1f');
+ assert.equal(controlOnlyMachineUri, 'amplifier://sessions/local/chat-clean-2');
+ assert.equal(parseSessionUri(controlOnlyMachineUri)?.machine, 'local');
+});
+
 test('SessionLink renders selectable URI and copies exact session link with confirmation', async () => {
  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
  const writes = [];

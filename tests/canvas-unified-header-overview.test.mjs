@@ -367,7 +367,7 @@ test('Overview -> Usage -> existing tab, saved document, workspace file, and web
   assert.ok(calls.some(([a, args]) => a === 'canvas.show' && args.kind === 'browser' && args.url === 'http://localhost:3000'));
   assert.ok(calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false));
 
-  // 5. External artifact open from chat transcript (state canvas.id / revision change) clears usageView without interfering with opening Usage
+  // 5. Background revision/generation bumps on the SAME canvas.id must NOT clear usageView
   calls.length = 0;
   const steadyUsageState = baseCanvasState({
    view: { canvasFocused: false, canvasControlsExpanded: false, canvasDraft: { library: false, usageView: true } },
@@ -377,6 +377,23 @@ test('Overview -> Usage -> existing tab, saved document, workspace file, and web
   });
   assert.equal(calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false), false, 'Opening Usage on existing artifact must not immediately clear usageView');
 
+  const backgroundRevisionBump = baseCanvasState({
+   view: { canvasFocused: false, canvasControlsExpanded: false, canvasDraft: { library: false, usageView: true } },
+   canvas: { ...baseCanvasState().canvas, id: 'art-1', revision: 4, latestVersion: 4 },
+   canvasWorkspace: {
+    views: [{ ...baseCanvasState().canvasWorkspace.views[0], resourceId: 'art-1', resourceRevision: 4, generation: 9 }],
+   },
+  });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state: backgroundRevisionBump, act: actFn, dispatch: actFn }));
+  });
+  assert.equal(
+   calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false),
+   false,
+   'Background revision/generation bumps on the same canvas.id must NOT boot the user out of Usage & budget',
+  );
+
+  // 6. External artifact open (new canvas.id) clears usageView ONCE without duplicate view.update calls
   const externallyOpenedArtifact = baseCanvasState({
    view: { canvasFocused: false, canvasControlsExpanded: false, canvasDraft: { library: false, usageView: true } },
    canvas: { ...baseCanvasState().canvas, id: 'art-from-transcript', title: 'Report.md', revision: 2 },
@@ -387,10 +404,8 @@ test('Overview -> Usage -> existing tab, saved document, workspace file, and web
   await act(async () => {
    root.update(React.createElement(AgentCanvas, { state: externallyOpenedArtifact, act: actFn, dispatch: actFn }));
   });
-  assert.ok(
-   calls.some(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false && args.patch?.canvasDraft?.library === false),
-   'External artifact open while usageView is active must clear usageView',
-  );
+  const usageClears = calls.filter(([a, args]) => a === 'view.update' && args.patch?.canvasDraft?.usageView === false && args.patch?.canvasDraft?.library === false);
+  assert.equal(usageClears.length, 1, 'External artifact open while usageView is active must clear usageView exactly once');
  } finally {
   if (root) await act(async () => root.unmount());
   if (prevDoc === undefined) delete globalThis.document;
@@ -701,5 +716,79 @@ test('Opening inspector forms from + menu and More -> version moves focus to the
   else globalThis.location = prevLoc;
   if (prevWin === undefined) delete globalThis.window;
   else globalThis.window = prevWin;
+ }
+});
+
+test('Compact folded More-menu actions restore focus to More trigger and announce polite status on Copy content', async () => {
+ const prevDoc = globalThis.document;
+ const prevWin = globalThis.window;
+ const prevRO = globalThis.ResizeObserver;
+ let triggerFocusCount = 0;
+ const mockTrigger = { focus() { triggerFocusCount += 1; } };
+ globalThis.window = {
+  addEventListener() {},
+  removeEventListener() {},
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+ };
+ globalThis.document = {
+  activeElement: null,
+  addEventListener() {},
+  removeEventListener() {},
+  getElementById: () => null,
+  body: { querySelector: () => null },
+ };
+ globalThis.ResizeObserver = class {
+  constructor(cb) { this.cb = cb; }
+  observe() {}
+  disconnect() {}
+ };
+ let root;
+ try {
+  await act(async () => {
+   root = create(
+    React.createElement(AgentCanvas, {
+     state: baseCanvasState(),
+     act: async () => ({ accepted: true }),
+     dispatch: async () => ({ accepted: true }),
+    }),
+    {
+     createNodeMock: el => {
+      if (el.props.id === 'workspace-canvas' || el.props.className === 'a-canvas-content') {
+       return {
+        getBoundingClientRect: () => ({ width: 360, height: 700 }),
+        querySelector: () => null,
+        contains: () => false,
+        addEventListener() {},
+        removeEventListener() {},
+       };
+      }
+      if (el.props.className === 'a-canvas-popover-anchor') {
+       return { querySelector: () => mockTrigger, contains: () => false, closest: () => null, getBoundingClientRect: () => ({ top: 40, bottom: 70, left: 260, right: 304, width: 44, height: 30 }) };
+      }
+      return null;
+     },
+    },
+   );
+  });
+  assert.equal(root.root.findByProps({ id: 'workspace-canvas' }).props['data-compact-actions'], 'true');
+
+  // Open More menu -> Copy content -> closes via closeMoreMenu(true), restores trigger focus, announces "Copied to clipboard."
+  await act(async () => {
+   root.root.findByProps({ 'aria-label': 'More canvas options' }).props.onClick();
+  });
+  const copyItem = root.root
+   .findByProps({ role: 'menu', 'aria-label': 'More canvas options' })
+   .findAllByProps({ role: 'menuitem' })
+   .find(btn => textOf(btn).includes('Copy content'));
+  assert.ok(copyItem, 'Folded Copy content menuitem must exist in compact mode');
+  await act(async () => { await copyItem.props.onClick(); });
+  assert.equal(triggerFocusCount, 1, 'Activating folded Copy content must restore focus to More canvas options trigger');
+  const statusEl = root.root.findByProps({ role: 'status', 'aria-live': 'polite' });
+  assert.equal(textOf(statusEl), 'Copied to clipboard.');
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+  if (prevRO === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = prevRO;
  }
 });

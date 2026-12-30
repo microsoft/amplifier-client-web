@@ -303,9 +303,11 @@ function normalizeParticipantEntry(entry, defaultRole = '') {
    return { id: subId, name: subName, runs };
   })
   .filter(Boolean);
- const turns = Number(entry.turns ?? entry.messages ?? entry.count);
+ const turns = Number(entry.turns ?? entry.messages);
+ const count = Number.isInteger(entry.count) && entry.count > 0 ? entry.count : null;
  const meta = cleanText(entry.meta || entry.activity || entry.statusLabel)
   || (Number.isFinite(turns) && turns > 0 ? `Spoke ${turns}\u00d7` : '')
+  || (count && count > 1 ? `\u00d7${count}` : '')
   || cleanText(entry.roleLabel || entry.role)
   || defaultRole
   || (kind === 'human' ? 'Person' : '');
@@ -314,35 +316,57 @@ function normalizeParticipantEntry(entry, defaultRole = '') {
   name,
   kind,
   role: cleanText(entry.role) || defaultRole,
+  count,
   meta,
   initial: cleanText(entry.initial) || name[0].toUpperCase(),
   subagents,
  };
 }
 
-// Normalizes session participants from agentSummary (preferring participants[],
-// falling back to primary + participating, or externalAgent / workers).
+export function resolveSessionAgentSummary(session, state = null) {
+ if (session?.agentSummary && typeof session.agentSummary === 'object') return session.agentSummary;
+ const id = session?.id;
+ if (!id || !state || typeof state !== 'object') return null;
+ const catalogRow = [
+  ...(state.chatNavigation?.items || []),
+  ...(state.recentNavigation?.items || []),
+  ...(state.sidebarNavigation?.search?.items || []),
+  ...(state.sidebarNavigation?.recent?.items || []),
+ ].find(row => row?.id === id && row.agentSummary && typeof row.agentSummary === 'object');
+ return catalogRow ? catalogRow.agentSummary : null;
+}
+
+// Normalizes session participants from agentSummary (handling both primary +
+// deduplicated participants[]/participating[] and participants[]-only payloads,
+// with catalog and externalAgent / workers fallbacks).
 // Honors coverage === 'unknown' by returning { known: false, participants: [] }.
-export function sessionAgentParticipants(session) {
+export function sessionAgentParticipants(session, state = null) {
  if (!session || typeof session !== 'object') return { known: true, participants: [] };
- const summary = session.agentSummary;
+ const summary = resolveSessionAgentSummary(session, state);
  if (summary && typeof summary === 'object') {
   if (summary.coverage === 'unknown') return { known: false, participants: [] };
-  if (Array.isArray(summary.participants) && summary.participants.length > 0) {
-   return {
-    known: true,
-    participants: summary.participants.map(entry => normalizeParticipantEntry(entry)).filter(Boolean),
-   };
-  }
   const list = [];
+  const seen = new Set();
+  const addSeen = entry => {
+   if (entry.id) seen.add(entry.id.toLowerCase());
+   if (entry.name) seen.add(entry.name.toLowerCase());
+  };
   const primary = normalizeParticipantEntry(summary.primary, 'Primary');
-  if (primary) list.push(primary);
-  const participating = Array.isArray(summary.participating) ? summary.participating : [];
-  for (const item of participating) {
+  if (primary) {
+   addSeen(primary);
+   list.push(primary);
+  }
+  const rawParticipants = Array.isArray(summary.participants)
+   ? summary.participants
+   : Array.isArray(summary.participating)
+    ? summary.participating
+    : [];
+  for (const item of rawParticipants) {
    const parsed = normalizeParticipantEntry(item);
-   if (parsed && !list.some(existing => existing.id.toLowerCase() === parsed.id.toLowerCase())) {
-    list.push(parsed);
-   }
+   if (!parsed) continue;
+   if (seen.has(parsed.id.toLowerCase()) || seen.has(parsed.name.toLowerCase())) continue;
+   addSeen(parsed);
+   list.push(parsed);
   }
   if (Array.isArray(summary.subagents) && summary.subagents.length > 0 && list.length > 0) {
    const subs = summary.subagents.map(sub => {
@@ -356,7 +380,7 @@ export function sessionAgentParticipants(session) {
     list[0] = { ...list[0], subagents: subs };
    }
   }
-  if (list.length > 0) return { known: true, participants: list };
+  if (list.length > 0 || summary.participantsKnown === false) return { known: true, participants: list };
  }
  // Fallback when backend has not yet populated agentSummary.
  const list = [];
@@ -428,12 +452,14 @@ export function collectAvailableAgents(state) {
   const key = (cleanId || cleanLabel).toLowerCase();
   if (!byKey.has(key)) byKey.set(key, { id: cleanId || cleanLabel, label: cleanLabel || cleanId });
  };
- const catalog = state?.agentCatalog || state?.agents || [];
- if (Array.isArray(catalog)) {
-  for (const entry of catalog) {
-   if (typeof entry === 'string') add(entry, entry);
-   else if (entry && typeof entry === 'object') add(entry.id || entry.name, entry.label || entry.displayName || entry.name || entry.id);
-  }
+ const catalog = [
+  ...(Array.isArray(state?.agentCatalog) ? state.agentCatalog : Array.isArray(state?.agents) ? state.agents : []),
+  ...(state?.sidebarNavigation?.search?.agentOptions || []),
+  ...(state?.chatNavigation?.agentOptions || []),
+ ];
+ for (const entry of catalog) {
+  if (typeof entry === 'string') add(entry, entry);
+  else if (entry && typeof entry === 'object') add(entry.id || entry.name || entry.value, entry.label || entry.displayName || entry.name || entry.id || entry.value);
  }
  const external = state?.setup?.externalAgents || state?.externalAgents || [];
  if (Array.isArray(external)) {
@@ -443,8 +469,10 @@ export function collectAvailableAgents(state) {
  }
  const sessionSources = [
   ...(state?.sessions || []),
+  ...(state?.chatNavigation?.items || []),
   ...(state?.recentNavigation?.items || []),
   ...(state?.sidebarNavigation?.recent?.items || []),
+  ...(state?.sidebarNavigation?.workspace?.items || []),
   ...(state?.sidebarNavigation?.pinned?.items || []),
   ...(state?.sidebarNavigation?.search?.items || []),
  ];

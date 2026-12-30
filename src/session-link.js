@@ -10,8 +10,17 @@ export const SESSION_URI_PREFIX = 'amplifier://sessions/';
 // the current machine name, known chat titles, and session.select without prop drilling.
 export const SessionLinkContext = createContext(null);
 
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
 function normalizePathSegment(value) {
  return String(value || '').trim();
+}
+
+function normalizeMachineSegment(value) {
+ return String(value || '')
+  .replace(/[\t\n\r]+/g, ' ')
+  .replace(/[\x00-\x1f\x7f]+/g, '')
+  .trim();
 }
 
 function encodePathSegment(value) {
@@ -31,7 +40,7 @@ function decodePathSegment(value) {
 
 export function sessionMachineName(stateOrMachine) {
  if (typeof stateOrMachine === 'string') {
-  const normalized = normalizePathSegment(stateOrMachine);
+  const normalized = normalizeMachineSegment(stateOrMachine);
   return normalized || 'local';
  }
  const state = stateOrMachine && typeof stateOrMachine === 'object' ? stateOrMachine : null;
@@ -39,14 +48,14 @@ export function sessionMachineName(stateOrMachine) {
  const branding = state.instanceBranding;
  if (branding && typeof branding === 'object') {
   const label = instanceLabel(branding);
-  const normalized = typeof label === 'string' ? normalizePathSegment(label) : '';
+  const normalized = typeof label === 'string' ? normalizeMachineSegment(label) : '';
   if (normalized && normalized.toLowerCase() !== 'amplifier') return normalized;
  }
  const hostLabel = typeof state.workspaceDefaults?.hostLabel === 'string'
-  ? normalizePathSegment(state.workspaceDefaults.hostLabel)
+  ? normalizeMachineSegment(state.workspaceDefaults.hostLabel)
   : '';
  if (hostLabel) return hostLabel;
- const rawName = typeof branding?.name === 'string' ? normalizePathSegment(branding.name) : '';
+ const rawName = typeof branding?.name === 'string' ? normalizeMachineSegment(branding.name) : '';
  if (rawName && rawName.toLowerCase() !== 'amplifier') return rawName;
  return 'local';
 }
@@ -62,9 +71,11 @@ export function resolveSessionId(sessionOrId) {
 
 export function buildSessionUri(sessionOrId, stateOrMachine) {
  const id = normalizePathSegment(resolveSessionId(sessionOrId));
- if (!id) return '';
+ if (!id || CONTROL_CHAR_RE.test(id)) return '';
  const machine = sessionMachineName(stateOrMachine);
- return `${SESSION_URI_PREFIX}${encodePathSegment(machine)}/${encodePathSegment(id)}`;
+ if (!machine || CONTROL_CHAR_RE.test(machine)) return '';
+ const uri = `${SESSION_URI_PREFIX}${encodePathSegment(machine)}/${encodePathSegment(id)}`;
+ return parseSessionUri(uri) ? uri : '';
 }
 
 export function shortSessionId(sessionId) {

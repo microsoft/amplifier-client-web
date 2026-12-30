@@ -1403,8 +1403,8 @@ test('in-app check silently checks desktop updates only with explicit native cap
  }
 });
 
-test('active native desktop check shows Checking immediately in the Updates hero',async()=>{
- const native={pending:'',state:{deviceName:'This Mac',connectedHost:{isLocal:true},updates:{canCheck:true,summary:'Checking app updates\u2026'}}};
+test('explicit native desktop check in this window shows Checking immediately in the Updates hero',async()=>{
+ const native={pending:'update-check',state:{deviceName:'This Mac',connectedHost:{isLocal:true},updates:{canCheck:true,summary:'Checking app updates\u2026'}}};
  let root;
  try{
   await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state(),native,act:()=>{}}))});
@@ -1415,16 +1415,17 @@ test('active native desktop check shows Checking immediately in the Updates hero
  }finally{await renderAct(async()=>root?.unmount())}
 });
 
-test('desktopUpdateNotice keeps working progress visible across native start/check phases and clears when settled',()=>{
+test('desktopUpdateNotice keeps install/reopen progress visible without leaking cross-window checking spinners',()=>{
  const starting=desktopUpdateNotice({summary:'Starting Amplifier update\u2026\nAn app update is available.',canCheck:false,canUpdate:false,canFinish:false},true,'This Mac');
  assert.equal(starting?.working,true);
  assert.match(starting?.message||'',/Starting desktop app update/);
- const remoteChecking=desktopUpdateNotice({summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false,'Brian\u2019s MacBook Pro');
- assert.equal(remoteChecking?.working,true);
- assert.match(remoteChecking?.message||'',/Checking desktop app update on Brian\u2019s MacBook Pro/);
- const channelRead=desktopUpdateNotice({summary:'Application is up to date\nReading this installation\u2019s update channel\u2026',canCheck:false,canUpdate:false,canFinish:false},true,'This Mac');
- assert.equal(channelRead?.working,true);
- assert.match(channelRead?.message||'',/Checking desktop app update/);
+ // Broadcast passive checking summaries must NOT bleed a checking spinner into unrelated windows.
+ assert.equal(desktopUpdateNotice({summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false,'Brian\u2019s MacBook Pro'),null);
+ assert.equal(desktopUpdateNotice({summary:'Application is up to date\nReading this installation\u2019s update channel\u2026',canCheck:false,canUpdate:false,canFinish:false},true,'This Mac'),null);
+ // Explicit Check desktop app click in this window still shows checking progress.
+ const explicitCheck=desktopUpdateNotice({summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false,'Brian\u2019s MacBook Pro','update-check');
+ assert.equal(explicitCheck?.working,true);
+ assert.match(explicitCheck?.message||'',/Checking desktop app update on Brian\u2019s MacBook Pro/);
  const reopening=desktopUpdateNotice({summary:'Reopening Amplifier to finish the update\u2026',canCheck:false,canUpdate:false,canFinish:false},true,'This Mac');
  assert.equal(reopening?.working,true);
  assert.equal(reopening?.ready,true);
@@ -1434,6 +1435,56 @@ test('desktopUpdateNotice keeps working progress visible across native start/che
  assert.match(pendingClick?.message||'',/Starting desktop app update/);
  assert.equal(desktopUpdateNotice({summary:'Application is up to date\nDesktop app is up to date.',canCheck:true,canUpdate:true,canFinish:false},true,'This Mac'),null);
  assert.equal(desktopUpdateNotice({summary:'The app update did not finish. You can check again.',canCheck:true,canUpdate:false,canFinish:false},true,'This Mac'),null);
+});
+
+test('clicking Check desktop app keeps checking progress visible after bridge returns until Sparkle settles',async()=>{
+ const calls=[];
+ const makeNative=(pending,updates,isLocal=false)=>({
+  available:true,pending,
+  state:{deviceName:'Brian\u2019s MacBook Pro',appVersion:'0.1.39',connectedHost:{id:isLocal?'local':'remote',name:isLocal?'Brian\u2019s MacBook Pro':'Spark-2',isLocal,available:true},localService:{state:'running',summary:'Running',canRepair:true},updates},
+  perform:async action=>{calls.push(action)},
+ });
+ let root;
+ const mount=native=>React.createElement(UpdateSettings,{state:state({currentStatus:hostStatus('current','Application is up to date')}),act:()=>{},native,nativeSettings:true});
+ try{
+  await renderAct(async()=>{root=create(mount(makeNative('',{summary:'Desktop app is up to date.',canCheck:true,canUpdate:false,canFinish:false},false)))});
+  const btn=root.root.findByProps({'data-part':'desktop-app-update'}).findByType('button');
+  await renderAct(async()=>{btn.props.onClick()});
+  assert.deepEqual(calls,['update-check']);
+  // Real macOS flow: bridge returns immediately (pending='') while Sparkle runs asynchronously (canCheck=false, summary='Checking app updates…').
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false)))});
+  const callout=root.root.findByProps({'data-part':'desktop-update-callout'});
+  assert.equal(callout.props['data-state'],'working');
+  assert.match(JSON.stringify(root.toJSON()),/Checking desktop app update on Brian\u2019s MacBook Pro/);
+  // Desktop-app row stays mounted and disabled while Sparkle is running.
+  assert.equal(root.root.findByProps({'data-part':'desktop-app-update'}).findByType('button').props.disabled,true);
+  // Once Sparkle finishes, checking clears cleanly.
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Desktop app is up to date.',canCheck:true,canUpdate:false,canFinish:false},false)))});
+  assert.equal(root.root.findAllByProps({'data-part':'desktop-update-callout'}).length,0);
+  assert.equal(root.root.findByProps({'data-part':'desktop-app-update'}).findByType('button').props.disabled,false);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('broadcast desktop check from another window does not hijack local or remote hero status',async()=>{
+ const makeNative=(pending,updates,isLocal)=>({
+  available:true,pending,
+  state:{deviceName:'Brian\u2019s MacBook Pro',appVersion:'0.1.39',connectedHost:{id:isLocal?'local':'remote',name:isLocal?'Brian\u2019s MacBook Pro':'Spark-2',isLocal,available:true},localService:{state:'running',summary:'Running',canRepair:true},updates},
+  perform:async()=>{},
+ });
+ let root;
+ const mount=native=>React.createElement(UpdateSettings,{state:state({currentStatus:hostStatus('current','Application is up to date')}),act:()=>{},native,nativeSettings:true});
+ try{
+  // Local Mac window seeing broadcast "Checking app updates…" from another window stays up to date and enabled.
+  await renderAct(async()=>{root=create(mount(makeNative('',{summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},true)))});
+  assert.equal(root.root.findByProps({'data-part':'application-update'}).findByType('h4').children.join(''),'Application is up to date');
+  assert.equal(root.root.findByProps({'data-action':'updates.check'}).props.disabled,false);
+  assert.equal(root.root.findAllByProps({'data-part':'desktop-update-callout'}).length,0);
+  // Remote Spark-2 window seeing the same broadcast also stays clean with no checking callout.
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false)))});
+  assert.equal(root.root.findByProps({'data-part':'application-update'}).findByType('h4').children.join(''),'Application is up to date');
+  assert.equal(root.root.findByProps({'data-action':'updates.check'}).props.disabled,false);
+  assert.equal(root.root.findAllByProps({'data-part':'desktop-update-callout'}).length,0);
+ }finally{await renderAct(async()=>root?.unmount())}
 });
 
 test('clicking Update desktop app stays visible with progress until the native check settles',async()=>{
@@ -1449,12 +1500,14 @@ test('clicking Update desktop app stays visible with progress until the native c
   let callout=root.root.findByProps({'data-part':'desktop-update-callout'});
   assert.equal(callout.props['data-state'],'available');
   assert.equal(callout.findByType('button').children.join(''),'Update desktop app');
+  // Clicking Update desktop app arms window-local tracking so progress stays visible through Sparkle's checking phase.
+  await renderAct(async()=>{callout.findByType('button').props.onClick()});
   // In-flight click keeps callout mounted in working state instead of disappearing.
   await renderAct(async()=>{root.update(mount(makeNative('update-install',{summary:'Application is up to date\nAn app update is available.',canCheck:true,canUpdate:true,canFinish:false})))});
   callout=root.root.findByProps({'data-part':'desktop-update-callout'});
   assert.equal(callout.props['data-state'],'working');
   assert.equal(callout.findAllByType('button').length,0);
-  // Native shell switches to Starting -> Checking with canUpdate: false; callout stays visible.
+  // Native shell switches to Starting -> Checking with pending='' and canUpdate=false; callout stays visible.
   await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Starting Amplifier update\u2026\nAn app update is available.',canCheck:false,canUpdate:false,canFinish:false})))});
   callout=root.root.findByProps({'data-part':'desktop-update-callout'});
   assert.equal(callout.props['data-state'],'working');

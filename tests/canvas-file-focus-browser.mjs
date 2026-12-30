@@ -207,10 +207,12 @@ async function journey(name,width,scheme='light',hasTouch=false){
      const sourceItem=page.getByRole('menuitem',{name:'View source',exact:true});
      await expect(sourceItem).toBeVisible();await sourceItem.focus();await page.keyboard.press('Enter');
      await expect.poll(async()=>(await projection(page)).canvas.view.source).toBe(true);
-     await moreBtn.focus();await page.keyboard.press('Enter');
+     await expect(moreBtn).toBeFocused();
+     await page.keyboard.press('Enter');
      const previewItem=page.getByRole('menuitem',{name:'Show preview',exact:true});
      await expect(previewItem).toBeVisible();await previewItem.focus();await page.keyboard.press('Enter');
      await expect(canvas.getByText('Saved file canary',{exact:true})).toBeVisible();
+     await expect(moreBtn).toBeFocused();
     }else{
      const source=canvas.getByRole('button',{name:'View source',exact:true});
      await tabTo(page,source);await page.keyboard.press('Enter');
