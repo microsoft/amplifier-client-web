@@ -84,13 +84,13 @@ test('Telegram bot token submits write-only to POST /api/notifications/credentia
     }
     if (credMode === 'network_error') {
       throw apiRejection(`Telegram getMe failed for ${CANARY_TOKEN}`, {
-        status: 502,
+        status: 400,
         code: 'network_error',
       });
     }
     if (credMode === 'timeout') {
       throw apiRejection(`Telegram timeout for ${CANARY_TOKEN}`, {
-        status: 504,
+        status: 400,
         code: 'timeout',
       });
     }
@@ -478,10 +478,221 @@ test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly and canc
   }
 });
 
-test('Unmounting while pairStart is in-flight fires pairCancel when pairStart resolves accepted:true (and not when rejected)', async t => {
+test('Replacing Telegram bot token invalidates active/in-flight pairing, clears poll timers, and drops late pairStart from old token', async t => {
+  stubBrowser(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  let resolvePairStart;
+  let pairStartMode = 'immediate';
+  const calls = [];
+  let root;
+
+  const actFn = async (action, args) => {
+    calls.push({ action, args });
+    if (action === 'notifications.telegram.pairStart') {
+      if (pairStartMode === 'immediate') {
+        return {
+          accepted: true,
+          result: {
+            deepLink: 'https://t.me/old_amp_bot?start=active-old',
+            qrSvg: '<svg><rect/></svg>',
+            botUsername: 'old_amp_bot',
+          },
+        };
+      }
+      return new Promise(resolve => {
+        resolvePairStart = resolve;
+      });
+    }
+    return { accepted: true, result: {} };
+  };
+
+  let replaceCount = 0;
+  const sendRequest = async () => {
+    replaceCount += 1;
+    const botUsername = `new_amp_bot_${replaceCount}`;
+    return {
+      accepted: true,
+      botUsername,
+      notificationSettings: {
+        channels: {
+          telegram: {
+            enabled: false,
+            botTokenConfigured: true,
+            botUsername,
+            chatId: '',
+            ownerLabel: '',
+          },
+        },
+      },
+    };
+  };
+
+  await act(async () => {
+    root = create(
+      React.createElement(NotificationSettings, {
+        state: {
+          view: {},
+          notificationSettings: {
+            channels: {
+              telegram: {
+                enabled: false,
+                botTokenConfigured: true,
+                botUsername: 'old_amp_bot',
+              },
+            },
+          },
+        },
+        act: actFn,
+        sendRequest,
+      })
+    );
+  });
+
+  try {
+    // 1) Active pairing session with pending poll timer is immediately invalidated on token replace
+    await act(async () => {
+      await findButton(root, 'Connect in Telegram').props.onClick();
+    });
+    assert.ok(root.root.findByProps({ 'data-part': 'telegram-pairing-active' }));
+
+    await act(async () => {
+      findButton(root, 'Replace').props.onClick();
+    });
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-token' })
+        .props.onChange({ target: { value: '123456789:AAH_replacement_token_one_12345' } });
+    });
+    await act(async () => {
+      await findButton(root, 'Save token').props.onClick();
+    });
+
+    assert.equal(
+      root.root.findAllByProps({ 'data-part': 'telegram-pairing-active' }).length,
+      0,
+      'Replacing bot token must immediately clear any active pairing session'
+    );
+    await act(async () => {
+      t.mock.timers.tick(6000);
+      await Promise.resolve();
+    });
+    assert.equal(
+      calls.filter(c => c.action === 'notifications.telegram.pairPoll').length,
+      0,
+      'Replacing bot token must clear any pending pairPoll timer'
+    );
+
+    // 2) Delayed pairStart from old token cannot install obsolete pairing link after token replacement
+    pairStartMode = 'delayed';
+    let startPromise;
+    await act(async () => {
+      startPromise = findButton(root, 'Connect in Telegram').props.onClick();
+    });
+    assert.ok(findButton(root, 'Preparing link'), 'pairBusy is active while pairStart is in flight');
+
+    await act(async () => {
+      findButton(root, 'Replace').props.onClick();
+    });
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-token' })
+        .props.onChange({ target: { value: '123456789:AAH_replacement_token_two_12345' } });
+    });
+    await act(async () => {
+      await findButton(root, 'Save token').props.onClick();
+    });
+
+    assert.equal(findButton(root, 'Preparing link'), undefined, 'pairBusy resets on token replacement');
+    assert.ok(findButton(root, 'Connect in Telegram'));
+
+    await act(async () => {
+      resolvePairStart({
+        accepted: true,
+        result: {
+          deepLink: 'https://t.me/old_amp_bot?start=obsolete',
+          qrSvg: '<svg><rect/></svg>',
+          botUsername: 'old_amp_bot',
+        },
+      });
+      await startPromise;
+    });
+
+    assert.equal(
+      root.root.findAllByProps({ 'data-part': 'telegram-pairing-active' }).length,
+      0,
+      'Late pairStart from old token must not install an obsolete pairing link'
+    );
+    assert.doesNotMatch(treeText(root), /old_amp_bot\?start=obsolete/);
+    assert.deepEqual(calls.at(-1), {
+      action: 'notifications.telegram.pairCancel',
+      args: {},
+    });
+
+    // 3) Already-cancelled late pairStart ({ active: false, cancelled: true }) must NOT fire pairCancel
+    const cancelCountBefore = calls.filter(
+      c => c.action === 'notifications.telegram.pairCancel'
+    ).length;
+    await act(async () => {
+      startPromise = findButton(root, 'Connect in Telegram').props.onClick();
+    });
+    await act(async () => {
+      findButton(root, 'Replace').props.onClick();
+    });
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-token' })
+        .props.onChange({ target: { value: '123456789:AAH_replacement_token_three_123' } });
+    });
+    await act(async () => {
+      await findButton(root, 'Save token').props.onClick();
+    });
+    await act(async () => {
+      resolvePairStart({
+        accepted: true,
+        result: { active: false, cancelled: true },
+      });
+      await startPromise;
+    });
+    assert.equal(
+      calls.filter(c => c.action === 'notifications.telegram.pairCancel').length,
+      cancelCountBefore,
+      'Already-cancelled pairStart result (active: false) must not dispatch pairCancel'
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('Unmounting while pairStart is in-flight fires pairCancel only when pairStart resolves active (not rejected or already cancelled)', async t => {
   stubBrowser(t);
 
-  for (const accepted of [true, false]) {
+  const cases = [
+    {
+      name: 'accepted active',
+      response: {
+        accepted: true,
+        result: {
+          deepLink: 'https://t.me/amp_bot?start=orphan',
+          qrSvg: '<svg><rect/></svg>',
+          botUsername: 'amp_bot',
+        },
+      },
+      expectCancel: true,
+    },
+    {
+      name: 'accepted already-cancelled',
+      response: { accepted: true, result: { active: false, cancelled: true } },
+      expectCancel: false,
+    },
+    {
+      name: 'rejected',
+      response: { accepted: false, error: 'Bot token invalid' },
+      expectCancel: false,
+    },
+  ];
+
+  for (const { name, response, expectCancel } of cases) {
     let resolvePairStart;
     const calls = [];
     let root;
@@ -535,33 +746,22 @@ test('Unmounting while pairStart is in-flight fires pairCancel when pairStart re
 
     // Now pairStart resolves after unmount
     await act(async () => {
-      resolvePairStart(
-        accepted
-          ? {
-              accepted: true,
-              result: {
-                deepLink: 'https://t.me/amp_bot?start=orphan',
-                qrSvg: '<svg><rect/></svg>',
-                botUsername: 'amp_bot',
-              },
-            }
-          : { accepted: false, error: 'Bot token invalid' }
-      );
+      resolvePairStart(response);
       await startPromise;
     });
 
     const cancelCalls = calls.filter(c => c.action === 'notifications.telegram.pairCancel');
-    if (accepted) {
+    if (expectCancel) {
       assert.deepEqual(
         cancelCalls,
         [{ action: 'notifications.telegram.pairCancel', args: {} }],
-        'Late accepted:true pairStart after unmount must immediately fire pairCancel'
+        `Late ${name} pairStart after unmount must immediately fire pairCancel`
       );
     } else {
       assert.equal(
         cancelCalls.length,
         0,
-        'Late accepted:false pairStart after unmount must not fire pairCancel'
+        `Late ${name} pairStart after unmount must not fire pairCancel`
       );
     }
   }
@@ -1396,11 +1596,11 @@ test('QR SVG sanitizer, Telegram URL validator (userinfo/ports), URL-embedded to
     'Only HTTP 401 may report browser session expiry'
   );
   assert.equal(
-    formatCredentialError({ message: 'SECRET_ECHO', status: 502, code: 'network_error' }),
+    formatCredentialError({ message: 'SECRET_ECHO', status: 400, code: 'network_error' }),
     'Could not reach Telegram right now. Check your connection and try again.'
   );
   assert.equal(
-    formatCredentialError({ message: 'SECRET_ECHO', status: 504, code: 'timeout' }),
+    formatCredentialError({ message: 'SECRET_ECHO', status: 400, code: 'timeout' }),
     'Could not reach Telegram right now. Check your connection and try again.'
   );
 
@@ -1698,6 +1898,165 @@ test('Host-faithful reducer: token saved -> toggle ON locally -> save manual Cha
     assert.equal(root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked, false);
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+test('Manual Chat ID save requires botTokenConfigured before sending enabled:true and preserves local enabled:true intent on save failure', async t => {
+  stubBrowser(t);
+
+  // 1) Without botTokenConfigured: local toggle ON + Save Chat ID sends only { chatId } (not enabled:true)
+  {
+    const calls = [];
+    let root;
+    const actFn = async (action, args) => {
+      calls.push({ action, args });
+      return syncConfigureReceipt(calls.length, args?.patch || {});
+    };
+
+    await act(async () => {
+      root = create(
+        React.createElement(NotificationSettings, {
+          state: {
+            view: {},
+            notificationSettings: {
+              channels: {
+                telegram: {
+                  enabled: false,
+                  botTokenConfigured: false,
+                  botUsername: '',
+                  chatId: '',
+                  ownerLabel: '',
+                },
+              },
+            },
+          },
+          act: actFn,
+          sendRequest: async () => ({ accepted: true }),
+        })
+      );
+    });
+
+    try {
+      await act(async () => {
+        root.root
+          .findByProps({ id: 'notify-telegram-enabled' })
+          .props.onChange({ target: { checked: true } });
+      });
+      await act(async () => {
+        root.root
+          .findByProps({ id: 'notify-telegram-chat-id' })
+          .props.onChange({ target: { value: '555666777' } });
+      });
+      await act(async () => {
+        await findButton(root, 'Save Chat ID').props.onClick();
+      });
+
+      assert.deepEqual(calls[0], {
+        action: 'notifications.configure',
+        args: { patch: { channels: { telegram: { chatId: '555666777' } } } },
+      });
+      assert.equal(
+        root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked,
+        true,
+        'Local enabled:true intent is preserved when botTokenConfigured is still false'
+      );
+    } finally {
+      await act(async () => root.unmount());
+    }
+  }
+
+  // 2) With botTokenConfigured: if Save Chat ID fails, local enabled:true intent is preserved for retry
+  {
+    const calls = [];
+    let failNext = true;
+    let state = {
+      view: {},
+      notificationSettings: {
+        channels: {
+          telegram: {
+            enabled: false,
+            botTokenConfigured: true,
+            botUsername: 'amp_bot',
+            chatId: '',
+            ownerLabel: '',
+          },
+        },
+      },
+    };
+    let root;
+
+    const actFn = async (action, args) => {
+      calls.push({ action, args });
+      if (failNext) {
+        failNext = false;
+        return { accepted: false, error: 'Temporary failure' };
+      }
+      state = {
+        ...state,
+        notificationSettings: {
+          ...state.notificationSettings,
+          channels: {
+            telegram: {
+              ...state.notificationSettings.channels.telegram,
+              ...args.patch.channels.telegram,
+            },
+          },
+        },
+      };
+      return syncConfigureReceipt(calls.length, state.notificationSettings);
+    };
+
+    const render = () =>
+      React.createElement(NotificationSettings, {
+        state,
+        act: actFn,
+        sendRequest: async () => ({ accepted: true }),
+      });
+
+    await act(async () => {
+      root = create(render());
+    });
+
+    try {
+      await act(async () => {
+        root.root
+          .findByProps({ id: 'notify-telegram-enabled' })
+          .props.onChange({ target: { checked: true } });
+      });
+      await act(async () => {
+        root.root
+          .findByProps({ id: 'notify-telegram-chat-id' })
+          .props.onChange({ target: { value: '987654321' } });
+      });
+
+      // First attempt fails -> local enabled:true intent must remain checked
+      await act(async () => {
+        await findButton(root, 'Save Chat ID').props.onClick();
+      });
+      assert.deepEqual(calls[0], {
+        action: 'notifications.configure',
+        args: { patch: { channels: { telegram: { chatId: '987654321', enabled: true } } } },
+      });
+      assert.equal(
+        root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked,
+        true,
+        'Failed Save Chat ID must preserve the user local enabled:true intent'
+      );
+
+      // Retry succeeds -> still includes enabled:true
+      await act(async () => {
+        await findButton(root, 'Save Chat ID').props.onClick();
+      });
+      await act(async () => root.update(render()));
+      assert.deepEqual(calls[1], {
+        action: 'notifications.configure',
+        args: { patch: { channels: { telegram: { chatId: '987654321', enabled: true } } } },
+      });
+      assert.equal(state.notificationSettings.channels.telegram.enabled, true);
+      assert.equal(state.notificationSettings.channels.telegram.chatId, '987654321');
+    } finally {
+      await act(async () => root.unmount());
+    }
   }
 });
 

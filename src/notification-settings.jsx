@@ -338,12 +338,20 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   const unmountedRef = useRef(false);
   const pairGenRef = useRef(0);
   const pairSessionRef = useRef(null);
+  const pairPollTimerRef = useRef(null);
   const actRef = useRef(act);
   actRef.current = act;
   const serverTgRef = useRef(normalized.telegram);
   serverTgRef.current = normalized.telegram;
   const prevServerTg = useRef(normalized.telegram);
   const prevServerNtfy = useRef(normalized.ntfy);
+
+  const clearPairPollTimer = () => {
+    if (pairPollTimerRef.current !== null) {
+      clearTimeout(pairPollTimerRef.current);
+      pairPollTimerRef.current = null;
+    }
+  };
 
   const cancelPairingBestEffort = () => {
     try {
@@ -358,6 +366,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     return () => {
       unmountedRef.current = true;
       pairGenRef.current += 1;
+      clearPairPollTimer();
       if (pairSessionRef.current) {
         pairSessionRef.current = null;
         cancelPairingBestEffort();
@@ -719,6 +728,11 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       if (edits.current.tgToken === submittedVersion) {
         setTgToken('');
       }
+      pairGenRef.current += 1;
+      clearPairPollTimer();
+      pairSessionRef.current = null;
+      setPairSession(null);
+      setPairBusy(false);
       setReplacingTgToken(false);
       const rawSettings =
         response.notificationSettings || response.result?.notificationSettings || null;
@@ -773,6 +787,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         });
       }
       pairGenRef.current += 1;
+      clearPairPollTimer();
       pairSessionRef.current = null;
       setPairSession(null);
       setPairBusy(false);
@@ -812,7 +827,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     try {
       const response = await act('notifications.telegram.pairStart', {});
       if (unmountedRef.current || gen !== pairGenRef.current) {
-        if (response?.accepted) {
+        if (response?.accepted && response.result?.active !== false) {
           cancelPairingBestEffort();
         }
         return;
@@ -846,6 +861,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
 
   const cancelTelegramPairing = async () => {
     pairGenRef.current += 1;
+    clearPairPollTimer();
     pairSessionRef.current = null;
     setPairSession(null);
     setPairBusy(false);
@@ -861,8 +877,15 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   useEffect(() => {
     if (!pairSession) return undefined;
     const gen = ++pairGenRef.current;
-    let timer = null;
     let stopped = false;
+
+    const schedulePoll = () => {
+      clearPairPollTimer();
+      pairPollTimerRef.current = setTimeout(() => {
+        pairPollTimerRef.current = null;
+        pollOnce();
+      }, PAIR_POLL_MS);
+    };
 
     const pollOnce = async () => {
       if (stopped || unmountedRef.current || gen !== pairGenRef.current) return;
@@ -929,14 +952,14 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         return;
       }
       if (!stopped && !unmountedRef.current && gen === pairGenRef.current) {
-        timer = setTimeout(pollOnce, PAIR_POLL_MS);
+        schedulePoll();
       }
     };
 
-    timer = setTimeout(pollOnce, PAIR_POLL_MS);
+    schedulePoll();
     return () => {
       stopped = true;
-      clearTimeout(timer);
+      clearPairPollTimer();
     };
   }, [pairSession]);
 
@@ -944,23 +967,30 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   const saveManualChatId = async () => {
     const trimmed = manualChatId.trim();
     if (!trimmed) return;
-    const includeEnable = tgLocal.enabled === true && !normalized.telegram.enabled;
+    const includeEnable =
+      tgLocal.enabled === true && !normalized.telegram.enabled && tg.botTokenConfigured;
     const patch = includeEnable ? { chatId: trimmed, enabled: true } : { chatId: trimmed };
     const { ok, result } = await saveTelegramConfig(patch, 'Telegram Chat ID saved.');
-    if (ok && !unmountedRef.current) {
-      const resultTg =
-        result?.notificationSettings?.channels?.telegram ||
-        result?.channels?.telegram ||
-        null;
-      setTgLocal(prev => {
-        const next = { ...prev };
-        if (serverTgRef.current.chatId !== trimmed) {
-          next.chatId = trimmed;
-        } else {
-          delete next.chatId;
-        }
+    if (unmountedRef.current) return;
+    if (!ok) {
+      if (includeEnable && !serverTgRef.current.enabled) {
+        setTgLocal(prev => (prev.enabled === true ? prev : { ...prev, enabled: true }));
+      }
+      return;
+    }
+    const resultTg =
+      result?.notificationSettings?.channels?.telegram ||
+      result?.channels?.telegram ||
+      null;
+    setTgLocal(prev => {
+      const next = { ...prev };
+      if (serverTgRef.current.chatId !== trimmed) {
+        next.chatId = trimmed;
+      } else {
+        delete next.chatId;
+      }
+      if (includeEnable) {
         if (
-          includeEnable &&
           typeof resultTg?.enabled === 'boolean' &&
           resultTg.enabled !== serverTgRef.current.enabled
         ) {
@@ -968,10 +998,10 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         } else {
           delete next.enabled;
         }
-        return next;
-      });
-      setManualChatId('');
-    }
+      }
+      return next;
+    });
+    setManualChatId('');
   };
 
   // Send test notification (Telegram or ntfy)
