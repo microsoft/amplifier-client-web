@@ -387,14 +387,19 @@ async function runScenario({ name, width, height, colorScheme }) {
   await expect(legacyOverview.locator('[data-participants-unknown="true"]')).toHaveText('Unavailable for older chat');
   report.checks.push(`${name}:legacy-participants-unknown`);
 
-  // 5. Select default-only chat and verify compact (collapsed) Agents disclosure
-  state = {
-    ...state,
-    revision: state.revision + 1,
-    selectedSessionId: 'chat-default-compact',
-    view: { ...state.view, workSurface: 'chat', canvasDraft: { open: true, library: false } },
-  };
-  await page.reload({ waitUntil: 'domcontentloaded' });
+  // 5. Select default-only chat through All chats navigation and verify compact (collapsed) Agents disclosure
+  const allChatsButton = page.getByRole('button', { name: /All chats|Chats/i }).first();
+  if (await allChatsButton.isVisible().catch(() => false)) {
+    await allChatsButton.click();
+  } else {
+    const openNav = page.getByRole('button', { name: /Open navigation|Navigation|Menu/i }).first();
+    if (await openNav.isVisible().catch(() => false)) {
+      await openNav.click();
+      await page.getByRole('button', { name: /All chats|Chats/i }).first().click();
+    }
+  }
+  await expect(searchRegion).toBeVisible({ timeout: 10000 });
+  await searchRegion.getByRole('button', { name: 'Quick Scratchpad', exact: true }).click();
   const compactAgents = page.locator('.a-chat-overview [data-overview-section="agents"]').first();
   await expect(compactAgents).toBeVisible({ timeout: 10000 });
   await expect(compactAgents).not.toHaveAttribute('open', '');
