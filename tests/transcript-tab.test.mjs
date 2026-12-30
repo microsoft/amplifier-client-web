@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {handleTranscriptTab} from '../src/transcript-tab.js';
+import {handleTranscriptTab, isTabbableElement} from '../src/transcript-tab.js';
 
 function makeEnv({items, paneRect = {top: 100, bottom: 400, left: 0, right: 600, height: 300, width: 600}, scrollHeight = 1200, clientHeight = 300, activeId = null, blockingOverlay = false}) {
  const focused = [];
@@ -33,9 +33,15 @@ function makeEnv({items, paneRect = {top: 100, bottom: 400, left: 0, right: 600,
    id: spec.id,
    tagName: spec.tagName || 'BUTTON',
    tabIndex: spec.tabIndex ?? 0,
+   isContentEditable: !!spec.isContentEditable,
    isConnected: true,
    parentElement: null,
-   closest: sel => (spec.hidden && sel.includes('[hidden]')) ? {} : null,
+   getAttribute: name => name === 'tabindex' ? (spec.tabIndexAttr ?? null) : null,
+   closest: sel => {
+    if (spec.hidden && sel.includes('[hidden]')) return {};
+    if (spec.pending && sel.includes('[data-part="questions"][data-pending]')) return {};
+    return null;
+   },
    getClientRects: () => spec.hidden ? [] : [spec.rect],
    getBoundingClientRect: () => spec.rect,
    focus(opts) {
@@ -78,15 +84,18 @@ function makeEnv({items, paneRect = {top: 100, bottom: 400, left: 0, right: 600,
  return {pane, doc, byId, focused, keyEvent};
 }
 
-test('Tab into transcript skips off-screen top messages and lands on first on-screen control without scrolling', () => {
+test('Tab into transcript skips off-screen and partially clipped controls and lands on first fully visible control without scrolling', () => {
  const env = makeEnv({
   items: [
    {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
    {id: 'msg-1-btn', inPane: true, rect: {top: -300, bottom: -270, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-clipped-top', inPane: true, rect: {top: 80, bottom: 105, left: 50, right: 100, height: 25, width: 50}},
    {id: 'msg-2-btn', inPane: true, rect: {top: 150, bottom: 180, left: 50, right: 100, height: 30, width: 50}},
    {id: 'msg-3-btn', inPane: true, rect: {top: 320, bottom: 350, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'msg-clipped-bottom', inPane: true, rect: {top: 395, bottom: 425, left: 50, right: 100, height: 30, width: 50}},
    {id: 'msg-4-btn', inPane: true, rect: {top: 520, bottom: 550, left: 50, right: 100, height: 30, width: 50}},
-   {id: 'composer', inPane: false, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+   {id: 'composer', inPane: false, tagName: 'DIV', isContentEditable: true, tabIndex: -1, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+   {id: 'attach', inPane: false, rect: {top: 490, bottom: 520, left: 50, right: 90, height: 30, width: 40}},
   ],
   activeId: 'rail',
  });
@@ -95,12 +104,13 @@ test('Tab into transcript skips off-screen top messages and lands on first on-sc
  assert.equal(ev.defaultPrevented, true);
  assert.deepEqual(env.focused, [{id: 'msg-2-btn', preventScroll: true}]);
 
- // Moving from msg-2-btn to msg-3-btn (adjacent and on-screen) defers to native Tab.
+ // Moving from msg-2-btn to msg-3-btn (adjacent and fully visible) defers to native Tab.
  const ev2 = env.keyEvent({shiftKey: false});
  assert.equal(handleTranscriptTab(ev2, env.pane, env.doc), false);
  assert.equal(ev2.defaultPrevented, false);
 
- // From last on-screen control (msg-3-btn), Tab exits straight to composer instead of scrolling to msg-4-btn.
+ // From last fully visible control (msg-3-btn), Tab exits straight to the contenteditable composer
+ // (even though Chromium/WebKit report tabIndex === -1 on contenteditable without an explicit tabindex attr).
  env.doc.activeElement = env.byId.get('msg-3-btn');
  const ev3 = env.keyEvent({shiftKey: false});
  assert.equal(handleTranscriptTab(ev3, env.pane, env.doc), true);
@@ -108,7 +118,7 @@ test('Tab into transcript skips off-screen top messages and lands on first on-sc
  assert.equal(env.focused.at(-1).id, 'composer');
 });
 
-test('Shift+Tab backwards from composer visits only on-screen controls then exits to rail without walking off-screen history', () => {
+test('Shift+Tab backwards from contenteditable composer visits only fully visible controls then exits to rail', () => {
  const env = makeEnv({
   items: [
    {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
@@ -116,7 +126,7 @@ test('Shift+Tab backwards from composer visits only on-screen controls then exit
    {id: 'msg-2-btn', inPane: true, rect: {top: 140, bottom: 170, left: 50, right: 100, height: 30, width: 50}},
    {id: 'msg-3-btn', inPane: true, rect: {top: 320, bottom: 350, left: 50, right: 100, height: 30, width: 50}},
    {id: 'msg-4-btn', inPane: true, rect: {top: 600, bottom: 630, left: 50, right: 100, height: 30, width: 50}},
-   {id: 'composer', inPane: false, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+   {id: 'composer', inPane: false, tagName: 'DIV', isContentEditable: true, tabIndex: -1, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
   ],
   activeId: 'composer',
  });
@@ -124,11 +134,46 @@ test('Shift+Tab backwards from composer visits only on-screen controls then exit
  assert.equal(handleTranscriptTab(ev, env.pane, env.doc), true);
  assert.deepEqual(env.focused, [{id: 'msg-3-btn', preventScroll: true}]);
 
- // From first on-screen control (msg-2-btn), Shift+Tab exits straight to rail instead of msg-1-btn.
+ // From first visible control (msg-2-btn), Shift+Tab exits straight to rail instead of msg-1-btn.
  env.doc.activeElement = env.byId.get('msg-2-btn');
  const ev2 = env.keyEvent({shiftKey: true});
  assert.equal(handleTranscriptTab(ev2, env.pane, env.doc), true);
  assert.equal(env.focused.at(-1).id, 'rail');
+});
+
+test('pending question and approval controls stay reachable even when scrolled above the viewport', () => {
+ const env = makeEnv({
+  items: [
+   {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
+   {id: 'old-msg-btn', inPane: true, rect: {top: -500, bottom: -470, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'pending-opt-1', inPane: true, pending: true, rect: {top: 40, bottom: 80, left: 50, right: 200, height: 40, width: 150}},
+   {id: 'pending-opt-2', inPane: true, pending: true, rect: {top: 160, bottom: 200, left: 50, right: 200, height: 40, width: 150}},
+   {id: 'composer', inPane: false, tagName: 'DIV', isContentEditable: true, tabIndex: -1, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+  ],
+  activeId: 'rail',
+ });
+ // Tab from rail skips old-msg-btn but lands on pending-opt-1 (allowing scroll into view since it's above fold).
+ const ev = env.keyEvent({shiftKey: false});
+ assert.equal(handleTranscriptTab(ev, env.pane, env.doc), true);
+ assert.deepEqual(env.focused, [{id: 'pending-opt-1', preventScroll: false}]);
+
+ // Shift+Tab from pending-opt-2 reaches pending-opt-1 (native Tab handles adjacent pending controls).
+ env.doc.activeElement = env.byId.get('pending-opt-2');
+ const ev2 = env.keyEvent({shiftKey: true});
+ assert.equal(handleTranscriptTab(ev2, env.pane, env.doc), false);
+});
+
+test('explicit tabindex="-1" is excluded while implicit contenteditable tabIndex=-1 stays tabbable', () => {
+ const editable = {
+  isConnected: true, isContentEditable: true, tabIndex: -1, tagName: 'DIV',
+  getAttribute: () => null, closest: () => null, getClientRects: () => [{top: 0, bottom: 20}],
+ };
+ const explicitNeg = {
+  isConnected: true, isContentEditable: true, tabIndex: -1, tagName: 'DIV',
+  getAttribute: name => name === 'tabindex' ? '-1' : null, closest: () => null, getClientRects: () => [{top: 0, bottom: 20}],
+ };
+ assert.equal(isTabbableElement(editable), true);
+ assert.equal(isTabbableElement(explicitNeg), false);
 });
 
 test('skips transcript entirely when no controls are currently on screen', () => {
@@ -183,11 +228,14 @@ test('header DOM order places navigation toggle before NativeComputerButton with
  assert.doesNotMatch(css, /\.a-work-nav-toggle\{[^}]*order:\s*-1/);
 });
 
-test('badged icon buttons expand width to fit icon and attention badge inside focus ring', () => {
+test('badged icon buttons expand width across desktop, WCO, narrow and coarse-pointer rules', () => {
  const refCss = readFileSync(new URL('../src/reference.css', import.meta.url), 'utf8');
  const wcoCss = readFileSync(new URL('../src/window-controls-overlay.css', import.meta.url), 'utf8');
+ const wsCss = readFileSync(new URL('../src/work-shell.css', import.meta.url), 'utf8');
  assert.match(refCss, /\.a-icon:has\(>\s*\.a-attention-badge\)\s*\{[^}]*width:\s*auto/);
+ assert.match(refCss, /#amp-one \.a-icon:has\(> \.a-attention-badge\)\s*\{\s*min-width:\s*44px/);
  assert.match(wcoCss, /\.a-icon:has\(>\s*\.a-attention-badge\)\s*\{[^}]*width:\s*auto!important/);
+ assert.match(wsCss, /\.a-work-header \.a-icon:has\(>\s*\.a-attention-badge\)\{width:auto;min-width:44px;padding-inline:7px\}/);
 });
 
 test('draft image attachment renders a single preview button instead of split thumbnail and label buttons', () => {

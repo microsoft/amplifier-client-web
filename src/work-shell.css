@@ -203,6 +203,7 @@
 @media(max-width:760px),(pointer:coarse){
  #amp-one.a-approachable-shell{--a-work-row-height:44px}
  #amp-one.a-approachable-shell .a-work-header .a-icon{width:44px;height:44px}
+ #amp-one.a-approachable-shell .a-work-header .a-icon:has(>.a-attention-badge){width:auto;min-width:44px;padding-inline:7px}
 }
 
 /* Persistent controls occupy space above the viewer; they never cover content. */

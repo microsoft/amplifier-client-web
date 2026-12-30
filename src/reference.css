@@ -795,7 +795,8 @@ body,
     min-height: 44px;
   }
 
-  #amp-one :is(.a-icon, .a-send) {
+  #amp-one :is(.a-icon, .a-send),
+  #amp-one .a-icon:has(> .a-attention-badge) {
     min-width: 44px;
   }
 }

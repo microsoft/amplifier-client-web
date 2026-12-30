@@ -15,6 +15,12 @@ const TABBABLE_SELECTOR = [
  '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+const PENDING_INTERACTION_SELECTOR = [
+ '[data-part="questions"][data-pending]',
+ '[data-part="approvals"][data-pending]',
+ '[data-private-secret-card]',
+].join(',');
+
 function inClosedDetails(el) {
  let node = el.parentElement;
  while (node) {
@@ -30,7 +36,8 @@ function inClosedDetails(el) {
 function isSkippedRadio(el, scope) {
  if (el.tagName !== 'INPUT' || el.type !== 'radio' || !el.name || el.checked) return false;
  const form = el.form || scope;
- const radios = form?.querySelectorAll?.(`input[type="radio"][name="${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.name) : el.name}"]:not(:disabled)`);
+ const name = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.name) : el.name;
+ const radios = form?.querySelectorAll?.(`input[type="radio"][name="${name}"]:not(:disabled)`);
  if (!radios?.length) return false;
  const checked = [...radios].find(r => r.checked && !r.closest('[hidden],[inert]'));
  if (checked) return true;
@@ -38,10 +45,25 @@ function isSkippedRadio(el, scope) {
  return first && first !== el;
 }
 
+function hasExplicitNegativeTabIndex(el) {
+ if (typeof el.getAttribute === 'function') {
+  const raw = el.getAttribute('tabindex');
+  if (raw !== null) {
+   const parsed = Number.parseInt(raw, 10);
+   return !Number.isNaN(parsed) && parsed < 0;
+  }
+  // Plain contenteditable editing hosts report tabIndex === -1 in Chromium and
+  // WebKit despite being natively tabbable; never exclude them here.
+  if (el.isContentEditable) return false;
+  return false;
+ }
+ return !el.isContentEditable && typeof el.tabIndex === 'number' && el.tabIndex < 0;
+}
+
 export function isTabbableElement(el, scope) {
  if (!el || !el.isConnected) return false;
  if (el.closest?.('[hidden],[inert]')) return false;
- if (typeof el.tabIndex === 'number' && el.tabIndex < 0) return false;
+ if (hasExplicitNegativeTabIndex(el)) return false;
  if (!el.getClientRects?.().length) return false;
  const style = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
  if (style && (style.visibility === 'hidden' || style.visibility === 'collapse')) return false;
@@ -55,12 +77,21 @@ export function collectTabbable(container) {
  return [...container.querySelectorAll(TABBABLE_SELECTOR)].filter(el => isTabbableElement(el, container));
 }
 
+export function isPendingInteractionControl(el) {
+ return !!el?.closest?.(PENDING_INTERACTION_SELECTOR);
+}
+
 export function isInTranscriptViewport(el, paneRect) {
  if (!el || !paneRect || !(paneRect.height > 0) || !(paneRect.width > 0)) return false;
  const rect = el.getBoundingClientRect?.();
  if (!rect || !(rect.height > 0) || !(rect.width > 0)) return false;
- return rect.bottom > paneRect.top + 1 && rect.top < paneRect.bottom - 1 &&
-  rect.right > paneRect.left + 1 && rect.left < paneRect.right - 1;
+ const vertFits = rect.height >= paneRect.height
+  ? (rect.bottom > paneRect.top + 1 && rect.top < paneRect.bottom - 1)
+  : (rect.top >= paneRect.top - 1 && rect.bottom <= paneRect.bottom + 1);
+ const horizFits = rect.width >= paneRect.width
+  ? (rect.right > paneRect.left + 1 && rect.left < paneRect.right - 1)
+  : (rect.left >= paneRect.left - 1 && rect.right <= paneRect.right + 1);
+ return vertFits && horizFits;
 }
 
 function isAfter(a, b) {
@@ -72,9 +103,9 @@ function isBefore(a, b) {
 }
 
 // Restricts plain Tab / Shift+Tab inside a scrollable transcript pane to
-// controls currently visible in the viewport so keyboard traversal does not
-// walk through off-screen chat history. Screen readers and programmatic focus
-// keep full access to the transcript.
+// controls currently visible in the viewport (plus any pending interactive
+// question/approval/secret cards, which must remain keyboard-reachable even on
+// narrow viewports).
 export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
  if (!event || event.defaultPrevented || event.key !== 'Tab') return false;
  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return false;
@@ -85,43 +116,54 @@ export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
  const paneRect = pane.getBoundingClientRect?.();
  if (!paneRect || !(paneRect.height > 0)) return false;
 
- const paneItems = collectTabbable(pane);
- if (!paneItems.length) return false;
-
- const onScreen = paneItems.filter(el => isInTranscriptViewport(el, paneRect));
- if (onScreen.length === paneItems.length) return false;
-
  const root = pane.closest?.('#amp-one') || doc.body || doc.documentElement;
  const docItems = collectTabbable(root);
  if (!docItems.length) return false;
 
- const shift = !!event.shiftKey;
- const active = doc.activeElement;
+ const paneItems = [];
  const outsideBefore = [];
  const outsideAfter = [];
  for (const el of docItems) {
-  if (pane.contains(el)) continue;
-  if (isBefore(el, pane)) outsideBefore.push(el);
-  else if (isAfter(el, pane)) outsideAfter.push(el);
+  if (pane.contains(el)) {
+   paneItems.push(el);
+  } else if (isBefore(el, pane)) {
+   outsideBefore.push(el);
+  } else if (isAfter(el, pane)) {
+   outsideAfter.push(el);
+  }
  }
+ if (!paneItems.length) return false;
+
+ const eligible = paneItems.filter(el => isInTranscriptViewport(el, paneRect) || isPendingInteractionControl(el));
+ if (eligible.length === paneItems.length) return false;
+
+ const shift = !!event.shiftKey;
+ const active = doc.activeElement;
 
  if (active && pane.contains(active)) {
-  const nextOnScreen = shift
-   ? [...onScreen].reverse().find(el => el !== active && isBefore(el, active))
-   : onScreen.find(el => el !== active && isAfter(el, active));
+  const nextEligible = shift
+   ? [...eligible].reverse().find(el => el !== active && isBefore(el, active))
+   : eligible.find(el => el !== active && isAfter(el, active));
   const nativeNext = shift
    ? [...paneItems].reverse().find(el => el !== active && isBefore(el, active))
    : paneItems.find(el => el !== active && isAfter(el, active));
 
-  if (nextOnScreen) {
-   if (nativeNext === nextOnScreen) return false;
+  if (nextEligible) {
+   const inView = isInTranscriptViewport(nextEligible, paneRect);
+   if (nativeNext === nextEligible && !inView) return false;
+   if (nativeNext === nextEligible) {
+    // Fully inside viewport: check whether native focus could still scroll
+    // a control taller than the viewport; if so, focus with preventScroll.
+    const rect = nextEligible.getBoundingClientRect?.();
+    if (!rect || (rect.height < paneRect.height && rect.width < paneRect.width)) return false;
+   }
    event.preventDefault();
-   nextOnScreen.focus({preventScroll: true});
+   nextEligible.focus({preventScroll: inView});
    return true;
   }
 
-  // No remaining on-screen controls in this direction: exit the transcript cleanly.
-  if (!nativeNext) return false; // Already at DOM edge of pane; let native Tab exit.
+  // No remaining eligible controls in this direction: exit the transcript cleanly.
+  if (!nativeNext) return false;
   const exitTarget = shift ? outsideBefore.at(-1) : outsideAfter[0];
   if (!exitTarget) return false;
   event.preventDefault();
@@ -130,7 +172,7 @@ export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
  }
 
  // Active element is outside the transcript: only intervene if native Tab is
- // about to enter the transcript at an off-screen control.
+ // about to enter the transcript at an ineligible (off-screen) control.
  let nativeNext = null;
  const idx = docItems.indexOf(active);
  if (idx !== -1) {
@@ -146,11 +188,11 @@ export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
  if (!nativeNext || !pane.contains(nativeNext)) return false;
 
  const desired = shift
-  ? (onScreen.at(-1) || outsideBefore.at(-1) || null)
-  : (onScreen[0] || outsideAfter[0] || null);
+  ? (eligible.at(-1) || outsideBefore.at(-1) || null)
+  : (eligible[0] || outsideAfter[0] || null);
 
  if (!desired || desired === nativeNext) return false;
  event.preventDefault();
- desired.focus({preventScroll: pane.contains(desired)});
+ desired.focus({preventScroll: pane.contains(desired) && isInTranscriptViewport(desired, paneRect)});
  return true;
 }
