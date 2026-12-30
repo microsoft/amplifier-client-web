@@ -10,7 +10,7 @@ const BOTFATHER_URL = 'https://t.me/BotFather?startapp';
 const BOTFATHER_HANDLE = '@BotFather';
 const PAIR_POLL_MS = 2000;
 const MAX_QR_SVG_CHARS = 250_000;
-const SECRET_TOKEN_RE = /\b\d{6,12}:[A-Za-z0-9_-]{20,}\b/g;
+const SECRET_TOKEN_RE = /\d{5,20}:[A-Za-z0-9_-]{20,}/g;
 const BEARER_RE = /\bBearer\s+\S+/gi;
 
 export const COMMON_TIMEZONES = [
@@ -90,17 +90,80 @@ export function sanitizeNotificationError(err, fallback = 'Something went wrong.
   return cleaned ? cleaned.slice(0, 240) : fallback;
 }
 
+// Zero-echo error mapping for POST /api/notifications/credentials: never displays
+// arbitrary response text; maps only known errorCode/code/HTTP status values.
+export function formatCredentialError(
+  err,
+  fallback = 'Could not update private credentials. Check your entry and try again.'
+) {
+  const code =
+    typeof err?.errorCode === 'string' && err.errorCode
+      ? err.errorCode
+      : typeof err?.code === 'string'
+        ? err.code
+        : '';
+  const status = Number.isInteger(err?.status) ? err.status : null;
+  if (code === 'transport_unavailable') {
+    return 'Could not reach Amplifier. Check your connection and try again.';
+  }
+  if (code === 'invalid_response') {
+    return 'Amplifier returned an unexpected response. Please try again.';
+  }
+  if (status === 401 || code === 'unauthorized' || code === 'session_expired') {
+    return 'Your session has expired. Sign in again and retry.';
+  }
+  if (status === 403 || code === 'forbidden' || code === 'browser_session_required') {
+    return 'Only a signed-in browser session can update private notification credentials.';
+  }
+  if (
+    code === 'invalid_bot_token' ||
+    code === 'invalid_token' ||
+    code === 'telegram_token_invalid'
+  ) {
+    return 'That Telegram bot token was rejected. Paste a valid token from @BotFather and try again.';
+  }
+  if (code === 'invalid_topic' || code === 'invalid_channel') {
+    return 'Check the notification details you entered and try again.';
+  }
+  if (status === 429 || code === 'rate_limited') {
+    return 'Too many attempts. Wait a moment and try again.';
+  }
+  if (
+    status === 400 ||
+    status === 422 ||
+    code === 'validation_error' ||
+    code === 'bad_request'
+  ) {
+    return 'The credential value was not accepted. Check your entry and try again.';
+  }
+  if (status != null && status >= 500) {
+    return 'Amplifier could not save private credentials right now. Please try again.';
+  }
+  return fallback;
+}
+
 export function safeTelegramLink(url) {
   if (typeof url !== 'string' || !url.trim()) return null;
   try {
     const parsed = new URL(url.trim());
-    if (parsed.protocol !== 'https:' || parsed.hostname !== 't.me') return null;
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname !== 't.me' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port
+    ) {
+      return null;
+    }
     return parsed.toString();
   } catch {
     return null;
   }
 }
 
+// Security note: this data URI is ONLY safe as the `src` of an `<img>` element,
+// where browsers disable script execution and external subresource loads inside SVG.
+// Never inject the returned value into innerHTML, <object>, <embed>, or <iframe>.
 export function sanitizeQrSvgToDataUri(qrSvg) {
   if (typeof qrSvg !== 'string') return null;
   const trimmed = qrSvg.trim();
@@ -121,6 +184,18 @@ export function sanitizeQrSvgToDataUri(qrSvg) {
 function cleanBotUsername(name) {
   if (typeof name !== 'string') return '';
   return name.trim().replace(/^@+/, '');
+}
+
+function normalizeLastDelivery(rawChannel) {
+  const ld =
+    rawChannel?.lastDelivery && typeof rawChannel.lastDelivery === 'object'
+      ? rawChannel.lastDelivery
+      : null;
+  if (!ld) return null;
+  const status =
+    ld.status === 'sent' || ld.status === 'error' || ld.status === 'skipped' ? ld.status : '';
+  const detail = typeof ld.detail === 'string' ? ld.detail : '';
+  return status || detail ? { status, detail } : null;
 }
 
 export function normalizeNotificationState(raw) {
@@ -147,7 +222,7 @@ export function normalizeNotificationState(raw) {
     quietHours: {
       enabled: rawQuiet.enabled === true,
       start: typeof rawQuiet.start === 'string' && rawQuiet.start ? rawQuiet.start : '22:00',
-      end: typeof rawQuiet.end === 'string' && rawQuiet.end ? rawQuiet.end : '08:00',
+      end: typeof rawQuiet.end === 'string' && rawQuiet.end ? rawQuiet.end : '07:00',
       timezone:
         typeof rawQuiet.timezone === 'string' && rawQuiet.timezone ? rawQuiet.timezone : 'local',
       allowUrgent: rawQuiet.allowUrgent !== false,
@@ -159,8 +234,7 @@ export function normalizeNotificationState(raw) {
       chatId: rawTg.chatId != null ? String(rawTg.chatId) : '',
       ownerLabel: typeof rawTg.ownerLabel === 'string' ? rawTg.ownerLabel : '',
       silent: rawTg.silent === true,
-      status: typeof rawTg.status === 'string' ? rawTg.status : '',
-      lastError: typeof rawTg.lastError === 'string' ? rawTg.lastError : '',
+      lastDelivery: normalizeLastDelivery(rawTg),
       triggers: {
         completed: rawTg.triggers?.completed !== false,
         needsInput: rawTg.triggers?.needsInput !== false,
@@ -171,9 +245,7 @@ export function normalizeNotificationState(raw) {
         dmPolicy: rawTwoWay.dmPolicy === 'pairing' ? 'pairing' : 'allowlist',
         pendingPairings: Array.isArray(rawTwoWay.pendingPairings)
           ? rawTwoWay.pendingPairings
-          : Array.isArray(rawTwoWay.pendingRequests)
-            ? rawTwoWay.pendingRequests
-            : [],
+          : [],
       },
     },
     ntfy: {
@@ -181,7 +253,7 @@ export function normalizeNotificationState(raw) {
       server: rawNtfy.server ?? notify.server ?? 'https://ntfy.sh',
       topicConfigured: rawNtfy.topicConfigured ?? notify.topicConfigured ?? false,
       tokenConfigured: rawNtfy.tokenConfigured ?? notify.tokenConfigured ?? false,
-      lastError: typeof rawNtfy.lastError === 'string' ? rawNtfy.lastError : '',
+      lastDelivery: normalizeLastDelivery(rawNtfy),
       triggers: {
         completed: rawNtfy.triggers?.completed !== false,
         needsInput: rawNtfy.triggers?.needsInput !== false,
@@ -192,7 +264,7 @@ export function normalizeNotificationState(raw) {
 }
 
 function telegramStatusPill(tg) {
-  if (tg.lastError || tg.status === 'error' || tg.status === 'attention') {
+  if (tg.lastDelivery?.status === 'error') {
     return { label: 'Delivery needs attention', tone: 'error' };
   }
   if (tg.botTokenConfigured && tg.chatId) {
@@ -215,6 +287,8 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   // Local optimistic patches and page-level status
   const [localPatch, setLocalPatch] = useState({});
   const [pending, setPending] = useState(null);
+  const [dispatching, setDispatching] = useState(false);
+  const [quietTimeDraft, setQuietTimeDraft] = useState({ start: null, end: null });
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -256,36 +330,95 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   const topicInput = useRef(null);
   const alive = useRef(true);
   const pairGen = useRef(0);
+  const pairSessionRef = useRef(null);
+  const actRef = useRef(act);
+  actRef.current = act;
+  const prevServerTg = useRef(normalized.telegram);
+  const prevServerNtfy = useRef(normalized.ntfy);
 
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
       pairGen.current += 1;
+      if (pairSessionRef.current) {
+        pairSessionRef.current = null;
+        try {
+          Promise.resolve(actRef.current('notifications.telegram.pairCancel', {})).catch(() => {});
+        } catch {
+          // Best-effort cleanup on unmount.
+        }
+      }
     };
   }, []);
 
-  // Reconcile local credential state when server snapshot catches up
+  // Reconcile local Telegram overrides whenever authoritative server state catches up or changes
   useEffect(() => {
-    if (normalized.telegram.botTokenConfigured && tgLocal.botTokenConfigured === true) {
-      setTgLocal(prev => {
-        const next = { ...prev };
-        delete next.botTokenConfigured;
-        return next;
-      });
-    }
-  }, [normalized.telegram.botTokenConfigured]);
-
-  useEffect(() => {
-    if (normalized.telegram.chatId && tgLocal.chatId) {
-      setTgLocal(prev => {
-        const next = { ...prev };
-        delete next.chatId;
+    const prev = prevServerTg.current;
+    const curr = normalized.telegram;
+    prevServerTg.current = curr;
+    setTgLocal(local => {
+      if (!Object.keys(local).length) return local;
+      let changed = false;
+      const next = { ...local };
+      for (const key of ['botTokenConfigured', 'botUsername', 'chatId', 'ownerLabel', 'enabled']) {
+        if (
+          Object.prototype.hasOwnProperty.call(next, key) &&
+          (curr[key] === next[key] || curr[key] !== prev[key])
+        ) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(next, 'ownerLabel') &&
+        curr.chatId !== prev.chatId
+      ) {
         delete next.ownerLabel;
-        return next;
-      });
-    }
-  }, [normalized.telegram.chatId]);
+        changed = true;
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(next, 'lastDelivery') &&
+        (curr.lastDelivery?.status === next.lastDelivery?.status ||
+          curr.lastDelivery?.status !== prev.lastDelivery?.status ||
+          curr.lastDelivery?.detail !== prev.lastDelivery?.detail)
+      ) {
+        delete next.lastDelivery;
+        changed = true;
+      }
+      return changed ? next : local;
+    });
+  }, [
+    normalized.telegram.botTokenConfigured,
+    normalized.telegram.botUsername,
+    normalized.telegram.chatId,
+    normalized.telegram.ownerLabel,
+    normalized.telegram.enabled,
+    normalized.telegram.lastDelivery?.status,
+    normalized.telegram.lastDelivery?.detail,
+  ]);
+
+  // Reconcile local ntfy credential overrides when authoritative server state updates
+  useEffect(() => {
+    const prev = prevServerNtfy.current;
+    const curr = normalized.ntfy;
+    prevServerNtfy.current = curr;
+    setNtfyLocalCred(local => {
+      if (!Object.keys(local).length) return local;
+      let changed = false;
+      const next = { ...local };
+      for (const key of ['topicConfigured', 'tokenConfigured']) {
+        if (
+          Object.prototype.hasOwnProperty.call(next, key) &&
+          (curr[key] === next[key] || curr[key] !== prev[key])
+        ) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : local;
+    });
+  }, [normalized.ntfy.topicConfigured, normalized.ntfy.tokenConfigured]);
 
   const setDraft = patch => {
     act('view.update', { patch: { maintenanceDraft: { ...draft, ...patch } } });
@@ -358,6 +491,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     dirty:
       connectionDirty ||
       !!pending ||
+      dispatching ||
       saving.current ||
       ntfyCredBusy ||
       ntfyCredSaving.current ||
@@ -368,6 +502,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     discard: () => {
       if (
         saving.current ||
+        dispatching ||
         pending ||
         ntfyCredBusy ||
         ntfyCredSaving.current ||
@@ -391,7 +526,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     },
   });
 
-  // Track async operation completion for notifications.save / notifications.configure
+  // Track async operation completion for notifications.save (and any async action)
   const saveOperation = pending ? state?.actionStatus?.[pending.action] : null;
   useEffect(() => {
     if (
@@ -419,12 +554,13 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     }
   }, [saveOperation?.commandId, saveOperation?.phase, pending]);
 
-  const busy = !!pending || saving.current;
+  const busy = !!pending || dispatching || saving.current;
 
   // Dispatch non-secret preference changes
   const dispatchPatch = async (actionName, patch, optimistic = patch, successMessage = 'Notification preferences saved.') => {
     if (saving.current) return false;
     saving.current = true;
+    setDispatching(true);
     setLocalPatch(optimistic || {});
     setError('');
     setNotice('');
@@ -434,17 +570,22 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       if (!result?.accepted) {
         throw Error(result?.error || 'Could not save. Please retry.');
       }
-      if (result.operationId) {
+      const hasSyncResult =
+        Object.prototype.hasOwnProperty.call(result, 'result') && result.result !== undefined;
+      if (result.operationId && !hasSyncResult) {
         setPending({ id: result.operationId, action: actionName, successMessage });
+        setDispatching(false);
         return true;
       }
       saving.current = false;
+      setDispatching(false);
       setLocalPatch({});
       setNotice(successMessage);
       return true;
     } catch (e) {
       if (alive.current) {
         saving.current = false;
+        setDispatching(false);
         setLocalPatch({});
         setError(sanitizeNotificationError(e, 'Could not save. Please retry.'));
       }
@@ -471,9 +612,31 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     return dispatchPatch('notifications.configure', { quietHours: next }, { quietHours: next });
   };
 
+  const commitQuietTime = (field, rawValue) => {
+    const candidate =
+      typeof rawValue === 'string'
+        ? rawValue.trim()
+        : String(quietTimeDraft[field] ?? '').trim();
+    setQuietTimeDraft(prev => (prev[field] === null ? prev : { ...prev, [field]: null }));
+    if (!candidate || candidate === quietHours[field]) return;
+    saveQuietHours({ [field]: candidate });
+  };
+
   // Telegram non-secret config patch
-  const saveTelegramConfig = (patch, successMessage = 'Telegram settings saved.') =>
-    dispatchPatch(
+  const saveTelegramConfig = (patch, successMessage = 'Telegram settings saved.') => {
+    setTgLocal(prev => {
+      if (!Object.keys(prev).length) return prev;
+      let changed = false;
+      const next = { ...prev };
+      for (const key of Object.keys(patch)) {
+        if (Object.prototype.hasOwnProperty.call(next, key)) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    return dispatchPatch(
       'notifications.configure',
       { channels: { telegram: patch } },
       {
@@ -485,6 +648,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       },
       successMessage
     );
+  };
 
   // Telegram Step 1: Write-only bot token submission via browser-only HTTP endpoint
   const saveTelegramToken = async () => {
@@ -502,8 +666,9 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       });
       if (!alive.current) return;
       if (!response || response.accepted === false) {
-        throw Object.assign(new Error(response?.error || 'Could not save bot token.'), {
+        throw Object.assign(new Error('Credential update failed.'), {
           code: response?.code,
+          errorCode: response?.errorCode,
           status: response?.status,
         });
       }
@@ -515,16 +680,18 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       const botUsername = cleanBotUsername(
         result.botUsername || result.telegram?.botUsername || result.channels?.telegram?.botUsername || ''
       );
-      setTgLocal(prev => ({
-        ...prev,
-        botTokenConfigured: true,
-        ...(botUsername ? { botUsername } : {}),
-      }));
+      setTgLocal(prev => {
+        const next = { ...prev, botTokenConfigured: true };
+        delete next.enabled;
+        if (botUsername) next.botUsername = botUsername;
+        else delete next.botUsername;
+        return next;
+      });
       setTgTokenNotice('Bot token saved privately.');
     } catch (e) {
       if (alive.current) {
         setTgTokenError(
-          sanitizeNotificationError(e, 'Could not save bot token. Check the token and try again.')
+          formatCredentialError(e, 'Could not save bot token. Check the token and try again.')
         );
       }
     } finally {
@@ -546,13 +713,17 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       });
       if (!alive.current) return;
       if (!response || response.accepted === false) {
-        throw Object.assign(new Error(response?.error || 'Could not clear bot token.'), {
+        throw Object.assign(new Error('Credential update failed.'), {
           code: response?.code,
+          errorCode: response?.errorCode,
           status: response?.status,
         });
       }
       pairGen.current += 1;
+      pairSessionRef.current = null;
       setPairSession(null);
+      setPairBusy(false);
+      setTgExpanded(true);
       setTgToken('');
       setReplacingTgToken(false);
       setTgLocal({
@@ -561,11 +732,12 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         chatId: '',
         ownerLabel: '',
         enabled: false,
+        lastDelivery: null,
       });
       setTgTokenNotice('Bot token cleared.');
     } catch (e) {
       if (alive.current) {
-        setTgTokenError(sanitizeNotificationError(e, 'Could not clear bot token.'));
+        setTgTokenError(formatCredentialError(e, 'Could not clear bot token. Please try again.'));
       }
     } finally {
       tgTokenSaving.current = false;
@@ -586,16 +758,9 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       if (!response?.accepted) {
         throw Error(response?.error || 'Could not start Telegram pairing. Check your bot token.');
       }
-      const payload = response.result || response;
-      const deepLink = safeTelegramLink(payload.deepLink || payload.url || payload.startUrl);
+      const payload = response.result || {};
+      const deepLink = safeTelegramLink(payload.deepLink);
       const qrDataUri = sanitizeQrSvgToDataUri(payload.qrSvg);
-      const nonce = typeof payload.nonce === 'string'
-        ? payload.nonce
-        : typeof payload.token === 'string'
-          ? payload.token
-          : typeof payload.pairingId === 'string'
-            ? payload.pairingId
-            : '';
       const botUsername = cleanBotUsername(payload.botUsername || tg.botUsername);
       if (!deepLink && !qrDataUri) {
         throw Error('Telegram pairing link was unavailable. Check your bot token and try again.');
@@ -603,7 +768,9 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       if (botUsername && botUsername !== tg.botUsername) {
         setTgLocal(prev => ({ ...prev, botUsername }));
       }
-      setPairSession({ nonce, deepLink, qrDataUri, botUsername });
+      const nextSession = { deepLink, qrDataUri, botUsername };
+      pairSessionRef.current = nextSession;
+      setPairSession(nextSession);
     } catch (e) {
       if (alive.current && gen === pairGen.current) {
         setPairError(
@@ -616,16 +783,14 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   };
 
   const cancelTelegramPairing = async () => {
-    const active = pairSession;
     pairGen.current += 1;
+    pairSessionRef.current = null;
     setPairSession(null);
+    setPairBusy(false);
     setPairError('');
     setPairNotice('Pairing cancelled.');
     try {
-      await act(
-        'notifications.telegram.pairCancel',
-        active?.nonce ? { nonce: active.nonce } : {}
-      );
+      await act('notifications.telegram.pairCancel', {});
     } catch {
       // Best-effort cancellation; local pairing UI is already closed.
     }
@@ -640,29 +805,27 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     const pollOnce = async () => {
       if (stopped || !alive.current || gen !== pairGen.current) return;
       try {
-        const response = await act(
-          'notifications.telegram.pairPoll',
-          pairSession.nonce ? { nonce: pairSession.nonce } : {}
-        );
+        const response = await act('notifications.telegram.pairPoll', {});
         if (stopped || !alive.current || gen !== pairGen.current) return;
-        const payload = response?.result || response || {};
-        const status = typeof payload.status === 'string' ? payload.status : '';
-        if (
-          payload.paired === true ||
-          status === 'paired' ||
-          status === 'completed' ||
-          (payload.chatId && status !== 'pending')
-        ) {
+        if (!response?.accepted) {
           stopped = true;
+          pairSessionRef.current = null;
+          setPairSession(null);
+          setPairError(
+            sanitizeNotificationError(
+              response?.error,
+              'Could not confirm Telegram pairing. Try again.'
+            )
+          );
+          return;
+        }
+        const payload = response.result || {};
+        if (payload.paired === true) {
+          stopped = true;
+          pairSessionRef.current = null;
           setPairSession(null);
           const ownerLabel =
-            typeof payload.ownerLabel === 'string'
-              ? payload.ownerLabel
-              : typeof payload.senderName === 'string'
-                ? payload.senderName
-                : typeof payload.username === 'string'
-                  ? payload.username
-                  : '';
+            typeof payload.ownerLabel === 'string' ? payload.ownerLabel : '';
           const botUsername = cleanBotUsername(
             payload.botUsername || pairSession.botUsername || ''
           );
@@ -679,15 +842,24 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
           );
           return;
         }
-        if (payload.expired === true || status === 'expired' || status === 'cancelled') {
+        if (payload.expired === true) {
           stopped = true;
+          pairSessionRef.current = null;
           setPairSession(null);
           setPairError('Pairing link expired. Click Connect in Telegram to try again.');
+          return;
+        }
+        if (payload.active === false) {
+          stopped = true;
+          pairSessionRef.current = null;
+          setPairSession(null);
+          setPairError('Pairing session ended. Click Connect in Telegram to try again.');
           return;
         }
       } catch (e) {
         if (stopped || !alive.current || gen !== pairGen.current) return;
         stopped = true;
+        pairSessionRef.current = null;
         setPairSession(null);
         setPairError(
           sanitizeNotificationError(e, 'Could not confirm Telegram pairing. Try again.')
@@ -731,11 +903,16 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     try {
       const response = await act('notifications.test', { channel });
       if (!alive.current) return;
-      const payload = response?.result || response || {};
-      if (!response?.accepted || payload.ok === false || payload.delivered === false) {
+      const result = response?.result;
+      const channelName = isTg ? 'Telegram' : 'ntfy';
+      if (!response?.accepted || result?.status !== 'sent') {
+        const fallback =
+          result?.status === 'skipped'
+            ? `Test notification to ${channelName} was skipped.`
+            : `Could not deliver test notification to ${channelName}.`;
         const msg = sanitizeNotificationError(
-          payload.error || response?.error,
-          `Could not deliver test notification to ${isTg ? 'Telegram' : 'ntfy'}.`
+          result?.detail || response?.error,
+          fallback
         );
         if (isTg) setTgTestStatus({ phase: 'error', message: msg });
         else setNtfyTestStatus({ phase: 'error', message: msg });
@@ -828,8 +1005,9 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         });
         if (!alive.current) return;
         if (!credRes || credRes.accepted === false) {
-          throw Object.assign(new Error(credRes?.error || 'Could not save phone credentials.'), {
+          throw Object.assign(new Error('Credential update failed.'), {
             code: credRes?.code,
+            errorCode: credRes?.errorCode,
             status: credRes?.status,
           });
         }
@@ -843,7 +1021,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       } catch (e) {
         if (alive.current) {
           setError(
-            sanitizeNotificationError(
+            formatCredentialError(
               e,
               'Could not save phone credentials. Your entries are kept.'
             )
@@ -998,7 +1176,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
               <span>
                 <strong id="notify-preview-minimal-label">Minimal (recommended)</strong>
                 <small id="notify-preview-minimal-help">
-                  Chat title and status only. Zero prompt, tool, or secret content leaves Amplifier.
+                  Chat title and status only.
                 </small>
               </span>
               <input
@@ -1020,7 +1198,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
               data-selected={previewMode === 'summary' ? 'true' : 'false'}
             >
               <span>
-                <strong id="notify-preview-label">Include short response preview</strong>
+                <strong id="notify-preview-label">Include a response preview</strong>
                 <small id="notify-preview-help">
                   Include a short summary of finished responses. Approvals and questions always stay
                   redacted.
@@ -1071,10 +1249,11 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                 <input
                   id="notify-quiet-start"
                   type="time"
-                  value={quietHours.start}
+                  value={quietTimeDraft.start ?? quietHours.start}
                   disabled={busy}
                   data-action="notifications.configure"
-                  onChange={e => saveQuietHours({ start: e.target.value })}
+                  onChange={e => setQuietTimeDraft(prev => ({ ...prev, start: e.target.value }))}
+                  onBlur={e => commitQuietTime('start', e?.target?.value)}
                 />
               </div>
               <div className="a-notify-field">
@@ -1082,10 +1261,11 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                 <input
                   id="notify-quiet-end"
                   type="time"
-                  value={quietHours.end}
+                  value={quietTimeDraft.end ?? quietHours.end}
                   disabled={busy}
                   data-action="notifications.configure"
-                  onChange={e => saveQuietHours({ end: e.target.value })}
+                  onChange={e => setQuietTimeDraft(prev => ({ ...prev, end: e.target.value }))}
+                  onBlur={e => commitQuietTime('end', e?.target?.value)}
                 />
               </div>
               <div className="a-notify-field">
@@ -1170,7 +1350,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         </label>
 
         {!tgShowBody && (
-          <div className="a-notify-inline-actions" style={{ marginTop: '14px' }}>
+          <div className="a-notify-inline-actions a-notify-setup-cta">
             <button
               type="button"
               className="a-soft"
@@ -1181,10 +1361,13 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
           </div>
         )}
 
-        {tg.lastError && (
+        {tg.lastDelivery?.status === 'error' && (
           <ResultNotice
             phase="error"
-            message={sanitizeNotificationError(tg.lastError, 'Telegram delivery needs attention.')}
+            message={sanitizeNotificationError(
+              tg.lastDelivery.detail,
+              'Telegram delivery needs attention.'
+            )}
           />
         )}
 
@@ -1193,7 +1376,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
             {/* Step 1: Bot token (write-only) */}
             <div className="a-notify-step">
               <div className="a-notify-step-head">
-                <h5>1. Bot token</h5>
+                <h4>1. Bot token</h4>
                 <div className="a-notify-inline-actions">
                   <a
                     className="a-soft"
@@ -1301,7 +1484,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
             {/* Step 2: Connect your Telegram (2-stroke pairing + QR) */}
             <div className="a-notify-step">
               <div className="a-notify-step-head">
-                <h5>2. Connect your Telegram</h5>
+                <h4>2. Connect your Telegram</h4>
                 {tg.chatId && !pairSession && (
                   <span className="a-notify-pill" data-tone="ok">
                     {tg.ownerLabel ? `Paired \u00b7 ${tg.ownerLabel}` : `Paired \u00b7 ${tg.chatId}`}
@@ -1383,7 +1566,6 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                     <input
                       id="notify-telegram-chat-id"
                       type="text"
-                      inputMode="numeric"
                       placeholder={tg.chatId || 'e.g. 123456789 or -1001234567890'}
                       value={manualChatId}
                       disabled={busy}
@@ -1410,7 +1592,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
 
             {/* Triggers & Test */}
             <div className="a-notify-step">
-              <h5>When to notify</h5>
+              <h4>When to notify</h4>
               <div className="a-notify-trigger-list">
                 <label className="a-notify-check-row">
                   <span>
@@ -1522,7 +1704,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                   data-action="notifications.configure"
                   onChange={e =>
                     saveTelegramConfig({
-                      twoWay: { ...tg.twoWay, enabled: e.target.checked },
+                      twoWay: { enabled: e.target.checked },
                     })
                   }
                 />
@@ -1531,7 +1713,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
               {tg.twoWay.enabled && (
                 <div className="a-notify-subpanel" data-part="telegram-twoway-options">
                   <div className="a-notify-field">
-                    <label htmlFor="notify-telegram-dm-policy">DM access</label>
+                    <label htmlFor="notify-telegram-dm-policy">Who can message this bot</label>
                     <select
                       id="notify-telegram-dm-policy"
                       value={tg.twoWay.dmPolicy}
@@ -1539,7 +1721,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                       data-action="notifications.configure"
                       onChange={e =>
                         saveTelegramConfig({
-                          twoWay: { ...tg.twoWay, dmPolicy: e.target.value },
+                          twoWay: { dmPolicy: e.target.value },
                         })
                       }
                     >
@@ -1550,12 +1732,14 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
 
                   {tg.twoWay.pendingPairings.length > 0 && (
                     <div data-part="telegram-pending-pairings">
-                      <h5>Pending pairing requests</h5>
+                      <h4>Pending pairing requests</h4>
                       <div className="a-notify-pending-list">
                         {tg.twoWay.pendingPairings.map(req => {
                           const code = String(req.code || '');
                           const sender =
-                            req.senderName || req.username || req.label || 'Telegram user';
+                            (typeof req.senderLabel === 'string' && req.senderLabel.trim()) ||
+                            (req.senderId != null && String(req.senderId).trim()) ||
+                            'Telegram user';
                           const rowBusy = pairingDecisionBusy === code;
                           return (
                             <div className="a-notify-pending-item" key={code}>
@@ -1629,6 +1813,16 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
             }}
           />
         </label>
+
+        {normalized.ntfy.lastDelivery?.status === 'error' && (
+          <ResultNotice
+            phase="error"
+            message={sanitizeNotificationError(
+              normalized.ntfy.lastDelivery.detail,
+              'Phone notification delivery needs attention.'
+            )}
+          />
+        )}
 
         <details className="a-everyday-disclosure" open={ntfyEnabled || undefined}>
           <summary>

@@ -46,9 +46,10 @@
 
 /* Telegram 2-stroke setup */
 #amp-one .a-notify-body{margin-top:18px;display:grid;gap:18px}
+#amp-one .a-notify-setup-cta{margin-top:14px}
 #amp-one .a-notify-step{display:grid;gap:10px}
 #amp-one .a-notify-step-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-#amp-one .a-notify-step-head h5{margin:0;font-size:14px;font-weight:600;color:var(--a-ink)}
+#amp-one .a-notify-step h4{margin:0;font-size:14px;font-weight:600;color:var(--a-ink)}
 #amp-one .a-notify-inline-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 #amp-one .a-notify-inline-actions a.a-primary,#amp-one .a-notify-inline-actions a.a-soft{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 #amp-one .a-notify-saved-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--a-line);border-radius:10px;background:var(--a-soft)}

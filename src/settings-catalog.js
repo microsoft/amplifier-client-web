@@ -265,16 +265,16 @@ export const settingsCatalog={
       control('Response badge',['app badge','finished responses'],['notifications.get','notifications.status'],['notifications.save']),
      ]),
      section('Privacy & quiet hours',[
-      control('Include a response preview',['preview content','message detail','minimal','redaction'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
+      control('Include a response preview',['Message detail','preview content','minimal','redaction'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
       control('Quiet hours',['do not disturb','mute','schedule','timezone','urgent alerts'],['notifications.status'],['notifications.configure']),
      ]),
      section('Telegram',[
-      control('Telegram notifications',['Telegram','BotFather','bot token','QR code','pair Telegram','phone alerts','silent'],['notifications.status'],['notifications.configure','notifications.telegram.pairStart','notifications.test']),
-      control('Two-way Telegram replies',['Telegram replies','swipe reply','DM policy','allowlist','pairing code','approve sender'],['notifications.status'],['notifications.configure','notifications.telegram.approvePairing']),
-      control('Test notification',['send test','verify delivery','Telegram test','ntfy test'],['notifications.status'],['notifications.test']),
+      control('Telegram',['Telegram notifications','BotFather','bot token','QR code','pair Telegram','phone alerts','silent'],['notifications.status'],['notifications.configure','notifications.telegram.pairStart','notifications.test']),
+      control('Allow replies from my paired Telegram chat',['Two-way Telegram replies','Telegram replies','swipe reply','Who can message this bot','DM policy','allowlist','pairing code','approve sender'],['notifications.status'],['notifications.configure','notifications.telegram.approvePairing']),
+      control('Send test',['Test notification','verify delivery','Telegram test','ntfy test'],['notifications.status'],['notifications.test']),
      ]),
      section('On another device',[
-      control('Phone notifications',['ntfy','notification topic','another device'],['notifications.get','notifications.status'],['notifications.save','notifications.configure','notifications.test']),
+      control('Phone notifications',['On another device','ntfy','notification topic','another device'],['notifications.get','notifications.status'],['notifications.save','notifications.configure','notifications.test']),
       control('Topic name',['topic','subscribe on your phone'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
       control('Notification server',['ntfy.sh','server & account'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
      ]),
