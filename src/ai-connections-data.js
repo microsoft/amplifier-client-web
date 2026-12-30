@@ -34,36 +34,36 @@ export function normalizeNewChatSelection(selection){
  return effort?{instance,model,effort}:{instance,model};
 }
 
-export function resolveNewChatWorkspacePath(state,session=null){
- const fromDefaults=nonEmpty(state?.newChatDefaults?.workspacePath);
- if(fromDefaults)return fromDefaults;
- const target=state?.setup?.configurationTarget;
- if(target?.kind==='workspace'){
-  const explicit=nonEmpty(target.workspacePath)||nonEmpty(target.path);
+export function resolveNewChatWorkspacePath(state,session=null,configurationTarget=state?.setup?.configurationTarget){
+ // An explicit workspace settings target is authoritative. Never substitute
+ // another workspace's path, even while the target's own path is unknown.
+ if(configurationTarget?.kind==='workspace'){
+  const explicit=nonEmpty(configurationTarget.workspacePath)||nonEmpty(configurationTarget.path);
   if(explicit)return explicit;
-  const targetId=nonEmpty(target.workspaceId);
-  if(targetId&&Array.isArray(state?.workspaces)){
-   const matched=state.workspaces.find(row=>row&&row.id===targetId);
-   const matchedPath=nonEmpty(matched?.path);
-   if(matchedPath)return matchedPath;
-  }
+  const targetId=nonEmpty(configurationTarget.workspaceId);
+  const matched=targetId&&Array.isArray(state?.workspaces)?state.workspaces.find(row=>row&&row.id===targetId):null;
+  return nonEmpty(matched?.path);
  }
- const sessionWs=nonEmpty(session?.workspace);
- if(sessionWs)return sessionWs;
- return '';
+ return nonEmpty(state?.newChatDefaults?.workspacePath)||nonEmpty(session?.workspace);
 }
 
-export function resolveNewChatDefaultView({state,providers=[],labels=null,formatModel=null,session=null}){
+// `defaults` overrides state.newChatDefaults with the snapshot read for another
+// workspace; null means that snapshot is not known yet.
+export function resolveNewChatDefaultView({state,providers=[],labels=null,formatModel=null,session=null,configurationTarget=state?.setup?.configurationTarget,defaults=state?.newChatDefaults}){
  const chat=chatEligibleProviders(providers);
  const byId=new Map(chat.map(row=>[row.id,row]));
- const raw=state?.newChatDefaults&&typeof state.newChatDefaults==='object'?state.newChatDefaults:null;
+ const raw=defaults&&typeof defaults==='object'?defaults:null;
  const app=normalizeNewChatSelection(raw?.app);
  const workspace=normalizeNewChatSelection(raw?.workspace);
  const rawSource=raw?.source==='workspace'||raw?.source==='app'?raw.source:null;
- const effectiveSelection=normalizeNewChatSelection(raw?.effective)||(rawSource==='workspace'?workspace:rawSource==='app'?app:workspace||app);
- const source=effectiveSelection?(rawSource||(workspace?'workspace':'app')):'priority';
  const error=nonEmpty(raw?.error);
- const workspacePath=resolveNewChatWorkspacePath(state,session);
+ // The host refuses new chats while saved defaults are corrupt, so an errored
+ // snapshot has no effective model and no priority fallback.
+ const effectiveSelection=error?null:normalizeNewChatSelection(raw?.effective)||(rawSource==='workspace'?workspace:rawSource==='app'?app:workspace||app);
+ const source=error?'error':effectiveSelection?(rawSource||(workspace?'workspace':'app')):'priority';
+ const workspacePath=resolveNewChatWorkspacePath(state,session,configurationTarget);
+ // Before the provider list arrives, availability is unknown rather than lost.
+ const providersKnown=Boolean(providers?.length||state?.setup?.providersLoadedAt);
 
  const fallbackProvider=chat[0]||null;
  const fallbackModel=providerDefaultModel(fallbackProvider);
@@ -81,6 +81,7 @@ export function resolveNewChatDefaultView({state,providers=[],labels=null,format
     providerLabel,
     modelLabel:modelLabel||sel.model,
     available:Boolean(provider),
+    unavailable:providersKnown&&!provider,
    };
   }
   if(fallback&&fallbackProvider){
@@ -94,6 +95,7 @@ export function resolveNewChatDefaultView({state,providers=[],labels=null,format
     providerLabel,
     modelLabel,
     available:true,
+    unavailable:false,
    };
   }
   return null;
@@ -103,21 +105,30 @@ export function resolveNewChatDefaultView({state,providers=[],labels=null,format
   chatProviders:chat,
   app:describe(app),
   workspace:describe(workspace),
-  effective:describe(effectiveSelection,true),
+  effective:error?null:describe(effectiveSelection,true),
   source,
   workspacePath,
   hasWorkspaceContext:Boolean(workspacePath),
   error,
-  hasSavedDefault:Boolean(effectiveSelection),
+  hasSavedDefault:Boolean(app||workspace||effectiveSelection),
  };
 }
 
-export function buildNewChatDefaultSetPayload({scope='app',instance='',model='',effort='',workspacePath='',providers=[]}){
- const targetScope=scope==='workspace'?'workspace':'app';
- const ws=nonEmpty(workspacePath);
- if(targetScope==='workspace'&&!ws){
-  return {ok:false,error:'Open a workspace to set a workspace new-chat default.'};
- }
+// Mirrors the host action schema so an oversized value is refused, not sent.
+const newChatLimits={instance:200,model:500,effort:100,workspace:4000};
+
+function newChatTarget(scope,workspacePath,missingWorkspace){
+ if(scope!=='app'&&scope!=='workspace')return {error:'Choose the app-wide or workspace new-chat default.'};
+ if(scope==='app')return {args:{scope}};
+ const workspace=nonEmpty(workspacePath);
+ if(!workspace)return {error:missingWorkspace};
+ if([...workspace].length>newChatLimits.workspace)return {error:`The workspace path is longer than ${newChatLimits.workspace} characters.`};
+ return {args:{scope,workspace}};
+}
+
+export function buildNewChatDefaultSetPayload({scope,instance='',model='',effort='',workspacePath='',providers=[]}){
+ const target=newChatTarget(scope,workspacePath,'Open a workspace to set a workspace new-chat default.');
+ if(target.error)return {ok:false,error:target.error};
  const chat=chatEligibleProviders(providers);
  const instanceId=nonEmpty(instance);
  const modelId=nonEmpty(model);
@@ -134,28 +145,14 @@ export function buildNewChatDefaultSetPayload({scope='app',instance='',model='',
  const selection={instance:instanceId,model:modelId};
  const cleanEffort=nonEmpty(effort);
  if(cleanEffort)selection.effort=cleanEffort;
- return {
-  ok:true,
-  args:{
-   scope:targetScope,
-   selection,
-   ...(targetScope==='workspace'?{workspace:ws}:{}),
-  },
- };
+ for(const [field,value] of Object.entries(selection)){
+  if([...value].length>newChatLimits[field])return {ok:false,error:`The ${field==='instance'?'connection ID':field} is longer than ${newChatLimits[field]} characters.`};
+ }
+ return {ok:true,args:{...target.args,selection}};
 }
 
-export function buildNewChatDefaultClearPayload({scope='app',workspacePath=''}){
- const targetScope=scope==='workspace'?'workspace':'app';
- const ws=nonEmpty(workspacePath);
- if(targetScope==='workspace'&&!ws){
-  return {ok:false,error:'Open a workspace to clear its workspace new-chat default.'};
- }
- return {
-  ok:true,
-  args:{
-   scope:targetScope,
-   selection:null,
-   ...(targetScope==='workspace'?{workspace:ws}:{}),
-  },
- };
+export function buildNewChatDefaultClearPayload({scope,workspacePath=''}){
+ const target=newChatTarget(scope,workspacePath,'Open a workspace to clear its workspace new-chat default.');
+ if(target.error)return {ok:false,error:target.error};
+ return {ok:true,args:{...target.args,selection:null}};
 }

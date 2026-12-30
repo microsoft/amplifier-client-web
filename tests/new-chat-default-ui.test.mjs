@@ -227,9 +227,6 @@ test('NewChatDefaultCard excludes decision-only accounts, requires paired provid
    labels:sampleLabels,
    busy:false,
    act:actStub,
-   onSetDefault:args=>actStub('newChat.default.set',args),
-   onClearDefault:args=>actStub('newChat.default.set',args),
-   onRefreshDefaults:ws=>actStub('newChat.default.get',ws?{workspace:ws}:{}),
   })));
 
   // Summary distinguishes app-wide default and preserves existing-chats assurance
@@ -305,8 +302,6 @@ test('NewChatDefaultCard disables Save when model is empty (negative control) an
    labels:new Map([['openai-empty','OpenAI Empty']]),
    busy:false,
    act:actStub,
-   onSetDefault:args=>actStub('newChat.default.set',args),
-   onClearDefault:args=>actStub('newChat.default.set',args),
   })));
   const changeBtn=root.root.findAllByType('button').find(b=>textOf(b.children)==='Change');
   await act(async()=>changeBtn.props.onClick());
@@ -321,49 +316,10 @@ test('NewChatDefaultCard disables Save when model is empty (negative control) an
   const clearBtn=root.root.findAllByType('button').find(b=>textOf(b.children)==='Clear app default');
   assert.ok(clearBtn);
   await act(async()=>clearBtn.props.onClick());
-  assert.deepEqual(calls,[{action:'newChat.default.set',args:{scope:'app',selection:null}}]);
- }finally{
-  await act(async()=>root?.unmount());
- }
-});
-
-test('NewChatDefaultCard surfaces state.newChatDefaults.error diagnostic and repairs in one click via selection:null',async()=>{
- const calls=[];
- const state={
-  modelCatalogs:sampleCatalogs,
-  newChatDefaults:{
-   app:null,
-   workspace:null,
-   effective:null,
-   source:null,
-   workspacePath:'/repo/alpha',
-   error:'Corrupt new-chat defaults file: invalid JSON at line 1',
-  },
-  setup:{providers:sampleProviders,providersLoadedAt:1},
- };
- const actStub=async(action,args)=>{
-  calls.push({action,args});
-  return {accepted:true};
- };
- let root;
- try{
-  await act(async()=>root=create(React.createElement(NewChatDefaultCard,{
-   state,
-   providers:sampleProviders,
-   labels:sampleLabels,
-   busy:false,
-   act:actStub,
-   onSetDefault:args=>actStub('newChat.default.set',args),
-   onClearDefault:args=>actStub('newChat.default.set',args),
-  })));
-  const diag=root.root.findByProps({'data-part':'new-chat-default-error'});
-  assert.equal(diag.props.role,'alert');
-  assert.match(textOf(diag.children),/Corrupt new-chat defaults file/);
-
-  const repairBtn=diag.findByProps({'data-repair':'true'});
-  assert.match(textOf(repairBtn.children),/Clear \/ Reset default/);
-  await act(async()=>repairBtn.props.onClick());
-  assert.deepEqual(calls,[{action:'newChat.default.set',args:{scope:'app',selection:null}}]);
+  assert.deepEqual(calls,[
+   {action:'newChat.default.get',args:{}},
+   {action:'newChat.default.set',args:{scope:'app',selection:null}},
+  ]);
  }finally{
   await act(async()=>root?.unmount());
  }
@@ -417,4 +373,263 @@ test('AIConnections renders both NewChatDefaultCard and ConnectionPreference wit
  }finally{
   await act(async()=>root?.unmount());
  }
+});
+
+// The host's view of damaged defaults: every selection is null beside the error.
+const corrupt=(workspacePath='/repo/alpha',error='Corrupt new-chat defaults file: invalid JSON at line 1')=>(
+ {app:null,workspace:null,effective:null,source:null,workspacePath,error}
+);
+const saved=(workspacePath,{app=null,workspace=null}={})=>(
+ {app,workspace,effective:workspace||app,source:workspace?'workspace':app?'app':null,workspacePath}
+);
+// Mirrors main.jsx `act`: a refused action resolves undefined unless the caller propagates errors.
+const hostAct=dispatch=>(action,args,meta={})=>dispatch(action,args,meta).catch(error=>{if(meta.propagateError)throw error;});
+const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return {promise,resolve,reject}};
+
+async function mount(t,props){
+ let root;
+ const element=next=>React.createElement(NewChatDefaultCard,{providers:sampleProviders,labels:sampleLabels,busy:false,...next});
+ await act(async()=>root=create(element(props)));
+ t.after(()=>act(async()=>root.unmount()));
+ const view={
+  root,
+  update:next=>act(async()=>root.update(element(next))),
+  part:name=>root.root.findAllByProps({'data-part':name})[0]||null,
+  text:name=>{const node=view.part(name);return node?textOf(node.children):null},
+  button:label=>root.root.findAllByType('button').find(b=>textOf(b.children)===label),
+  click:label=>act(async()=>{const button=view.button(label);assert.ok(button,`missing ${label}`);assert.ok(!button.props.disabled,`${label} is disabled`);await button.props.onClick()}),
+  choose:(suffix,value)=>act(async()=>root.root.findAll(node=>typeof node.type==='string'&&node.props.id===`new-chat-default-${suffix}`)[0].props.onChange({target:{value}})),
+  field:suffix=>root.root.findAll(node=>typeof node.type==='string'&&node.props.id===`new-chat-default-${suffix}`)[0]?.props.value,
+ };
+ return view;
+}
+
+const refusals={
+ 'act resolves undefined':async()=>undefined,
+ 'host rejects the action':async()=>{throw new Error('Workspace settings changes were kept.')},
+ 'receipt is not accepted':async()=>({accepted:false,error:'Refused by host.'}),
+ 'receipt omits accepted':async()=>({result:{}}),
+};
+
+for(const [name,refuse] of Object.entries(refusals))test(`a refused save, clear or repair never claims success: ${name}`,async t=>{
+ const dispatched=[];
+ const actStub=hostAct(async(action,args,meta)=>{
+  dispatched.push({action,meta});
+  return action==='newChat.default.get'?{accepted:true}:refuse();
+ });
+ const appOnly=saved('/repo/alpha',{app:{instance:'openai-work',model:'gpt-5.4'}});
+ const view=await mount(t,{act:actStub,state:{modelCatalogs:sampleCatalogs,newChatDefaults:appOnly,setup:{providersLoadedAt:1}}});
+ await view.click('Change');
+ for(const label of ['Save app default','Clear app default']){
+  await view.click(label);
+  assert.equal(view.part('new-chat-default-notice'),null,label);
+  assert.ok(view.text('new-chat-default-action-error'),label);
+  assert.ok(view.part('new-chat-default-editor'),`${label}: editor stays open`);
+ }
+ await view.update({act:actStub,state:{modelCatalogs:sampleCatalogs,newChatDefaults:corrupt(),setup:{providersLoadedAt:1}}});
+ await act(async()=>view.root.root.findByProps({'data-repair':'app'}).props.onClick());
+ assert.equal(view.part('new-chat-default-notice'),null);
+ assert.ok(view.text('new-chat-default-action-error'));
+ assert.ok(dispatched.every(call=>call.meta.propagateError===true),'every read and write propagates errors');
+});
+
+test('corrupt defaults block the fallback and offer explicit scoped repair that is verified',async t=>{
+ const calls=[];
+ let host=corrupt();
+ const actStub=hostAct(async(action,args)=>{
+  calls.push({action,args});
+  if(action==='newChat.default.get')return {accepted:true,result:host};
+  // Only the workspace file is damaged: clearing app-wide leaves the error.
+  if(args.scope==='workspace'){host=saved('/repo/alpha');return {accepted:true,result:host};}
+  return {accepted:true,result:host};
+ });
+ const state={modelCatalogs:sampleCatalogs,newChatDefaults:host,setup:{providersLoadedAt:1}};
+ const view=await mount(t,{act:actStub,state});
+ assert.equal(view.text('new-chat-default-source'),'Saved default needs repair');
+ assert.equal(view.part('new-chat-default-model'),null,'no fallback model is promised');
+ assert.doesNotMatch(textOf(view.root.toJSON()),/Fallback to connection priority|None \(connection priority\)/);
+ const diagnostic=view.part('new-chat-default-error');
+ assert.equal(diagnostic.props.role,'alert');
+ assert.deepEqual(diagnostic.findAllByType('button').map(b=>textOf(b.children)),['Clear app-wide default','Clear workspace default']);
+
+ await view.click('Clear app-wide default');
+ assert.deepEqual(calls,[{action:'newChat.default.set',args:{scope:'app',selection:null}}]);
+ assert.equal(view.part('new-chat-default-notice'),null);
+ assert.match(view.text('new-chat-default-action-error'),/still needs repair: Corrupt/);
+
+ await view.click('Clear workspace default');
+ assert.deepEqual(calls[1].args,{scope:'workspace',workspace:'/repo/alpha',selection:null});
+ assert.match(view.text('new-chat-default-notice'),/Workspace default for new chats cleared/);
+});
+
+test('repair without a returned snapshot is confirmed by a follow-up read',async t=>{
+ const calls=[];
+ let reread=async()=>({accepted:true,result:corrupt(null,'Still unreadable')});
+ const actStub=hostAct(async(action,args)=>{
+  calls.push({action,args});
+  return action==='newChat.default.get'?reread():{accepted:true};
+ });
+ const state={modelCatalogs:sampleCatalogs,newChatDefaults:corrupt(null),setup:{providersLoadedAt:1}};
+ const view=await mount(t,{act:actStub,state});
+ assert.deepEqual(view.part('new-chat-default-error').findAllByType('button').map(b=>textOf(b.children)),['Clear app-wide default']);
+ await view.click('Clear app-wide default');
+ assert.deepEqual(calls.map(c=>c.action),['newChat.default.set','newChat.default.get']);
+ assert.equal(view.part('new-chat-default-notice'),null);
+ assert.match(view.text('new-chat-default-action-error'),/still needs repair: Still unreadable/);
+
+ reread=async()=>{throw new Error('Offline')};
+ await view.click('Clear app-wide default');
+ assert.equal(view.part('new-chat-default-notice'),null);
+ assert.match(view.text('new-chat-default-action-error'),/could not be confirmed\. Offline/);
+
+ reread=async()=>({accepted:true,result:saved(null)});
+ await view.click('Clear app-wide default');
+ assert.match(view.text('new-chat-default-notice'),/cleared/);
+});
+
+test('a workspace settings target reads its own defaults and ignores out-of-order responses',async t=>{
+ const reads=[],writes=[];
+ const actStub=hostAct((action,args)=>{
+  if(action!=='newChat.default.get'){writes.push(args);return Promise.resolve({accepted:true,result:saved(args.workspace,{app:hostDefaults.app})});}
+  const read={args,...deferred()};reads.push(read);return read.promise;
+ });
+ const hostDefaults=saved('/repo/alpha',{app:{instance:'anthropic-team',model:'claude-sonnet-4-6'},workspace:{instance:'anthropic-team',model:'claude-opus-4-6'}});
+ const workspaces=[{id:'ws-a',path:'/repo/alpha'},{id:'ws-b',path:'/repo/beta'},{id:'ws-c',path:'/repo/gamma'}];
+ const props=(workspaceId,defaults=hostDefaults)=>({
+  act:actStub,
+  configurationTarget:{kind:'workspace',workspaceId},
+  state:{modelCatalogs:sampleCatalogs,newChatDefaults:defaults,workspaces,setup:{providersLoadedAt:1}},
+ });
+ const answer=(read,path,model)=>act(async()=>read.resolve({accepted:true,result:saved(path,{app:hostDefaults.app,workspace:{instance:'openai-work',model}})}));
+ assert.equal(resolveNewChatWorkspacePath(props('ws-b').state,null,{kind:'workspace',workspaceId:'ws-b'}),'/repo/beta');
+ assert.equal(resolveNewChatWorkspacePath(props('gone').state,{workspace:'/repo/session'},{kind:'workspace',workspaceId:'gone'}),'');
+
+ const view=await mount(t,props('ws-b'));
+ assert.deepEqual(reads.map(r=>r.args),[{workspace:'/repo/beta'}]);
+ assert.equal(view.button('Change').props.disabled,true,'no mutation before the target defaults are known');
+ assert.match(view.text('new-chat-default-loading'),/Loading/);
+ assert.doesNotMatch(textOf(view.root.toJSON()),/Claude Opus/,'another workspace is never shown');
+
+ // An app-wide change elsewhere starts a newer read; the older one answers last.
+ await view.update(props('ws-b',{...hostDefaults,app:{instance:'openai-work',model:'gpt-5.4'}}));
+ assert.equal(reads.length,2);
+ await answer(reads[1],'/repo/beta','gpt-5.4-mini');
+ await answer(reads[0],'/repo/beta','gpt-5.4');
+ assert.equal(view.text('new-chat-default-model'),'GPT-5.4 Mini');
+ assert.equal(view.button('Change').props.disabled,false);
+
+ // A response for a workspace that is no longer open is dropped.
+ await view.update(props('ws-c'));
+ assert.deepEqual(reads[2].args,{workspace:'/repo/gamma'});
+ await view.update(props('ws-b'));
+ await answer(reads[3],'/repo/beta','gpt-5.4-mini');
+ await answer(reads[2],'/repo/gamma','gpt-5.4');
+ assert.equal(view.text('new-chat-default-model'),'GPT-5.4 Mini');
+ assert.match(view.text('new-chat-default-scopes'),/GPT-5\.4 Mini/);
+
+ // Opening the editor reads again; saving writes to the target and shows its receipt.
+ await view.click('Change');
+ await answer(reads[4],'/repo/beta','gpt-5.4-mini');
+ await view.click('Clear workspace default');
+ assert.deepEqual(writes,[{scope:'workspace',workspace:'/repo/beta',selection:null}]);
+ assert.equal(view.text('new-chat-default-source'),'App-wide default');
+});
+
+test('a failed target workspace read is shown, keeps changes disabled, and can be retried',async t=>{
+ let reply=async()=>{throw new Error('Workspace is not registered.')};
+ const actStub=hostAct(()=>reply());
+ const view=await mount(t,{
+  act:actStub,
+  configurationTarget:{kind:'workspace',workspaceId:'ws-b'},
+  state:{modelCatalogs:sampleCatalogs,newChatDefaults:saved('/repo/alpha'),workspaces:[{id:'ws-b',path:'/repo/beta'}],setup:{providersLoadedAt:1}},
+ });
+ assert.match(view.text('new-chat-default-load-error'),/Workspace is not registered/);
+ assert.equal(view.button('Change').props.disabled,true);
+ reply=async()=>({accepted:true,result:saved('/repo/beta')});
+ await view.click('Retry');
+ assert.equal(view.part('new-chat-default-load-error'),null);
+ assert.equal(view.button('Change').props.disabled,false);
+});
+
+test('the workspace settings boundary supplies the target before its provider list arrives',async t=>{
+ const calls=[];
+ const actStub=async(action,args)=>{calls.push({action,args});return {accepted:true,result:saved('/repo/beta')}};
+ const state={
+  view:{aiConnectionEditor:{step:'list'}},modelCatalogs:sampleCatalogs,workspaces:[{id:'ws-b',path:'/repo/beta'}],
+  newChatDefaults:saved('/repo/alpha',{workspace:{instance:'openai-work',model:'gpt-5.4-mini'}}),
+  setup:{operations:{}},
+ };
+ let root;
+ await act(async()=>root=create(React.createElement(SettingsDraftProvider,null,
+  React.createElement(ConfigurationBoundary,{state,act:actStub,target:{kind:'workspace',workspaceId:'ws-b'}},
+   props=>React.createElement(AIConnections,{...props,navigate:()=>{}})))));
+ t.after(()=>act(async()=>root.unmount()));
+ assert.deepEqual(calls.filter(c=>c.action.startsWith('newChat.')),[{action:'newChat.default.get',args:{workspace:'/repo/beta'}}]);
+ assert.doesNotMatch(textOf(root.toJSON()),/GPT-5\.4 Mini/);
+});
+
+test('a saved default stays clearable when no eligible connection remains',async t=>{
+ const calls=[];
+ const actStub=async(action,args)=>{calls.push({action,args});return {accepted:true}};
+ const removed={instance:'gone',model:'old-model'};
+ const view=await mount(t,{
+  act:actStub,providers:[],
+  state:{modelCatalogs:{},newChatDefaults:saved('/repo/alpha',{app:removed,workspace:removed}),setup:{providers:[],providersLoadedAt:1}},
+ });
+ assert.match(view.text('new-chat-default-unavailable'),/Provider unavailable — update or clear/);
+ await view.click('Change');
+ assert.equal(view.button('Save workspace default'),undefined);
+ assert.ok(view.button('Clear app default'));
+ await view.click('Clear workspace default');
+ assert.deepEqual(calls.at(-1),{action:'newChat.default.set',args:{scope:'workspace',workspace:'/repo/alpha',selection:null}});
+});
+
+test('an unavailable saved connection is flagged and its model is not moved to another connection',async t=>{
+ const calls=[];
+ const actStub=async(action,args)=>{calls.push({action,args});return {accepted:true}};
+ const view=await mount(t,{
+  act:actStub,
+  state:{modelCatalogs:sampleCatalogs,newChatDefaults:saved(null,{app:{instance:'removed-p',model:'retired-model',effort:'high'}}),setup:{providersLoadedAt:1}},
+ });
+ assert.match(view.text('new-chat-default-unavailable'),/Provider unavailable — update or clear/);
+ await view.click('Change');
+ assert.match(view.text('new-chat-default-editor-unavailable'),/removed-p/);
+ assert.equal(view.field('provider'),'openai-work');
+ assert.equal(view.field('model'),'gpt-5.4');
+ await view.click('Save app default');
+ assert.deepEqual(calls.at(-1).args,{scope:'app',selection:{instance:'openai-work',model:'gpt-5.4'}});
+});
+
+test('effort is kept only for the same available connection and model',async t=>{
+ const calls=[];
+ const actStub=async(action,args)=>{calls.push({action,args});return {accepted:true}};
+ const view=await mount(t,{
+  act:actStub,
+  state:{modelCatalogs:sampleCatalogs,newChatDefaults:saved(null,{app:{instance:'anthropic-team',model:'claude-opus-4-6',effort:'high'}}),setup:{providersLoadedAt:1}},
+ });
+ const saveAfter=async(...changes)=>{
+  await view.click('Change');
+  for(const change of changes)await view.choose(...change);
+  await view.click('Save app default');
+  return calls.at(-1).args.selection;
+ };
+ assert.deepEqual(await saveAfter(),{instance:'anthropic-team',model:'claude-opus-4-6',effort:'high'});
+ assert.deepEqual(await saveAfter(['model','claude-sonnet-4-6']),{instance:'anthropic-team',model:'claude-sonnet-4-6'});
+ assert.deepEqual(await saveAfter(['provider','openai-work']),{instance:'openai-work',model:'gpt-5.4'});
+});
+
+test('payload builders refuse unknown scopes and values longer than the host schema',()=>{
+ for(const scope of [undefined,'','App','global','project','session']){
+  assert.equal(buildNewChatDefaultClearPayload({scope,workspacePath:'/repo'}).ok,false,`clear ${scope}`);
+  assert.equal(buildNewChatDefaultSetPayload({scope,instance:'openai-work',model:'gpt-5.4',workspacePath:'/repo',providers:sampleProviders}).ok,false,`set ${scope}`);
+ }
+ const id='i'.repeat(200);
+ const providers=[{id,config:{}},{id:id+'i',config:{}}];
+ const set=extra=>buildNewChatDefaultSetPayload({scope:'workspace',instance:id,model:'m'.repeat(500),effort:'e'.repeat(100),workspacePath:'/'.repeat(4000),providers,...extra});
+ assert.equal(set({}).ok,true);
+ assert.equal(set({instance:id+'i'}).ok,false);
+ assert.equal(set({model:'m'.repeat(501)}).ok,false);
+ assert.equal(set({effort:'e'.repeat(101)}).ok,false);
+ assert.equal(set({workspacePath:'/'.repeat(4001)}).ok,false);
+ assert.equal(buildNewChatDefaultClearPayload({scope:'workspace',workspacePath:'/'.repeat(4001)}).ok,false);
 });

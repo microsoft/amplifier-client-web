@@ -5,7 +5,9 @@
 // - excluding decision-only accounts and requiring paired provider+model
 // - setting app and workspace defaults via newChat.default.set
 // - clearing saved defaults via selection: null
-// - surfacing state.newChatDefaults.error and one-click Clear/Reset repair
+// - surfacing the host's all-null corrupt state, refusing to claim a rejected or
+//   wrong-scope repair, and confirming the repair that removes the error
+// - returning focus to Change after Save, Clear, Cancel and Repair
 // - keyboard accessibility, non-overflowing layout, and zero page/console errors
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -57,7 +59,6 @@ import '/src/settings-mobile.css';
 
 const params=new URL(location.href).searchParams;
 const initialScheme=params.get('scheme')||'light';
-const initialError=params.get('error')||'';
 const workspacePath='/repo/alpha';
 const configurationTarget={kind:'global'};
 
@@ -87,22 +88,15 @@ const initialCatalogs={
  },
 };
 
-function computeEffective(app,workspace,wsPath,errorText){
+function computeEffective(app,workspace,wsPath){
  const effective=workspace||app||null;
  const source=workspace?'workspace':app?'app':null;
- return {
-  app,
-  workspace,
-  effective,
-  source,
-  workspacePath:wsPath,
-  ...(errorText?{error:errorText}:{}),
- };
+ return {app,workspace,effective,source,workspacePath:wsPath};
 }
 
 window.fixtureCalls=[];
 window.fixtureFailNext=null;
-window.fixtureInjectError=null;
+window.fixtureCorrupt=null;
 
 function Scene(){
  const ownerRef=useRef(null);
@@ -113,7 +107,7 @@ function Scene(){
   client:{hostInstanceId:'new-chat-default-fixture'},
   view:{aiConnectionEditor:{step:'list'}},
   modelCatalogs:initialCatalogs,
-  newChatDefaults:computeEffective(null,null,workspacePath,initialError),
+  newChatDefaults:computeEffective(null,null,workspacePath),
   setup:{
    configurationTarget,
    providers:initialProviders,
@@ -122,41 +116,40 @@ function Scene(){
   },
  });
 
- window.fixtureInjectError=message=>{
-  setState(prev=>({
-   ...prev,
-   revision:prev.revision+1,
-   newChatDefaults:{...prev.newChatDefaults,error:message},
-  }));
+ // What the host holds. Damaged files read as all-null selections plus an
+ // error, and only clearing the damaged scope removes it.
+ const host=useRef({app:null,workspace:null,damaged:null,error:''});
+ const snapshot=()=>{
+  const {app,workspace,error}=host.current;
+  return error
+   ?{app:null,workspace:null,effective:null,source:null,workspacePath,error}
+   :computeEffective(app,workspace,workspacePath);
+ };
+ const publish=()=>setState(prev=>({...prev,revision:prev.revision+1,newChatDefaults:snapshot()}));
+
+ window.fixtureCorrupt=(damaged,error)=>{
+  Object.assign(host.current,{damaged,error});
+  publish();
  };
 
- const act=async(action,args={})=>{
+ const dispatch=async(action,args)=>{
   window.fixtureCalls.push({action,args});
-  if(window.fixtureFailNext&&window.fixtureFailNext===action){
-   const failing=window.fixtureFailNext;
+  if(window.fixtureFailNext===action){
    window.fixtureFailNext=null;
-   throw new Error('Fixture refused '+failing);
+   throw new Error('Fixture refused '+action);
   }
-  if(action==='newChat.default.get'){
-   return {accepted:true,result:state.newChatDefaults};
-  }
+  if(action==='newChat.default.get')return {accepted:true,result:snapshot()};
   if(action==='newChat.default.set'){
-   const scope=args.scope==='workspace'?'workspace':'app';
-   const selection=args.selection;
-   setState(prev=>{
-    const cur=prev.newChatDefaults||{app:null,workspace:null,workspacePath};
-    const nextApp=scope==='app'?selection:cur.app;
-    const nextWorkspace=scope==='workspace'?selection:cur.workspace;
-    return {
-     ...prev,
-     revision:prev.revision+1,
-     newChatDefaults:computeEffective(nextApp,nextWorkspace,args.workspace||cur.workspacePath||workspacePath,''),
-    };
-   });
-   return {accepted:true};
+   host.current[args.scope]=args.selection;
+   if(args.scope===host.current.damaged)Object.assign(host.current,{damaged:null,error:''});
+   publish();
+   return {accepted:true,result:snapshot()};
   }
   return {accepted:true};
  };
+ // Same contract as the app's act: a refusal resolves undefined unless the
+ // caller asks for the error.
+ const act=(action,args={},meta={})=>dispatch(action,args).catch(error=>{if(meta.propagateError)throw error;});
 
  return <div
   id="amp-one"
@@ -315,6 +308,7 @@ try{
 
   await card.getByRole('button',{name:'Save app default',exact:true}).click();
   await expect(card).toHaveAttribute('data-source','app');
+  await expect(changeBtn).toBeFocused();
   await expect(card.locator('[data-part="new-chat-default-source"]')).toContainText('App-wide default');
   await expect(card.locator('[data-part="new-chat-default-model"]')).toContainText('Claude Sonnet 4.6');
   await expect(card.locator('[data-part="new-chat-default-connection"]')).toContainText('Anthropic Team');
@@ -330,6 +324,7 @@ try{
   await expect(card.locator('[data-part="new-chat-default-source"]')).toContainText('Workspace default');
   await expect(card.locator('[data-part="new-chat-default-model"]')).toContainText('GPT-5.4 Mini');
   await expect(card.locator('[data-part="new-chat-default-connection"]')).toContainText('OpenAI Work');
+  await expect(changeBtn).toBeFocused();
 
   const workspaceShot=`${scenario.id}-workspace.png`;
   await page.screenshot({path:resolve(evidence,workspaceShot),animations:'disabled'});
@@ -341,29 +336,60 @@ try{
   await expect(card).toHaveAttribute('data-source','app');
   await expect(card.locator('[data-part="new-chat-default-source"]')).toContainText('App-wide default');
   await expect(card.locator('[data-part="new-chat-default-model"]')).toContainText('Claude Sonnet 4.6');
+  await expect(changeBtn).toBeFocused();
 
-  // 6. Surface state.newChatDefaults.error diagnostic and repair in one click
-  await page.evaluate(()=>window.fixtureInjectError('Corrupt new-chat defaults file: invalid JSON'));
+  await changeBtn.click();
+  await card.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(card.locator('[data-part="new-chat-default-editor"]')).toHaveCount(0);
+  await expect(changeBtn).toBeFocused();
+
+  // 6. A damaged workspace file blocks new chats until that scope is cleared
+  await page.evaluate(()=>window.fixtureCorrupt('workspace','Corrupt new-chat defaults file: invalid JSON'));
   const diag=card.locator('[data-part="new-chat-default-error"]');
   await expect(diag).toBeVisible();
   await expect(diag).toContainText('Corrupt new-chat defaults file: invalid JSON');
+  await expect(card.locator('[data-part="new-chat-default-source"]')).toHaveText('Saved default needs repair');
+  await expect(card).not.toContainText('Fallback to connection priority');
+  await expect(card.locator('[data-part="new-chat-default-model"]')).toHaveCount(0);
   const errorMetrics=await checkLayout(page,`${scenario.id}-error`);
   const errorShot=`${scenario.id}-error-diagnostic.png`;
   await page.screenshot({path:resolve(evidence,errorShot),animations:'disabled'});
   report.screenshots.push(errorShot);
 
-  await diag.getByRole('button',{name:'Clear / Reset default',exact:true}).click();
+  const repairWorkspace=diag.getByRole('button',{name:'Clear workspace default',exact:true});
+  const notice=card.locator('[data-part="new-chat-default-notice"]');
+  const failure=card.locator('[data-part="new-chat-default-action-error"]');
+
+  // A rejected mutation is reported, never announced as a repair
+  await page.evaluate(()=>{window.fixtureFailNext='newChat.default.set'});
+  await repairWorkspace.click();
+  await expect(failure).toContainText('Fixture refused newChat.default.set');
+  await expect(notice).toHaveCount(0);
+  await expect(diag).toBeVisible();
+
+  // An accepted clear of the undamaged scope leaves the error
+  await diag.getByRole('button',{name:'Clear app-wide default',exact:true}).click();
+  await expect(failure).toContainText('still needs repair');
+  await expect(notice).toHaveCount(0);
+  await expect(diag).toBeVisible();
+
+  await repairWorkspace.click();
   await expect(diag).toHaveCount(0);
+  await expect(notice).toContainText('Workspace default for new chats cleared');
+  await expect(failure).toHaveCount(0);
   await expect(card).toHaveAttribute('data-source','priority');
-  await expect(card.locator('[data-part="new-chat-default-source"]')).toContainText('Fallback to connection priority');
+  await expect(changeBtn).toBeFocused();
 
   const calls=await page.evaluate(()=>window.fixtureCalls);
   const setCalls=calls.filter(c=>c.action==='newChat.default.set');
-  assert.equal(setCalls.length,4,`${scenario.id}: expected 4 newChat.default.set calls`);
-  assert.deepEqual(setCalls[0].args,{scope:'app',selection:{instance:'anthropic',model:'claude-sonnet-4-6'}});
-  assert.deepEqual(setCalls[1].args,{scope:'workspace',workspace:'/repo/alpha',selection:{instance:'openai',model:'gpt-5.4-mini'}});
-  assert.deepEqual(setCalls[2].args,{scope:'workspace',workspace:'/repo/alpha',selection:null});
-  assert.deepEqual(setCalls[3].args,{scope:'app',selection:null});
+  assert.deepEqual(setCalls.map(c=>c.args),[
+   {scope:'app',selection:{instance:'anthropic',model:'claude-sonnet-4-6'}},
+   {scope:'workspace',workspace:'/repo/alpha',selection:{instance:'openai',model:'gpt-5.4-mini'}},
+   {scope:'workspace',workspace:'/repo/alpha',selection:null},
+   {scope:'workspace',workspace:'/repo/alpha',selection:null},
+   {scope:'app',selection:null},
+   {scope:'workspace',workspace:'/repo/alpha',selection:null},
+  ],`${scenario.id}: unexpected newChat.default.set calls`);
   assert.equal(calls.some(c=>c.action==='providers.reorder'||c.action==='providers.finishSetup'),false);
   assert.ok(calls.some(c=>c.action==='newChat.default.get'));
 

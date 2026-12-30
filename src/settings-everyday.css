@@ -249,13 +249,14 @@
 #amp-one .a-new-chat-default-diagnostic-copy{min-width:0;flex:1}
 #amp-one .a-new-chat-default-diagnostic-copy strong{display:block;color:var(--a-danger);font-size:var(--a-text-sm,13px);margin-bottom:4px}
 #amp-one .a-new-chat-default-diagnostic-copy p{margin:0;color:var(--a-ink);font-size:var(--a-text-sm,13px);overflow-wrap:anywhere}
-#amp-one .a-new-chat-default-diagnostic-actions{flex-shrink:0}
+#amp-one .a-new-chat-default-diagnostic-actions{display:flex;flex-wrap:wrap;gap:8px;flex-shrink:0}
 #amp-one .a-new-chat-default-diagnostic-actions button{min-height:38px;white-space:nowrap}
+#amp-one .a-new-chat-default-warning{margin:0 0 6px;color:var(--a-danger);font-size:var(--a-text-sm,13px);font-weight:500;overflow-wrap:anywhere}
 #amp-one .a-new-chat-default-error{margin:10px 0 0;color:var(--a-danger);font-size:var(--a-text-sm,13px)}
 #amp-one .a-new-chat-default-notice{margin:10px 0 0;color:var(--a-ink);font-size:var(--a-text-sm,13px)}
 #amp-one .a-new-chat-default-editor{margin-top:14px;padding-top:14px;border-top:1px solid var(--a-line);display:grid;gap:14px;min-width:0}
 #amp-one .a-new-chat-default-field{display:grid;gap:6px;min-width:0}
-#amp-one .a-new-chat-default-field>label{margin:0;font-weight:500;color:var(--a-ink)}
+#amp-one .a-new-chat-default-field>label,#amp-one .a-new-chat-default-label{margin:0;font-weight:500;color:var(--a-ink)}
 #amp-one .a-new-chat-default-field>select,#amp-one .a-new-chat-default-field>input{width:100%;min-width:0;max-width:100%;margin:0}
 #amp-one .a-new-chat-default-editor-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 #amp-one .a-new-chat-default-editor-actions button{min-height:40px}

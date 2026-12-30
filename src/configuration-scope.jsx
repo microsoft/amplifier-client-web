@@ -58,6 +58,9 @@ export function createProviderEditorRevisions(){
   }
  };
 }
+export function useConfigurationTarget(){
+ return useContext(ConfigurationContext);
+}
 export function useConfigurationId(){
  const target=useContext(ConfigurationContext);
  return id=>target.kind==='workspace'?'workspace-'+target.workspaceId+'-'+id:id;

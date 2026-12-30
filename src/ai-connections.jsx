@@ -192,9 +192,6 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
     labels={labels}
     busy={busy}
     act={act}
-    onSetDefault={args=>act('newChat.default.set',args)}
-    onClearDefault={args=>act('newChat.default.set',args)}
-    onRefreshDefaults={workspacePath=>act('newChat.default.get',workspacePath?{workspace:workspacePath}:{})}
    />
    <ConnectionPreference id={configId('preferred-chat-connection')} providers={providers} labels={labels} busy={busy} onChange={order=>run('providers.reorder',{...order,scope})}/>
    {completed&&onReturnToChat&&<div className="a-ai-welcome"><h4>Your connection is saved</h4><p>Return to chat to write a message or attach a file. Your unfinished message is kept.</p><button type="button" className="a-primary" disabled={busy} onClick={()=>{setCompleted(false);onReturnToChat()}}>Return to chat</button></div>}
