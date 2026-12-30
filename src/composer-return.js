@@ -138,6 +138,9 @@ export function createReturnKeyPreference({storage=()=>globalThis.localStorage,e
    listeners.add(listener);
    return()=>{listeners.delete(listener);if(!listeners.size)eventTarget?.removeEventListener('storage',changed);};
   },
+  refresh(){
+   snapshot=undefined;emit();
+  },
   set(value){
    if(!validPreference(value))return;
    let error='';

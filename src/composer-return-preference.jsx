@@ -1,7 +1,8 @@
 import React,{useId,useState,useSyncExternalStore} from 'react';
 import {automaticReturnMode,createReturnKeyPreference,returnKeyMode,returnKeyHelp} from './composer-return.js';
 
-const preference=createReturnKeyPreference();
+export const returnKeyPreference=createReturnKeyPreference();
+const preference=returnKeyPreference;
 let automatic;
 export function useComposerReturn(){
  const saved=useSyncExternalStore(preference.subscribe,preference.getSnapshot,preference.getSnapshot);

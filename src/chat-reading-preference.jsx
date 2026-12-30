@@ -1,7 +1,8 @@
 import React,{useId,useSyncExternalStore} from 'react';
 import {createReadingPreference,createSendScrollPreference} from './chat-reading.js';
 
-const sendPreference=createSendScrollPreference();
+export const sendScrollPreference=createSendScrollPreference();
+const sendPreference=sendScrollPreference;
 const legacyPreference=createReadingPreference();
 export const useSendScrollPreference=()=>useSyncExternalStore(sendPreference.subscribe,sendPreference.getSnapshot,sendPreference.getSnapshot);
 export const useReadingPreference=()=>useSyncExternalStore(legacyPreference.subscribe,legacyPreference.getSnapshot,legacyPreference.getSnapshot);

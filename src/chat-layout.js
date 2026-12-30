@@ -37,6 +37,7 @@ export function createLayoutPreference({storage=()=>globalThis.localStorage,even
  return {
   getSnapshot,
   subscribe(listener){if(!listeners.size)eventTarget?.addEventListener('storage',changed);listeners.add(listener);return()=>{listeners.delete(listener);if(!listeners.size)eventTarget?.removeEventListener('storage',changed)}},
+  refresh(){snapshot=undefined;emit()},
   set(patch){
    const next={...getSnapshot().value,...patch};
    if(JSON.stringify(layoutPreferences(next))!==JSON.stringify(next))return false;
