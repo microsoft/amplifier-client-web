@@ -256,19 +256,27 @@ export const settingsCatalog={
     ],
    }),
    page('notifications','Notifications','This app and optional phone connection',{
-    readActions:['notifications.get'],writeActions:['notifications.save','notification.request'],
-    keywords:['phone notifications','ntfy','browser notifications','alerts','response preview'],
+    readActions:['notifications.get','notifications.status'],writeActions:['notifications.save','notifications.configure','notifications.test','notifications.telegram.pairStart','notifications.telegram.pairPoll','notifications.telegram.pairCancel','notifications.telegram.approvePairing','notification.request'],
+    keywords:['phone notifications','Telegram','BotFather','two-way replies','quiet hours','do not disturb','ntfy','browser notifications','alerts','response preview','test notification'],
     sections:[
      section('On this device',[
-      control('On this device',['browser notifications','desktop notifications'],['notifications.get'],['notifications.save']),
-      control('Questions & approvals',['needs input','decision alerts'],['notifications.get'],['notifications.save']),
-      control('Response badge',['app badge','finished responses'],['notifications.get'],['notifications.save']),
-      control('Include a response preview',['preview content'],['notifications.get'],['notifications.save']),
+      control('On this device',['browser notifications','desktop notifications'],['notifications.get','notifications.status'],['notifications.save']),
+      control('Questions & approvals',['needs input','decision alerts'],['notifications.get','notifications.status'],['notifications.save']),
+      control('Response badge',['app badge','finished responses'],['notifications.get','notifications.status'],['notifications.save']),
+     ]),
+     section('Privacy & quiet hours',[
+      control('Include a response preview',['preview content','message detail','minimal','redaction'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
+      control('Quiet hours',['do not disturb','mute','schedule','timezone','urgent alerts'],['notifications.status'],['notifications.configure']),
+     ]),
+     section('Telegram',[
+      control('Telegram notifications',['Telegram','BotFather','bot token','QR code','pair Telegram','phone alerts','silent'],['notifications.status'],['notifications.configure','notifications.telegram.pairStart','notifications.test']),
+      control('Two-way Telegram replies',['Telegram replies','swipe reply','DM policy','allowlist','pairing code','approve sender'],['notifications.status'],['notifications.configure','notifications.telegram.approvePairing']),
+      control('Test notification',['send test','verify delivery','Telegram test','ntfy test'],['notifications.status'],['notifications.test']),
      ]),
      section('On another device',[
-      control('Phone notifications',['ntfy','notification topic','another device'],['notifications.get'],['notifications.save']),
-      control('Topic name',['topic','subscribe on your phone'],['notifications.get'],['notifications.save']),
-      control('Notification server',['ntfy.sh','server & account'],['notifications.get'],['notifications.save']),
+      control('Phone notifications',['ntfy','notification topic','another device'],['notifications.get','notifications.status'],['notifications.save','notifications.configure','notifications.test']),
+      control('Topic name',['topic','subscribe on your phone'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
+      control('Notification server',['ntfy.sh','server & account'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
      ]),
     ],
    }),

@@ -1,0 +1,76 @@
+/* Notifications settings: uniform full-width rows, right-aligned checkboxes,
+   grouped sub-options with left guide line, and compact 2-stroke Telegram pairing. */
+
+#amp-one .a-notification-settings{max-width:850px}
+
+#amp-one .a-notify-section-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}
+#amp-one .a-notify-section-head h4{margin:0;font-size:15px;font-weight:600;color:var(--a-ink)}
+#amp-one .a-notify-section-head p{margin:4px 0 0;font-size:13px;color:var(--a-muted)}
+
+#amp-one .a-notify-title-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+
+#amp-one .a-notify-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;border:1px solid var(--a-line);background:var(--a-soft);color:var(--a-muted);font-size:12px;font-weight:500;line-height:1.4;white-space:nowrap}
+#amp-one .a-notify-pill[data-tone="ok"]{border-color:var(--a-green);color:var(--a-green);background:transparent}
+#amp-one .a-notify-pill[data-tone="warn"]{border-color:var(--a-accent);color:var(--a-accent);background:var(--a-tint)}
+#amp-one .a-notify-pill[data-tone="error"]{border-color:var(--a-danger);color:var(--a-danger);background:transparent}
+
+#amp-one .a-notify-divider{border:0;border-top:1px solid var(--a-line);margin:18px 0}
+
+/* Radio choices for Message detail */
+#amp-one .a-notify-fieldset{border:0;padding:0;margin:0;min-width:0}
+#amp-one .a-notify-fieldset legend{font-weight:600;color:var(--a-ink);padding:0;margin:0 0 10px;font-size:14px}
+#amp-one .a-notify-radio-list{display:grid;gap:8px}
+#amp-one .a-dialog .a-notify-radio-option,#amp-one .a-notify-radio-option{display:flex;flex-direction:row;align-items:flex-start;justify-content:space-between;gap:14px;width:100%;padding:12px 14px;margin:0;border:1px solid var(--a-line);border-radius:12px;background:var(--a-surface);cursor:pointer;box-sizing:border-box}
+#amp-one .a-notify-radio-option[data-selected="true"]{border-color:var(--a-accent);background:var(--a-tint)}
+#amp-one .a-notify-radio-option>span{flex:1;min-width:0}
+#amp-one .a-notify-radio-option strong{display:block;font-weight:600;color:var(--a-ink)}
+#amp-one .a-notify-radio-option small{display:block;margin-top:4px;font-size:13px;font-weight:400;color:var(--a-muted);line-height:1.45}
+#amp-one .a-dialog .a-notify-radio-option>input[type="radio"],#amp-one .a-notify-radio-option>input[type="radio"]{flex:0 0 18px;width:18px;height:18px;margin:2px 0 0;accent-color:var(--a-accent)}
+
+/* Grouped sub-options: no top divider, subtle left guide line */
+#amp-one .a-notify-subpanel{margin:12px 0 4px 6px;padding:4px 0 4px 16px;border-left:2px solid var(--a-line);display:grid;gap:14px}
+
+/* Quiet hours compact time + timezone grid */
+#amp-one .a-notify-time-grid{display:grid;grid-template-columns:repeat(2,minmax(0,140px)) minmax(0,1fr);gap:12px;align-items:end}
+#amp-one .a-notify-field{display:grid;gap:6px;min-width:0}
+#amp-one .a-notify-field>label{margin:0;font-size:13px;font-weight:500;color:var(--a-ink)}
+#amp-one .a-notify-field>input,#amp-one .a-notify-field>select{width:100%;min-width:0;margin:0;min-height:40px;box-sizing:border-box}
+
+/* Uniform right-aligned checkbox rows inside channel cards */
+#amp-one .a-notify-trigger-list{display:grid;gap:10px;margin:12px 0}
+#amp-one .a-dialog .a-notify-check-row,#amp-one .a-notify-check-row{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:16px;width:100%;margin:0;padding:4px 0;cursor:pointer;color:var(--a-ink)}
+#amp-one .a-notify-check-row>span{flex:1;min-width:0}
+#amp-one .a-notify-check-row .a-notify-row-title{display:block;font-weight:500;color:var(--a-ink)}
+#amp-one .a-notify-check-row small{display:block;margin-top:3px;font-size:13px;font-weight:400;color:var(--a-muted);line-height:1.4}
+#amp-one .a-dialog .a-notify-check-row>input[type="checkbox"],#amp-one .a-notify-check-row>input[type="checkbox"]{flex:0 0 18px;width:18px;height:18px;margin:0;accent-color:var(--a-accent)}
+
+/* Telegram 2-stroke setup */
+#amp-one .a-notify-body{margin-top:18px;display:grid;gap:18px}
+#amp-one .a-notify-step{display:grid;gap:10px}
+#amp-one .a-notify-step-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+#amp-one .a-notify-step-head h5{margin:0;font-size:14px;font-weight:600;color:var(--a-ink)}
+#amp-one .a-notify-inline-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#amp-one .a-notify-inline-actions a.a-primary,#amp-one .a-notify-inline-actions a.a-soft{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+#amp-one .a-notify-saved-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid var(--a-line);border-radius:10px;background:var(--a-soft)}
+
+/* QR + Deep-link pairing box */
+#amp-one .a-notify-pair-box{display:flex;flex-wrap:wrap;align-items:center;gap:18px;padding:16px;border:1px solid var(--a-line);border-radius:12px;background:var(--a-soft)}
+#amp-one .a-notify-qr-wrap{flex:none;padding:10px;border-radius:10px;background:#fff;border:1px solid var(--a-line);display:flex;align-items:center;justify-content:center}
+#amp-one .a-notify-qr-img{display:block;width:148px;height:148px}
+#amp-one .a-notify-pair-copy{flex:1;min-width:200px;display:grid;gap:10px}
+#amp-one .a-notify-pair-copy p{margin:0;font-size:13px;color:var(--a-muted);line-height:1.45}
+
+/* Pending two-way pairing requests */
+#amp-one .a-notify-pending-list{display:grid;gap:8px;margin-top:6px}
+#amp-one .a-notify-pending-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--a-line);border-radius:10px;background:var(--a-surface)}
+#amp-one .a-notify-pending-meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-width:0;flex:1}
+#amp-one .a-notify-pairing-code{font-family:var(--a-font-code);font-size:13px;font-weight:600;letter-spacing:1px;padding:3px 8px;border-radius:6px;background:var(--a-soft);border:1px solid var(--a-line);color:var(--a-ink)}
+
+/* Footer test row */
+#amp-one .a-notify-test-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding-top:4px}
+
+@media(max-width:700px){
+ #amp-one .a-notify-time-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #amp-one .a-notify-time-grid>.a-notify-field:last-child{grid-column:1/-1}
+ #amp-one .a-notify-pair-box{flex-direction:column;align-items:flex-start}
+}

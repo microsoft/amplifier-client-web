@@ -222,8 +222,8 @@ test('notification toggle writes one preference without committing or clearing p
   assert.deepEqual(state.view.maintenanceDraft,originalDraft);
   assert.equal(toggle('On another device').props.checked,false);
  };
- const complete=async(phase,patch={})=>{
-  state={...state,notificationSettings:{...state.notificationSettings,...patch},actionStatus:{'notifications.save':{commandId:`toggle-${calls.length}`,phase,error:phase==='error'?'Offline':undefined}}};
+ const complete=async(phase,patch={},action='notifications.save')=>{
+  state={...state,notificationSettings:{...state.notificationSettings,...patch},actionStatus:{[action]:{commandId:`toggle-${calls.length}`,phase,error:phase==='error'?'Offline':undefined}}};
   await act(()=>renderer.update(render()));
  };
  try{
@@ -240,12 +240,13 @@ test('notification toggle writes one preference without committing or clearing p
   assert.equal(toggle(decision).props.checked,true);assert.equal(toggle(decision).props.disabled,true);checkDraft();
   await complete('ready',{needsInput:true});
   assert.equal(toggle(decision).props.checked,true);assert.equal(toggle(decision).props.disabled,false);checkDraft();
-  await act(()=>toggle('Include a response preview').props.onChange({target:{checked:true}}));
-  assert.deepEqual(calls.at(-1),['notifications.save',{patch:{preview:true}}]);
-  assert.equal(toggle('Include a response preview').props.checked,true);checkDraft();
-  await complete('error');
-  assert.equal(toggle('Include a response preview').props.checked,false);
+  const previewRadio=()=>renderer.root.findByProps({id:'notify-preview'});
+  await act(()=>previewRadio().props.onChange({target:{checked:true}}));
+  assert.deepEqual(calls.at(-1),['notifications.configure',{patch:{previewMode:'summary',preview:true}}]);
+  assert.equal(previewRadio().props.checked,true);checkDraft();
+  await complete('error',{},'notifications.configure');
+  assert.equal(previewRadio().props.checked,false);
   assert.equal(toggle(decision).props.checked,true);checkDraft();
-  assert.deepEqual(calls,[['notifications.save',{patch:{desktop:false}}],['notifications.save',{patch:{needsInput:true}}],['notifications.save',{patch:{preview:true}}]]);
+  assert.deepEqual(calls,[['notifications.save',{patch:{desktop:false}}],['notifications.save',{patch:{needsInput:true}}],['notifications.configure',{patch:{previewMode:'summary',preview:true}}]]);
  }finally{await act(()=>renderer.unmount())}
 });
