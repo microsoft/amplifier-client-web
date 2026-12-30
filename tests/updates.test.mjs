@@ -1141,9 +1141,19 @@ test('one channel choice preserves saved preference and uses ordinary settings a
  await renderAct(async()=>root.unmount());
 });
 
-test('channel selector waits for a prepared application to finish',()=>{
- const html=render({phase:'app-staged',pendingApp:{revision:'a'.repeat(40),version:'1.2.3'}});
- assert.match(html,/<select id="update-channel"[^>]*disabled=""/);
+test('channel selector stays usable while an update is staged or waiting, and disables during active handoffs',()=>{
+ const stagedHtml=render({phase:'app-staged',pendingApp:{revision:'a'.repeat(40),version:'1.2.3'}});
+ assert.doesNotMatch(stagedHtml,/<select id="update-channel"[^>]*disabled=""/);
+ for(const patch of [
+  {phase:'staging'},
+  {pendingRestart:{version:'1.2.3'}},
+  {pendingReplacement:{attemptId:'unknown'}},
+  {safeUpdateStatus:{phase:'waiting',waiting:1,queued:0}},
+  {phase:'app-staged',pendingApp:{revision:'a'.repeat(40),version:'1.2.3',featureSelection:{requestId:'f1'}}},
+ ]){
+  const html=render(patch);
+  assert.match(html,/<select id="update-channel"[^>]*disabled=""/,JSON.stringify(patch));
+ }
 });
 
 test('current channel lag uses server detail and never pretends to downgrade',()=>{
@@ -1558,6 +1568,7 @@ test('AppReloadNotice renders at the top of Updates above the status hero and re
  const reloadIndex=html.indexOf('data-part="app-reload"');
  const heroIndex=html.indexOf('data-part="application-update"');
  const summaryIndex=html.indexOf('data-part="update-release-summary"');
+ assert.match(html,/data-part="app-reload"[^>]*role="status"/);
  assert.ok(reloadIndex>=0&&heroIndex>reloadIndex&&summaryIndex>heroIndex,`expected app-reload (${reloadIndex}) before hero (${heroIndex}) and summary (${summaryIndex})`);
 });
 
