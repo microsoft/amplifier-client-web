@@ -730,3 +730,338 @@ test('handles malformed patches, CAS conflicts, storage unavailability, and writ
 
  bridge.disconnect();
 });
+
+test('retries failed stored and failed command ACKs without replaying storage writes and prunes obsolete generations',async()=>{
+ const backing=createMemoryStorage();
+ let setItemCalls=0;
+ const storage={
+  getItem:key=>backing.getItem(key),
+  setItem:(key,value)=>{setItemCalls++;backing.setItem(key,value)},
+  removeItem:key=>backing.removeItem(key),
+ };
+ const target=new EventTarget();
+ const returnStore=createReturnKeyPreference({storage:()=>storage,eventTarget:target});
+ let refreshCalls=0;
+ const origRefresh=returnStore.refresh;
+ returnStore.refresh=()=>{refreshCalls++;return origRefresh()};
+
+ const calls=[];
+ let failNextAck=false;
+ const dispatch=async(action,args)=>{
+  calls.push({action,args});
+  if(args.commandId&&failNextAck){
+   failNextAck=false;
+   throw Error('HTTP 409 transient reconnect conflict');
+  }
+  return {accepted:true,result:{...args,reported:true,stored:args.status==='stored',acknowledged:!!args.commandId}};
+ };
+
+ const bridge=createClientPreferencesBridge({
+  clientId:'browser-ack',
+  dispatch,
+  storage:()=>storage,
+  eventTarget:()=>target,
+  stores:[returnStore],
+ });
+
+ // 1. Initial ready report
+ await bridge.observe(makeHostSnapshot('browser-ack'),{connected:true});
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].args.status,'ready');
+ const initialSV=calls[0].args.storageVersion;
+
+ // 2. Host sends command -> storage succeeds -> first stored ACK rejects
+ failNextAck=true;
+ const cmd={
+  id:'cmd-ack-retry',
+  clientId:'browser-ack',
+  generation:1,
+  expectedRevision:1,
+  expectedStorageVersion:initialSV,
+  patch:{enterReturnKey:'newline'},
+ };
+ await bridge.observe(makeHostSnapshot('browser-ack',{
+  generation:1,
+  reported:true,
+  revision:1,
+  storageVersion:initialSV,
+  values:calls[0].args.values,
+  command:cmd,
+ }),{connected:true});
+
+ assert.equal(calls.length,2);
+ assert.equal(calls[1].args.commandId,'cmd-ack-retry');
+ assert.equal(calls[1].args.status,'stored');
+ assert.equal(setItemCalls,1,'storage written once');
+ assert.equal(refreshCalls,1,'live store refreshed once');
+ assert.equal(backing.getItem(RETURN_KEY_STORAGE),'newline');
+ assert.equal(bridge.getStatus().status,'failed');
+
+ // 3. Next snapshot still carrying cmd-ack-retry resends stored ACK WITHOUT replaying storage writes
+ await bridge.observe(makeHostSnapshot('browser-ack',{
+  generation:1,
+  reported:true,
+  revision:1,
+  storageVersion:initialSV,
+  values:calls[0].args.values,
+  command:cmd,
+ }),{connected:true});
+
+ assert.equal(calls.length,3);
+ assert.equal(calls[2].args.commandId,'cmd-ack-retry');
+ assert.equal(calls[2].args.status,'stored');
+ assert.equal(calls[2].args.values.enterReturnKey,'newline');
+ assert.equal(calls[2].args.storageVersion,calls[1].args.storageVersion);
+ assert.equal(setItemCalls,1,'storage writes were NOT replayed on ACK retry');
+ assert.equal(refreshCalls,1,'live store was NOT re-refreshed on ACK retry');
+ assert.equal(bridge.getStatus().status,'stored');
+
+ // 4. Subsequent duplicate snapshot after ACK succeeded is ignored cleanly
+ await bridge.observe(makeHostSnapshot('browser-ack',{
+  generation:1,
+  reported:true,
+  revision:1,
+  storageVersion:initialSV,
+  values:calls[0].args.values,
+  command:cmd,
+ }),{connected:true});
+ assert.equal(calls.length,3);
+ assert.equal(setItemCalls,1);
+
+ // 5. Failed command ACK that rejects is retried via reconcile() without replaying writes
+ failNextAck=true;
+ const badCmd={
+  id:'cmd-failed-ack-retry',
+  clientId:'browser-ack',
+  generation:1,
+  expectedRevision:3,
+  expectedStorageVersion:calls[2].args.storageVersion,
+  patch:{chatWidthPercent:999},
+ };
+ await bridge.observe(makeHostSnapshot('browser-ack',{
+  generation:1,
+  reported:true,
+  revision:3,
+  storageVersion:calls[2].args.storageVersion,
+  values:calls[2].args.values,
+  command:badCmd,
+ }),{connected:true});
+ assert.equal(calls.length,4);
+ assert.equal(calls[3].args.commandId,'cmd-failed-ack-retry');
+ assert.equal(calls[3].args.status,'failed');
+
+ await bridge.reconcile();
+ assert.equal(calls.length,5);
+ assert.equal(calls[4].args.commandId,'cmd-failed-ack-retry');
+ assert.equal(calls[4].args.status,'failed');
+ assert.match(calls[4].args.error,/integer between 50 and 100/);
+ assert.equal(setItemCalls,1);
+
+ // 6. Unacknowledged command from old generation is pruned when generation advances on reconnect
+ failNextAck=true;
+ const staleGenCmd={
+  id:'cmd-stale-before-advance',
+  clientId:'browser-ack',
+  generation:1,
+  expectedRevision:5,
+  expectedStorageVersion:calls[2].args.storageVersion,
+  patch:{sendScrollBehavior:'follow'},
+ };
+ await bridge.observe(makeHostSnapshot('browser-ack',{
+  generation:1,
+  reported:true,
+  revision:5,
+  storageVersion:calls[2].args.storageVersion,
+  values:calls[2].args.values,
+  command:staleGenCmd,
+ }),{connected:true});
+ assert.equal(calls.length,6);
+ assert.equal(setItemCalls,2);
+
+ bridge.disconnect();
+ await bridge.observe(makeHostSnapshot('browser-ack',{
+  generation:2,
+  reported:true,
+  revision:1,
+  command:{
+   ...staleGenCmd,
+   generation:2,
+  },
+ }),{connected:true});
+ // Generation advanced to 3; sends clean ready report without retrying stale gen-1 command.
+ assert.equal(calls.length,7);
+ assert.equal(calls[6].args.generation,3);
+ assert.equal(calls[6].args.status,'ready');
+ assert.equal(calls[6].args.commandId,undefined);
+ assert.equal(setItemCalls,2);
+
+ bridge.disconnect();
+});
+
+test('connection epoch invalidates queued commands across disconnect and reconnect without command',async()=>{
+ const backing=createMemoryStorage();
+ let setItemCalls=0;
+ const storage={
+  getItem:key=>backing.getItem(key),
+  setItem:(key,value)=>{setItemCalls++;backing.setItem(key,value)},
+  removeItem:key=>backing.removeItem(key),
+ };
+ const target=new EventTarget();
+ const calls=[];
+ let releaseInitialReport;
+ const initialReportGate=new Promise(resolve=>{releaseInitialReport=resolve});
+
+ const dispatch=async(action,args)=>{
+  calls.push({action,args});
+  if(calls.length===1){
+   await initialReportGate;
+  }
+  return {accepted:true,result:{...args,reported:true}};
+ };
+
+ const bridge=createClientPreferencesBridge({
+  clientId:'browser-epoch',
+  dispatch,
+  storage:()=>storage,
+  eventTarget:()=>target,
+ });
+
+ // 1. Start initial connect (holds promise queue open while awaiting sendReport)
+ const firstConnect=bridge.observe(makeHostSnapshot('browser-epoch'),{connected:true});
+ await flush();
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].args.status,'ready');
+
+ // 2. Enqueue a command while firstConnect is still in-flight
+ const queuedCommand=bridge.observe(makeHostSnapshot('browser-epoch',{
+  generation:1,
+  reported:true,
+  revision:1,
+  command:{
+   id:'cmd-before-disconnect',
+   clientId:'browser-epoch',
+   generation:1,
+   expectedRevision:1,
+   patch:{enterReturnKey:'send'},
+  },
+ }),{connected:true});
+
+ // 3. Disconnect (e.g. auth change / stream drop) and immediately reconnect with NO command
+ bridge.disconnect();
+ const reconnectWithoutCommand=bridge.observe(makeHostSnapshot('browser-epoch',{
+  generation:1,
+  reported:false,
+  revision:0,
+  command:null,
+ }),{connected:true});
+
+ // 4. Release the initial in-flight request so the queue drains
+ releaseInitialReport();
+ await Promise.all([firstConnect,queuedCommand,reconnectWithoutCommand]);
+
+ // Queued pre-disconnect command must NOT have written storage or sent any command report!
+ assert.equal(setItemCalls,0,'queued pre-disconnect command must not mutate storage');
+ assert.equal(backing.getItem(RETURN_KEY_STORAGE),null);
+ assert.equal(calls.some(entry=>entry.args.commandId==='cmd-before-disconnect'),false);
+ assert.equal(calls.length,2,'only initial ready + post-reconnect ready reports sent');
+ assert.equal(calls[1].args.status,'ready');
+ assert.equal(calls[1].args.values.enterReturnKey,'automatic');
+
+ bridge.disconnect();
+});
+
+test('verifies rollback on partial write failure, reconciles live stores, and reports incomplete rollback explicitly',async()=>{
+ const backing=createMemoryStorage({
+  [RETURN_KEY_STORAGE]:'send',
+ });
+ let writesToReturn=0;
+ const failingRollbackStorage={
+  getItem:key=>backing.getItem(key),
+  setItem:(key,value)=>{
+   if(key===RETURN_KEY_STORAGE){
+    writesToReturn++;
+    // First write succeeds ('newline'); second write (rollback to 'send') throws!
+    if(writesToReturn===1){
+     backing.setItem(key,value);
+     return;
+    }
+    throw Error('RestoreWriteError: storage locked');
+   }
+   if(key===DICTATION_KEY){
+    throw Error('QuotaExceededError: disk full');
+   }
+   backing.setItem(key,value);
+  },
+  removeItem:key=>backing.removeItem(key),
+ };
+ const target=new EventTarget();
+ const returnStore=createReturnKeyPreference({storage:()=>failingRollbackStorage,eventTarget:target});
+ assert.equal(returnStore.getSnapshot().value,'send');
+
+ const calls=[];
+ const bridge=createClientPreferencesBridge({
+  clientId:'browser-rollback',
+  dispatch:async(action,args)=>{calls.push({action,args});return {accepted:true,result:{...args}}},
+  storage:()=>failingRollbackStorage,
+  eventTarget:()=>target,
+  stores:[returnStore],
+ });
+
+ await bridge.observe(makeHostSnapshot('browser-rollback'),{connected:true});
+ assert.equal(calls.length,1);
+ const initialSV=calls[0].args.storageVersion;
+
+ await bridge.observe(makeHostSnapshot('browser-rollback',{
+  generation:1,
+  reported:true,
+  revision:1,
+  storageVersion:initialSV,
+  values:calls[0].args.values,
+  command:{
+   id:'cmd-incomplete-rollback',
+   clientId:'browser-rollback',
+   generation:1,
+   expectedRevision:1,
+   expectedStorageVersion:initialSV,
+   patch:{
+    enterReturnKey:'newline',
+    dictationVisibility:'hide',
+   },
+  },
+ }),{connected:true});
+
+ // Key 1 stayed written because rollback threw; live store MUST be reconciled to match actual storage!
+ assert.equal(backing.getItem(RETURN_KEY_STORAGE),'newline');
+ assert.equal(backing.getItem(DICTATION_KEY),null);
+ assert.equal(returnStore.getSnapshot().value,'newline','live store reconciled to actual storage after incomplete rollback');
+
+ // Exactly one failed ACK (no stray ready loop from store reconciliation), with explicit incomplete-rollback error + fresh actual values/storageVersion.
+ assert.equal(calls.length,2);
+ const ack=calls[1].args;
+ assert.equal(ack.commandId,'cmd-incomplete-rollback');
+ assert.equal(ack.status,'failed');
+ assert.match(ack.error,/QuotaExceededError/);
+ assert.match(ack.error,/Incomplete rollback/i);
+ assert.match(ack.error,/RestoreWriteError/);
+ assert.equal(ack.values.enterReturnKey,'newline');
+ assert.equal(ack.values.dictationVisibility,'auto');
+ assert.equal(ack.storageVersion,readClientPreferences(failingRollbackStorage).storageVersion);
+ assert.notEqual(ack.storageVersion,initialSV);
+
+ // Also verify silent rollback failure (removeItem no-op caught by read-back verification) throws incomplete rollback!
+ const silentRemoveBacking=createMemoryStorage();
+ const silentRemoveStorage={
+  getItem:key=>silentRemoveBacking.getItem(key),
+  setItem:(key,value)=>{
+   if(key===DICTATION_KEY)throw Error('QuotaExceededError: disk full');
+   silentRemoveBacking.setItem(key,value);
+  },
+  removeItem:()=>{/* silently fails to remove */},
+ };
+ assert.throws(
+  ()=>applyClientPreferencePatch(silentRemoveStorage,{enterReturnKey:'newline',dictationVisibility:'hide'}),
+  err=>err?.rollbackIncomplete===true&&/Incomplete rollback/i.test(err.message)&&/restore not confirmed/i.test(err.message)
+ );
+
+ bridge.disconnect();
+});

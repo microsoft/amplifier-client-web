@@ -227,14 +227,40 @@ export function applyClientPreferencePatch(storage,patch){
   }
   return {values:after.values,storageVersion:after.storageVersion,touchedKeys};
  }catch(error){
+  const primaryMessage=errorText(error,'Browser local storage could not save the preference update.');
+  const rollbackFailures=[];
   for(let i=applied.length-1;i>=0;i--){
    const [key,previous]=applied[i];
    try{
-    if(previous===null)target.removeItem?.(key);
-    else target.setItem(key,previous);
-   }catch{}
+    if(target.getItem(key)===previous)continue;
+    if(previous===null){
+     if(typeof target.removeItem!=='function'){
+      rollbackFailures.push(`${key} (removeItem unavailable)`);
+     }else{
+      target.removeItem(key);
+      if(target.getItem(key)!==null)rollbackFailures.push(`${key} (restore not confirmed)`);
+     }
+    }else{
+     target.setItem(key,previous);
+     if(target.getItem(key)!==previous)rollbackFailures.push(`${key} (restore not confirmed)`);
+    }
+   }catch(restoreError){
+    rollbackFailures.push(`${key} (${errorText(restoreError,'restore failed')})`);
+   }
   }
-  throw Error(errorText(error,'Browser local storage could not save the preference update.'));
+  if(rollbackFailures.length){
+   const rollbackNote=`Incomplete rollback: failed to restore ${rollbackFailures.join(', ')}.`;
+   const budget=400-rollbackNote.length-1;
+   const prefix=budget>0&&primaryMessage.length>budget
+    ?primaryMessage.slice(0,Math.max(0,budget-1)).trimEnd()+'…'
+    :primaryMessage;
+   const rollbackError=Error((prefix?`${prefix} ${rollbackNote}`:rollbackNote).slice(0,400));
+   rollbackError.rollbackIncomplete=true;
+   rollbackError.rollbackFailures=rollbackFailures;
+   rollbackError.touchedKeys=applied.map(([key])=>key);
+   throw rollbackError;
+  }
+  throw Error(primaryMessage);
  }
 }
 
@@ -248,6 +274,7 @@ export function createClientPreferencesBridge({
 }={}){
  let invoke=dispatch;
  let connected=false;
+ let connectionEpoch=0;
  let documentGeneration=null;
  let localRevision=0;
  let latestSnapshot=null;
@@ -256,7 +283,8 @@ export function createClientPreferencesBridge({
  let syncingFromBridge=false;
  let tail=Promise.resolve();
  let detachListeners=null;
- const handledCommands=new Set();
+ const acknowledgedCommandIds=new Set();
+ const completedCommands=new Map();
  let currentStatus={status:'idle'};
 
  const setStatus=value=>{
@@ -266,7 +294,11 @@ export function createClientPreferencesBridge({
  const storageValue=()=>typeof storage==='function'?storage():storage;
  const targetValue=()=>typeof eventTarget==='function'?eventTarget():eventTarget;
  const enqueue=operation=>{
-  const task=tail.catch(()=>{}).then(operation);
+  const epoch=connectionEpoch;
+  const task=tail.catch(()=>{}).then(()=>{
+   if(epoch!==connectionEpoch)return;
+   return operation(epoch);
+  });
   tail=task.catch(()=>{});
   return task;
  };
@@ -276,10 +308,25 @@ export function createClientPreferencesBridge({
   localRevision=Math.max(localRevision,serverRev)+1;
   return localRevision;
  };
- const rememberHandled=id=>{
-  handledCommands.add(id);
-  while(handledCommands.size>200)handledCommands.delete(handledCommands.values().next().value);
+ const rememberAcknowledged=id=>{
+  acknowledgedCommandIds.add(id);
+  completedCommands.delete(id);
+  while(acknowledgedCommandIds.size>200)acknowledgedCommandIds.delete(acknowledgedCommandIds.values().next().value);
  };
+ const rememberCompleted=(id,outcome)=>{
+  completedCommands.set(id,outcome);
+  while(completedCommands.size>200)completedCommands.delete(completedCommands.keys().next().value);
+ };
+ const pruneStaleCompleted=generation=>{
+  for(const [id,outcome] of completedCommands){
+   if(outcome.generation<generation)completedCommands.delete(id);
+  }
+ };
+ const isActionableCommand=command=>plainObject(command)&&
+  typeof command.id==='string'&&!!command.id&&
+  command.clientId===clientId&&
+  command.generation===documentGeneration&&
+  !acknowledgedCommandIds.has(command.id);
 
  async function sendReport(args){
   if(typeof invoke!=='function')throw Error('Browser preference reporting is unavailable.');
@@ -305,8 +352,8 @@ export function createClientPreferencesBridge({
   }
  }
 
- async function reportCurrent({force=false,forSeq=null}={}){
-  if(!connected||documentGeneration===null)return;
+ async function reportCurrent({force=false,forSeq=null}={},epoch=connectionEpoch){
+  if(epoch!==connectionEpoch||!connected||documentGeneration===null)return;
   if(forSeq!==null&&lastReported&&forSeq<=lastReported.atSeq)return;
   const generation=documentGeneration;
   let actual;
@@ -328,9 +375,11 @@ export function createClientPreferencesBridge({
      status:'failed',
      error:message,
     });
+    if(epoch!==connectionEpoch||!connected||documentGeneration!==generation)return;
     lastReported={status:'failed',generation,revision,storageVersion:null,values:null,error:message,atSeq};
     setStatus({status:'failed',generation,revision,error:message});
    }catch(reportError){
+    if(epoch!==connectionEpoch||!connected)return;
     setStatus({status:'failed',generation,revision,error:errorText(reportError,message)});
    }
    return;
@@ -362,51 +411,82 @@ export function createClientPreferencesBridge({
     values:{...actual.values},
     status:'ready',
    });
+   if(epoch!==connectionEpoch||!connected||documentGeneration!==generation)return;
    lastReported={status:'ready',generation,revision,storageVersion:actual.storageVersion,values:{...actual.values},error:null,atSeq};
    setStatus({status:'ready',generation,revision,storageVersion:actual.storageVersion,values:{...actual.values}});
   }catch(reportError){
+   if(epoch!==connectionEpoch||!connected)return;
    setStatus({status:'failed',generation,revision,error:errorText(reportError,'Could not report browser preferences.')});
   }
  }
 
- async function failCommand(command,error,observed=null){
-  const generation=documentGeneration;
+ function buildFailedOutcome(generation,error,observed=null){
   const message=errorText(error,'The browser refused to store the preference update.');
   let current=observed;
   if(!current){
    try{current=readClientPreferences(storageValue())}catch{current={values:{},storageVersion:null}}
   }
+  return {
+   generation,
+   status:'failed',
+   error:message,
+   values:current.values?{...current.values}:{},
+   storageVersion:current.storageVersion??null,
+   atSeq:observeSeq,
+  };
+ }
+
+ async function sendCommandAck(commandId,outcome,epoch){
+  if(epoch!==connectionEpoch||!connected||documentGeneration!==outcome.generation)return;
+  const generation=outcome.generation;
   const revision=nextRevision();
+  const payload={
+   clientId,
+   generation,
+   revision,
+   storageVersion:outcome.storageVersion,
+   values:outcome.values?{...outcome.values}:{},
+   commandId,
+   status:outcome.status,
+  };
+  if(outcome.status==='failed')payload.error=outcome.error;
   try{
-   await sendReport({
-    clientId,
-    generation,
-    revision,
-    storageVersion:current.storageVersion,
-    values:current.values?{...current.values}:{},
-    commandId:command.id,
-    status:'failed',
-    error:message,
-   });
-   setStatus({status:'failed',commandId:command.id,generation,revision,error:message});
+   await sendReport(payload);
+   rememberAcknowledged(commandId);
+   if(epoch!==connectionEpoch||!connected||documentGeneration!==generation)return;
+   if(outcome.status==='stored'){
+    lastReported={status:'ready',generation,revision,storageVersion:outcome.storageVersion,values:{...outcome.values},error:null,atSeq:outcome.atSeq};
+    setStatus({status:'stored',commandId,generation,revision,storageVersion:outcome.storageVersion,values:{...outcome.values}});
+   }else{
+    setStatus({status:'failed',commandId,generation,revision,error:outcome.error});
+   }
   }catch(reportError){
-   setStatus({status:'failed',commandId:command.id,generation,revision,error:errorText(reportError,message)});
+   if(epoch!==connectionEpoch||!connected)return;
+   const fallback=outcome.status==='stored'
+    ?'Could not acknowledge browser preference update.'
+    :outcome.error;
+   setStatus({status:'failed',commandId,generation,revision,error:errorText(reportError,fallback)});
   }
  }
 
- async function processCommand(command){
-  if(!connected||documentGeneration===null)return;
-  if(!plainObject(command)||typeof command.id!=='string'||!command.id)return;
-  if(command.clientId!==clientId)return;
-  if(command.generation!==documentGeneration)return;
-  if(handledCommands.has(command.id))return;
-  rememberHandled(command.id);
+ async function processCommand(command,epoch=connectionEpoch){
+  if(epoch!==connectionEpoch||!connected||documentGeneration===null)return;
+  if(!isActionableCommand(command))return;
+
+  const generation=documentGeneration;
+  const recorded=completedCommands.get(command.id);
+  if(recorded&&recorded.generation===generation){
+   await sendCommandAck(command.id,recorded,epoch);
+   return;
+  }
 
   let validated;
   try{
    validated=validateClientPreferencePatch(command.patch,{requireNonempty:true});
   }catch(error){
-   await failCommand(command,error);
+   const outcome=buildFailedOutcome(generation,error);
+   rememberCompleted(command.id,outcome);
+   await sendCommandAck(command.id,outcome,epoch);
    return;
   }
 
@@ -414,12 +494,16 @@ export function createClientPreferencesBridge({
   try{
    current=readClientPreferences(storageValue());
   }catch(error){
-   await failCommand(command,error,{values:{},storageVersion:null});
+   const outcome=buildFailedOutcome(generation,error,{values:{},storageVersion:null});
+   rememberCompleted(command.id,outcome);
+   await sendCommandAck(command.id,outcome,epoch);
    return;
   }
 
   if(typeof command.expectedStorageVersion==='string'&&current.storageVersion!==command.expectedStorageVersion){
-   await failCommand(command,Error('Browser local storage changed before this update could be applied.'),current);
+   const outcome=buildFailedOutcome(generation,Error('Browser local storage changed before this update could be applied.'),current);
+   rememberCompleted(command.id,outcome);
+   await sendCommandAck(command.id,outcome,epoch);
    return;
   }
 
@@ -427,35 +511,32 @@ export function createClientPreferencesBridge({
   try{
    applied=applyClientPreferencePatch(storageValue(),validated);
   }catch(error){
-   await failCommand(command,error);
+   if(error?.rollbackIncomplete){
+    notifyLiveStores(error.touchedKeys||CLIENT_PREFERENCE_STORAGE_KEYS);
+   }
+   const outcome=buildFailedOutcome(generation,error);
+   rememberCompleted(command.id,outcome);
+   await sendCommandAck(command.id,outcome,epoch);
    return;
   }
 
   notifyLiveStores(applied.touchedKeys);
 
-  const generation=documentGeneration;
-  const revision=nextRevision();
-  const atSeq=observeSeq;
-  try{
-   await sendReport({
-    clientId,
-    generation,
-    revision,
-    storageVersion:applied.storageVersion,
-    values:{...applied.values},
-    commandId:command.id,
-    status:'stored',
-   });
-   lastReported={status:'ready',generation,revision,storageVersion:applied.storageVersion,values:{...applied.values},error:null,atSeq};
-   setStatus({status:'stored',commandId:command.id,generation,revision,storageVersion:applied.storageVersion,values:{...applied.values}});
-  }catch(reportError){
-   setStatus({status:'failed',commandId:command.id,generation,revision,error:errorText(reportError,'Could not acknowledge browser preference update.')});
-  }
+  const outcome={
+   generation,
+   status:'stored',
+   error:null,
+   values:{...applied.values},
+   storageVersion:applied.storageVersion,
+   atSeq:observeSeq,
+  };
+  rememberCompleted(command.id,outcome);
+  await sendCommandAck(command.id,outcome,epoch);
  }
 
  function scheduleLocalSync(){
   if(!connected||syncingFromBridge)return;
-  void enqueue(()=>reportCurrent({force:false}));
+  void enqueue(epoch=>reportCurrent({force:false},epoch));
  }
 
  function attachListeners(){
@@ -487,6 +568,7 @@ export function createClientPreferencesBridge({
  }
 
  function disconnect(){
+  connectionEpoch++;
   if(!connected&&!detachListeners)return;
   connected=false;
   detachListeners?.();
@@ -500,22 +582,23 @@ export function createClientPreferencesBridge({
   }
   const seq=++observeSeq;
   const reconnected=!connected;
+  const prevGeneration=documentGeneration;
   const serverGen=Number.isSafeInteger(snapshot.generation)&&snapshot.generation>=0?snapshot.generation:0;
   if(documentGeneration===null||serverGen>documentGeneration){
    documentGeneration=Math.max(1,serverGen+1);
    localRevision=0;
    lastReported=null;
+   pruneStaleCompleted(documentGeneration);
+  }
+  if(reconnected||(prevGeneration!==null&&documentGeneration!==prevGeneration)){
+   connectionEpoch++;
   }
   connected=true;
   latestSnapshot=snapshot;
   attachListeners();
 
   const command=snapshot.command;
-  const hasActionableCommand=plainObject(command)&&
-   typeof command.id==='string'&&!!command.id&&
-   command.clientId===clientId&&
-   command.generation===documentGeneration&&
-   !handledCommands.has(command.id);
+  const hasActionableCommand=isActionableCommand(command);
 
   const serverAheadOrEqual=!Number.isSafeInteger(snapshot.revision)||snapshot.revision>=localRevision;
   const hostReset=serverGen!==documentGeneration;
@@ -528,18 +611,30 @@ export function createClientPreferencesBridge({
   );
   const needsSync=reconnected||hostReset||hostUnreported||hostDrifted;
 
-  return enqueue(async()=>{
-   if(!connected)return;
+  return enqueue(async epoch=>{
+   if(epoch!==connectionEpoch||!connected)return;
    if(hasActionableCommand){
-    await processCommand(command);
+    await processCommand(command,epoch);
     return;
    }
-   if(needsSync)await reportCurrent({force:hostReset||hostUnreported,forSeq:seq});
+   if(needsSync)await reportCurrent({force:hostReset||hostUnreported,forSeq:seq},epoch);
   });
  }
 
  function reconcile(){
-  return enqueue(()=>reportCurrent({force:true}));
+  return enqueue(async epoch=>{
+   if(epoch!==connectionEpoch||!connected||documentGeneration===null)return;
+   const pendingCommand=latestSnapshot?.command;
+   if(isActionableCommand(pendingCommand)){
+    await processCommand(pendingCommand,epoch);
+    if(epoch!==connectionEpoch||!connected)return;
+    if(acknowledgedCommandIds.has(pendingCommand.id)){
+     await reportCurrent({force:false},epoch);
+    }
+    return;
+   }
+   await reportCurrent({force:true},epoch);
+  });
  }
 
  return {
