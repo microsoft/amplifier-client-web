@@ -1141,9 +1141,43 @@ test('one channel choice preserves saved preference and uses ordinary settings a
  await renderAct(async()=>root.unmount());
 });
 
-test('channel selector waits for a prepared application to finish',()=>{
- const html=render({phase:'app-staged',pendingApp:{revision:'a'.repeat(40),version:'1.2.3'}});
- assert.match(html,/<select id="update-channel"[^>]*disabled=""/);
+test('channel selector stays usable while an update is staged or waiting, and disables during active handoffs or in-flight update actions',async()=>{
+ const target={hostInstanceId:'host-1',revision:'a'.repeat(40),generation:'b'.repeat(32),attemptId:'attempt-1'};
+ const stagedHtml=render({phase:'app-staged',pendingApp:{...target,version:'1.2.3'}});
+ assert.doesNotMatch(stagedHtml,/<select id="update-channel"[^>]*disabled=""/);
+ const waitingHtml=render({phase:'app-staged',pendingApp:{...target,version:'1.2.3'},
+  updateAction:{target,phase:'waiting',impact:'host-restart',canApply:false,canWait:false,canSuspend:false,canCancelWait:true,blockingWorkCount:1,requestId:'wait-1',cancelTarget:{...target,requestId:'wait-1'}}});
+ assert.doesNotMatch(waitingHtml,/<select id="update-channel"[^>]*disabled=""/);
+ for(const patch of [
+  {phase:'staging'},
+  {phase:'validating'},
+  {phase:'activating'},
+  {activation:'starting'},
+  {applicationCheckPending:true},
+  {pendingRestart:{version:'1.2.3'}},
+  {pendingReplacement:{attemptId:'unknown'}},
+  {safeUpdateStatus:{phase:'waiting',waiting:1,queued:0}},
+  {phase:'app-staged',pendingApp:{...target,version:'1.2.3',featureSelection:{requestId:'f1'}}},
+ ]){
+  const html=render(patch);
+  assert.match(html,/<select id="update-channel"[^>]*disabled=""/,JSON.stringify(patch));
+ }
+ // While an UpdateAction request (e.g. waitForIdle) is unresolved, channel select stays disabled.
+ let resolveAction,root;
+ const pendingUpdates={phase:'app-staged',pendingApp:{...target,version:'1.2.3'},
+  updateAction:{target,phase:'ready',impact:'host-restart',canApply:true,canWait:false,canSuspend:false,canCancelWait:false,blockingWorkCount:0}};
+ function Harness(){
+  const operation=useUpdateAction({updates:pendingUpdates,act:()=>new Promise(resolve=>{resolveAction=resolve})});
+  return React.createElement(UpdateActionContext.Provider,{value:operation},React.createElement(UpdateSettings,{state:state(pendingUpdates),act:()=>{}}));
+ }
+ try{
+  await renderAct(async()=>{root=create(React.createElement(Harness))});
+  assert.equal(root.root.findByProps({id:'update-channel'}).props.disabled,false);
+  const updateButton=root.root.findAllByType('button').find(b=>b.children?.includes?.('Update Amplifier')||JSON.stringify(b.props.children).includes('Update Amplifier'));
+  await renderAct(async()=>{updateButton.props.onClick()});
+  assert.equal(root.root.findByProps({id:'update-channel'}).props.disabled,true);
+  await renderAct(async()=>{resolveAction({accepted:true,requestId:'wait-in-flight'})});
+ }finally{await renderAct(async()=>root?.unmount())}
 });
 
 test('current channel lag uses server detail and never pretends to downgrade',()=>{
@@ -1558,6 +1592,7 @@ test('AppReloadNotice renders at the top of Updates above the status hero and re
  const reloadIndex=html.indexOf('data-part="app-reload"');
  const heroIndex=html.indexOf('data-part="application-update"');
  const summaryIndex=html.indexOf('data-part="update-release-summary"');
+ assert.match(html,/data-part="app-reload"[^>]*>[\s\S]*?<div role="status">/);
  assert.ok(reloadIndex>=0&&heroIndex>reloadIndex&&summaryIndex>heroIndex,`expected app-reload (${reloadIndex}) before hero (${heroIndex}) and summary (${summaryIndex})`);
 });
 

@@ -11,7 +11,7 @@ import './updates.css';
 import {UpdateDiagnostics} from './update-diagnostics.jsx';
 import {UpdateSupport} from './update-support.jsx';
 import {updateClientDiagnostics} from './update-diagnostics.js';
-import {UpdateBlockers,UpdateRestart,SafeUpdate,UpdateAction} from './update-restart.jsx';
+import {UpdateBlockers,UpdateRestart,SafeUpdate,UpdateAction,UpdateActionContext} from './update-restart.jsx';
 import {SmartToolUpdateResults} from './smart-tool-update-results.jsx';
 import {ReleaseHistory,ReleaseNotices,UpdateReleaseSummary} from './release-notes.jsx';
 import {useNativeWindowState} from './native-window.jsx';
@@ -91,6 +91,20 @@ function isNewerVersion(candidate,baseline){
  if(!a||!b)return false;
  for(let i=0;i<3;i++){if(a[i]!==b[i])return a[i]>b[i]}
  return false;
+}
+function checkButtonLabel({updates,application,overview,localAction,nativeChecking,canRefreshQueued,canRefreshRunner,controlsBusy,pending}){
+ if(updates.applicationCheckPending||localAction==='check'||nativeChecking)return 'Checking\u2026';
+ if(canRefreshQueued)return 'Check for newer release';
+ if(canRefreshRunner)return 'Check for updates';
+ if(controlsBusy){
+  if(updates.phase==='checking')return 'Checking\u2026';
+  if(updates.phase==='staging'||localAction==='install')return 'Downloading\u2026';
+  if(updates.phase==='validating')return 'Verifying\u2026';
+  return overview.waiting?'Check for updates':'Finishing update\u2026';
+ }
+ if(pending)return 'Check for updates';
+ if(overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified'))return 'Check current components';
+ return 'Check for updates';
 }
 function activeStepIndex({localAction,updates,overview}){
  if(updates.pendingRestart||updates.activation==='installing'||updates.activation==='starting'||updates.phase==='activating'||updates.phase==='app-staged'||updates.phase==='staged'||overview.waiting)return 3;
@@ -299,7 +313,9 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const deviceHeading=nativeState?(nativeLocal?`Amplifier on ${nativeState.deviceName}`:nativeState.connectedHost?.name?`Amplifier on ${nativeState.connectedHost.name}`:null):null;
  const malformedNotes=application.releaseNotes!==undefined&&(!Array.isArray(application.releaseNotes)||application.releaseNotes.some(entry=>!entry||typeof entry!=='object'||!Array.isArray(entry.changes)));
  const hasImportantNotices=releaseUnread.length>0||!!application.releaseNotesWarning||malformedNotes||!!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))||(Array.isArray(application.releaseNotes)&&application.releaseNotes.some(entry=>Array.isArray(entry?.notices)&&entry.notices.length>0));
- const checkLabel=updates.applicationCheckPending||localAction==='check'||nativeChecking?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':overview.waiting?'Check for updates':'Finishing update\u2026'):pending?'Check for updates':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
+ const updateOperation=React.useContext(UpdateActionContext);
+ const checkLabel=checkButtonLabel({updates,application,overview,localAction,nativeChecking,canRefreshQueued,canRefreshRunner,controlsBusy,pending});
+ const channelDisabled=busy||!!updates.pendingRestart||!!updates.safeUpdateStatus||!!updateOperation?.request||localAction!==''||nativeChecking||!!updates.applicationCheckPending||!!updates.pendingApp?.featureSelection;
  const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName,native?.pending||'');
  const downloadProgress=downloadProgressView(updates);
  const checkConfirmed=confirmedCheckAt!==null&&updates.lastCheck===confirmedCheckAt&&(overview.tone==='ready'||overview.tone==='neutral')&&!isProcessing;
@@ -345,7 +361,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
   <div className="a-update-controls" data-part="update-controls">
   <div className="a-update-simple-options">
    <label htmlFor="update-channel">Update channel</label>
-   <select id="update-channel" data-action="settings.update" value={channel} disabled={controlsBusy||!!pending||!!updates.pendingReplacement||!!updates.pendingRestart} aria-describedby="update-channel-description" onChange={e=>change({channel:e.target.value})}>
+   <select id="update-channel" data-action="settings.update" value={channel} disabled={channelDisabled} aria-describedby="update-channel-description" onChange={e=>change({channel:e.target.value})}>
     <option value="recommended">Recommended</option><option value="preview">Preview</option><option value="experimental">Experimental</option>
    </select>
    <p id="update-channel-description" className="a-caption">{{recommended:'Our choice for everyday use.',preview:'New releases after validation.',experimental:'Newest changes. More likely to have issues.'}[channel]}</p>

@@ -48,7 +48,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
 export function AppReloadNotice(){
  const update=useContext(AppReloadContext);if(!update?.available)return null;
  return <aside className="a-reload-notice" data-part="app-reload" aria-label="App update ready">
-  <RefreshCw aria-hidden="true"/><div><strong>Update ready—reload to finish</strong><p>{update.blocked||'Load the updated app in this tab. Your chats and saved settings stay in place.'}</p>{update.error&&<p role="alert">{update.error}</p>}</div>
+  <RefreshCw aria-hidden="true"/><div role="status"><strong>Update ready—reload to finish</strong><p>{update.blocked||'Load the updated app in this tab. Your chats and saved settings stay in place.'}</p>{update.error&&<p role="alert">{update.error}</p>}</div>
   <button type="button" className="a-primary" disabled={update.busy||!!update.blocked} onClick={update.reload}>{update.busy?'Saving before reload…':'Reload now'}</button>
  </aside>;
 }
