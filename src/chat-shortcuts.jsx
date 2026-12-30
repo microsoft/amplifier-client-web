@@ -61,10 +61,6 @@ export function ChatShortcutScope({navigation,enabled,scope,children}){
     e.preventDefault();e.stopPropagation();
     if(e.repeat)return;
     const list=held&&frozen.length?frozen:snapshot();
-    if(!held&&!disarmed&&list.length){
-     frozen=list;held=true;
-     timer=setTimeout(()=>{if(!held||blocked()){cancel();return}setTargetMap(toTargetMap(frozen))},400);
-    }
     const target=list[Number(digit)-1];
     if(!target)return;
     const nav=navigation.current;

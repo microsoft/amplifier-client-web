@@ -174,7 +174,11 @@ test('Cmd+1..9 on Mac and Ctrl+1..9 on Windows/Linux reveal after 400ms, switch 
    assert.equal(env.rowElements[2]._clicks.length,1);
    assert.equal(root.root.findAllByType('kbd').length,3);
 
-   // Tapping another digit while still holding primary switches again without re-pressing primary.
+   // Tapping another digit (distinct session) while still holding primary switches again without re-pressing primary.
+   const press2whileHeld=env.keyEvent({key:'2',code:'Digit2',[mod]:true});
+   await act(async()=>{env.emitWin('keydown',press2whileHeld)});
+   assert.deepEqual(env.rowElements[1]._clicks,['chat-second']);
+   assert.deepEqual(root.root.findAllByType('kbd').map(k=>k.children[0]),['1','2','3']);
    const press1=env.keyEvent({key:'1',code:'Digit1',[mod]:true});
    await act(async()=>{env.emitWin('keydown',press1)});
    assert.deepEqual(env.rowElements[0]._clicks,['chat-pinned']);
@@ -188,7 +192,7 @@ test('Cmd+1..9 on Mac and Ctrl+1..9 on Windows/Linux reveal after 400ms, switch 
    await act(async()=>{env.emitWin('keydown',env.keyEvent({key,[mod]:true}))});
    const press2=env.keyEvent({key:'2',code:'Digit2',[mod]:true});
    await act(async()=>{env.emitWin('keydown',press2)});
-   assert.deepEqual(env.rowElements[1]._clicks,['chat-second']);
+   assert.equal(env.rowElements[1]._clicks.length,2);
    assert.equal(root.root.findAllByType('kbd').length,0);
    await act(async()=>{env.emitWin('keyup',env.keyEvent({key}))});
    await act(async()=>{t.mock.timers.tick(500)});
@@ -197,7 +201,7 @@ test('Cmd+1..9 on Mac and Ctrl+1..9 on Windows/Linux reveal after 400ms, switch 
    // Immediate switch followed by continuing to hold primary reveals numbers at 400ms for further taps.
    await act(async()=>{env.emitWin('keydown',env.keyEvent({key,[mod]:true}))});
    await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'2',code:'Digit2',[mod]:true}))});
-   assert.equal(env.rowElements[1]._clicks.length,2);
+   assert.equal(env.rowElements[1]._clicks.length,3);
    await act(async()=>{t.mock.timers.tick(400)});
    assert.deepEqual(root.root.findAllByType('kbd').map(k=>k.children[0]),['1','2','3']);
    await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'1',code:'Digit1',[mod]:true}))});
@@ -303,6 +307,11 @@ test('strict modifier guard hides badges, never re-arms on extra modifier releas
   assert.equal(root.root.findAllByType('kbd').length,2);
   await act(async()=>{env.emitWin('blur',{})});
   assert.equal(root.root.findAllByType('kbd').length,0);
+  // Tapping a digit after blur without a fresh primary keydown must not re-arm badges.
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'2',code:'Digit2',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(500)});
+  assert.equal(root.root.findAllByType('kbd').length,0);
+  await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
 
   await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
   await act(async()=>{t.mock.timers.tick(400)});
@@ -311,6 +320,27 @@ test('strict modifier guard hides badges, never re-arms on extra modifier releas
   await act(async()=>{env.emitDoc('visibilitychange',{})});
   assert.equal(root.root.findAllByType('kbd').length,0);
   env.doc.hidden=false;
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'2',code:'Digit2',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(500)});
+  assert.equal(root.root.findAllByType('kbd').length,0);
+  await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
+
+  // Scope prop change cancels active badges and tapping a digit without releasing Meta does not re-arm them.
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(400)});
+  assert.equal(root.root.findAllByType('kbd').length,2);
+  await act(async()=>{
+   root.update(React.createElement(
+    ChatShortcutScope,
+    {enabled:true,navigation:{current:env.nav},scope:'s2'},
+    ...refs.map((rowRef,i)=>React.createElement(ChatShortcutBadge,{key:i,rowRef}))
+   ));
+  });
+  assert.equal(root.root.findAllByType('kbd').length,0);
+  await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'2',code:'Digit2',metaKey:true}))});
+  await act(async()=>{t.mock.timers.tick(500)});
+  assert.equal(root.root.findAllByType('kbd').length,0);
+  await act(async()=>{env.emitWin('keyup',env.keyEvent({key:'Meta',metaKey:false}))});
 
   // IME composition cancels without switching.
   await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'Meta',metaKey:true}))});
