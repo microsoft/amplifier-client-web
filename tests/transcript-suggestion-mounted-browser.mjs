@@ -136,8 +136,66 @@ if(process.argv.includes('--preflight')){
   await expect(bulbBtn).toHaveAttribute('data-pending','false');
   await page.evaluate(()=>{window.suggestionFixture.resolveSlow(null);window.suggestionFixture.select('slow');});
   await expect(bulbBtn).toHaveAttribute('data-pending','true');
+  await expect(bulbBtn).toHaveAttribute('aria-busy','true');
   await expect(bulbBtn).toHaveAttribute('data-private','true');
   await expect(acceptBtn).toHaveCount(0);
+
+  // Verify action-feedback.css does NOT turn the pending lightbulb into a circular spinner, while an ordinary busy button still spins.
+  const pendingStyles=await page.evaluate(()=>{
+   const bulb=document.querySelector('[data-part="suggestion-trigger"]');
+   const bulbSvg=bulb.querySelector('svg');
+   const bulbPath=bulbSvg.querySelector('path');
+   const ordinary=document.querySelector('[data-part="ordinary-busy-button"]');
+   const ordinarySvg=ordinary.querySelector('svg');
+   const ordinaryPath=ordinarySvg.querySelector('path');
+   return {
+    bulbCursor:getComputedStyle(bulb).cursor,
+    bulbOpacity:getComputedStyle(bulb).opacity,
+    bulbAnim:getComputedStyle(bulbSvg).animationName,
+    bulbBorder:getComputedStyle(bulbSvg).borderTopWidth,
+    bulbPathVis:getComputedStyle(bulbPath).visibility,
+    ordinaryAnim:getComputedStyle(ordinarySvg).animationName,
+    ordinaryBorder:getComputedStyle(ordinarySvg).borderTopWidth,
+    ordinaryPathVis:getComputedStyle(ordinaryPath).visibility,
+   };
+  });
+  assert.equal(pendingStyles.bulbCursor,'pointer');
+  assert.equal(pendingStyles.bulbOpacity,'1');
+  assert.equal(pendingStyles.bulbAnim,'ampSuggestionPulse');
+  assert.equal(pendingStyles.bulbBorder,'0px');
+  assert.equal(pendingStyles.bulbPathVis,'visible');
+  assert.equal(pendingStyles.ordinaryAnim,'a-action-working');
+  assert.equal(pendingStyles.ordinaryBorder,'2px');
+  assert.equal(pendingStyles.ordinaryPathVis,'hidden');
+
+  // Reduced motion and forced colors keep a static, visible bulb (no spinner) and forced colors adds a distinct pending outline.
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const reducedStyles=await page.evaluate(()=>{
+   const svg=document.querySelector('[data-part="suggestion-trigger"] svg');
+   return {anim:getComputedStyle(svg).animationName,border:getComputedStyle(svg).borderTopWidth,pathVis:getComputedStyle(svg.querySelector('path')).visibility};
+  });
+  assert.equal(reducedStyles.anim,'none');
+  assert.equal(reducedStyles.border,'0px');
+  assert.equal(reducedStyles.pathVis,'visible');
+
+  await page.emulateMedia({reducedMotion:'no-preference',forcedColors:'active'});
+  const forcedStyles=await page.evaluate(()=>{
+   const bulb=document.querySelector('[data-part="suggestion-trigger"]');
+   const svg=bulb.querySelector('svg');
+   return {outlineStyle:getComputedStyle(bulb).outlineStyle,anim:getComputedStyle(svg).animationName,border:getComputedStyle(svg).borderTopWidth,pathVis:getComputedStyle(svg.querySelector('path')).visibility};
+  });
+  assert.equal(forcedStyles.outlineStyle,'dashed');
+  assert.equal(forcedStyles.anim,'none');
+  assert.equal(forcedStyles.border,'0px');
+  assert.equal(forcedStyles.pathVis,'visible');
+  await page.emulateMedia({forcedColors:'none'});
+
+  // Clicking the pulsing lightbulb cancels the in-flight request; clicking again restarts and resolves cleanly.
+  await bulbBtn.click();
+  await expect(bulbBtn).toHaveAttribute('data-pending','false');
+  assert.ok((await page.evaluate(()=>window.suggestionFixture.snapshot().calls.some(c=>c.action==='session.suggestion.cancel'&&c.args.sessionId==='slow'))),'clicking pending bulb cancels in-flight request');
+  await bulbBtn.click();
+  await expect(bulbBtn).toHaveAttribute('data-pending','true');
   await page.evaluate(()=>window.suggestionFixture.resolveSlow('ready','Slow suggestion landed'));
   await expect(page.locator('.a-composer-suggestion-text')).toHaveText('Slow suggestion landed');
   await expect(bulbBtn).toHaveAttribute('data-pending','false');
