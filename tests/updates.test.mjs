@@ -7,6 +7,8 @@ import {createServer} from 'vite';
 
 const server=await createServer({server:{host:'127.0.0.1',middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {UpdateSettings,desktopUpdateNotice}=await server.ssrLoadModule('/src/updates.jsx');
+const {AppReloadContext}=await server.ssrLoadModule('/src/app-reload.jsx');
+const {UpdateActionContext,useUpdateAction}=await server.ssrLoadModule('/src/update-restart.jsx');
 const {diagnosticReceipt,UpdateDiagnostics}=await server.ssrLoadModule('/src/update-diagnostics.jsx');
 test.after(()=>server.close());
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
@@ -433,14 +435,23 @@ test('prepared app failure is visibly an error and allows the existing install a
  await renderAct(async()=>root.unmount());
 });
 
-test('queued release refresh is read-only and only available before an app handoff',async()=>{
+test('queued release refresh is read-only and stays available alongside pending components or tools before handoff',async()=>{
  const queued={pendingApp:{...application,status:'update',latest:'v0.6.4'},phase:'app-staged',currentStatus:hostStatus('waiting','Waiting for work to finish')};
- for(const patch of [{},{applicationCheckPending:true},{pendingApp:{...queued.pendingApp,featureSelection:{requestId:'chosen'}}},{pendingRestart:{version:'0.6.4'}},{pendingReplacement:{attemptId:'unknown'}},{phase:'staging'},{pendingRelease:'components'},{pendingSmartTools:[{id:'tool'}]}]){
+ for(const [patch,expectDisabled] of [
+  [{},false],
+  [{pendingRelease:'components'},false],
+  [{pendingSmartTools:[{id:'tool'}]},false],
+  [{applicationCheckPending:true},true],
+  [{pendingApp:{...queued.pendingApp,featureSelection:{requestId:'chosen'}}},true],
+  [{pendingRestart:{version:'0.6.4'}},true],
+  [{pendingReplacement:{attemptId:'unknown'}},true],
+  [{phase:'staging'},true],
+ ]){
   const calls=[];let root;
   try{
    await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state({...queued,...patch}),act:(action,args)=>calls.push({action,args})}))});
    const check=root.root.findByProps({'data-action':'updates.check'});
-   assert.equal(check.props.disabled,Object.keys(patch).length>0,JSON.stringify(patch));
+   assert.equal(check.props.disabled,expectDisabled,JSON.stringify(patch));
    assert.deepEqual(calls,[]);
    if(!check.props.disabled){assert.match(JSON.stringify(root.toJSON()),/Check for newer release/);await renderAct(async()=>check.props.onClick());assert.deepEqual(calls,[{action:'updates.check',args:undefined}])}
   }finally{await renderAct(async()=>root.unmount())}
@@ -1539,4 +1550,40 @@ test('manual check confirmation waits for receipt acceptance and clears on defer
    assert.equal(root.root.findAllByProps({'data-check-confirmed':'true'}).length,outcome==='accepted'?1:0,outcome);
   }finally{await renderAct(async()=>root?.unmount())}
  }
+});
+
+test('AppReloadNotice renders at the top of Updates above the status hero and release summary',()=>{
+ const html=renderToStaticMarkup(React.createElement(AppReloadContext.Provider,{value:{available:true,busy:false,blocked:'',error:'',reload:()=>{}}},
+  React.createElement(UpdateSettings,{state:state({application:{...application,releaseNotes:[release]}}),act:()=>{}})));
+ const reloadIndex=html.indexOf('data-part="app-reload"');
+ const heroIndex=html.indexOf('data-part="application-update"');
+ const summaryIndex=html.indexOf('data-part="update-release-summary"');
+ assert.ok(reloadIndex>=0&&heroIndex>reloadIndex&&summaryIndex>heroIndex,`expected app-reload (${reloadIndex}) before hero (${heroIndex}) and summary (${summaryIndex})`);
+});
+
+test('waiting hero shows staged version, flags newer release, avoids stuck stepper and duplicate captions, and keeps Check + forceRestart usable',()=>{
+ const target={hostInstanceId:'host-1',revision:'a'.repeat(40),generation:'b'.repeat(32),attemptId:'attempt-1'};
+ const updates={
+  phase:'app-staged',
+  application:{...application,current:'0.145.29',latest:'v0.145.33',status:'update'},
+  pendingApp:{revision:target.revision,generation:target.generation,attemptId:target.attemptId,latest:'v0.145.32'},
+  forceRestartTarget:target,
+  updateAction:{target,phase:'waiting',impact:'host-restart',canApply:false,canWait:false,canSuspend:false,canCancelWait:true,blockingWorkCount:1,requestId:'wait-1',cancelTarget:{...target,requestId:'wait-1'}},
+  currentStatus:hostStatus('waiting','Update ready; waiting for work','Amplifier will finish updating when current work is finished.'),
+ };
+ function Wrapped(){
+  const operation=useUpdateAction({updates,act:()=>{}});
+  return React.createElement(UpdateActionContext.Provider,{value:operation},React.createElement(UpdateSettings,{state:state(updates),act:()=>{}}));
+ }
+ const html=renderToStaticMarkup(React.createElement(Wrapped));
+ assert.match(html,/Ready v0\.145\.32/);
+ assert.match(html,/Newer v0\.145\.33 available/);
+ assert.match(html,/Check for newer release/);
+ assert.doesNotMatch(html,/Update queued/);
+ assert.doesNotMatch(html,/a-update-steps/);
+ assert.doesNotMatch(html,/Return to chat/);
+ assert.doesNotMatch(html,/You can close this view/);
+ assert.match(html,/Current work can finish; new work is paused until Amplifier restarts\./);
+ assert.match(html,/Cancel update/);
+ assert.match(html,/Interrupt work and restart/);
 });

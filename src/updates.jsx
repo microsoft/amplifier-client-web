@@ -269,7 +269,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  }
  const nativeChecking=!!(native&&(native.pending==='update-check'||native.pending==='update-check-silent'||(nativeLocal&&/\b(?:checking\s+(?:app|amplifier|the\s+service['’]s\s+current)\s+update|reading\s+this\s+installation['’]s\s+update\s+channel)/i.test(String(nativeUpdates?.summary||'')))));
  const controlsBusy=busy||overview.busy||localAction!==''||nativeChecking,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(application.detail||'App updates are unavailable for this installation.'):'';
- const canRefreshQueued=!!updates.pendingApp&&!updates.pendingApp.featureSelection&&!updates.pendingRelease&&overview.toolResultsIndependent&&!updates.pendingRestart&&!replacement&&!busy;
+ const canRefreshQueued=!!updates.pendingApp&&!updates.pendingApp.featureSelection&&!updates.pendingRestart&&!replacement&&!busy;
  const canRefreshRunner=overview.runnerOnlyPending&&!replacement&&!busy;
  const checkDisabled=!!updates.applicationCheckPending||localAction!==''||nativeChecking||(!canRefreshQueued&&!canRefreshRunner&&(controlsBusy||!!pending));
  const change=patch=>act('settings.update',{patch:{updates:patch}});
@@ -283,36 +283,44 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const failureReason=updates.diagnostics?.lastFailure?.reason||updates.diagnostics?.lastFailure?.probe?.reason||null;
  const needsNativeRepair=overview.tone==='error'&&INTEGRITY_REASONS.has(failureReason)&&nativeState?.localService?.canRepair===true;
  const stepIndex=activeStepIndex({localAction,updates,overview});
+ const activelyUpdating=stepIndex>=1&&!overview.waiting;
  const installing=stepIndex>=1||overview.waiting;
  const isProcessing=overview.processing||!!updates.applicationCheckPending||localAction!==''||nativeChecking;
  const heroTone=isProcessing?'working':overview.tone;
  const heroTitle=localAction==='check'||nativeChecking?'Checking for updates':localAction==='install'?'Starting update':overview.title;
- const heroDetail=localAction==='check'||nativeChecking?'Checking for the latest Amplifier release\u2026':localAction==='install'?'Preparing the update in the background\u2026':overview.detail;
+ const heroDetail=localAction==='check'||nativeChecking?'Checking for the latest Amplifier release\u2026':localAction==='install'?'Preparing the update in the background\u2026':updates.updateAction?.phase==='waiting'&&overview.detail==='Amplifier will finish updating when current work is finished.'?'Current work can finish; new work is paused until Amplifier restarts.':overview.detail;
  const deviceHeading=nativeState?(nativeLocal?`Amplifier on ${nativeState.deviceName}`:nativeState.connectedHost?.name?`Amplifier on ${nativeState.connectedHost.name}`:null):null;
  const malformedNotes=application.releaseNotes!==undefined&&(!Array.isArray(application.releaseNotes)||application.releaseNotes.some(entry=>!entry||typeof entry!=='object'||!Array.isArray(entry.changes)));
  const hasImportantNotices=releaseUnread.length>0||!!application.releaseNotesWarning||malformedNotes||!!state.attention?.items?.some(item=>item.id.startsWith('release-notice:'))||(Array.isArray(application.releaseNotes)&&application.releaseNotes.some(entry=>Array.isArray(entry?.notices)&&entry.notices.length>0));
- const checkLabel=updates.applicationCheckPending||localAction==='check'||nativeChecking?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(overview.waiting?'Update queued':updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':'Finishing update\u2026'):pending?'Waiting for update\u2026':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
+ const checkLabel=updates.applicationCheckPending||localAction==='check'||nativeChecking?'Checking\u2026':canRefreshQueued?'Check for newer release':canRefreshRunner?'Check for updates':controlsBusy?(updates.phase==='checking'?'Checking\u2026':updates.phase==='staging'||localAction==='install'?'Downloading\u2026':updates.phase==='validating'?'Verifying\u2026':overview.waiting?'Check for updates':'Finishing update\u2026'):pending?'Check for updates':overview.current?.action==='check'&&overview.current.component!==(application.label||'Amplifier Unified')?'Check current components':'Check for updates';
  const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName,native?.pending||'');
  const downloadProgress=downloadProgressView(updates);
  const checkConfirmed=confirmedCheckAt!==null&&updates.lastCheck===confirmedCheckAt&&(overview.tone==='ready'||overview.tone==='neutral')&&!isProcessing;
+ const currentVersion=application.current?.replace(/^v/,'')||'';
+ const stagedVersion=(updates.pendingApp?.latest||updates.pendingApp?.version)?.replace(/^v/,'')||'';
+ const latestVersion=application.latest?.replace(/^v/,'')||'';
+ const versionSummary=stagedVersion
+  ?` \u00b7 Ready v${stagedVersion}${latestVersion&&latestVersion!==stagedVersion?` \u00b7 Newer v${latestVersion} available`:''}`
+  :latestVersion&&latestVersion!==currentVersion?` \u00b7 Latest ${application.latest}`:'';
+ const hasHeroPrimary=(!!updates.updateAction?.target&&updates.updateAction.phase==='ready')||overview.installable||needsNativeRepair||overview.connect;
  const currentSummary=<div ref={statusRef} className="a-app-update a-update-hero" data-tone={heroTone} data-part="application-update" aria-label="Overall update status" role="status" aria-live="polite">
    {deviceHeading&&<p className="a-update-hero-device">{deviceHeading}</p>}
    <div className="a-update-overall">{heroTone==='error'?<AlertCircle/>:heroTone==='ready'?<Check/>:heroTone==='available'?<ArrowUpCircle/>:isProcessing?<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>:<Clock3/>}<div><h4>{heroTitle}</h4><p id="update-action-status">{heroDetail}</p></div></div>
-   <p className="a-update-version-line" data-check-confirmed={checkConfirmed?'true':undefined}>Amplifier {application.current||'version not reported'}{application.latest&&application.latest.replace(/^v/,'')!==application.current?.replace(/^v/,'')?' \u00b7 Latest '+application.latest:''}{nativeLocal&&nativeState?.appVersion?' \u00b7 Desktop app '+nativeState.appVersion:''}{updates.lastCheck?(checkConfirmed?' \u00b7 Checked just now':' \u00b7 Checked '+new Date(updates.lastCheck*1000).toLocaleString()):''}</p>
-   {stepIndex>=1&&heroTone!=='error'&&<ol className="a-update-steps" aria-label="Update progress">{UPDATE_STEPS.map(([key,label],idx)=><li key={key} data-step={idx<stepIndex?'done':idx===stepIndex?'active':'upcoming'}><span className="a-update-step-dot" aria-hidden="true"/><span>{label}</span></li>)}</ol>}
+   <p className="a-update-version-line" data-check-confirmed={checkConfirmed?'true':undefined}>Amplifier {application.current||'version not reported'}{versionSummary}{nativeLocal&&nativeState?.appVersion?' \u00b7 Desktop app '+nativeState.appVersion:''}{updates.lastCheck?(checkConfirmed?' \u00b7 Checked just now':' \u00b7 Checked '+new Date(updates.lastCheck*1000).toLocaleString()):''}</p>
+   {activelyUpdating&&heroTone!=='error'&&<ol className="a-update-steps" aria-label="Update progress">{UPDATE_STEPS.map(([key,label],idx)=><li key={key} data-step={idx<stepIndex?'done':idx===stepIndex?'active':'upcoming'}><span className="a-update-step-dot" aria-hidden="true"/><span>{label}</span></li>)}</ol>}
    {downloadProgress&&heroTone!=='error'&&<div className="a-update-download-progress" data-part="update-download-progress" aria-live="off"><div className="a-update-progress-track" role="progressbar" aria-label="Download progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={downloadProgress.percent??undefined} aria-valuetext={downloadProgress.label}><div className="a-update-progress-fill" style={downloadProgress.percent!==null?{width:`${downloadProgress.percent}%`}:undefined} data-indeterminate={downloadProgress.percent===null?'true':undefined}/></div><p className="a-caption a-update-progress-meta">{downloadProgress.label}</p></div>}
    {application.status==='check_failed'&&['working','available'].includes(overview.tone)&&<p className="a-caption a-wrap" data-part="application-check-attention">Application check needs attention. {application.detail||'The published application release could not be checked.'} Component results are separate.</p>}
    {desktopNotice&&native&&<div className="a-update-desktop-callout" data-part="desktop-update-callout" data-state={desktopNotice.working?'working':desktopNotice.ready?'ready':'available'}><span className="a-update-desktop-callout-text">{desktopNotice.working&&<LoaderCircle className="a-progress-spinner" aria-hidden="true"/>}<span>{desktopNotice.message}</span></span>{!desktopNotice.working&&<button type="button" className={desktopNotice.ready?'a-primary':'a-soft'} disabled={!!native.pending} onClick={()=>native.perform(desktopNotice.action)}>{native.pending===desktopNotice.action?'Working\u2026':desktopNotice.button}</button>}</div>}
    {overview.waiting&&!overview.runnerOnlyPending&&<UpdateBlockers updates={updates} act={act}/>}
-   <UpdateAction continuation={false}/>
    <div className="a-dialog-actions a-update-hero-actions">
+    <UpdateAction continuation={false} embedded/>
     {needsNativeRepair&&<button type="button" className="a-primary" disabled={!!native.pending} onClick={()=>native.perform('repair')}><Wrench aria-hidden="true"/><span>{native.pending==='repair'?'Opening repair\u2026':'Repair installation\u2026'}</span></button>}
     {overview.connect&&<button type="button" className="a-primary" data-settings-destination="ai-connections" onClick={()=>navigate?navigate('ai-connections'):act('view.update',{patch:settingsPatch('ai-connections')})}><span>Set up an AI connection</span></button>}
     {!updates.updateAction?.target&&overview.installable&&!controlsBusy&&<button className={needsNativeRepair?'a-soft':'a-primary'} disabled={overview.blocked} aria-describedby={disabledReason?"update-action-status":undefined} data-action="updates.install" onClick={triggerInstall}><Download/><span>{retryInstallation?'Retry installation':overview.tone==='error'?'Try update again':'Update Amplifier'}</span></button>}
-    <button className={overview.installable||needsNativeRepair||overview.connect?'a-soft':'a-primary'} disabled={checkDisabled} aria-describedby={checkDisabled&&disabledReason?"update-action-status":undefined} data-action="updates.check" onClick={triggerCheck}><RefreshCw className={isProcessing?"a-progress-spinner":undefined}/><span>{checkLabel}</span></button>
+    <button className={hasHeroPrimary?'a-soft':'a-primary'} disabled={checkDisabled} aria-describedby={checkDisabled&&disabledReason?"update-action-status":undefined} data-action="updates.check" onClick={triggerCheck}><RefreshCw className={isProcessing?"a-progress-spinner":undefined}/><span>{checkLabel}</span></button>
     {['sources','diagnostics'].includes(overview.current?.action)&&<button type="button" className="a-soft" data-recovery-action={overview.current.action} aria-controls={advancedId} aria-expanded={detailsOpen} onClick={revealDetails}>View details</button>}
     {overview.tone==='error'&&<button type="button" className="a-soft" onClick={copyQuickDiagnostics}><Copy aria-hidden="true"/><span>Copy diagnostics</span></button>}
-    {installing&&<button className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:null}})}>Return to chat</button>}
+    {activelyUpdating&&<button className="a-link" data-action="view.update" onClick={()=>act('view.update',{patch:{panel:null}})}>Return to chat</button>}
    </div>
    {retryInstallation&&<p className="a-caption">The current installation is kept. Choose Retry installation to retry the retained components. Checking for updates does not install them.</p>}
    {quickDiagNotice&&<p className="a-caption" role="status">{quickDiagNotice}</p>}
@@ -321,9 +329,9 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
    {installing&&<p className="a-caption">{overview.waiting?'You can close Settings. The update stays queued.':updates.pendingRestart?'This page updates automatically as the restart completes.':'You can keep working; this page will update automatically.'}</p>}
   </div>;
  return <ActivityRegion as="section" name="updates" busy={isProcessing} className="a-updates" data-part="updates">
+  <AppReloadNotice/>
   {currentSummary}
   <UpdateReleaseSummary updates={updates} application={application} overview={overview}/>
-  <AppReloadNotice/>
   <SmartToolUpdateResults updates={updates} act={act} busy={busy||!!updates.pendingRestart||!!updates.pendingReplacement}/>
   <ComponentResults results={results}/>
   {application.canInstall===false&&<p className="a-ai-hint" role="status">{application.detail||'App updates are unavailable for this installation.'}</p>}
@@ -343,7 +351,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
   <ReleaseHistory application={application} state={state} act={act}/>
   <details ref={advancedRef} className="a-update-disclosure" data-part="ecosystem-update-details" open={detailsOpen} id={advancedId} onToggle={event=>setDetailsOpen(event.currentTarget.open)}><summary>{currentIssue?'Advanced details \u00b7 update issue':'Advanced details'}</summary><div className="a-update-disclosure-body">
    {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
-   {!updates.safeUpdateStatus&&!updates.updateAction?.requestId&&<UpdateRestart updates={updates} act={act}/>}
+   {!updates.safeUpdateStatus&&<UpdateRestart updates={updates} act={act}/>}
    {native&&nativeState&&(nativeUpdates?.canCheck||nativeUpdates?.canRefresh)&&<div className="a-update-desktop-callout" data-part="desktop-app-update"><span>Desktop app{nativeState.appVersion?` ${nativeState.appVersion}`:''}</span><button type="button" className="a-soft" disabled={!!native.pending||!!desktopNotice?.working} onClick={()=>native.perform('update-check')}>{native.pending==='update-check'||desktopNotice?.working?'Checking\u2026':nativeUpdates.canRefresh?'Refresh desktop status':'Check desktop app'}</button></div>}
   <UpdateSupport state={state} act={act}/>
    <UpdateDiagnostics state={state} act={act}/>
