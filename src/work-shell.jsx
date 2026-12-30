@@ -23,7 +23,7 @@ import {useInertWhile,useModalFocus,useNarrowScreen,navigationExpanded,NAVIGATIO
 import {ShellSlot} from './shell/runtime';
 import {CanvasToggle} from './shell-panels';
 import {AttentionBadge} from './attention';
-import {chatPage,isTopLevelChat} from './chat-navigation';
+import {chatPage,isTopLevelChat,searchView,searchViewPatch} from './chat-navigation';
 import {sessionStatus} from './session-status';
 import {ownershipState} from './ownership';
 import {hasNavigationResource} from './shell/navigation-demand';
@@ -277,16 +277,14 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
   target?.focus();
   if(target)setTab(workspaceTabs[next],{currentTarget:target,nativeEvent:{isTrusted:false,detail:1}});
  };
- const view=surface==='chats'?{...model.view,...model.state.sidebarNavigation?.recentView,...model.view.navRecentView,navChatScope:'all'}:{...model.view,navChatScope:'workspace'};
+ const view=surface==='chats'?{...searchView(model.state),navChatScope:'all'}:{...model.view,navChatScope:'workspace'};
  const page=surface==='chats'?chatPage({...model.state,view},model.workspace,{section:'search'}):null;
  const viewAct=(name,args)=>{
   if(name!=='view.update'||surface!=='chats')return model.act(name,args);
-  const patch=args?.patch||{},snapshot=host.getSnapshot(),next={...snapshot.sidebarNavigation?.recentView,...snapshot.view?.navRecentView,...patch};
-  delete next.navAge;delete next.navShowAgentCreated;delete next.navHidePinned;
-  if(!Object.hasOwn(patch,'navChatPage'))delete next.navChatPage;
-  const owner=host,token=++searchUpdateSequence.current,clearing=['navArchive','navStatusFilter','navLocationFilter'].some(key=>Object.hasOwn(patch,key));
+  const patch=args?.patch||{},outerPatch=searchViewPatch(host.getSnapshot(),patch);
+  const owner=host,token=++searchUpdateSequence.current,clearing=['navArchive','navStatusFilter','navLocationFilter','navAgentFilter'].some(key=>Object.hasOwn(patch,key));
   setSearchUpdate(clearing?{owner,pending:true}:null);
-  return Promise.resolve(model.act(name,{patch:{navRecentView:next}})).then(receipt=>{
+  return Promise.resolve(model.act(name,{patch:outerPatch})).then(receipt=>{
    if(searchUpdateSequence.current===token)setSearchUpdate(receipt?.accepted===false?{owner,error:receipt.error||'Search filters were not saved.'}:null);
    return receipt;
   },error=>{
@@ -297,7 +295,7 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
  const activeSearchWorkspace=state.workspaces?.find(row=>row.id===(state.selectedWorkspaceId||state.view.workWorkspaceId))||workspace||model.workspace||null;
  const title=surface==='workspace'?workspacePending?'Loading workspace…':workspace?.name||'Workspace unavailable':surface==='workspaces'?'All workspaces':'All chats';
  const description=surface==='workspace'?null:surface==='workspaces'?'Find a workspace, browse its folders, or start something new.':'Find a conversation or see what needs your attention.';
- const readingKey=JSON.stringify([mode,tab,view.navFilter,view.navStatusFilter,view.navArchive,view.navSort,view.navGroup,view.navLocationFilter,page?.index,workspaceModel.state.workspaceExplorer?.page,workspaceModel.state.workspaceExplorer?.filter,workspaceModel.state.workspaceExplorer?.mode,workspaceModel.state.workspaceExplorer?.archive,workspaceModel.state.workspaceExplorer?.path]);
+ const readingKey=JSON.stringify([mode,tab,view.navFilter,view.navStatusFilter,view.navArchive,view.navSort,view.navGroup,view.navLocationFilter,view.navAgentFilter,page?.index,workspaceModel.state.workspaceExplorer?.page,workspaceModel.state.workspaceExplorer?.filter,workspaceModel.state.workspaceExplorer?.mode,workspaceModel.state.workspaceExplorer?.archive,workspaceModel.state.workspaceExplorer?.path]);
  return <WorkLandingFrame paneRef={pane} mode={mode} presentation={presentation} identity={identity} contentKind={surface==='workspace'&&tab!=='chats'?'material':'landing'} readingKey={readingKey} ready={!(surface==='workspace'&&tab==='chats')&&!page?.pending&&!workspacePending&&(surface!=='workspaces'||hasNavigationResource(workspaceModel.state,'workspaceExplorer'))} title={title} description={description}
   toolbar={surface!=='workspace'&&<LandingToolbar mode={mode} onMode={setMode} presentation={presentation} actions={<button type="button" className="a-home-create a-soft" aria-label={surface==='workspaces'?'New workspace':'New chat'} onClick={event=>surface==='workspaces'?nav.create():nav.newChat(undefined,event)}><Plus/><span>{surface==='workspaces'?'New workspace':'New chat'}</span></button>}/>}
  ><NavigationEditor model={model} active={active}/><NavigationEditor model={workspaceModel} active={active}/>
