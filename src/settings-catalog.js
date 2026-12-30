@@ -275,7 +275,7 @@ export const settingsCatalog={
      ]),
      section('On another device',[
       control('Phone notifications',['On another device','ntfy','notification topic','another device'],['notifications.get','notifications.status'],['notifications.save','notifications.configure','notifications.test']),
-      control('Topic name',['topic','subscribe on your phone'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
+      control('Topic name',['topic','subscribe on your phone'],['notifications.get','notifications.status'],[]),
       control('Notification server',['ntfy.sh','server & account'],['notifications.get','notifications.status'],['notifications.save','notifications.configure']),
      ]),
     ],

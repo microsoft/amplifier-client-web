@@ -109,11 +109,17 @@ export function formatCredentialError(
   if (code === 'invalid_response') {
     return 'Amplifier returned an unexpected response. Please try again.';
   }
-  if (status === 401 || code === 'unauthorized' || code === 'session_expired') {
+  if (status === 401) {
     return 'Your session has expired. Sign in again and retry.';
   }
   if (status === 403 || code === 'forbidden' || code === 'browser_session_required') {
     return 'Only a signed-in browser session can update private notification credentials.';
+  }
+  if (status === 400 && code === 'unauthorized') {
+    return 'That Telegram bot token was rejected by Telegram. Check the token and try again.';
+  }
+  if (code === 'network_error' || code === 'timeout') {
+    return 'Could not reach Telegram right now. Check your connection and try again.';
   }
   if (
     code === 'invalid_bot_token' ||
@@ -328,26 +334,33 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   const ntfyCredSaving = useRef(false);
   const tgTokenSaving = useRef(false);
   const topicInput = useRef(null);
-  const alive = useRef(true);
-  const pairGen = useRef(0);
+  const tgTokenInput = useRef(null);
+  const unmountedRef = useRef(false);
+  const pairGenRef = useRef(0);
   const pairSessionRef = useRef(null);
   const actRef = useRef(act);
   actRef.current = act;
+  const serverTgRef = useRef(normalized.telegram);
+  serverTgRef.current = normalized.telegram;
   const prevServerTg = useRef(normalized.telegram);
   const prevServerNtfy = useRef(normalized.ntfy);
 
+  const cancelPairingBestEffort = () => {
+    try {
+      Promise.resolve(actRef.current('notifications.telegram.pairCancel', {})).catch(() => {});
+    } catch {
+      // Best-effort cleanup.
+    }
+  };
+
   useEffect(() => {
-    alive.current = true;
+    unmountedRef.current = false;
     return () => {
-      alive.current = false;
-      pairGen.current += 1;
+      unmountedRef.current = true;
+      pairGenRef.current += 1;
       if (pairSessionRef.current) {
         pairSessionRef.current = null;
-        try {
-          Promise.resolve(actRef.current('notifications.telegram.pairCancel', {})).catch(() => {});
-        } catch {
-          // Best-effort cleanup on unmount.
-        }
+        cancelPairingBestEffort();
       }
     };
   }, []);
@@ -498,7 +511,10 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       tgTokenBusy ||
       tgTokenSaving.current,
     review: () => act('view.update', { patch: settingsBaseNavigation('notifications') }),
-    reviewTarget: () => topicInput.current,
+    reviewTarget: () =>
+      tgToken
+        ? [tgTokenInput.current, topicInput.current]
+        : [topicInput.current, tgTokenInput.current],
     discard: () => {
       if (
         saving.current ||
@@ -558,7 +574,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
 
   // Dispatch non-secret preference changes
   const dispatchPatch = async (actionName, patch, optimistic = patch, successMessage = 'Notification preferences saved.') => {
-    if (saving.current) return false;
+    if (saving.current) return { ok: false };
     saving.current = true;
     setDispatching(true);
     setLocalPatch(optimistic || {});
@@ -566,7 +582,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     setNotice('');
     try {
       const result = await act(actionName, { patch });
-      if (!alive.current) return false;
+      if (unmountedRef.current) return { ok: false };
       if (!result?.accepted) {
         throw Error(result?.error || 'Could not save. Please retry.');
       }
@@ -575,21 +591,21 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       if (result.operationId && !hasSyncResult) {
         setPending({ id: result.operationId, action: actionName, successMessage });
         setDispatching(false);
-        return true;
+        return { ok: true, result: undefined };
       }
       saving.current = false;
       setDispatching(false);
       setLocalPatch({});
       setNotice(successMessage);
-      return true;
+      return { ok: true, result: result.result };
     } catch (e) {
-      if (alive.current) {
+      if (!unmountedRef.current) {
         saving.current = false;
         setDispatching(false);
         setLocalPatch({});
         setError(sanitizeNotificationError(e, 'Could not save. Please retry.'));
       }
-      return false;
+      return { ok: false };
     }
   };
 
@@ -650,6 +666,34 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     );
   };
 
+  // Reconcile local Telegram overrides strictly against authoritative server notificationSettings
+  const reconcileTelegramFromSettings = (rawSettings, topBotUsername = '') => {
+    const serverTg = normalizeNotificationState(rawSettings).telegram;
+    const cleanedTop = cleanBotUsername(topBotUsername);
+    const authoritative = {
+      botTokenConfigured: serverTg.botTokenConfigured,
+      botUsername: serverTg.botUsername || cleanedTop,
+      chatId: serverTg.chatId,
+      ownerLabel: serverTg.ownerLabel,
+      enabled: serverTg.enabled,
+      lastDelivery: serverTg.lastDelivery,
+    };
+    const current = serverTgRef.current;
+    const next = {};
+    for (const key of ['botTokenConfigured', 'botUsername', 'chatId', 'ownerLabel', 'enabled']) {
+      if (authoritative[key] !== current[key]) {
+        next[key] = authoritative[key];
+      }
+    }
+    if (
+      (authoritative.lastDelivery?.status ?? '') !== (current.lastDelivery?.status ?? '') ||
+      (authoritative.lastDelivery?.detail ?? '') !== (current.lastDelivery?.detail ?? '')
+    ) {
+      next.lastDelivery = authoritative.lastDelivery;
+    }
+    setTgLocal(next);
+  };
+
   // Telegram Step 1: Write-only bot token submission via browser-only HTTP endpoint
   const saveTelegramToken = async () => {
     const trimmed = tgToken.trim();
@@ -664,7 +708,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         method: 'POST',
         body: { channel: 'telegram', botToken: trimmed },
       });
-      if (!alive.current) return;
+      if (unmountedRef.current) return;
       if (!response || response.accepted === false) {
         throw Object.assign(new Error('Credential update failed.'), {
           code: response?.code,
@@ -676,27 +720,36 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         setTgToken('');
       }
       setReplacingTgToken(false);
-      const result = response.result || response;
-      const botUsername = cleanBotUsername(
-        result.botUsername || result.telegram?.botUsername || result.channels?.telegram?.botUsername || ''
-      );
-      setTgLocal(prev => {
-        const next = { ...prev, botTokenConfigured: true };
-        delete next.enabled;
-        if (botUsername) next.botUsername = botUsername;
-        else delete next.botUsername;
-        return next;
-      });
+      const rawSettings =
+        response.notificationSettings || response.result?.notificationSettings || null;
+      const topBotUsername =
+        response.botUsername ||
+        response.result?.botUsername ||
+        response.result?.telegram?.botUsername ||
+        response.result?.channels?.telegram?.botUsername ||
+        '';
+      if (rawSettings && typeof rawSettings === 'object') {
+        reconcileTelegramFromSettings(rawSettings, topBotUsername);
+      } else {
+        const botUsername = cleanBotUsername(topBotUsername);
+        setTgLocal(prev => {
+          const next = { ...prev, botTokenConfigured: true };
+          delete next.enabled;
+          if (botUsername) next.botUsername = botUsername;
+          else delete next.botUsername;
+          return next;
+        });
+      }
       setTgTokenNotice('Bot token saved privately.');
     } catch (e) {
-      if (alive.current) {
+      if (!unmountedRef.current) {
         setTgTokenError(
           formatCredentialError(e, 'Could not save bot token. Check the token and try again.')
         );
       }
     } finally {
       tgTokenSaving.current = false;
-      if (alive.current) setTgTokenBusy(false);
+      if (!unmountedRef.current) setTgTokenBusy(false);
     }
   };
 
@@ -711,7 +764,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         method: 'POST',
         body: { channel: 'telegram', botToken: '' },
       });
-      if (!alive.current) return;
+      if (unmountedRef.current) return;
       if (!response || response.accepted === false) {
         throw Object.assign(new Error('Credential update failed.'), {
           code: response?.code,
@@ -719,29 +772,33 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
           status: response?.status,
         });
       }
-      pairGen.current += 1;
+      pairGenRef.current += 1;
       pairSessionRef.current = null;
       setPairSession(null);
       setPairBusy(false);
       setTgExpanded(true);
       setTgToken('');
       setReplacingTgToken(false);
-      setTgLocal({
-        botTokenConfigured: false,
-        botUsername: '',
-        chatId: '',
-        ownerLabel: '',
-        enabled: false,
-        lastDelivery: null,
-      });
+      const rawSettings =
+        response.notificationSettings || response.result?.notificationSettings || null;
+      if (rawSettings && typeof rawSettings === 'object') {
+        reconcileTelegramFromSettings(rawSettings, response.botUsername || '');
+      } else {
+        setTgLocal(prev => ({
+          ...prev,
+          botTokenConfigured: false,
+          botUsername: '',
+          enabled: false,
+        }));
+      }
       setTgTokenNotice('Bot token cleared.');
     } catch (e) {
-      if (alive.current) {
+      if (!unmountedRef.current) {
         setTgTokenError(formatCredentialError(e, 'Could not clear bot token. Please try again.'));
       }
     } finally {
       tgTokenSaving.current = false;
-      if (alive.current) setTgTokenBusy(false);
+      if (!unmountedRef.current) setTgTokenBusy(false);
     }
   };
 
@@ -751,10 +808,15 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     setPairBusy(true);
     setPairError('');
     setPairNotice('');
-    const gen = ++pairGen.current;
+    const gen = ++pairGenRef.current;
     try {
       const response = await act('notifications.telegram.pairStart', {});
-      if (!alive.current || gen !== pairGen.current) return;
+      if (unmountedRef.current || gen !== pairGenRef.current) {
+        if (response?.accepted) {
+          cancelPairingBestEffort();
+        }
+        return;
+      }
       if (!response?.accepted) {
         throw Error(response?.error || 'Could not start Telegram pairing. Check your bot token.');
       }
@@ -772,18 +834,18 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       pairSessionRef.current = nextSession;
       setPairSession(nextSession);
     } catch (e) {
-      if (alive.current && gen === pairGen.current) {
+      if (!unmountedRef.current && gen === pairGenRef.current) {
         setPairError(
           sanitizeNotificationError(e, 'Could not start Telegram pairing. Try again.')
         );
       }
     } finally {
-      if (alive.current && gen === pairGen.current) setPairBusy(false);
+      if (!unmountedRef.current && gen === pairGenRef.current) setPairBusy(false);
     }
   };
 
   const cancelTelegramPairing = async () => {
-    pairGen.current += 1;
+    pairGenRef.current += 1;
     pairSessionRef.current = null;
     setPairSession(null);
     setPairBusy(false);
@@ -798,15 +860,15 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
 
   useEffect(() => {
     if (!pairSession) return undefined;
-    const gen = ++pairGen.current;
+    const gen = ++pairGenRef.current;
     let timer = null;
     let stopped = false;
 
     const pollOnce = async () => {
-      if (stopped || !alive.current || gen !== pairGen.current) return;
+      if (stopped || unmountedRef.current || gen !== pairGenRef.current) return;
       try {
         const response = await act('notifications.telegram.pairPoll', {});
-        if (stopped || !alive.current || gen !== pairGen.current) return;
+        if (stopped || unmountedRef.current || gen !== pairGenRef.current) return;
         if (!response?.accepted) {
           stopped = true;
           pairSessionRef.current = null;
@@ -857,7 +919,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
           return;
         }
       } catch (e) {
-        if (stopped || !alive.current || gen !== pairGen.current) return;
+        if (stopped || unmountedRef.current || gen !== pairGenRef.current) return;
         stopped = true;
         pairSessionRef.current = null;
         setPairSession(null);
@@ -866,7 +928,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         );
         return;
       }
-      if (!stopped && alive.current && gen === pairGen.current) {
+      if (!stopped && !unmountedRef.current && gen === pairGenRef.current) {
         timer = setTimeout(pollOnce, PAIR_POLL_MS);
       }
     };
@@ -882,9 +944,32 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   const saveManualChatId = async () => {
     const trimmed = manualChatId.trim();
     if (!trimmed) return;
-    const ok = await saveTelegramConfig({ chatId: trimmed }, 'Telegram Chat ID saved.');
-    if (ok && alive.current) {
-      setTgLocal(prev => ({ ...prev, chatId: trimmed }));
+    const includeEnable = tgLocal.enabled === true && !normalized.telegram.enabled;
+    const patch = includeEnable ? { chatId: trimmed, enabled: true } : { chatId: trimmed };
+    const { ok, result } = await saveTelegramConfig(patch, 'Telegram Chat ID saved.');
+    if (ok && !unmountedRef.current) {
+      const resultTg =
+        result?.notificationSettings?.channels?.telegram ||
+        result?.channels?.telegram ||
+        null;
+      setTgLocal(prev => {
+        const next = { ...prev };
+        if (serverTgRef.current.chatId !== trimmed) {
+          next.chatId = trimmed;
+        } else {
+          delete next.chatId;
+        }
+        if (
+          includeEnable &&
+          typeof resultTg?.enabled === 'boolean' &&
+          resultTg.enabled !== serverTgRef.current.enabled
+        ) {
+          next.enabled = resultTg.enabled;
+        } else {
+          delete next.enabled;
+        }
+        return next;
+      });
       setManualChatId('');
     }
   };
@@ -902,7 +987,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     }
     try {
       const response = await act('notifications.test', { channel });
-      if (!alive.current) return;
+      if (unmountedRef.current) return;
       const result = response?.result;
       const channelName = isTg ? 'Telegram' : 'ntfy';
       if (!response?.accepted || result?.status !== 'sent') {
@@ -922,7 +1007,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       if (isTg) setTgTestStatus({ phase: 'ready', message: successText });
       else setNtfyTestStatus({ phase: 'ready', message: successText });
     } catch (e) {
-      if (!alive.current) return;
+      if (unmountedRef.current) return;
       const msg = sanitizeNotificationError(
         e,
         `Could not deliver test notification to ${isTg ? 'Telegram' : 'ntfy'}.`
@@ -930,7 +1015,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       if (isTg) setTgTestStatus({ phase: 'error', message: msg });
       else setNtfyTestStatus({ phase: 'error', message: msg });
     } finally {
-      if (alive.current) {
+      if (!unmountedRef.current) {
         if (isTg) setTgTesting(false);
         else setNtfyTesting(false);
       }
@@ -948,7 +1033,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         code,
         approve,
       });
-      if (!alive.current) return;
+      if (unmountedRef.current) return;
       if (!response?.accepted) {
         throw Error(
           response?.error || `Could not ${approve ? 'approve' : 'decline'} pairing request.`
@@ -965,7 +1050,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
           : `Declined Telegram sender (${code}).`
       );
     } catch (e) {
-      if (alive.current) {
+      if (!unmountedRef.current) {
         setTwoWayError(
           sanitizeNotificationError(
             e,
@@ -974,7 +1059,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         );
       }
     } finally {
-      if (alive.current) setPairingDecisionBusy('');
+      if (!unmountedRef.current) setPairingDecisionBusy('');
     }
   };
 
@@ -1003,7 +1088,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
           method: 'POST',
           body: credBody,
         });
-        if (!alive.current) return;
+        if (unmountedRef.current) return;
         if (!credRes || credRes.accepted === false) {
           throw Object.assign(new Error('Credential update failed.'), {
             code: credRes?.code,
@@ -1019,7 +1104,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
           ...(token ? { tokenConfigured: true } : {}),
         }));
       } catch (e) {
-        if (alive.current) {
+        if (!unmountedRef.current) {
           setError(
             formatCredentialError(
               e,
@@ -1030,9 +1115,9 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
         return;
       } finally {
         ntfyCredSaving.current = false;
-        if (alive.current) setNtfyCredBusy(false);
+        if (!unmountedRef.current) setNtfyCredBusy(false);
       }
-      if (!alive.current) return;
+      if (unmountedRef.current) return;
       if (!nonSecretChanged) {
         setNotice('Phone notification credentials saved privately.');
         return;
@@ -1040,13 +1125,13 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     }
 
     if (nonSecretChanged) {
-      const ok = await dispatchPatch(
+      const { ok } = await dispatchPatch(
         'notifications.save',
         { server: ntfyServer, enabled: ntfyEnabled },
         { enabled: ntfyEnabled },
         'Notification preferences saved.'
       );
-      if (ok && alive.current) {
+      if (ok && !unmountedRef.current) {
         setDraft({ notifyServer: undefined, notifyEnabled: undefined });
       }
     }
@@ -1394,7 +1479,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                         await navigator.clipboard.writeText(BOTFATHER_HANDLE);
                         setTgCopiedBotFather(true);
                         setTimeout(() => {
-                          if (alive.current) setTgCopiedBotFather(false);
+                          if (!unmountedRef.current) setTgCopiedBotFather(false);
                         }, 2500);
                       } catch {
                         setTgTokenNotice('Search for @BotFather in Telegram to create a bot.');
@@ -1441,6 +1526,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
               ) : (
                 <div className="a-topic-entry">
                   <input
+                    ref={tgTokenInput}
                     id="notify-telegram-token"
                     type="password"
                     autoComplete="off"
@@ -1725,7 +1811,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                         })
                       }
                     >
-                      <option value="allowlist">Paired owner only</option>
+                      <option value="allowlist">Approved senders only</option>
                       <option value="pairing">Pairing code for new senders</option>
                     </select>
                   </div>

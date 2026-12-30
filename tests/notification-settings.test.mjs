@@ -23,6 +23,7 @@ const {
   formatCredentialError,
   normalizeNotificationState,
 } = await vite.ssrLoadModule('/src/notification-settings.jsx');
+const { SettingsDraftProvider } = await vite.ssrLoadModule('/src/settings-drafts.jsx');
 test.after(() => vite.close());
 
 function stubBrowser(t) {
@@ -57,6 +58,10 @@ const syncConfigureReceipt = (opNum, result = {}) => ({
   result,
 });
 
+// Matches src/api.js request() rejection shape: throws Error with { code, status, accepted }.
+const apiRejection = (message, { code, status, accepted = false }) =>
+  Object.assign(new Error(message), { code, status, accepted });
+
 test('Telegram bot token submits write-only to POST /api/notifications/credentials, clears immediately, never enters action args, and uses zero-echo errors', async t => {
   stubBrowser(t);
   const CANARY_TOKEN = '987654321:AAH_super_secret_bot_token_canary_99';
@@ -71,24 +76,67 @@ test('Telegram bot token submits write-only to POST /api/notifications/credentia
   };
   const sendRequest = async (path, options) => {
     credCalls.push({ path, options });
-    if (credMode === 'invalid') {
-      return {
-        accepted: false,
+    if (credMode === 'telegram_unauthorized') {
+      throw apiRejection(`Raw server leak containing ${CANARY_TOKEN} and internal stack`, {
         status: 400,
-        errorCode: 'invalid_bot_token',
-        error: `Raw server leak containing ${CANARY_TOKEN} and internal stack`,
-      };
+        code: 'unauthorized',
+      });
+    }
+    if (credMode === 'network_error') {
+      throw apiRejection(`Telegram getMe failed for ${CANARY_TOKEN}`, {
+        status: 502,
+        code: 'network_error',
+      });
+    }
+    if (credMode === 'timeout') {
+      throw apiRejection(`Telegram timeout for ${CANARY_TOKEN}`, {
+        status: 504,
+        code: 'timeout',
+      });
+    }
+    if (credMode === 'session_expired') {
+      throw apiRejection(`Auth failure ${CANARY_TOKEN}`, {
+        status: 401,
+        code: 'unauthorized',
+      });
     }
     if (credMode === 'forbidden') {
-      return {
-        accepted: false,
+      throw apiRejection('Arbitrary server text that must never be echoed', {
         status: 403,
-        error: 'Arbitrary server text that must never be echoed',
+        code: 'forbidden',
+      });
+    }
+    if (options?.body?.botToken === '') {
+      return {
+        accepted: true,
+        botUsername: null,
+        notificationSettings: {
+          channels: {
+            telegram: {
+              enabled: false,
+              botTokenConfigured: false,
+              botUsername: '',
+              chatId: '',
+              ownerLabel: '',
+            },
+          },
+        },
       };
     }
     return {
       accepted: true,
-      result: { botTokenConfigured: true, botUsername: 'amp_helper_bot' },
+      botUsername: 'amp_helper_bot',
+      notificationSettings: {
+        channels: {
+          telegram: {
+            enabled: false,
+            botTokenConfigured: true,
+            botUsername: 'amp_helper_bot',
+            chatId: '',
+            ownerLabel: '',
+          },
+        },
+      },
     };
   };
 
@@ -121,8 +169,8 @@ test('Telegram bot token submits write-only to POST /api/notifications/credentia
     assert.equal(tokenInput().props.type, 'password');
     assert.equal(tokenInput().props['data-private'], 'true');
 
-    // Zero-echo credential error on known errorCode: fixed consumer message, never echoes raw server text
-    credMode = 'invalid';
+    // Zero-echo HTTP 400 + code:'unauthorized' (Telegram rejected bot token) must NEVER say session expired
+    credMode = 'telegram_unauthorized';
     await act(async () => {
       tokenInput().props.onChange({ target: { value: CANARY_TOKEN } });
     });
@@ -131,10 +179,35 @@ test('Telegram bot token submits write-only to POST /api/notifications/credentia
     });
     const alertText = () =>
       root.root.findAllByProps({ role: 'alert' }).map(collectText).join(' ');
-    const invalidAlert = alertText();
-    assert.match(invalidAlert, /That Telegram bot token was rejected/);
-    assert.doesNotMatch(invalidAlert, /Raw server leak/);
-    assert.doesNotMatch(invalidAlert, /super_secret_bot_token_canary/);
+    const tgRejectAlert = alertText();
+    assert.equal(
+      tgRejectAlert,
+      'That Telegram bot token was rejected by Telegram. Check the token and try again.'
+    );
+    assert.doesNotMatch(tgRejectAlert, /session has expired/i);
+    assert.doesNotMatch(tgRejectAlert, /Raw server leak/);
+    assert.doesNotMatch(tgRejectAlert, /super_secret_bot_token_canary/);
+
+    // Zero-echo network_error and timeout map to Telegram reachability message
+    for (const mode of ['network_error', 'timeout']) {
+      credMode = mode;
+      await act(async () => {
+        await findButton(root, 'Save token').props.onClick();
+      });
+      const netAlert = alertText();
+      assert.equal(
+        netAlert,
+        'Could not reach Telegram right now. Check your connection and try again.'
+      );
+      assert.doesNotMatch(netAlert, /super_secret_bot_token_canary/);
+    }
+
+    // Zero-echo HTTP 401 maps to browser session expiry
+    credMode = 'session_expired';
+    await act(async () => {
+      await findButton(root, 'Save token').props.onClick();
+    });
+    assert.equal(alertText(), 'Your session has expired. Sign in again and retry.');
 
     // Zero-echo credential error on HTTP 403
     credMode = 'forbidden';
@@ -151,10 +224,10 @@ test('Telegram bot token submits write-only to POST /api/notifications/credentia
       await findButton(root, 'Save token').props.onClick();
     });
 
-    assert.equal(credCalls.length, 3);
-    assert.equal(credCalls[2].path, '/api/notifications/credentials');
-    assert.equal(credCalls[2].options.method, 'POST');
-    assert.deepEqual(credCalls[2].options.body, {
+    assert.equal(credCalls.length, 6);
+    assert.equal(credCalls[5].path, '/api/notifications/credentials');
+    assert.equal(credCalls[5].options.method, 'POST');
+    assert.deepEqual(credCalls[5].options.body, {
       channel: 'telegram',
       botToken: CANARY_TOKEN,
     });
@@ -181,20 +254,149 @@ test('Telegram bot token submits write-only to POST /api/notifications/credentia
     await act(async () => {
       await findButton(root, 'Clear').props.onClick();
     });
-    assert.equal(credCalls.length, 4);
-    assert.deepEqual(credCalls[3].options.body, { channel: 'telegram', botToken: '' });
+    assert.equal(credCalls.length, 7);
+    assert.deepEqual(credCalls[6].options.body, { channel: 'telegram', botToken: '' });
     assert.ok(root.root.findByProps({ id: 'notify-telegram-token' }));
   } finally {
     await act(async () => root.unmount());
   }
 });
 
-test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly', async t => {
+test('Clearing then replacing Telegram bot token with an existing paired chat reconciles strictly against server notificationSettings', async t => {
   stubBrowser(t);
-  let resolvePairStart;
+  let state = {
+    view: {},
+    notificationSettings: {
+      channels: {
+        telegram: {
+          enabled: true,
+          botTokenConfigured: true,
+          botUsername: 'old_amp_bot',
+          chatId: '424242',
+          ownerLabel: '@alice',
+          lastDelivery: { status: 'sent', detail: 'OK' },
+        },
+      },
+    },
+  };
+  const actCalls = [];
   let root;
 
-  const actFn = async action => {
+  const sendRequest = async (_path, options) => {
+    const isClear = options?.body?.botToken === '';
+    if (isClear) {
+      // Real #3393 server contract: clearing bot token retains chatId & ownerLabel, sets enabled:false & botUsername:''
+      state = {
+        ...state,
+        notificationSettings: {
+          ...state.notificationSettings,
+          channels: {
+            telegram: {
+              ...state.notificationSettings.channels.telegram,
+              enabled: false,
+              botTokenConfigured: false,
+              botUsername: '',
+            },
+          },
+        },
+      };
+      return {
+        accepted: true,
+        botUsername: null,
+        notificationSettings: state.notificationSettings,
+      };
+    }
+    state = {
+      ...state,
+      notificationSettings: {
+        ...state.notificationSettings,
+        channels: {
+          telegram: {
+            ...state.notificationSettings.channels.telegram,
+            enabled: false,
+            botTokenConfigured: true,
+            botUsername: 'new_amp_bot',
+          },
+        },
+      },
+    };
+    return {
+      accepted: true,
+      botUsername: 'new_amp_bot',
+      notificationSettings: state.notificationSettings,
+    };
+  };
+
+  const actFn = async (action, args) => {
+    actCalls.push({ action, args });
+    if (action === 'notifications.test') {
+      return { accepted: true, result: { channel: 'telegram', status: 'sent', detail: 'Delivered' } };
+    }
+    return syncConfigureReceipt(actCalls.length, state.notificationSettings);
+  };
+
+  const render = () =>
+    React.createElement(NotificationSettings, { state, act: actFn, sendRequest });
+
+  await act(async () => {
+    root = create(render());
+  });
+
+  try {
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-test' }).props.disabled, false);
+    assert.match(treeText(root), /Paired · @alice/);
+
+    // Clear token: server retains chatId ('424242') and ownerLabel ('@alice') while disabling & clearing botUsername
+    await act(async () => {
+      await findButton(root, 'Clear').props.onClick();
+    });
+    await act(async () => root.update(render()));
+
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked, false);
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-test' }).props.disabled, true);
+    assert.match(treeText(root), /Paired · @alice/, 'Server-retained ownerLabel must not be wiped locally');
+    assert.equal(
+      root.root.findByProps({ id: 'notify-telegram-chat-id' }).props.placeholder,
+      '424242',
+      'Server-retained chatId must not be wiped locally'
+    );
+
+    // Save replacement token: chatId & ownerLabel remain consistent with server and Send test re-enables immediately
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-token' })
+        .props.onChange({ target: { value: '123456789:AAH_replacement_token_value_12345' } });
+    });
+    await act(async () => {
+      await findButton(root, 'Save token').props.onClick();
+    });
+    await act(async () => root.update(render()));
+
+    assert.equal(
+      root.root.findByProps({ 'data-part': 'telegram-status-pill' }).children.join(''),
+      'Connected · @new_amp_bot'
+    );
+    assert.match(treeText(root), /Paired · @alice/);
+    const testBtn = root.root.findByProps({ id: 'notify-telegram-test' });
+    assert.equal(testBtn.props.disabled, false, 'Send test must re-enable once token is replaced with retained chatId');
+    await act(async () => {
+      await testBtn.props.onClick();
+    });
+    assert.deepEqual(actCalls.at(-1), { action: 'notifications.test', args: { channel: 'telegram' } });
+    assert.match(treeText(root), /Delivered/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly and cancels superseded pairStart', async t => {
+  stubBrowser(t);
+  let resolvePairStart;
+  const calls = [];
+  let root;
+
+  const actFn = async (action, args) => {
+    calls.push({ action, args });
     if (action === 'notifications.telegram.pairStart') {
       return new Promise(resolve => {
         resolvePairStart = resolve;
@@ -219,7 +421,21 @@ test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly', async 
           },
         },
         act: actFn,
-        sendRequest: async () => ({ accepted: true, result: { botTokenConfigured: false } }),
+        sendRequest: async () => ({
+          accepted: true,
+          botUsername: null,
+          notificationSettings: {
+            channels: {
+              telegram: {
+                enabled: false,
+                botTokenConfigured: false,
+                botUsername: '',
+                chatId: '',
+                ownerLabel: '',
+              },
+            },
+          },
+        }),
       })
     );
   });
@@ -240,7 +456,7 @@ test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly', async 
     assert.equal(findButton(root, 'Preparing link'), undefined);
     assert.ok(findButton(root, 'Connect in Telegram'));
 
-    // Late pairStart resolution must be ignored
+    // Late pairStart resolution must be ignored locally AND cancel the stranded server pairing session
     await act(async () => {
       resolvePairStart({
         accepted: true,
@@ -253,8 +469,101 @@ test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly', async 
       await startPromise;
     });
     assert.equal(root.root.findAllByProps({ 'data-part': 'telegram-pairing-active' }).length, 0);
+    assert.deepEqual(calls.at(-1), {
+      action: 'notifications.telegram.pairCancel',
+      args: {},
+    });
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+test('Unmounting while pairStart is in-flight fires pairCancel when pairStart resolves accepted:true (and not when rejected)', async t => {
+  stubBrowser(t);
+
+  for (const accepted of [true, false]) {
+    let resolvePairStart;
+    const calls = [];
+    let root;
+
+    const actFn = async (action, args) => {
+      calls.push({ action, args });
+      if (action === 'notifications.telegram.pairStart') {
+        return new Promise(resolve => {
+          resolvePairStart = resolve;
+        });
+      }
+      return { accepted: true, result: {} };
+    };
+
+    await act(async () => {
+      root = create(
+        React.createElement(NotificationSettings, {
+          state: {
+            view: {},
+            notificationSettings: {
+              channels: {
+                telegram: {
+                  enabled: false,
+                  botTokenConfigured: true,
+                  botUsername: 'amp_bot',
+                },
+              },
+            },
+          },
+          act: actFn,
+          sendRequest: async () => ({ accepted: true }),
+        })
+      );
+    });
+
+    let startPromise;
+    await act(async () => {
+      startPromise = findButton(root, 'Connect in Telegram').props.onClick();
+    });
+    assert.deepEqual(calls, [{ action: 'notifications.telegram.pairStart', args: {} }]);
+
+    // Unmount BEFORE pairStart resolves
+    await act(async () => {
+      root.unmount();
+    });
+    assert.equal(
+      calls.filter(c => c.action === 'notifications.telegram.pairCancel').length,
+      0,
+      'pairCancel is not fired before pairStart resolves'
+    );
+
+    // Now pairStart resolves after unmount
+    await act(async () => {
+      resolvePairStart(
+        accepted
+          ? {
+              accepted: true,
+              result: {
+                deepLink: 'https://t.me/amp_bot?start=orphan',
+                qrSvg: '<svg><rect/></svg>',
+                botUsername: 'amp_bot',
+              },
+            }
+          : { accepted: false, error: 'Bot token invalid' }
+      );
+      await startPromise;
+    });
+
+    const cancelCalls = calls.filter(c => c.action === 'notifications.telegram.pairCancel');
+    if (accepted) {
+      assert.deepEqual(
+        cancelCalls,
+        [{ action: 'notifications.telegram.pairCancel', args: {} }],
+        'Late accepted:true pairStart after unmount must immediately fire pairCancel'
+      );
+    } else {
+      assert.equal(
+        cancelCalls.length,
+        0,
+        'Late accepted:false pairStart after unmount must not fire pairCancel'
+      );
+    }
   }
 });
 
@@ -966,10 +1275,12 @@ test('Opt-in Two-Way Telegram replies send narrow writable-only payloads, use se
       args: { patch: { channels: { telegram: { twoWay: { enabled: true } } } } },
     });
 
-    // Plain-language label "Who can message this bot" + senderLabel and senderId fallback
+    // Plain-language label "Who can message this bot", "Approved senders only" allowlist label, + senderLabel and senderId fallback
     const renderedTwoWay = treeText(root);
     assert.match(renderedTwoWay, /Who can message this bot/);
     assert.doesNotMatch(renderedTwoWay, /DM access/);
+    assert.match(renderedTwoWay, /Approved senders only/);
+    assert.doesNotMatch(renderedTwoWay, /Paired owner only/);
     assert.match(renderedTwoWay, /Bob \(@bob\)/);
     assert.match(renderedTwoWay, /2002/);
 
@@ -1061,7 +1372,7 @@ test('QR SVG sanitizer, Telegram URL validator (userinfo/ports), URL-embedded to
   assert.doesNotMatch(urlEmbeddedRedacted, /ABCDEFGHIJKLMNOPQRSTUVWXYZ123/);
   assert.match(urlEmbeddedRedacted, /\/bot\[redacted\]\/getMe/);
 
-  // Zero-echo credential error formatter ignores arbitrary error message strings
+  // Zero-echo credential error formatter ignores arbitrary error message strings and maps #3393 codes accurately
   assert.doesNotMatch(
     formatCredentialError({ message: 'SECRET_ECHO_12345', status: 500 }),
     /SECRET_ECHO_12345/
@@ -1069,6 +1380,28 @@ test('QR SVG sanitizer, Telegram URL validator (userinfo/ports), URL-embedded to
   assert.equal(
     formatCredentialError({ message: 'SECRET_ECHO', status: 401 }),
     'Your session has expired. Sign in again and retry.'
+  );
+  assert.equal(
+    formatCredentialError({ message: 'SECRET_ECHO', status: 400, code: 'unauthorized' }),
+    'That Telegram bot token was rejected by Telegram. Check the token and try again.'
+  );
+  assert.notEqual(
+    formatCredentialError({ message: 'SECRET_ECHO', code: 'unauthorized' }),
+    'Your session has expired. Sign in again and retry.',
+    'Only HTTP 401 may report browser session expiry'
+  );
+  assert.notEqual(
+    formatCredentialError({ message: 'SECRET_ECHO', code: 'session_expired' }),
+    'Your session has expired. Sign in again and retry.',
+    'Only HTTP 401 may report browser session expiry'
+  );
+  assert.equal(
+    formatCredentialError({ message: 'SECRET_ECHO', status: 502, code: 'network_error' }),
+    'Could not reach Telegram right now. Check your connection and try again.'
+  );
+  assert.equal(
+    formatCredentialError({ message: 'SECRET_ECHO', status: 504, code: 'timeout' }),
+    'Could not reach Telegram right now. Check your connection and try again.'
   );
 
   // CX8: Product name is always "Amplifier", never "Unified"; headings use h4 consistently; no inline styles; no numeric inputMode
@@ -1137,6 +1470,13 @@ test('QR SVG sanitizer, Telegram URL validator (userinfo/ports), URL-embedded to
       `notifications page catalog must reference ${action}`
     );
   }
+  const ntfySection = notificationsPage.sections.find(s => s.title === 'On another device');
+  const topicControl = ntfySection.controls.find(c => c.label === 'Topic name');
+  assert.deepEqual(
+    topicControl.writeActions,
+    [],
+    'Write-only Topic name control must not list notifications.save or notifications.configure write actions'
+  );
 });
 
 test('Telegram manual Chat ID fallback, trigger checkboxes, silent toggle, and lastDelivery error health pill/notice', async t => {
@@ -1240,6 +1580,192 @@ test('Telegram manual Chat ID fallback, trigger checkboxes, silent toggle, and l
         },
       },
     });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('Host-faithful reducer: token saved -> toggle ON locally -> save manual Chat ID sends enabled:true and clears stale local override', async t => {
+  stubBrowser(t);
+  const calls = [];
+  let state = {
+    view: {},
+    notificationSettings: {
+      channels: {
+        telegram: {
+          enabled: false,
+          botTokenConfigured: true,
+          botUsername: 'amp_bot',
+          chatId: '',
+          ownerLabel: '',
+        },
+      },
+    },
+  };
+  let root;
+
+  const actFn = async (action, args) => {
+    calls.push({ action, args });
+    if (action === 'notifications.configure' && args?.patch?.channels?.telegram) {
+      state = {
+        ...state,
+        notificationSettings: {
+          ...state.notificationSettings,
+          channels: {
+            telegram: {
+              ...state.notificationSettings.channels.telegram,
+              ...args.patch.channels.telegram,
+            },
+          },
+        },
+      };
+      return syncConfigureReceipt(calls.length, state.notificationSettings);
+    }
+    return { accepted: true, result: {} };
+  };
+
+  const render = () =>
+    React.createElement(NotificationSettings, {
+      state,
+      act: actFn,
+      sendRequest: async () => ({ accepted: true }),
+    });
+
+  await act(async () => {
+    root = create(render());
+  });
+
+  try {
+    // Token is saved, chatId is empty, Telegram toggle starts OFF
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked, false);
+
+    // 1) User turns Telegram ON locally (before Chat ID exists -> no server write yet)
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-enabled' })
+        .props.onChange({ target: { checked: true } });
+    });
+    assert.equal(calls.length, 0);
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked, true);
+    assert.equal(state.notificationSettings.channels.telegram.enabled, false);
+
+    // 2) User enters manual Chat ID and saves -> MUST send both chatId and enabled: true
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-chat-id' })
+        .props.onChange({ target: { value: '123456789' } });
+    });
+    await act(async () => {
+      await findButton(root, 'Save Chat ID').props.onClick();
+    });
+    await act(async () => root.update(render()));
+
+    assert.deepEqual(calls[0], {
+      action: 'notifications.configure',
+      args: {
+        patch: {
+          channels: {
+            telegram: {
+              chatId: '123456789',
+              enabled: true,
+            },
+          },
+        },
+      },
+    });
+    assert.equal(state.notificationSettings.channels.telegram.enabled, true);
+    assert.equal(state.notificationSettings.channels.telegram.chatId, '123456789');
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked, true);
+    assert.equal(
+      root.root.findByProps({ 'data-part': 'telegram-status-pill' }).children.join(''),
+      'Connected · @amp_bot'
+    );
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-test' }).props.disabled, false);
+
+    // 3) Turning Telegram OFF afterwards must immediately reflect false (no stale local enabled:true override)
+    await act(async () => {
+      await root.root
+        .findByProps({ id: 'notify-telegram-enabled' })
+        .props.onChange({ target: { checked: false } });
+    });
+    await act(async () => root.update(render()));
+
+    assert.deepEqual(calls[1], {
+      action: 'notifications.configure',
+      args: { patch: { channels: { telegram: { enabled: false } } } },
+    });
+    assert.equal(state.notificationSettings.channels.telegram.enabled, false);
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked, false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('Draft reviewTarget prioritizes Telegram token input when an unsaved Telegram token draft is present', async t => {
+  stubBrowser(t);
+  const entries = new Map();
+  const registry = {
+    register: (id, entry) => entries.set(id, entry),
+    remove: id => entries.delete(id),
+  };
+  const nodes = {
+    'notify-telegram-token': { id: 'notify-telegram-token' },
+    'notify-topic': { id: 'notify-topic' },
+  };
+  let root;
+
+  await act(async () => {
+    root = create(
+      React.createElement(
+        SettingsDraftProvider,
+        { value: registry },
+        React.createElement(NotificationSettings, {
+          state: { view: {}, notificationSettings: {} },
+          act: async () => ({ accepted: true }),
+          sendRequest: async () => ({ accepted: true }),
+        })
+      ),
+      {
+        createNodeMock: el => nodes[el.props.id] || null,
+      }
+    );
+  });
+
+  try {
+    // Expand Telegram and type an unsaved Telegram bot token draft
+    await act(async () => {
+      findButton(root, 'Set up Telegram').props.onClick();
+    });
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-token' })
+        .props.onChange({ target: { value: '123456:unsaved-draft-token' } });
+    });
+
+    const entry = () => entries.get('notifications');
+    assert.equal(entry().dirty, true);
+    const tgTargets = entry().reviewTarget();
+    assert.equal(
+      Array.isArray(tgTargets) ? tgTargets[0] : tgTargets,
+      nodes['notify-telegram-token'],
+      'Reviewing an unsaved Telegram token draft must focus #notify-telegram-token first'
+    );
+
+    // Clear Telegram draft and type ntfy topic draft -> focuses #notify-topic first
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-token' })
+        .props.onChange({ target: { value: '' } });
+      root.root
+        .findByProps({ id: 'notify-topic' })
+        .props.onChange({ target: { value: 'unsaved-ntfy-topic' } });
+    });
+    const ntfyTargets = entry().reviewTarget();
+    assert.equal(
+      Array.isArray(ntfyTargets) ? ntfyTargets[0] : ntfyTargets,
+      nodes['notify-topic'],
+      'Reviewing an unsaved ntfy draft must focus #notify-topic first'
+    );
   } finally {
     await act(async () => root.unmount());
   }
