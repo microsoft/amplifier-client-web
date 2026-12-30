@@ -1500,18 +1500,19 @@ test('clicking Update desktop app stays visible with progress until the native c
   let callout=root.root.findByProps({'data-part':'desktop-update-callout'});
   assert.equal(callout.props['data-state'],'available');
   assert.equal(callout.findByType('button').children.join(''),'Update desktop app');
+  // Clicking Update desktop app arms window-local tracking so progress stays visible through Sparkle's checking phase.
+  await renderAct(async()=>{callout.findByType('button').props.onClick()});
   // In-flight click keeps callout mounted in working state instead of disappearing.
   await renderAct(async()=>{root.update(mount(makeNative('update-install',{summary:'Application is up to date\nAn app update is available.',canCheck:true,canUpdate:true,canFinish:false})))});
   callout=root.root.findByProps({'data-part':'desktop-update-callout'});
   assert.equal(callout.props['data-state'],'working');
   assert.equal(callout.findAllByType('button').length,0);
-  // Native shell switches to Starting with canUpdate: false; callout stays visible.
+  // Native shell switches to Starting -> Checking with pending='' and canUpdate=false; callout stays visible.
   await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Starting Amplifier update\u2026\nAn app update is available.',canCheck:false,canUpdate:false,canFinish:false})))});
   callout=root.root.findByProps({'data-part':'desktop-update-callout'});
   assert.equal(callout.props['data-state'],'working');
   assert.match(JSON.stringify(root.toJSON()),/Starting desktop app update/);
-  // Explicit update-check click in this window shows checking progress.
-  await renderAct(async()=>{root.update(mount(makeNative('update-check',{summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false)))});
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false)))});
   callout=root.root.findByProps({'data-part':'desktop-update-callout'});
   assert.equal(callout.props['data-state'],'working');
   assert.match(JSON.stringify(root.toJSON()),/Checking desktop app update on Brian\u2019s MacBook Pro/);

@@ -29,7 +29,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
  const currentBlocked=useRef(blocked);currentBlocked.current=blocked;
  const reloadBlocked=blocked||(localDirty||canvasWorkspace?.views?.some(view=>view.dirty)?canvasReloadMessage:'');
  const currentReloadBlocked=useRef(reloadBlocked);currentReloadBlocked.current=reloadBlocked;
- const pending=useRef(false),preparation=useRef(prepare);preparation.current=prepare;
+ const pending=useRef(false),filePickerOpen=useRef(false),preparation=useRef(prepare);preparation.current=prepare;
  const restartOwner=useContext(NativeViewRestartContext);
  const restart=useRef({restartBlocked,prepareRestart});restart.current={restartBlocked,prepareRestart};
  useLayoutEffect(()=>{
@@ -52,6 +52,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
  useEffect(()=>discovery.current?.observe(client),[client]);
  const isAutoBlocked=()=>Boolean(
   pending.current
+  ||filePickerOpen.current
   ||currentReloadBlocked.current
   ||canvasReloadBlocked(workspace.current)
   ||hasUnsavedSettings()
@@ -73,7 +74,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
    if(!automatic)return;
    if(isCancelled())throw deferReload('Deferred automatic reload after user activity.');
    const away=document.hidden||!document.hasFocus();
-   if(hasUnsavedSettings()||restart.current.restartBlocked()||hasBlockingModal()||hasActiveSelection()||isEditableElement(document.activeElement,{allowComposer:away})||nativeStorageUnavailable()){
+   if(filePickerOpen.current||hasUnsavedSettings()||restart.current.restartBlocked()||hasBlockingModal()||hasActiveSelection()||isEditableElement(document.activeElement,{allowComposer:away})||nativeStorageUnavailable()){
     throw deferReload('Deferred automatic reload while active.');
    }
   };
@@ -106,6 +107,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
  const autoReloadRef=useRef(null);
  useEffect(()=>{
   if(!installed)return;
+  filePickerOpen.current=false;
   const controller=createAutoReload({
    onReload:(_target,controls)=>runReload({automatic:true,...controls}),
    isBlocked:isAutoBlocked,
@@ -114,16 +116,27 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
   controller.setTarget(installed);
   const onActivity=()=>controller.activity();
   const onRefresh=()=>controller.refresh();
+  const onFocus=()=>{filePickerOpen.current=false;controller.refresh()};
+  const isFileInput=node=>node?.tagName==='INPUT'&&node?.type==='file';
+  const onCaptureClick=event=>{if(isFileInput(event.target)){filePickerOpen.current=true;controller.activity()}};
+  const onFileDone=event=>{if(isFileInput(event.target)){filePickerOpen.current=false;controller.activity()}};
   const activityEvents=['pointerdown','keydown','wheel','touchstart','input'];
   for(const name of activityEvents)window.addEventListener(name,onActivity,{passive:true,capture:true});
-  window.addEventListener('focus',onRefresh);
+  document.addEventListener('click',onCaptureClick,true);
+  document.addEventListener('change',onFileDone,true);
+  document.addEventListener('cancel',onFileDone,true);
+  window.addEventListener('focus',onFocus);
   window.addEventListener('blur',onRefresh);
   document.addEventListener('visibilitychange',onRefresh);
   return()=>{
    controller.dispose();
    autoReloadRef.current=null;
+   filePickerOpen.current=false;
    for(const name of activityEvents)window.removeEventListener(name,onActivity,{capture:true});
-   window.removeEventListener('focus',onRefresh);
+   document.removeEventListener('click',onCaptureClick,true);
+   document.removeEventListener('change',onFileDone,true);
+   document.removeEventListener('cancel',onFileDone,true);
+   window.removeEventListener('focus',onFocus);
    window.removeEventListener('blur',onRefresh);
    document.removeEventListener('visibilitychange',onRefresh);
   };
@@ -134,7 +147,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
 export function AppReloadNotice(){
  const update=useContext(AppReloadContext);if(!update?.available)return null;
  return <aside className="a-reload-notice" data-part="app-reload" aria-label="App update ready">
-  <RefreshCw aria-hidden="true"/><div role="status"><strong>Update ready—reload to finish</strong><p>{update.blocked||'Amplifier will reload automatically when idle, or reload now. Your chats and saved settings stay in place.'}</p>{update.error&&<p role="alert">{update.error}</p>}</div>
+  <RefreshCw aria-hidden="true"/><div role="status"><strong>Update ready—reload to finish</strong><p>{update.blocked||(update.error?'Load the updated app in this tab. Your chats and saved settings stay in place.':'Amplifier will reload automatically when idle, or reload now. Your chats and saved settings stay in place.')}</p>{update.error&&<p role="alert">{update.error}</p>}</div>
   <button type="button" className="a-primary" disabled={update.busy||!!update.blocked} onClick={update.reload}>{update.busy?'Saving before reload…':'Reload now'}</button>
  </aside>;
 }

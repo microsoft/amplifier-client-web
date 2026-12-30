@@ -85,9 +85,13 @@ export const AUTO_RELOAD_STORAGE_KEY='amplifier.autoReloadAttemptedBuild';
 
 export function isEditableElement(node,{allowComposer=false}={}){
  if(!node||typeof node!=='object')return false;
- if(allowComposer&&typeof node.closest==='function'&&node.closest('.a-composer'))return false;
  const tag=String(node.tagName||'').toUpperCase();
- return tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||tag==='IFRAME'||node.isContentEditable===true;
+ if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||tag==='IFRAME')return true;
+ if(node.isContentEditable===true){
+  if(allowComposer&&(node.matches?.('.a-markdown-composer')||node.closest?.('.a-markdown-composer')))return false;
+  return true;
+ }
+ return false;
 }
 
 export function hasBlockingModal(doc=typeof document!=='undefined'?document:null){
@@ -112,12 +116,29 @@ export function hasActiveSelection(win=typeof window!=='undefined'?window:null){
  return Boolean(selection&&selection.isCollapsed===false);
 }
 
-export function readAttemptedAutoReload(storage=typeof sessionStorage!=='undefined'?sessionStorage:null){
- try{return storage?.getItem?.(AUTO_RELOAD_STORAGE_KEY)||null}catch{return null}
+function defaultSessionStorage(){
+ try{return typeof sessionStorage!=='undefined'?sessionStorage:null}catch{return null}
 }
 
-export function writeAttemptedAutoReload(id,storage=typeof sessionStorage!=='undefined'?sessionStorage:null){
- try{if(id)storage?.setItem?.(AUTO_RELOAD_STORAGE_KEY,id)}catch{}
+export function readAttemptedAutoReload(storage){
+ try{
+  const store=storage===undefined?defaultSessionStorage():storage;
+  if(!store||typeof store.getItem!=='function'||typeof store.setItem!=='function')return {available:false,id:null};
+  return {available:true,id:store.getItem(AUTO_RELOAD_STORAGE_KEY)||null};
+ }catch{
+  return {available:false,id:null};
+ }
+}
+
+export function writeAttemptedAutoReload(id,storage){
+ try{
+  const store=storage===undefined?defaultSessionStorage():storage;
+  if(!id||!store||typeof store.setItem!=='function')return false;
+  store.setItem(AUTO_RELOAD_STORAGE_KEY,id);
+  return true;
+ }catch{
+  return false;
+ }
 }
 
 export function createAutoReload({
@@ -128,8 +149,8 @@ export function createAutoReload({
  isVisible=()=>typeof document!=='undefined'?!document.hidden:true,
  hasSelection=()=>hasActiveSelection(),
  hasOpenDialog=()=>hasBlockingModal(),
- readAttempted=readAttemptedAutoReload,
- writeAttempted=writeAttemptedAutoReload,
+ readAttempted=()=>readAttemptedAutoReload(),
+ writeAttempted=id=>writeAttemptedAutoReload(id),
  now=Date.now,
  setTimer=setTimeout,
  clearTimer=clearTimeout,
@@ -146,12 +167,11 @@ export function createAutoReload({
  const schedule=()=>{
   clear();
   if(stopped||running||!target||target.id===failedId)return;
-  if(readAttempted()===target.id){failedId=target.id;return}
   const current=now();
   const away=isAway();
   if(away){
    if(awaySince===null)awaySince=current;
-   const readyAt=Math.max(awaySince,targetAt)+unfocusedDelayMs;
+   const readyAt=Math.max(awaySince,targetAt,lastActivityAt)+unfocusedDelayMs;
    timer=setTimer(attempt,Math.max(0,readyAt-current));
    return;
   }
@@ -162,7 +182,6 @@ export function createAutoReload({
  async function attempt(){
   timer=undefined;
   if(stopped||running||!target||target.id===failedId)return;
-  if(readAttempted()===target.id){failedId=target.id;return}
   const away=isAway();
   if(isGuardBlocked(away)){
    timer=setTimer(attempt,blockedRecheckMs);
@@ -176,7 +195,9 @@ export function createAutoReload({
   try{
    await onReload(currentTarget,{
     isCancelled,
-    markAttempted:()=>writeAttempted(currentTarget.id),
+    markAttempted:()=>{
+     if(!writeAttempted(currentTarget.id))throw Error('Automatic reload marker could not be saved.');
+    },
    });
    succeeded=true;
   }catch(error){
@@ -201,7 +222,12 @@ export function createAutoReload({
    target=nextId?next:null;
    if(nextId){
     targetAt=now();
-    if(failedId&&failedId!==nextId)failedId=null;
+    const marker=readAttempted();
+    if(!marker?.available||marker.id===nextId){
+     failedId=nextId;
+    }else if(failedId&&failedId!==nextId){
+     failedId=null;
+    }
     awaySince=isAway()?targetAt:null;
    }else{
     awaySince=null;

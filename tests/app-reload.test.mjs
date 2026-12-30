@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {changedFrontend,createAutoReload,hasActiveSelection,hasBlockingModal,isEditableElement,reloadWhenSaved} from '../src/app-reload.js';
+import {changedFrontend,createAutoReload,hasActiveSelection,hasBlockingModal,isEditableElement,readAttemptedAutoReload,reloadWhenSaved,writeAttemptedAutoReload} from '../src/app-reload.js';
 import {registerMcpRetirement,retireMcpAppsForReload} from '../src/mcp-app-teardown.js';
 test('only a different valid installed frontend prompts reload, including a same-version rebuild',()=>{
  const loaded={id:'aaaaaaaaaaaaaaaa',version:'0.20.15'};
@@ -75,6 +75,8 @@ test('createAutoReload reloads after unfocused grace period and cancels if focus
   isEditing:()=>false,
   hasSelection:()=>false,
   hasOpenDialog:()=>false,
+  readAttempted:()=>({available:true,id:null}),
+  writeAttempted:()=>true,
   now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
   unfocusedDelayMs:20_000,idleDelayMs:120_000,
  });
@@ -104,8 +106,8 @@ test('createAutoReload waits for focused idle, rechecks when blocked, and bumps 
   isVisible:()=>true,
   hasSelection:()=>selection,
   hasOpenDialog:()=>dialog,
-  readAttempted:()=>null,
-  writeAttempted:()=>{},
+  readAttempted:()=>({available:true,id:null}),
+  writeAttempted:()=>true,
   now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
   unfocusedDelayMs:20_000,idleDelayMs:120_000,blockedRecheckMs:30_000,
  });
@@ -162,8 +164,8 @@ test('createAutoReload cancels in-flight preparation on refocus, activity, or di
   isEditing:()=>false,
   hasSelection:()=>false,
   hasOpenDialog:()=>false,
-  readAttempted:()=>null,
-  writeAttempted:()=>{},
+  readAttempted:()=>({available:true,id:null}),
+  writeAttempted:()=>true,
   now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
   unfocusedDelayMs:20_000,idleDelayMs:120_000,
  });
@@ -192,9 +194,9 @@ test('createAutoReload cancels in-flight preparation on refocus, activity, or di
  }finally{ctrl.dispose();removeMcp()}
 });
 
-test('createAutoReload prevents infinite reload loops across reloads via attempted build memory',async()=>{
+test('createAutoReload prevents infinite reload loops across reloads and disables auto-reload when storage is unavailable',async()=>{
  const clock=createClock();
- let attempted='1111111111111111',reloads=0;
+ let attempted='1111111111111111',storageAvailable=true,reloads=0;
  const ctrl=createAutoReload({
   onReload:async(_target,{markAttempted})=>{markAttempted();reloads++},
   isFocused:()=>false,
@@ -202,8 +204,8 @@ test('createAutoReload prevents infinite reload loops across reloads via attempt
   isEditing:()=>false,
   hasSelection:()=>false,
   hasOpenDialog:()=>false,
-  readAttempted:()=>attempted,
-  writeAttempted:id=>{attempted=id},
+  readAttempted:()=>({available:storageAvailable,id:attempted}),
+  writeAttempted:id=>{if(!storageAvailable)return false;attempted=id;return true},
   now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
   unfocusedDelayMs:10_000,idleDelayMs:60_000,
  });
@@ -217,6 +219,61 @@ test('createAutoReload prevents infinite reload loops across reloads via attempt
   await clock.advance(10_000);
   assert.equal(reloads,1);
   assert.equal(attempted,'2222222222222222');
+ }finally{ctrl.dispose()}
+ // Restricted/throwing sessionStorage disables auto-reload safely without throwing.
+ storageAvailable=false;
+ const throwingStorage={getItem(){throw new Error('SecurityError')},setItem(){throw new Error('SecurityError')}};
+ assert.deepEqual(readAttemptedAutoReload(throwingStorage),{available:false,id:null});
+ assert.equal(writeAttemptedAutoReload('3333333333333333',throwingStorage),false);
+ const noStorageCtrl=createAutoReload({
+  onReload:async()=>{reloads++},
+  isFocused:()=>false,
+  isVisible:()=>true,
+  isEditing:()=>false,
+  hasSelection:()=>false,
+  hasOpenDialog:()=>false,
+  readAttempted:()=>readAttemptedAutoReload(throwingStorage),
+  writeAttempted:id=>writeAttemptedAutoReload(id,throwingStorage),
+  now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
+  unfocusedDelayMs:10_000,idleDelayMs:60_000,
+ });
+ try{
+  noStorageCtrl.setTarget({id:'3333333333333333',version:'0.3.6'});
+  await clock.advance(60_000);
+  assert.equal(reloads,1);
+ }finally{noStorageCtrl.dispose()}
+});
+
+test('createAutoReload delays unfocused reload while user scrolls or has a file picker open',async()=>{
+ const clock=createClock();
+ let pickerOpen=false,reloads=0;
+ const ctrl=createAutoReload({
+  onReload:async()=>{reloads++},
+  isBlocked:()=>pickerOpen,
+  isFocused:()=>false,
+  isVisible:()=>true,
+  isEditing:()=>false,
+  hasSelection:()=>false,
+  hasOpenDialog:()=>false,
+  readAttempted:()=>({available:true,id:null}),
+  writeAttempted:()=>true,
+  now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
+  unfocusedDelayMs:20_000,idleDelayMs:120_000,blockedRecheckMs:30_000,
+ });
+ try{
+  ctrl.setTarget({id:'4444444444444444',version:'0.3.6'});
+  // Repeated activity on an unfocused window pushes out the 20s timer.
+  await clock.advance(15_000);
+  ctrl.activity();
+  await clock.advance(15_000);
+  assert.equal(reloads,0);
+  // Open OS file picker keeps auto-reload blocked past the unfocused window.
+  pickerOpen=true;
+  await clock.advance(25_000);
+  assert.equal(reloads,0);
+  pickerOpen=false;
+  await clock.advance(30_000);
+  assert.equal(reloads,1);
  }finally{ctrl.dispose()}
 });
 
@@ -234,8 +291,8 @@ test('createAutoReload stops auto-retrying after a real failure but reschedules 
   isEditing:()=>false,
   hasSelection:()=>false,
   hasOpenDialog:()=>false,
-  readAttempted:()=>null,
-  writeAttempted:()=>{},
+  readAttempted:()=>({available:true,id:null}),
+  writeAttempted:()=>true,
   now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
   unfocusedDelayMs:10_000,idleDelayMs:60_000,
  });
@@ -259,12 +316,15 @@ test('createAutoReload stops auto-retrying after a real failure but reschedules 
  }finally{ctrl.dispose()}
 });
 
-test('isEditableElement protects iframes and non-composer inputs while optionally exempting main composer when away',()=>{
- const composerField={tagName:'DIV',isContentEditable:true,closest:sel=>sel==='.a-composer'?{}:null};
- const modalInput={tagName:'INPUT',closest:()=>null};
- const iframe={tagName:'IFRAME',closest:()=>null};
+test('isEditableElement protects iframes and all inputs including composer file inputs while exempting only markdown composer when away',()=>{
+ const composerField={tagName:'DIV',isContentEditable:true,matches:sel=>sel==='.a-markdown-composer',closest:sel=>sel==='.a-markdown-composer'?{}:null};
+ const composerFileInput={tagName:'INPUT',type:'file',matches:()=>false,closest:sel=>sel==='.a-composer'?{}:null};
+ const modalInput={tagName:'INPUT',matches:()=>false,closest:()=>null};
+ const iframe={tagName:'IFRAME',matches:()=>false,closest:()=>null};
  assert.equal(isEditableElement(modalInput),true);
  assert.equal(isEditableElement(modalInput,{allowComposer:true}),true);
+ assert.equal(isEditableElement(composerFileInput),true);
+ assert.equal(isEditableElement(composerFileInput,{allowComposer:true}),true);
  assert.equal(isEditableElement(iframe),true);
  assert.equal(isEditableElement(iframe,{allowComposer:true}),true);
  assert.equal(isEditableElement(composerField),true);
