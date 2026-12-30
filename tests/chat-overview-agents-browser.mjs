@@ -2,12 +2,16 @@
 // agent participation visibility + navigation Agent filtering:
 // - Opens the real app with Canvas overview active and verifies Outputs, Sources,
 //   and Agents (with Primary agent and Participating agents from contract-shaped
-//   agentSummary) render while duplicate Workspace and Activity sections are absent.
+//   agentSummary) render ahead of the compact Workspace and Activity sections.
+// - Keeps the app view (view.update) and the Chats instance view
+//   (shell.view.update / navRecentView) in separate stores, as a real host does;
+//   All chats is filtered from the instance store only.
 // - Verifies legacy `participantsKnown: false` renders an honest unavailable note
 //   (no fake `0`) and default-only chats render compactly (collapsed disclosure).
 // - Clicks / keyboard-activates an agent directly in Canvas overview to trigger
-//   `view.update` with `navAgentFilter`, verifies the filtered chat list, Filters
-//   disclosure Agent selector + Clear filters reset round-trip.
+//   `shell.view.update` with `navRecentView.navAgentFilter`, verifies the filtered
+//   chat list, the pressed chip, chip clear, Filters disclosure Agent selector +
+//   Clear filters reset round-trip.
 // - Verifies across desktop (1280x900) and mobile (390x844) in both light and dark
 //   color schemes, capturing screenshots and asserting zero console/page errors.
 import assert from 'node:assert/strict';
@@ -236,15 +240,20 @@ const report = {
 
 async function runScenario({ name, width, height, colorScheme }) {
   let state = makeInitialState();
+  const instanceViews = { chats: {}, workspaces: {} };
+  const appPatches = [];
+  const chatsPatches = [];
+  const chatsView = (input) => ({ ...input, view: { ...instanceViews.chats } });
   const pageErrors = [];
   const consoleErrors = [];
   const shell = createShellHttpFixture(() => state, {
+    contextValue: (context, input, instance) => ({ ...context, view: { ...instanceViews[instance.id] } }),
     resourceValue: (resource, value, input) => {
       if (resource === 'sidebarSearch') {
         return {
           sidebarNavigation: {
             search: chatPage(
-              { ...input, view: { ...input.view, ...input.view.navRecentView, navChatScope: 'all' } },
+              { ...input, view: { ...instanceViews.chats, ...instanceViews.chats.navRecentView, navChatScope: 'all' } },
               null,
               { section: 'search' },
             ),
@@ -253,7 +262,7 @@ async function runScenario({ name, width, height, colorScheme }) {
       }
       if (resource === 'chatNavigation') {
         return {
-          chatNavigation: chatPage(input, null, {}),
+          chatNavigation: chatPage(chatsView(input), null, {}),
         };
       }
       return value;
@@ -299,7 +308,16 @@ async function runScenario({ name, width, height, colorScheme }) {
       const cmd = envelope.action === 'shell.command' ? envelope.args : envelope;
       const action = cmd.action;
       const args = cmd.args || {};
-      if (action === 'view.update' || action === 'shell.view.update') {
+      if (action === 'shell.view.update') {
+        const id = args.instanceId;
+        instanceViews[id] = { ...instanceViews[id], ...args.patch };
+        if (id === 'chats') chatsPatches.push(args.patch);
+        state = { ...state, revision: state.revision + 1 };
+        const shellView = { instanceId: id, generation: 0, viewRevision: state.revision, view: instanceViews[id] };
+        return route.fulfill({ json: { accepted: true, operationId: envelope.id, result: { shellView }, state: shell.state() } });
+      }
+      if (action === 'view.update') {
+        appPatches.push(args.patch || {});
         state = {
           ...state,
           revision: state.revision + 1,
@@ -330,8 +348,12 @@ async function runScenario({ name, width, height, colorScheme }) {
   await expect(overview.locator('[data-overview-section="outputs"]')).toBeVisible();
   await expect(overview.locator('[data-overview-section="sources"]')).toBeVisible();
   await expect(overview.locator('[data-overview-section="agents"]')).toBeVisible();
-  await expect(page.locator('[data-overview-section="workspace"]')).toHaveCount(0);
-  await expect(page.locator('[data-overview-section="activity"]')).toHaveCount(0);
+  const workspaceSection = overview.locator('[data-overview-section="workspace"]');
+  await expect(workspaceSection.getByRole('button', { name: 'View workspace chats', exact: true })).toBeVisible();
+  await expect(workspaceSection.getByRole('button', { name: 'Chat coordination review', exact: true })).toBeVisible();
+  await expect(
+    overview.locator('[data-overview-section="activity"]').getByRole('button', { name: 'Chat info', exact: true }),
+  ).toBeVisible();
 
   const agentsSection = overview.locator('[data-overview-section="agents"]');
   await expect(agentsSection.locator('dt', { hasText: 'Primary agent' })).toBeVisible();
@@ -354,6 +376,21 @@ async function runScenario({ name, width, height, colorScheme }) {
   const searchRegion = page.getByRole('region', { name: 'Chat search' });
   await expect(searchRegion).toBeVisible({ timeout: 10000 });
   await expect(searchRegion.getByRole('button', { name: 'Release Checklist', exact: true })).toBeVisible();
+  await expect(searchRegion.getByRole('button', { name: 'Codex Refactor Plan', exact: true })).toBeVisible();
+  await expect(searchRegion.getByRole('button', { name: 'Operator Guide Draft', exact: true })).toHaveCount(0);
+  assert.equal(chatsPatches.at(-1)?.navRecentView?.navAgentFilter, 'Codex');
+
+  // The chip reads the same store: it is pressed, and pressing it again clears.
+  await searchRegion.getByRole('button', { name: 'Release Checklist', exact: true }).click();
+  await expect(codexChip).toHaveAttribute('aria-pressed', 'true');
+  await expect(codexChip).toHaveAccessibleName('Clear Codex chat filter');
+  await codexChip.focus();
+  await page.keyboard.press('Space');
+  await expect(searchRegion.getByRole('button', { name: 'Operator Guide Draft', exact: true })).toBeVisible();
+  assert.equal(chatsPatches.at(-1)?.navRecentView?.navAgentFilter, '');
+  await searchRegion.getByRole('button', { name: 'Release Checklist', exact: true }).click();
+  await expect(codexChip).not.toHaveAttribute('aria-pressed', 'true');
+  await codexChip.click();
   await expect(searchRegion.getByRole('button', { name: 'Codex Refactor Plan', exact: true })).toBeVisible();
   await expect(searchRegion.getByRole('button', { name: 'Operator Guide Draft', exact: true })).toHaveCount(0);
 
@@ -379,6 +416,9 @@ async function runScenario({ name, width, height, colorScheme }) {
   await expect(searchRegion.getByRole('button', { name: 'Release Checklist', exact: true })).toBeVisible();
   await expect(searchRegion.getByRole('button', { name: 'Operator Guide Draft', exact: true })).toBeVisible();
   await expect(agentSelect).toHaveValue('');
+  assert.equal(chatsPatches.at(-1)?.navRecentView?.navAgentFilter, '');
+  assert.equal(appPatches.some((patch) => Object.hasOwn(patch, 'navAgentFilter') || Object.hasOwn(patch, 'navRecentView')), false,
+    'Agent filtering must not write to the app view store');
   report.checks.push(`${name}:filters-select-and-clear`);
 
   // 4. Select legacy chat (participantsKnown: false) and verify honest unavailable note
@@ -388,16 +428,10 @@ async function runScenario({ name, width, height, colorScheme }) {
   report.checks.push(`${name}:legacy-participants-unknown`);
 
   // 5. Select default-only chat through All chats navigation and verify compact (collapsed) Agents disclosure
-  const allChatsButton = page.getByRole('button', { name: /All chats|Chats/i }).first();
-  if (await allChatsButton.isVisible().catch(() => false)) {
-    await allChatsButton.click();
-  } else {
-    const openNav = page.getByRole('button', { name: /Open navigation|Navigation|Menu/i }).first();
-    if (await openNav.isVisible().catch(() => false)) {
-      await openNav.click();
-      await page.getByRole('button', { name: /All chats|Chats/i }).first().click();
-    }
-  }
+  // The sidebar's "Search chats" launcher opens All chats.
+  const searchChats = page.getByRole('button', { name: 'Search chats', exact: true });
+  if (!(await searchChats.isVisible())) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+  await searchChats.click();
   await expect(searchRegion).toBeVisible({ timeout: 10000 });
   await searchRegion.getByRole('button', { name: 'Quick Scratchpad', exact: true }).click();
   const compactAgents = page.locator('.a-chat-overview [data-overview-section="agents"]').first();

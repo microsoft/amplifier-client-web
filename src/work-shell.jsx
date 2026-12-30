@@ -23,7 +23,7 @@ import {useInertWhile,useModalFocus,useNarrowScreen,navigationExpanded,NAVIGATIO
 import {ShellSlot} from './shell/runtime';
 import {CanvasToggle} from './shell-panels';
 import {AttentionBadge} from './attention';
-import {chatPage,isTopLevelChat} from './chat-navigation';
+import {chatPage,isTopLevelChat,searchView,searchViewPatch} from './chat-navigation';
 import {sessionStatus} from './session-status';
 import {ownershipState} from './ownership';
 import {hasNavigationResource} from './shell/navigation-demand';
@@ -277,16 +277,13 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
   target?.focus();
   if(target)setTab(workspaceTabs[next],{currentTarget:target,nativeEvent:{isTrusted:false,detail:1}});
  };
- const view=surface==='chats'?{...model.view,...model.state.sidebarNavigation?.recentView,...model.view.navRecentView,navChatScope:'all'}:{...model.view,navChatScope:'workspace'};
+ const view=surface==='chats'?{...searchView(model.state),navChatScope:'all'}:{...model.view,navChatScope:'workspace'};
  const page=surface==='chats'?chatPage({...model.state,view},model.workspace,{section:'search'}):null;
  const viewAct=(name,args)=>{
   if(name!=='view.update'||surface!=='chats')return model.act(name,args);
-  const patch=args?.patch||{},snapshot=host.getSnapshot(),next={...snapshot.sidebarNavigation?.recentView,...snapshot.view?.navRecentView,...patch};
-  delete next.navAge;delete next.navShowAgentCreated;delete next.navHidePinned;
-  if(!Object.hasOwn(patch,'navChatPage'))delete next.navChatPage;
+  const patch=args?.patch||{},outerPatch=searchViewPatch(host.getSnapshot(),patch);
   const owner=host,token=++searchUpdateSequence.current,clearing=['navArchive','navStatusFilter','navLocationFilter','navAgentFilter'].some(key=>Object.hasOwn(patch,key));
   setSearchUpdate(clearing?{owner,pending:true}:null);
-  const outerPatch=Object.hasOwn(patch,'navAgentFilter')&&snapshot.view?.navAgentFilter!==undefined?{navAgentFilter:patch.navAgentFilter,navRecentView:next}:{navRecentView:next};
   return Promise.resolve(model.act(name,{patch:outerPatch})).then(receipt=>{
    if(searchUpdateSequence.current===token)setSearchUpdate(receipt?.accepted===false?{owner,error:receipt.error||'Search filters were not saved.'}:null);
    return receipt;

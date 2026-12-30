@@ -9,6 +9,7 @@ import {chatPage,chatAgentOptions,normalizeAgentSummary} from '../src/chat-navig
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ChatOverview}=await vite.ssrLoadModule('/src/work-overview.jsx');
 const {ChatList,ChatSearch}=await vite.ssrLoadModule('/src/shell/navigation-components.jsx');
+const {ShellContext}=await vite.ssrLoadModule('/src/shell/runtime.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>vite.close());
 
@@ -39,7 +40,7 @@ function makeState(overrides={}){
  };
 }
 
-test('ChatOverview omits Workspace and Activity sections while preserving Outputs, Sources, Context inspector, and Agents',()=>{
+test('ChatOverview keeps compact Workspace and Activity sections in order after Outputs, Sources and Agents',()=>{
  const state=makeState({
   sessions:[
    makeSession({
@@ -54,12 +55,9 @@ test('ChatOverview omits Workspace and Activity sections while preserving Output
  });
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
  assert.match(html,/Context inspector/);
- assert.match(html,/data-overview-section="outputs"/);
- assert.match(html,/data-overview-section="sources"/);
- assert.match(html,/data-overview-section="agents"/);
- assert.doesNotMatch(html,/data-overview-section="workspace"/);
- assert.doesNotMatch(html,/data-overview-section="activity"/);
- assert.doesNotMatch(html,/View workspace chats|Chat coordination review|Chat info/);
+ assert.deepEqual([...html.matchAll(/data-overview-section="([^"]+)"/g)].map(match=>match[1]),['outputs','sources','agents','workspace','activity']);
+ for(const label of ['View workspace chats','Chat coordination review','Chat info'])assert.match(html,new RegExp(label+'</button>'));
+ assert.doesNotMatch(html,/a-overview-chat\b|Recent chats in this workspace/);
 });
 
 test('ChatOverview renders Primary agent and Participating agents distinctly from object agentSummary contract (even with zero workers)',()=>{
@@ -147,6 +145,14 @@ test('ChatOverview renders honest unavailable/unknown note when participantsKnow
  assert.match(htmlLegacy,/data-participants-unknown="true"[^>]*>Unavailable for older chat</);
 });
 
+test('ChatOverview keeps the incomplete-history note beside partial participants',()=>{
+ const state=makeState({sessions:[makeSession({agentSummary:{primary:{id:'work',label:'Amplifier'},participants:[{id:'codex',label:'Codex',count:1}],participantsKnown:false,nonDefault:true}})]});
+ const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
+ assert.match(html,/data-agent-id="codex"[^>]*>Codex<\/button>/);
+ assert.match(html,/data-participants-unknown="true"[^>]*>Older history is unavailable; this list may be incomplete</);
+ assert.equal(html.match(/<dt>Participating agents<\/dt>/g).length,1);
+});
+
 test('ChatOverview keeps default-only chats compact (collapsed disclosure + compact primary row, no Participating section)',()=>{
  const state=makeState({
   sessions:[
@@ -202,8 +208,25 @@ test('ChatOverview Agents section preserves active workers, attention status, an
  assert.match(html,/Security audit · error/);
 });
 
-test('Clicking or keyboard-activating an agent button in ChatOverview dispatches view.update with navAgentFilter and toggles off when already active',async()=>{
- const calls=[];
+// The app view and the Chats instance view are separate stores on a real host.
+function chatsStore(view={}){
+ let snapshot={view};
+ const listeners=new Set(),writes=[];
+ const store={writes,receipt:{accepted:true},host:{
+  subscribe:listener=>{listeners.add(listener);return()=>listeners.delete(listener)},
+  getSnapshot:()=>snapshot,
+  dispatch:async(action,args)=>{
+   writes.push([action,args]);
+   if(store.receipt.accepted){snapshot={view:{...snapshot.view,...args.patch}};listeners.forEach(listener=>listener())}
+   return store.receipt;
+  }
+ }};
+ store.shell={composition:{instances:[{id:'chats',package:'builtin.chats'}]},hostFor:()=>store.host};
+ return store;
+}
+
+test('Agent buttons filter All chats through the Chats instance view and toggle off when active',async()=>{
+ const calls=[],store=chatsStore({navRecentView:{navSort:'name',navAge:'30d'}});
  const session=makeSession({
   agentSummary:{
    primary:{id:'work',label:'Amplifier'},
@@ -212,36 +235,37 @@ test('Clicking or keyboard-activating an agent button in ChatOverview dispatches
    nonDefault:true
   }
  });
- let root;
- await act(async()=>{
-  root=create(React.createElement(ChatOverview,{
-   state:makeState({sessions:[session]}),
-   act:(action,args)=>{calls.push([action,args]);},
-   changeDraft:()=>{}
-  }));
+ const overview=React.createElement(ChatOverview,{
+  // A stale app-view value must not decide which chip is pressed.
+  state:makeState({sessions:[session],view:{canvasDraft:{},navAgentFilter:'Amplifier'}}),
+  act:async(action,args)=>{calls.push([action,args]);},
+  changeDraft:()=>{}
  });
+ let root;
+ await act(async()=>{root=create(React.createElement(ShellContext.Provider,{value:store.shell},overview));});
  try{
-  const codexBtn=root.root.findByProps({'data-agent-id':'codex'});
-  assert.equal(codexBtn.type,'button');
-  assert.equal(codexBtn.props.type,'button');
-  assert.equal(codexBtn.props['aria-label'],'Filter chats by Codex');
+  const button=id=>root.root.findByProps({'data-agent-id':id});
+  assert.equal(button('work').props['aria-pressed'],undefined);
+  assert.equal(button('codex').type,'button');
+  assert.equal(button('codex').props.type,'button');
+  assert.equal(button('codex').props['aria-label'],'Filter chats by Codex');
   // Native <button type="button"> handles both pointer click and keyboard Enter/Space activation via onClick
-  await act(async()=>{codexBtn.props.onClick();});
-  assert.deepEqual(calls.at(-1),['view.update',{patch:{navAgentFilter:'Codex',workSurface:'chats'}}]);
+  await act(async()=>{button('codex').props.onClick();});
+  assert.deepEqual(store.writes,[['view.update',{patch:{navRecentView:{navSort:'name',navAgentFilter:'Codex'}}}]]);
+  assert.deepEqual(calls,[['view.update',{patch:{workSurface:'chats'}}]]);
 
-  // Re-render with navAgentFilter already set to Codex (or its id 'codex') and verify toggle-clear
-  await act(async()=>{
-   root.update(React.createElement(ChatOverview,{
-    state:makeState({sessions:[session],view:{canvasDraft:{},navAgentFilter:'codex'}}),
-    act:(action,args)=>{calls.push([action,args]);},
-    changeDraft:()=>{}
-   }));
-  });
-  const activeBtn=root.root.findByProps({'data-agent-id':'codex'});
-  assert.equal(activeBtn.props['aria-pressed'],true);
-  assert.equal(activeBtn.props['aria-label'],'Clear Codex chat filter');
-  await act(async()=>{activeBtn.props.onClick();});
-  assert.deepEqual(calls.at(-1),['view.update',{patch:{navAgentFilter:'',workSurface:'chats'}}]);
+  assert.equal(button('codex').props['aria-pressed'],true);
+  assert.equal(button('codex').props['aria-label'],'Clear Codex chat filter');
+  await act(async()=>{button('codex').props.onClick();});
+  assert.deepEqual(store.writes.at(-1),['view.update',{patch:{navRecentView:{navSort:'name',navAgentFilter:''}}}]);
+  assert.equal(button('codex').props['aria-pressed'],undefined);
+
+  // A refused filter write stays on the overview and says so.
+  store.receipt={accepted:false,error:'Unsupported filter.'};
+  const switched=calls.length;
+  await act(async()=>{button('codex').props.onClick();});
+  assert.equal(calls.length,switched);
+  assert.match(JSON.stringify(root.toJSON()),/Unsupported filter\./);
  }finally{
   await act(async()=>{root.unmount();});
  }
@@ -402,6 +426,16 @@ test('ChatList and ChatSearch expose Agent filter inside Filters disclosure and 
   assert.ok(clearBtn,'Clear filters button should appear when navAgentFilter is active');
   await act(async()=>{clearBtn.props.onClick();});
   assert.deepEqual(calls.at(-1),['view.update',{patch:{navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAgentFilter:''}}]);
+
+  // Without an active agent, Clear filters does not send the newer key.
+  const unset={navChatScope:'all',navStatusFilter:'working'};
+  await act(async()=>{root.update(React.createElement(ChatSearch,{
+   page,model:{state,draft:{}},view:unset,
+   viewAct:(action,args)=>{calls.push([action,args]);return Promise.resolve({accepted:true});},
+   now:1_700_000_100,showLocation:true
+  }));});
+  await act(async()=>{root.root.findAllByType('button').find(btn=>btn.children.includes('Clear filters')).props.onClick();});
+  assert.deepEqual(calls.at(-1),['view.update',{patch:{navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'}}]);
  }finally{
   await act(async()=>{root.unmount();});
  }

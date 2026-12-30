@@ -67,12 +67,10 @@ test('conversation header leaves workspace work in the workspace and canvas surf
  assert.deepEqual(opened,[]);assert.deepEqual(calls,[]);await act(async()=>root.unmount());
 });
 
-test('canvas overview omits duplicate workspace and activity sections',async()=>{
+test('canvas overview has one workspace work action without requiring existing workers',async()=>{
  const calls=[],state={view:{draft:'private draft'},selectedSessionId:'own',selectedWorkspaceId:'w',workspaces:[{id:'w',name:'Project',path:'/workspace'}],sessions:[session]};let root;
  await act(async()=>{root=create(React.createElement(ChatOverview,{state,act:async(...args)=>calls.push(args),changeDraft:()=>{throw Error('Draft must remain unchanged')}}))});
- const text=content(root.toJSON());
- assert.doesNotMatch(text,/Chat coordination review|View workspace chats|Chat info/);
- assert.equal(calls.length,0);
+ await click(root,'Chat coordination review');assert.deepEqual(calls,[['view.update',{patch:{panel:'coordination'}}]]);
  assert.equal(state.view.draft,'private draft');assert.equal(state.selectedSessionId,'own');await act(async()=>root.unmount());
 });
 

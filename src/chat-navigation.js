@@ -138,6 +138,19 @@ export function chatAgentOptions(state,page){
   .sort((a,b)=>a.label.localeCompare(b.label,undefined,{sensitivity:'base'}))
   .map(entry=>({value:entry.label,id:entry.id,label:entry.label}));
 }
+// All chats keeps its filters in the Chats instance view, not the app view.
+// navRecentView wins; both All chats and the Canvas overview use these.
+export function searchView(snapshot){
+ return {...snapshot?.view,...snapshot?.sidebarNavigation?.recentView,...snapshot?.view?.navRecentView};
+}
+export function searchViewPatch(snapshot,patch){
+ const next={...snapshot?.sidebarNavigation?.recentView,...snapshot?.view?.navRecentView,...patch};
+ delete next.navAge;delete next.navShowAgentCreated;delete next.navHidePinned;
+ if(!Object.hasOwn(patch,'navChatPage'))delete next.navChatPage;
+ // The sidebar's workspace list keeps its agent choice at the top level.
+ return Object.hasOwn(patch,'navAgentFilter')&&snapshot?.view?.navAgentFilter!==undefined
+  ?{navAgentFilter:patch.navAgentFilter,navRecentView:next}:{navRecentView:next};
+}
 function orderedChats(state,workspace,mode='workspace',pinFirst=true){
  const workspaces=visibleWorkspaces(state),byId=new Map(workspaces.map(row=>[row.id,row])),byPath=new Map(workspaces.map(row=>[row.path,row]));
  const pinned=new Set(state.pinnedSessionIds||[]);

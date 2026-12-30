@@ -864,7 +864,8 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
  // Reset the local archive choice too: the view may already be 'active', or not updated yet.
  const clearFilters=extra=>{
   setIncludeArchived(false);
-  update({...extra,navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAgentFilter:''});
+  // Hosts reject unknown filter keys, so reset the agent only when one is set.
+  update({...extra,navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',...(agentFilter?{navAgentFilter:''}:{})});
  };
  const clear=()=>{
   clearFilters({navFilter:''});
@@ -1064,7 +1065,7 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>}
  </>;
 }
-const HOME_FILTERS={navArchive:'active',navCollection:null,navFilter:'',navStatusFilter:'all',navLocationFilter:'all',navAgentFilter:'',navSort:'activity'};
+const HOME_FILTERS={navArchive:'active',navCollection:null,navFilter:'',navStatusFilter:'all',navLocationFilter:'all',navSort:'activity'};
 function LegacyConversationList({host,workspaceHost}){
  const model=useNavigationController(host,'chats'),{state,act,view,workspace,history}=model;
  const workspaceModel=useNavigationController(workspaceHost||host,'workspaces'),workspaceState=workspaceModel.state,now=useActivityClock(),workspaceAct=workspaceHost?.dispatch||act;
