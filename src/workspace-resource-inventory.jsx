@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ManagedResources} from './workspace-managed-resources';
+import {registerUnsavedDraft} from './settings-drafts.jsx';
 const unwrap=value=>value?.result?.accepted!==undefined?value.result:value;
 function resourceReadReason(message,status){
  // The list producer can return filesystem and parser errors as message text.
@@ -59,7 +60,7 @@ function ResourceEditor({workspace,act,readOnly}){
  const [reading,setReading]=useState(false),readVisit=useRef(null);
  const discard=()=>{setAdding(false);setUpdating(null);setDraft({kind:'',resourceId:'',owner:'',note:''});setEvidence('')};
  const dirty=Object.values(draft).some(Boolean)||!!evidence;
- useEffect(()=>{if(!dirty)return;const prevent=event=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent)},[dirty]);
+ useEffect(()=>{if(!dirty)return;const unregister=registerUnsavedDraft(()=>true);const prevent=event=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>{unregister();window.removeEventListener('beforeunload',prevent)}},[dirty]);
  const run=async(action,args={})=>{const value=unwrap(await act(action,{workspaceId:workspace.id,...args}));if(!value||value.accepted===false)throw Error(value?.error||'Resource inventory unavailable.');return value.result};
  const refresh=async()=>{
   const visit={};readVisit.current=visit;setReading(true);setError('');

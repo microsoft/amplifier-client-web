@@ -3,6 +3,10 @@ import React,{createContext,useCallback,useContext,useEffect,useLayoutEffect,use
 const DraftContext=createContext(null);
 const mountedDraftOwners=new Set();
 export const hasUnsavedSettings=()=>[...mountedDraftOwners].some(read=>read());
+export function registerUnsavedDraft(read){
+ mountedDraftOwners.add(read);
+ return()=>{mountedDraftOwners.delete(read)};
+}
 const focusable='input,textarea,select,button,a[href],summary,[tabindex]';
 function usableFocus(node){
  if(!node?.isConnected||!node.focus||node.ownerDocument?.visibilityState==='hidden'
