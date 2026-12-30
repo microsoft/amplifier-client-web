@@ -389,7 +389,7 @@ test('Clearing then replacing Telegram bot token with an existing paired chat re
   }
 });
 
-test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly and cancels superseded pairStart', async t => {
+test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly and discards late pairStart without pairCancel', async t => {
   stubBrowser(t);
   let resolvePairStart;
   const calls = [];
@@ -456,11 +456,12 @@ test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly and canc
     assert.equal(findButton(root, 'Preparing link'), undefined);
     assert.ok(findButton(root, 'Connect in Telegram'));
 
-    // Late pairStart resolution must be ignored locally AND cancel the stranded server pairing session
+    // Late pairStart resolution must be ignored locally without sending pairCancel (token clear already invalidated server pairing)
     await act(async () => {
       resolvePairStart({
         accepted: true,
         result: {
+          active: true,
           deepLink: 'https://t.me/amp_bot?start=late',
           qrSvg: '<svg><rect/></svg>',
           botUsername: 'amp_bot',
@@ -469,10 +470,11 @@ test('Clearing Telegram bot token mid-pairStart resets pairBusy cleanly and canc
       await startPromise;
     });
     assert.equal(root.root.findAllByProps({ 'data-part': 'telegram-pairing-active' }).length, 0);
-    assert.deepEqual(calls.at(-1), {
-      action: 'notifications.telegram.pairCancel',
-      args: {},
-    });
+    assert.equal(
+      calls.filter(c => c.action === 'notifications.telegram.pairCancel').length,
+      0,
+      'Late pairStart superseded by token clear must not dispatch pairCancel'
+    );
   } finally {
     await act(async () => root.unmount());
   }
@@ -624,10 +626,11 @@ test('Replacing Telegram bot token invalidates active/in-flight pairing, clears 
       'Late pairStart from old token must not install an obsolete pairing link'
     );
     assert.doesNotMatch(treeText(root), /old_amp_bot\?start=obsolete/);
-    assert.deepEqual(calls.at(-1), {
-      action: 'notifications.telegram.pairCancel',
-      args: {},
-    });
+    assert.equal(
+      calls.filter(c => c.action === 'notifications.telegram.pairCancel').length,
+      0,
+      'Late pairStart superseded by token replacement must not dispatch pairCancel'
+    );
 
     // 3) Already-cancelled late pairStart ({ active: false, cancelled: true }) must NOT fire pairCancel
     const cancelCountBefore = calls.filter(
@@ -658,6 +661,149 @@ test('Replacing Telegram bot token invalidates active/in-flight pairing, clears 
       calls.filter(c => c.action === 'notifications.telegram.pairCancel').length,
       cancelCountBefore,
       'Already-cancelled pairStart result (active: false) must not dispatch pairCancel'
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test('Late active pairStart from before token replacement does not cancel or disturb a newer active pairing', async t => {
+  stubBrowser(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  let resolveOldPairStart;
+  let pairStartCount = 0;
+  const calls = [];
+  let root;
+
+  const actFn = async (action, args) => {
+    calls.push({ action, args });
+    if (action === 'notifications.telegram.pairStart') {
+      pairStartCount += 1;
+      if (pairStartCount === 1) {
+        return new Promise(resolve => {
+          resolveOldPairStart = resolve;
+        });
+      }
+      return {
+        accepted: true,
+        result: {
+          active: true,
+          deepLink: 'https://t.me/new_amp_bot?start=pairing-2',
+          qrSvg: '<svg><rect width="10" height="10"/></svg>',
+          botUsername: 'new_amp_bot',
+        },
+      };
+    }
+    return { accepted: true, result: {} };
+  };
+
+  const sendRequest = async () => ({
+    accepted: true,
+    botUsername: 'new_amp_bot',
+    notificationSettings: {
+      channels: {
+        telegram: {
+          enabled: false,
+          botTokenConfigured: true,
+          botUsername: 'new_amp_bot',
+          chatId: '',
+          ownerLabel: '',
+        },
+      },
+    },
+  });
+
+  await act(async () => {
+    root = create(
+      React.createElement(NotificationSettings, {
+        state: {
+          view: {},
+          notificationSettings: {
+            channels: {
+              telegram: {
+                enabled: false,
+                botTokenConfigured: true,
+                botUsername: 'old_amp_bot',
+              },
+            },
+          },
+        },
+        act: actFn,
+        sendRequest,
+      })
+    );
+  });
+
+  try {
+    // 1) Start pairStart #1 and keep its promise pending
+    let oldStartPromise;
+    await act(async () => {
+      oldStartPromise = findButton(root, 'Connect in Telegram').props.onClick();
+    });
+    assert.ok(findButton(root, 'Preparing link'), 'pairBusy is active while pairStart #1 is in flight');
+
+    // 2) Replace the bot token while pairStart #1 is still in flight
+    await act(async () => {
+      findButton(root, 'Replace').props.onClick();
+    });
+    await act(async () => {
+      root.root
+        .findByProps({ id: 'notify-telegram-token' })
+        .props.onChange({ target: { value: '123456789:AAH_replacement_token_new_bot' } });
+    });
+    await act(async () => {
+      await findButton(root, 'Save token').props.onClick();
+    });
+
+    // 3) Start replacement pairStart #2 (resolves active immediately)
+    await act(async () => {
+      await findButton(root, 'Connect in Telegram').props.onClick();
+    });
+    assert.equal(pairStartCount, 2);
+    assert.ok(root.root.findByProps({ 'data-part': 'telegram-pairing-active' }));
+    assert.ok(
+      root.root
+        .findAllByType('a')
+        .some(a => a.props.href === 'https://t.me/new_amp_bot?start=pairing-2'),
+      'Pairing #2 deep link must be active in UI'
+    );
+
+    // 4) Resolve the stale pairStart #1 with active: true after pairing #2 is already active
+    await act(async () => {
+      resolveOldPairStart({
+        accepted: true,
+        result: {
+          active: true,
+          deepLink: 'https://t.me/old_amp_bot?start=pairing-1-stale',
+          qrSvg: '<svg><circle r="5"/></svg>',
+          botUsername: 'old_amp_bot',
+        },
+      });
+      await oldStartPromise;
+    });
+
+    // Must dispatch ZERO pairCancel calls AND keep pairing #2 active and intact
+    assert.equal(
+      calls.filter(c => c.action === 'notifications.telegram.pairCancel').length,
+      0,
+      'Late active pairStart #1 must NEVER dispatch pairCancel and kill pairing #2'
+    );
+    assert.equal(
+      root.root.findAllByProps({ 'data-part': 'telegram-pairing-active' }).length,
+      1,
+      'UI must keep pairing #2 active'
+    );
+    assert.ok(
+      root.root
+        .findAllByType('a')
+        .some(a => a.props.href === 'https://t.me/new_amp_bot?start=pairing-2'),
+      'UI must retain pairing #2 deep link intact'
+    );
+    assert.doesNotMatch(
+      treeText(root),
+      /old_amp_bot\?start=pairing-1-stale/,
+      'Stale pairing #1 link must never overwrite pairing #2'
     );
   } finally {
     await act(async () => root.unmount());

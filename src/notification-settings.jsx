@@ -365,7 +365,6 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
-      pairGenRef.current += 1;
       clearPairPollTimer();
       if (pairSessionRef.current) {
         pairSessionRef.current = null;
@@ -827,7 +826,12 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     try {
       const response = await act('notifications.telegram.pairStart', {});
       if (unmountedRef.current || gen !== pairGenRef.current) {
-        if (response?.accepted && response.result?.active !== false) {
+        if (
+          unmountedRef.current &&
+          gen === pairGenRef.current &&
+          response?.accepted &&
+          response.result?.active !== false
+        ) {
           cancelPairingBestEffort();
         }
         return;
