@@ -19,6 +19,7 @@ const PENDING_INTERACTION_SELECTOR = [
  '[data-part="questions"][data-pending]',
  '[data-part="approvals"][data-pending]',
  '[data-private-secret-card]',
+ '[data-part="conversation-trouble"]',
 ].join(',');
 
 function inClosedDetails(el) {
@@ -108,9 +109,9 @@ function isBefore(a, b) {
 }
 
 // Restricts plain Tab / Shift+Tab inside a scrollable transcript pane to
-// controls currently visible in the viewport (plus any pending interactive
-// question/approval/secret cards, which must remain keyboard-reachable even on
-// narrow viewports).
+// controls currently visible in the viewport (plus pending interactive
+// question/approval/secret cards and active conversation-trouble notices,
+// which must remain keyboard-reachable even when overflowing on narrow viewports).
 export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
  if (!event || event.defaultPrevented || event.key !== 'Tab') return false;
  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return false;

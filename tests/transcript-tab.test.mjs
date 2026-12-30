@@ -40,6 +40,7 @@ function makeEnv({items, paneRect = {top: 100, bottom: 400, left: 0, right: 600,
    closest: sel => {
     if (spec.hidden && sel.includes('[hidden]')) return {};
     if (spec.pending && sel.includes('[data-part="questions"][data-pending]')) return {};
+    if (spec.trouble && sel.includes('[data-part="conversation-trouble"]')) return {};
     if (spec.form && sel === 'form') return spec.form;
     if (spec.tableScroll && sel === '.a-table-scroll') return {getBoundingClientRect: () => spec.tableScroll};
     return null;
@@ -276,4 +277,38 @@ test('defers to native Tab within the same inline form even when the next button
  const ev2 = env.keyEvent({shiftKey: false});
  assert.equal(handleTranscriptTab(ev2, env.pane, env.doc), false);
  assert.equal(ev2.defaultPrevented, false);
+});
+
+test('preserves Tab and Shift+Tab inside an overflowing conversation-trouble notice', () => {
+ const env = makeEnv({
+  paneRect: {top: 100, bottom: 500, left: 0, right: 320, height: 400, width: 320},
+  scrollHeight: 1600,
+  clientHeight: 400,
+  items: [
+   {id: 'old-msg', inPane: true, rect: {top: -300, bottom: -270, left: 10, right: 100, height: 30, width: 90}},
+   {id: 'trouble-summary', inPane: true, trouble: true, tagName: 'SUMMARY', rect: {top: 430, bottom: 474, left: 20, right: 200, height: 44, width: 180}},
+   {id: 'trouble-tech', inPane: true, trouble: true, rect: {top: 520, bottom: 564, left: 20, right: 180, height: 44, width: 160}},
+   {id: 'trouble-report', inPane: true, trouble: true, rect: {top: 572, bottom: 616, left: 20, right: 180, height: 44, width: 160}},
+   {id: 'trouble-dismiss', inPane: true, trouble: true, rect: {top: 270, bottom: 314, left: 256, right: 300, height: 44, width: 44}},
+   {id: 'composer', inPane: false, tagName: 'DIV', isContentEditable: true, tabIndex: -1, rect: {top: 520, bottom: 580, left: 10, right: 310, height: 60, width: 300}},
+  ],
+  activeId: 'trouble-summary',
+ });
+
+ // Forward Tab from Details & reporting summary yields to native Tab so the notice scrolls to Technical details
+ const fwd1 = env.keyEvent({shiftKey: false});
+ assert.equal(handleTranscriptTab(fwd1, env.pane, env.doc), false);
+ assert.equal(fwd1.defaultPrevented, false);
+
+ // Forward Tab from Technical details yields to native Tab for Report a problem
+ env.doc.activeElement = env.byId.get('trouble-tech');
+ const fwd2 = env.keyEvent({shiftKey: false});
+ assert.equal(handleTranscriptTab(fwd2, env.pane, env.doc), false);
+ assert.equal(fwd2.defaultPrevented, false);
+
+ // Reverse Shift+Tab from Dismiss yields to native Shift+Tab for Report a problem
+ env.doc.activeElement = env.byId.get('trouble-dismiss');
+ const rev = env.keyEvent({shiftKey: true});
+ assert.equal(handleTranscriptTab(rev, env.pane, env.doc), false);
+ assert.equal(rev.defaultPrevented, false);
 });
