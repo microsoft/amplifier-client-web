@@ -158,28 +158,53 @@ test('Cmd+1..9 on Mac and Ctrl+1..9 on Windows/Linux reveal after 400ms, switch 
    assert.deepEqual(kbds.map(k=>k.children[0]),['1','2','3']);
    assert.ok(kbds.every(k=>k.props['aria-hidden']==='true'));
 
-   // Pressing Digit3 activates the 3rd row (duplicate of chat-pinned) and dismisses badges.
+   // Pressing Digit3 activates the 3rd row (duplicate of chat-pinned) and keeps badges visible while held.
    const press3=env.keyEvent({key:'3',code:'Digit3',[mod]:true});
    await act(async()=>{env.emitWin('keydown',press3)});
    assert.equal(press3._state.prevented,true);
    assert.equal(press3._state.stopped,true);
    assert.deepEqual(env.rowElements[2]._clicks,['chat-pinned']);
-   assert.equal(root.root.findAllByType('kbd').length,0);
+   assert.deepEqual(root.root.findAllByType('kbd').map(k=>k.children[0]),['1','2','3']);
 
-   // Repeat Digit3 while held still prevents default/propagation without double-clicking.
+   // Repeat Digit3 while held still prevents default/propagation without double-clicking or dismissing badges.
    const repeat3=env.keyEvent({key:'3',code:'Digit3',[mod]:true,repeat:true});
    await act(async()=>{env.emitWin('keydown',repeat3)});
    assert.equal(repeat3._state.prevented,true);
    assert.equal(repeat3._state.stopped,true);
    assert.equal(env.rowElements[2]._clicks.length,1);
-   await act(async()=>{env.emitWin('keyup',env.keyEvent({key}))});
+   assert.equal(root.root.findAllByType('kbd').length,3);
 
-   // Immediate switch works before 400ms reveal fires.
+   // Tapping another digit while still holding primary switches again without re-pressing primary.
+   const press1=env.keyEvent({key:'1',code:'Digit1',[mod]:true});
+   await act(async()=>{env.emitWin('keydown',press1)});
+   assert.deepEqual(env.rowElements[0]._clicks,['chat-pinned']);
+   assert.deepEqual(root.root.findAllByType('kbd').map(k=>k.children[0]),['1','2','3']);
+
+   // Releasing primary finally hides badges.
+   await act(async()=>{env.emitWin('keyup',env.keyEvent({key}))});
+   assert.equal(root.root.findAllByType('kbd').length,0);
+
+   // Immediate switch works before 400ms reveal fires, and releasing quickly never flashes badges.
    await act(async()=>{env.emitWin('keydown',env.keyEvent({key,[mod]:true}))});
    const press2=env.keyEvent({key:'2',code:'Digit2',[mod]:true});
    await act(async()=>{env.emitWin('keydown',press2)});
    assert.deepEqual(env.rowElements[1]._clicks,['chat-second']);
+   assert.equal(root.root.findAllByType('kbd').length,0);
    await act(async()=>{env.emitWin('keyup',env.keyEvent({key}))});
+   await act(async()=>{t.mock.timers.tick(500)});
+   assert.equal(root.root.findAllByType('kbd').length,0);
+
+   // Immediate switch followed by continuing to hold primary reveals numbers at 400ms for further taps.
+   await act(async()=>{env.emitWin('keydown',env.keyEvent({key,[mod]:true}))});
+   await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'2',code:'Digit2',[mod]:true}))});
+   assert.equal(env.rowElements[1]._clicks.length,2);
+   await act(async()=>{t.mock.timers.tick(400)});
+   assert.deepEqual(root.root.findAllByType('kbd').map(k=>k.children[0]),['1','2','3']);
+   await act(async()=>{env.emitWin('keydown',env.keyEvent({key:'1',code:'Digit1',[mod]:true}))});
+   assert.equal(env.rowElements[0]._clicks.length,2);
+   assert.equal(root.root.findAllByType('kbd').length,3);
+   await act(async()=>{env.emitWin('keyup',env.keyEvent({key}))});
+   assert.equal(root.root.findAllByType('kbd').length,0);
 
    // Digit0 is left completely untouched (reserved for zoom reset) and disarms reveal.
    await act(async()=>{env.emitWin('keydown',env.keyEvent({key,[mod]:true}))});
