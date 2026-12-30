@@ -1,14 +1,80 @@
 // Keep saved rows and their identities intact. Group only activity with an
 // explicit origin. A peer transport alone does not identify its sender.
+const isPlainObject=value=>Boolean(value&&typeof value==='object'&&!Array.isArray(value));
+const nonPeerOrigins=new Set(['ui','voice','human','user']);
+const nonPeerChannels=new Set(['chat','call','voice']);
+const hasNonPeerOrigin=message=>(
+ (typeof message?.inputOrigin==='string'&&nonPeerOrigins.has(message.inputOrigin.trim().toLowerCase()))
+ ||(typeof message?.via==='string'&&nonPeerChannels.has(message.via.trim().toLowerCase()))
+);
+
 export function isPeerMessage(message){
- return message?.role==='user'&&(message.inputOrigin==='peer'||message.via==='peer');
+ if(message?.role!=='user')return false;
+ if(hasNonPeerOrigin(message))return false;
+ return message.inputOrigin==='peer'
+  ||message.via==='peer'
+  ||isPlainObject(message.attribution?.peer);
+}
+
+function verifiedPeerPresentation(message){
+ return isPeerMessage(message)&&isPlainObject(message?.peerPresentation)?message.peerPresentation:null;
+}
+
+export function peerKind(message){
+ if(!isPeerMessage(message))return null;
+ const presentation=verifiedPeerPresentation(message);
+ const kind=presentation?.kind||message?.attribution?.kind;
+ if(kind==='system'||kind==='agent'||kind==='chat')return kind;
+ if(message?.attribution?.caption==='Amplifier update')return 'system';
+ if(isPlainObject(message?.attribution?.peer)||message?.attribution?.caption==='Sent by Amplifier from another chat')return 'agent';
+ if(message?.attribution?.caption==='From another chat')return 'chat';
+ return null;
+}
+
+export function peerSenderTitle(message){
+ const presentation=verifiedPeerPresentation(message);
+ return typeof presentation?.senderTitle==='string'&&presentation.senderTitle.trim()?presentation.senderTitle.trim():null;
+}
+
+export function peerMessageBody(message){
+ const presentation=verifiedPeerPresentation(message);
+ if(typeof presentation?.body==='string')return presentation.body;
+ return message?.text||'';
+}
+
+export function peerPassageQuoteAllowed(message){
+ if(!isPeerMessage(message))return true;
+ return peerMessageBody(message)===(message?.text??'');
+}
+
+export function peerMessageDetails(message){
+ const presentation=verifiedPeerPresentation(message);
+ if(!presentation)return null;
+ const preamble=typeof presentation.preamble==='string'&&presentation.preamble.trim()?presentation.preamble.trim():null;
+ const footer=typeof presentation.footer==='string'&&presentation.footer.trim()?presentation.footer.trim():null;
+ const outcome=typeof presentation.outcome==='string'&&presentation.outcome.trim()?presentation.outcome.trim():null;
+ const qualified=typeof presentation.qualified==='boolean'?presentation.qualified:null;
+ const envelope=isPlainObject(presentation.envelope)?presentation.envelope:null;
+ if(!preamble&&!footer&&!envelope)return null;
+ return {preamble,footer,outcome,qualified,envelope};
+}
+
+export function peerMessageTitle(message,attribution){
+ const peer=isPeerMessage(message)&&isPlainObject(message?.attribution?.peer)?message.attribution.peer:null;
+ if(peer?.available)return 'Message from '+peer.title;
+ const kind=peerKind(message);
+ const senderTitle=peerSenderTitle(message);
+ if(kind==='system')return senderTitle?'Coordination notice from '+senderTitle:'Coordination notice';
+ if(senderTitle&&(kind==='agent'||kind==='chat'))return 'Message from '+senderTitle;
+ return attribution||'Chat update';
 }
 
 export function peerSummary(rows){
  let messages=0,notices=0;
  for(const {message} of rows){
-  if(message.attribution?.kind==='system')notices++;
-  else if(message.attribution?.peer||['agent','chat'].includes(message.attribution?.kind))messages++;
+  const kind=peerKind(message);
+  if(kind==='system')notices++;
+  else if(message.attribution?.peer||kind==='agent'||kind==='chat')messages++;
  }
  const unknown=rows.length-messages-notices;
  return [messages&&`${messages} ${messages===1?'message from another chat':'messages from other chats'}`,

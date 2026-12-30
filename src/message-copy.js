@@ -1,3 +1,5 @@
+import {isPeerMessage,peerMessageBody} from './peer-groups.js';
+
 // Browser navigation carries only visible catalog pages. Copy is still allowed
 // for an explicitly addressed message without switching the shared selection.
 export async function messageTextForCopy(state,effect,request){
@@ -8,6 +10,6 @@ export async function messageTextForCopy(state,effect,request){
   message=find(scoped.state||scoped);
  }
  if(!message)throw Error('Message no longer available');
- const text=message.text||'';
+ const text=isPeerMessage(message)?peerMessageBody(message):(message.text||'');
  return effect.chatReferenceText?`${text}\n\n${effect.chatReferenceText}`:text;
 }

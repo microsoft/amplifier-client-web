@@ -6,6 +6,7 @@ import {Markdown} from './markdown';
 import {clientId,request} from './api';
 import {createReactionController,reactionControllers} from './message-reactions';
 import {selectedQuote} from './message-quote-selection.js';
+import {peerPassageQuoteAllowed} from './peer-groups.js';
 import './message-interactions.css';
 
 const reactions=[['👍','Thumbs up'],['❤️','Heart'],['😂','Laugh'],['🎉','Celebrate'],['😮','Surprised'],['😢','Sad'],['👎','Thumbs down'],['✅','Check']];
@@ -38,13 +39,18 @@ export function ReplyPreview({quote,sessionId,dispatch}){
  return <div className="a-reply-preview" aria-label="Quoted reply"><div><strong>Replying to {author(quote)}</strong><p>{quote.excerpt}{quote.truncated?'…':''}</p></div><button type="button" className="a-icon" aria-label="Remove quoted reply" data-action="message.replyClear" onClick={async()=>{setError('');try{await dispatch('message.replyClear',{sessionId,expectedReplyId:quote.id})}catch(e){setError(e.message)}}}><X/></button>{error&&<small role="alert">{error}</small>}</div>;
 }
 
-export function MessageInteractions({message,sessionId,dispatch}){
+export function MessageInteractions({message,sessionId,dispatch,allowPassageQuote=true}){
  const [open,setOpen]=useState(false),[below,setBelow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const passageQuoteEnabled=allowPassageQuote&&peerPassageQuoteAllowed(message);
  const owner=JSON.stringify([sessionId,message.id]),current=useRef(owner),controller=useRef(null),[,refresh]=useState(0);current.current=owner;
  const anchor=useRef(null),selectionTool=useRef(null),[selected,setSelected]=useState(null);
  const reactionTrigger=useRef(null);
  const selectedRef=useRef(null),activeSelection=useRef(null),dismissedSelection=useRef(null);selectedRef.current=selected;
  useEffect(()=>{
+  if(!passageQuoteEnabled){
+   activeSelection.current=null;dismissedSelection.current=null;setSelected(null);
+   return;
+  }
   if(typeof document==='undefined')return;
   const update=event=>{
    let selection=window.getSelection();const article=anchor.current?.closest('[data-message-id]');
@@ -70,7 +76,7 @@ export function MessageInteractions({message,sessionId,dispatch}){
   const reselect=event=>{if(anchor.current?.closest('[data-message-id]')?.querySelector('.a-detail-text')?.contains(event.target)){activeSelection.current=null;dismissedSelection.current=null;}};
   document.addEventListener('selectionchange',update);document.addEventListener('keydown',dismiss);document.addEventListener('pointerdown',reselect,true);window.addEventListener('scroll',update,true);window.addEventListener('resize',update);
   return()=>{document.removeEventListener('selectionchange',update);document.removeEventListener('keydown',dismiss);document.removeEventListener('pointerdown',reselect,true);window.removeEventListener('scroll',update,true);window.removeEventListener('resize',update);};
- },[owner,message.text]);
+ },[owner,message.text,passageQuoteEnabled]);
  if(controller.current?.owner!==owner){
   const key='amplifier.reactions.v1:'+owner;
   let restored=[];try{restored=JSON.parse(viewStorage.getItem(key)||'[]').filter(row=>typeof row.id==='string'&&typeof row.clientId==='string'&&reactions.some(([emoji])=>emoji===row.emoji)&&typeof row.present==='boolean'&&typeof row.desired==='boolean').slice(0,8)}catch{}
@@ -101,10 +107,11 @@ export function MessageInteractions({message,sessionId,dispatch}){
   try{await dispatch(name,{sessionId,messageId:message.id,...args},name==='message.reply'?{quoteSource:message.text}:{});}
   catch(e){if(current.current===owner)setError(e.message)}finally{if(current.current===owner)setBusy(false)}
  }
- const addPassage=(source,selection)=>{if(current.current!==owner)return Promise.reject(Error('Conversation changed; select the passage again.'));return dispatch('message.reply',{sessionId,messageId:message.id,selection},{quoteSource:source});};
+ const addPassage=(source,selection)=>{if(!passageQuoteEnabled)return Promise.reject(Error('Passage quoting is unavailable for this message.'));if(current.current!==owner)return Promise.reject(Error('Conversation changed; select the passage again.'));return dispatch('message.reply',{sessionId,messageId:message.id,selection},{quoteSource:source});};
  const quoteSelected=async()=>{
   const captured=selected;
   try{
+   if(!passageQuoteEnabled)throw Error('Passage quoting is unavailable for this message.');
    if(captured.error)throw Error(captured.error+' Nothing was added.');
    const range=captured.range,article=anchor.current?.closest('[data-message-id]');
    const fresh=selectedQuote(article,{isCollapsed:range.collapsed,rangeCount:1,getRangeAt:()=>range});
@@ -118,7 +125,7 @@ export function MessageInteractions({message,sessionId,dispatch}){
   }catch(error){setError(error.message);}
  };
  return <><button ref={anchor} type="button" className="a-icon" aria-label="Reply to message" title="Quote whole message" data-action="message.reply" disabled={busy} onMouseDown={event=>{if(event.button===0)event.preventDefault();}} onClick={()=>action('message.reply',{})}><Reply/></button>
- {selected&&createPortal(<div ref={selectionTool} className="a-quote-selection" style={{left:selected.left,top:selected.top}} onMouseDown={event=>event.preventDefault()}>
+ {passageQuoteEnabled&&selected&&createPortal(<div ref={selectionTool} className="a-quote-selection" style={{left:selected.left,top:selected.top}} onMouseDown={event=>event.preventDefault()}>
   {selected.error?<span className="a-quote-selection-error" role="status">{selected.error} Nothing was added.</span>:
    <button type="button" disabled={busy} title="Add this exact passage without leaving your place" onClick={quoteSelected}>Quote selection</button>}
  </div>,anchor.current?.closest('#amp-one')||document.body)}
