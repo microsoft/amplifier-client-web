@@ -44,6 +44,7 @@ export function createSendScrollPreference({storage=()=>globalThis.localStorage,
    listeners.add(listener);
    return()=>{listeners.delete(listener);if(!listeners.size)eventTarget?.removeEventListener('storage',changed)};
   },
+  refresh(){snapshot=undefined;emit()},
   set(value){
    if(value!=='pin'&&value!=='follow')return;
    let error='';

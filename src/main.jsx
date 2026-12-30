@@ -24,10 +24,11 @@ import {UpdateActionContext,useUpdateAction} from './update-restart.jsx';
 import {createActionCatalogReader} from './action-catalog.js';
 import {suggestionScope,suggestionOutboxPending,chatHelpersSupported,suggestionSettingsState,hasInlineQuotes} from './transcript-suggestion.js';
 import {clearChatHelpers} from './chat-helpers-settings.jsx';
-import {ComposerReturnHelp} from './composer-return-preference.jsx';
+import {ComposerReturnHelp,returnKeyPreference} from './composer-return-preference.jsx';
 import {automaticReturnMode} from './composer-return.js';
-import {useSendScrollPreference} from './chat-reading-preference.jsx';
-import {LayoutSettings,useLayoutPreference,useChatColumn} from './chat-layout-preference.jsx';
+import {sendScrollPreference as sendScrollPreferenceStore,useSendScrollPreference} from './chat-reading-preference.jsx';
+import {LayoutSettings,layoutPreferenceStore,useLayoutPreference,useChatColumn} from './chat-layout-preference.jsx';
+import {createClientPreferencesBridge} from './client-preferences-bridge.js';
 import {createLayoutStarts,applyStartingLayout,layoutCommand} from './chat-layout-start.js';
 import {sidebarPreferences} from './sidebar-preferences.js';
 import {transcriptVisible} from './chat-reading.js';
@@ -190,7 +191,7 @@ function App(){
  const deliveryAuthentication=useRef(0);
  const setupRequest=useRef(null);
  const agentOperation=useRef({});
- useEffect(()=>onAuthenticationChange(scope=>{setAuthenticationRequired(scope===null);suggestionFence.current?.reset();clearChatHelpers();actionCatalog.clear();deliveryAuthentication.current++;layoutStarts.current?.invalidate();setupRequest.current=null;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();setBootAttempt(value=>value+1)}),[]);
+ useEffect(()=>onAuthenticationChange(scope=>{setAuthenticationRequired(scope===null);suggestionFence.current?.reset();clearChatHelpers();actionCatalog.clear();deliveryAuthentication.current++;layoutStarts.current?.invalidate();setupRequest.current=null;destinationHistory.current.invalidate(scope);clearAppearanceCatalogs();clientPreferencesBridge.current?.disconnect();setBootAttempt(value=>value+1)}),[]);
  const [state,setState]=useState(null),[hostCatalog,setHostCatalog]=useState(null),[error,setError]=useState(''),[authenticationRequired,setAuthenticationRequired]=useState(false),[connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[bootAttempt,setBootAttempt]=useState(0),[draft,setDraft]=useState(''),[workerDraft,setWorkerDraft]=useState(''),[agentAction,setAgentAction]=useState('view.update'),[agentArgs,setAgentArgs]=useState('{"patch":{"mode":"chat"}}'),[voice,setVoice]=useState({status:'idle'}),[uploading,setUploading]=useState(false);
  const [appearancePreferenceStatus,setAppearancePreferenceStatus]=useState({status:'idle'});
  const [sidebarRestoreNotice,setSidebarRestoreNotice]=useState('');
@@ -616,7 +617,7 @@ function App(){
      // Exact annotation, preview, delivery and handoff receipts settle locally,
      // even when newer than the stream. Ordinary creation and navigation still
      // wait for their authoritative state.
-    else if(!action.startsWith('session.suggestion.')&&!['providers.chatHelpers','providers.configureChatHelpers','message.reaction','peer.preview','context.inspect','conversation.delivery','session.handoff.read','session.handoff.confirm','session.handoff.cancel'].includes(action))await awaitState(result);
+    else if(!action.startsWith('session.suggestion.')&&!['providers.chatHelpers','providers.configureChatHelpers','message.reaction','peer.preview','context.inspect','conversation.delivery','session.handoff.read','session.handoff.confirm','session.handoff.cancel','client.preferences.report'].includes(action))await awaitState(result);
     }catch(error){
      // An accepted reset is not a refusal when only its following read fails.
      // Keep the exact receipt; the Canvas owner offers a read, never a replay.
@@ -653,7 +654,7 @@ function App(){
   const after=permissionHistory?canvasVisibilityQueue.current:(catalogRead&&!choiceRead||appearanceRead)?commandQueue.current:null;
   // A read-only Canvas reveal must not hold a pending card's guarded read or
   // decision. Keep those individual calls ordered, independent of Canvas work.
-  const queue=capabilityCard?capabilityCardQueue:usesNavigationQueue(action,args)?navigationQueue:action==='call.mute'?voiceControlQueue:action==='conversation.delivery'||localVoiceControl||action.startsWith('coordination.')||meta.presentation||defaultsRead||choiceRead||planRead||feedbackReadiness||appearanceRead?{current:Promise.resolve()}:action==='canvas.visibility'?canvasVisibilityQueue:exactReview?reviewQueue:['conversation.send','message.edit','question.answer'].includes(action)?sendQueue:catalogRead?providerReadQueue:commandQueue;
+  const queue=capabilityCard?capabilityCardQueue:usesNavigationQueue(action,args)?navigationQueue:action==='call.mute'?voiceControlQueue:action==='conversation.delivery'||action==='client.preferences.report'||localVoiceControl||action.startsWith('coordination.')||meta.presentation||defaultsRead||choiceRead||planRead||feedbackReadiness||appearanceRead?{current:Promise.resolve()}:action==='canvas.visibility'?canvasVisibilityQueue:exactReview?reviewQueue:['conversation.send','message.edit','question.answer'].includes(action)?sendQueue:catalogRead?providerReadQueue:commandQueue;
   const queuedAt=performance.now();
   const timedExecute=()=>{const startedAt=performance.now();return Promise.resolve().then(execute).finally(()=>recordActionTiming(action,queuedAt,startedAt))};
   const promise=enqueueSettings.current(queue,timedExecute,settingsDraftKey(action,args,meta),after).then(result=>{
@@ -703,6 +704,13 @@ function App(){
  const appearancePreferenceClient=useRef(null);
  if(!appearancePreferenceClient.current)appearancePreferenceClient.current=createAppearancePreferenceClient({dispatch,onStatus:setAppearancePreferenceStatus});
  else appearancePreferenceClient.current.setDispatch(dispatch);
+ const clientPreferencesBridge=useRef(null);
+ if(!clientPreferencesBridge.current)clientPreferencesBridge.current=createClientPreferencesBridge({
+  clientId,
+  dispatch,
+  stores:[returnKeyPreference,sendScrollPreferenceStore,layoutPreferenceStore],
+ });
+ else clientPreferencesBridge.current.setDispatch(dispatch);
  const readAppearanceSnapshot=useCallback(async()=>{
   const owner=appearancePreferenceClient.current.getSnapshot();
   const receipt=await dispatch('appearance.preferences.read',{});
@@ -956,6 +964,12 @@ function App(){
   void appearancePreferenceClient.current.observe(appearance,{connected:connected&&appearance.availability==='connected'})
    .catch(error=>setAppearancePreferenceStatus({status:'failed',error:error.message}));
  },[state?.appearance,connected]);
+ useEffect(()=>{
+  const prefs=state?.clientPreferences;
+  if(!connected||!prefs||typeof prefs!=='object'||prefs.clientId!==clientId){clientPreferencesBridge.current.disconnect();return}
+  void clientPreferencesBridge.current.observe(prefs,{connected:true}).catch(()=>{});
+ },[state?.clientPreferences,connected]);
+ useEffect(()=>()=>clientPreferencesBridge.current?.disconnect(),[]);
  useEffect(()=>{
   const refresh=()=>{
    if(!hasAppearanceIdentity(latest.current?.appearance)||latest.current.appearance.availability==='failed')return;

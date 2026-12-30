@@ -1,7 +1,8 @@
 import React,{useId,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {chatColumnWidth,createLayoutPreference,validLayoutNumber} from './chat-layout.js';
 
-const preference=createLayoutPreference();
+export const layoutPreferenceStore=createLayoutPreference();
+const preference=layoutPreferenceStore;
 export const useLayoutPreference=()=>useSyncExternalStore(preference.subscribe,preference.getSnapshot,preference.getSnapshot);
 function WidthNumber({id,label,value,min,max,onChange}){
  const [draft,setDraft]=useState(String(value)),invalid=!draft.trim()||!validLayoutNumber(Number(draft),min,max);
