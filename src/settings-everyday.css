@@ -231,8 +231,36 @@
 #amp-one .a-connection-preference>div{flex:none}
 #amp-one .a-connection-preference label{margin-top:0}
 #amp-one .a-connection-preference>select{width:100%;min-width:0;max-width:100%;margin-top:0}
+#amp-one .a-new-chat-default{border:1px solid var(--a-line);border-radius:12px;padding:16px 18px;margin:16px 0 20px;background:var(--a-surface);color:var(--a-ink)}
+#amp-one .a-new-chat-default-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+#amp-one .a-new-chat-default-copy{min-width:0;flex:1}
+#amp-one .a-new-chat-default-title-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 6px}
+#amp-one .a-new-chat-default-title{margin:0;font-size:15px;font-weight:600;color:var(--a-ink);line-height:1.35}
+#amp-one .a-new-chat-default-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;border:1px solid var(--a-line);background:var(--a-bg);color:var(--a-muted);font-size:var(--a-text-xs,12px);font-weight:500;line-height:1.35}
+#amp-one .a-new-chat-default[data-source="workspace"] .a-new-chat-default-badge,#amp-one .a-new-chat-default[data-source="app"] .a-new-chat-default-badge{color:var(--a-ink)}
+#amp-one .a-new-chat-default-summary{margin:0 0 6px;font-size:var(--a-text-base,14px);line-height:1.45;color:var(--a-ink);overflow-wrap:anywhere}
+#amp-one .a-new-chat-default-summary strong{font-weight:600;color:var(--a-ink)}
+#amp-one .a-new-chat-default-sep{color:var(--a-muted)}
+#amp-one .a-new-chat-default-caption{margin:0}
+#amp-one .a-new-chat-default-scopes{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:var(--a-text-xs,12px);color:var(--a-muted);overflow-wrap:anywhere}
+#amp-one .a-new-chat-default-actions{flex-shrink:0}
+#amp-one .a-new-chat-default-actions button{min-height:40px;white-space:nowrap}
+#amp-one .a-new-chat-default-diagnostic{margin-top:12px;padding:12px 14px;border:1px solid var(--a-danger);border-radius:10px;background:var(--a-bg);display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#amp-one .a-new-chat-default-diagnostic-copy{min-width:0;flex:1}
+#amp-one .a-new-chat-default-diagnostic-copy strong{display:block;color:var(--a-danger);font-size:var(--a-text-sm,13px);margin-bottom:4px}
+#amp-one .a-new-chat-default-diagnostic-copy p{margin:0;color:var(--a-ink);font-size:var(--a-text-sm,13px);overflow-wrap:anywhere}
+#amp-one .a-new-chat-default-diagnostic-actions{flex-shrink:0}
+#amp-one .a-new-chat-default-diagnostic-actions button{min-height:38px;white-space:nowrap}
+#amp-one .a-new-chat-default-error{margin:10px 0 0;color:var(--a-danger);font-size:var(--a-text-sm,13px)}
+#amp-one .a-new-chat-default-notice{margin:10px 0 0;color:var(--a-ink);font-size:var(--a-text-sm,13px)}
+#amp-one .a-new-chat-default-editor{margin-top:14px;padding-top:14px;border-top:1px solid var(--a-line);display:grid;gap:14px;min-width:0}
+#amp-one .a-new-chat-default-field{display:grid;gap:6px;min-width:0}
+#amp-one .a-new-chat-default-field>label{margin:0;font-weight:500;color:var(--a-ink)}
+#amp-one .a-new-chat-default-field>select,#amp-one .a-new-chat-default-field>input{width:100%;min-width:0;max-width:100%;margin:0}
+#amp-one .a-new-chat-default-editor-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#amp-one .a-new-chat-default-editor-actions button{min-height:40px}
 #amp-one .a-connection-secondary-actions button{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-@media(max-width:600px){#amp-one .a-connection-capability{align-items:flex-start;flex-direction:column;gap:10px}}
+@media(max-width:600px){#amp-one .a-connection-capability{align-items:flex-start;flex-direction:column;gap:10px}#amp-one .a-new-chat-default{padding:14px}#amp-one .a-new-chat-default-head,#amp-one .a-new-chat-default-diagnostic{flex-direction:column;align-items:stretch;gap:12px}#amp-one .a-new-chat-default-actions button,#amp-one .a-new-chat-default-diagnostic-actions button,#amp-one .a-new-chat-default-editor-actions button{width:100%}}
 
 /* Voice: one connection boundary and lightweight secondary disclosures. */
 #amp-one .a-voice-settings .a-everyday-disclosure{border:0;border-top:1px solid var(--a-line);border-radius:0;padding:0;margin:20px 0}

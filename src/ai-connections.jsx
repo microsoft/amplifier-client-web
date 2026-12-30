@@ -13,7 +13,7 @@ import {ModelSelect,ModelOriginNotice} from './model-select';
 import {modelCatalogFor,requestEfforts,familyTrackOptions,formatModelChoice} from './model-catalog.js';
 import {modelOptions,providerFields} from './setup-data';
 import {ConfigurationDiagnostics} from './registry';
-import {AIConnectionDetail,ConnectionPreference} from './ai-connection-detail';
+import {AIConnectionDetail,ConnectionPreference,NewChatDefaultCard} from './ai-connection-detail';
 import {providerOptions} from './provider-options';
 import {aiServices,aiService,matchingSetupOperation,setupPending,keyFieldAutoComplete} from './ai-connections-data';
 import {request as apiRequest} from './api';
@@ -184,6 +184,18 @@ export function AIConnections({state,session,act,navigate,onReturnToChat,readCom
  return <section data-part="ai-connections" className="a-ai-form">
   {step==='list'?<>
    <p className="a-everyday-intro">Connect the AI services Amplifier can use for your work.</p>
+   <NewChatDefaultCard
+    idPrefix={configId('new-chat-default')}
+    state={state}
+    session={session}
+    providers={providers}
+    labels={labels}
+    busy={busy}
+    act={act}
+    onSetDefault={args=>act('newChat.default.set',args)}
+    onClearDefault={args=>act('newChat.default.set',args)}
+    onRefreshDefaults={workspacePath=>act('newChat.default.get',workspacePath?{workspace:workspacePath}:{})}
+   />
    <ConnectionPreference id={configId('preferred-chat-connection')} providers={providers} labels={labels} busy={busy} onChange={order=>run('providers.reorder',{...order,scope})}/>
    {completed&&onReturnToChat&&<div className="a-ai-welcome"><h4>Your connection is saved</h4><p>Return to chat to write a message or attach a file. Your unfinished message is kept.</p><button type="button" className="a-primary" disabled={busy} onClick={()=>{setCompleted(false);onReturnToChat()}}>Return to chat</button></div>}
    {!providersLoaded&&!providers.length?<div role="status">{listOperation?.phase==='error'?<><p>Could not load AI connections. {loadError}</p><button type="button" className="a-soft" onClick={()=>act('providers.list',{})}>Retry loading connections</button></>:'Loading AI connections…'}</div>:!providers.length?<div className="a-ai-welcome"><Sparkles aria-hidden="true"/><h4>Start with one connection</h4><p>Choose a service, connect your account, and choose a model. You can add more later.</p><button className="a-primary" data-action="settings.connection.start" disabled={busy} onClick={()=>changeConnection('settings.connection.start')}><Plus/>Connect AI</button></div>:<><div className="a-everyday-list">{providers.map(p=><SettingsLink key={p.id} disabled={busy} title={<>{labels.get(p.id)}{p.authenticationRequired&&<AttentionBadge count={1}/>}</>} description={(serviceFor(p.module,p.config||{}).decisionOnly?'Decision models':formatModelChoice(p.config?.default_model||p.config?.model,modelCatalogFor(state,p),p)||'Choose a model')+' · '+(p.authenticationRequired?'Sign-in needed':p.accountConnected?'Account connected':p.credentialsConfigured?'Credentials available':p.keySource==='provider-managed'?'Account sign-in':'Connection needs setup')+(p.credential?.preview?.masked?' · Key '+p.credential.preview.masked:'')} onClick={()=>{setError('');setNotice('');edit({step:'detail',id:p.id,module:p.module,authMode:chatGPTMode(p.config?.auth_mode),model:p.config?.default_model||p.config?.model||'',scope,baseUrl:p.config?.[serviceFor(p.module,p.config||{}).endpoint_config_key||'base_url']||'',previousLoginId:setup.login?.loginId,saved:true,initializeRouting:false})}}/>)}</div><button className="a-soft" data-action="settings.connection.start" disabled={busy} onClick={()=>changeConnection('settings.connection.start')}><Plus/>Connect another service</button></>}

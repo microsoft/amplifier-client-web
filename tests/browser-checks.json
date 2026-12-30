@@ -472,6 +472,11 @@
       "id": "approval-truncation",
       "command": ["node", "tests/approval-truncation-browser.mjs"],
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/approval-truncation"}
+    },
+    {
+      "id": "new-chat-default",
+      "command": ["node", "tests/new-chat-default-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/new-chat-default"}
     }
   ]
 }
