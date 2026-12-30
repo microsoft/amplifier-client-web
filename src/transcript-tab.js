@@ -91,10 +91,12 @@ export function isInTranscriptViewport(el, paneRect) {
   : (rect.top >= paneRect.top - 1 && rect.bottom <= paneRect.bottom + 1);
 }
 
-// Vertical fit decides eligibility; skip the browser scroll only when the control is also inside the pane sideways.
+// Vertical fit decides eligibility; skip the browser scroll only when the control is also inside the pane
+// and its own table scroller sideways (a wide table is often narrower than the pane).
 function fitsPaneWidth(el, paneRect) {
  const rect = el.getBoundingClientRect?.();
- return !!rect && rect.left >= paneRect.left - 1 && rect.right <= paneRect.right + 1;
+ const clip = el.closest?.('.a-table-scroll')?.getBoundingClientRect?.() || paneRect;
+ return !!rect && rect.left >= Math.max(paneRect.left, clip.left) - 1 && rect.right <= Math.min(paneRect.right, clip.right) + 1;
 }
 
 function isAfter(a, b) {

@@ -41,6 +41,7 @@ function makeEnv({items, paneRect = {top: 100, bottom: 400, left: 0, right: 600,
     if (spec.hidden && sel.includes('[hidden]')) return {};
     if (spec.pending && sel.includes('[data-part="questions"][data-pending]')) return {};
     if (spec.form && sel === 'form') return spec.form;
+    if (spec.tableScroll && sel === '.a-table-scroll') return {getBoundingClientRect: () => spec.tableScroll};
     return null;
    },
    getClientRects: () => spec.hidden ? [] : [spec.rect],
@@ -256,7 +257,7 @@ test('defers to native Tab within the same inline form even when the next button
   items: [
    {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
    {id: 'old-msg', inPane: true, rect: {top: -500, bottom: -470, left: 50, right: 100, height: 30, width: 50}},
-   {id: 'table-link-wide', inPane: true, rect: {top: 160, bottom: 184, left: 820, right: 940, height: 24, width: 120}},
+   {id: 'table-link-wide', inPane: true, tableScroll: {left: 50, right: 400}, rect: {top: 160, bottom: 184, left: 430, right: 550, height: 24, width: 120}},
    {id: 'edit-textarea', inPane: true, form: editForm, rect: {top: 220, bottom: 320, left: 50, right: 500, height: 100, width: 450}},
    {id: 'edit-cancel-clipped', inPane: true, form: editForm, rect: {top: 380, bottom: 419, left: 50, right: 130, height: 39, width: 80}},
    {id: 'composer', inPane: false, tagName: 'DIV', isContentEditable: true, tabIndex: -1, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
