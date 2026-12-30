@@ -320,7 +320,7 @@ export function ChatHelpersSettings({state,act}){
      disabled={busy}
      onChange={event=>void save({effort:event.target.value||null})}
     >
-     <option value="">Provider default</option>
+     <option value="">Automatic (lowest effort)</option>
      {config.effort&&!effortChoices.includes(config.effort)&&<option value={config.effort}>Saved: {config.effort}</option>}
      {effortChoices.map(choice=><option key={choice} value={choice}>{choice}</option>)}
     </select>

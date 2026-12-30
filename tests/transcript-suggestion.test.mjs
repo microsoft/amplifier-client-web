@@ -309,7 +309,10 @@ test('MarkdownComposer renders ghost suggestion with Tab/dismiss controls, State
  assert.match(css,/\.a-draft-suggestion-body\{[^}]*max-height:min\(10rem,30dvh\)/);
  assert.match(css,/\.a-suggestion-trigger\{/);
  assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{[\s\S]*\.a-suggestion-trigger\[data-pending=true\] svg\{animation:none/);
+ assert.match(css,/@media\(forced-colors:active\)\{[\s\S]*\.a-suggestion-trigger\[data-pending=true\]:not\(:focus-visible\)\{outline:1px dashed Highlight/);
  assert.match(css,/@media\(forced-colors:active\)\{[\s\S]*\.a-suggestion-trigger\[data-pending=true\] svg\{animation:none;opacity:1\}/);
+ const actionFeedbackCss=readFileSync(new URL('../src/action-feedback.css',import.meta.url),'utf8');
+ assert.match(actionFeedbackCss,/button:where\(:not\(\.a-suggestion-trigger\)\):is\(\[data-action-pending\],\[aria-busy="true"\]\)>svg:first-child/);
 
  // SuggestionButton renders hidden when not visible, solid when idle, and pulsing when pending.
  assert.equal(renderToStaticMarkup(React.createElement(SuggestionButton,{button:{visible:false}})),'');

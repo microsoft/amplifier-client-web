@@ -68,5 +68,7 @@
 }
 @media(forced-colors:active){
  #amp-one .a-composer-suggestion,#amp-one .a-composer-suggestion-accept,#amp-one .a-composer-suggestion-dismiss,#amp-one .a-draft-suggestion-preview,#amp-one .a-suggestion-trigger{color:CanvasText}
+ #amp-one .a-suggestion-trigger[data-pending=true]{color:Highlight}
+ #amp-one .a-suggestion-trigger[data-pending=true]:not(:focus-visible){outline:1px dashed Highlight;outline-offset:-2px}
  #amp-one .a-suggestion-trigger[data-pending=true] svg{animation:none;opacity:1}
 }

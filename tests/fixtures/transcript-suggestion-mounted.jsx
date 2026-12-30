@@ -1,6 +1,7 @@
 // Real composer/hook/settings with synthetic action responses, no host.
 import React,{useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {Lightbulb} from 'lucide-react';
 import {MarkdownComposer,SuggestionButton} from '../../src/markdown-composer.jsx';
 import {useTranscriptSuggestion} from '../../src/use-transcript-suggestion.jsx';
 import {ChatHelpersSettings} from '../../src/chat-helpers-settings.jsx';
@@ -10,6 +11,7 @@ import '../../src/reference.css';
 import '../../src/compact-composer.css';
 import '../../src/settings-everyday.css';
 import '../../src/transcript-suggestion.css';
+import '../../src/action-feedback.css';
 
 const fixtureMetadata={info:{config_fields:[]},configSchema:{fields:[{id:'reasoning_effort',choices:['low','medium','high'],requires_model:true}]}};
 const providers=[
@@ -136,6 +138,7 @@ function App(){
   </div>
   <div style={{marginTop:32}}>
    <ChatHelpersSettings state={live.current} act={act}/>
+   <button type="button" className="a-icon" aria-label="Ordinary busy action" aria-busy="true" data-part="ordinary-busy-button"><Lightbulb/></button>
   </div>
  </div>;
 }
