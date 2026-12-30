@@ -749,7 +749,9 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
  const workspacePath=workspaceContext?workspaceContext.path||null:model.state?.settings?.workspace||null;
  const hasWorkspace=Boolean(workspaceId||workspacePath);
  const searchDispatch=dispatch||model.act;
- const [searchScope,setSearchScope]=useState('workspace');
+ // Until the reader picks a scope, follow the view's scope (All chats is 'all').
+ const [scopeChoice,setSearchScope]=useState(null);
+ const searchScope=scopeChoice??(view.navChatScope==='workspace'?'workspace':'all');
  // The archive view sets the default; a new view value replaces the earlier choice
  // during render, so rows from the old choice are never shown.
  const navArchive=view.navArchive||'active',archiveDefault=navArchive==='archived'||navArchive==='all';
@@ -950,20 +952,31 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
  };
  return <section className="a-chat-search-page" aria-label="Chat search" ref={root} onKeyDown={keyboard}>
   <div className="a-nav-search"><Search/><input ref={input} type="search" aria-label="Search chats" placeholder="Search saved chats and messages" maxLength={500} value={queryText} data-action="view.update" onChange={e=>update({navFilter:e.target.value})}/>{queryText&&<button className="a-icon" type="button" aria-label="Clear search" onClick={()=>{update({navFilter:''});input.current?.focus()}}><X/></button>}</div>
-  {usingSavedSearch?<>
-   <div className="a-chat-search-bar" role="region" aria-label="Saved chat search options">
+  <ChatListViews page={page} view={view} act={viewAct}/>
+  <div className="a-search-tools">
+   <details className="a-search-filters"><summary>Filters{active?' · active':''}</summary><div className="a-search-filter-fields">
+    <LibraryFilters state={{...model.state,view}} act={viewAct}/>
+    <label>Location<select aria-label="Filter chats by location" value={view.navLocationFilter||'all'} onChange={e=>update({navLocationFilter:e.target.value})}><option value="all">All locations</option><option value="managed">No workspace</option></select></label>
+    {!layout&&<label>Status<select aria-label="Filter chats by status" value={view.navStatusFilter||'all'} onChange={e=>update({navStatusFilter:e.target.value})}><option value="all">Any status</option><option value="attention">Needs attention{counts.attention?` (${counts.attention})`:''}</option><option value="working">Working{counts.working?` (${counts.working})`:''}</option><option value="unread">Ready for you</option><option value="idle">Pick up again</option></select></label>}
+    <small>Use * and ? for patterns in names and paths.</small>
+   </div></details>
+   <label className="a-search-sort">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} onChange={e=>update({navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
+  </div>
+  <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>clearFilters()}>Clear filters</button>}</div>
+  {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>update({navStatusFilter})}/>}
+  <div ref={results} aria-label="Search results"><ArchiveRowFocus.Provider value={captureArchiveFocus}>{layout?<LandingChats page={page} model={model} now={now} showLocation layout={layout} identity={identity} onPage={index=>update({navChatPage:{...page.scope,index}})}/>:<div className="a-nav-chats" aria-busy={!!page.pending}>{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<ChatRow chat={chat} model={model} now={now} showLocation/></React.Fragment>)}</div>}</ArchiveRowFocus.Provider></div>
+  {!page.total&&!page.pending&&!page.unavailable&&<div className="a-search-empty"><h2>No chats found</h2><p>Try another name or workspace, or clear your filters.</p><button type="button" className="a-soft" onClick={clear}>Clear search and filters</button></div>}
+  {layout!=='focus'&&<ChatPagination page={page} onChange={index=>update({navChatPage:{...page.scope,index}})}/>}
+  {usingSavedSearch&&<section className="a-chat-search-section" aria-label="Saved message matches">
+   <h2 className="a-chat-search-heading">Saved message matches</h2>
+   <div className="a-chat-search-bar">
     <div className="a-chat-search-scope" role="group" aria-label="Search scope">
-     {hasWorkspace&&<button type="button" className="a-chip" aria-pressed={effectiveScope==='workspace'} onClick={()=>setSearchScope('workspace')}>Current workspace</button>}
+     {hasWorkspace&&<button type="button" className="a-chip" aria-pressed={effectiveScope==='workspace'} onClick={()=>setSearchScope('workspace')}>This workspace</button>}
      <button type="button" className="a-chip" aria-pressed={effectiveScope==='all'} onClick={()=>setSearchScope('all')}>All workspaces</button>
     </div>
     <label className="a-chat-search-archived"><input type="checkbox" checked={includeArchived} onChange={e=>setIncludeArchived(e.target.checked)}/>Include archived</label>
    </div>
-   <div className="a-search-result-summary">
-    <span role="status">{searchPending?'Searching saved chats\u2026':savedSearch.status==='error'?'Search failed':resultCountLabel}</span>
-    {effectiveScope==='workspace'&&workspaceContext?.name&&<span className="a-chat-search-scope-note">in {workspaceContext.name}</span>}
-    {active&&<button className="a-link" type="button" onClick={()=>clearFilters()}>Clear filters</button>}
-    {active&&searchPending&&!savedSearch.items.length&&<button className="a-link" type="button" onClick={clear}>Clear search and filters</button>}
-   </div>
+   <p className="a-chat-search-count" aria-live="polite">{searchPending?'Searching saved chats\u2026':savedSearch.status==='error'?'Search failed':resultCountLabel}{effectiveScope==='workspace'&&workspaceContext?.name?` in ${workspaceContext.name}`:''}</p>
    {coverageNotice&&<div className="a-chat-search-coverage" role="note">
     <p>{coverageNotice.text}</p>
     {coverageNotice.incomplete&&<button type="button" className="a-soft" data-action="recall.refresh" disabled={refreshState.busy} onClick={refreshSearchIndex}><RefreshCw/>{refreshState.busy?'Refreshing index\u2026':'Refresh index'}</button>}
@@ -971,7 +984,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
    {refreshState.error&&<div className="a-chat-search-error" role="alert"><span>{refreshState.error}</span><button type="button" className="a-link" onClick={refreshSearchIndex}>Try again</button></div>}
    {savedSearch.error&&<div className="a-chat-search-error" role="alert"><span>{savedSearch.error}</span><button type="button" className="a-link" onClick={retrySavedSearch}>Try again</button></div>}
    {revealError&&<div className="a-chat-search-error" role="alert"><span>{revealError}</span></div>}
-   <div ref={results} aria-label="Search results" className="a-chat-search-results" aria-busy={savedSearch.status==='loading'||savedSearch.loadingMore||undefined}>
+   <div className="a-chat-search-results" aria-busy={savedSearch.status==='loading'||savedSearch.loadingMore||undefined}>
     {savedSearch.items.map((item,index)=>{
      const title=item.title||'Untitled conversation';
      const matchLabel=chatSearchMatchLabel(item);
@@ -1003,34 +1016,17 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
      </button>;
     })}
    </div>
-   {searchReady&&!savedSearch.items.length&&<div className="a-search-empty">
-    <h2>{incompleteCoverage?`No indexed matches yet for \u201c${searchQuery}\u201d`:`No saved chats matched \u201c${searchQuery}\u201d`}</h2>
+   {searchReady&&!savedSearch.items.length&&<div className="a-chat-search-none">
+    <h3>{incompleteCoverage?`No indexed matches yet for \u201c${searchQuery}\u201d`:`No saved message matches for \u201c${searchQuery}\u201d`}</h3>
     <p>{incompleteCoverage?'Content indexing is incomplete, so a matching conversation may still exist. Refresh the index to search all saved message content.':effectiveScope==='workspace'?'Try searching across all workspaces, including archived chats, or using different words.':'Try different words or include archived chats.'}</p>
     <div className="a-chat-search-empty-actions">
      {incompleteCoverage&&<button type="button" className="a-soft" data-action="recall.refresh" disabled={refreshState.busy} onClick={refreshSearchIndex}><RefreshCw/>{refreshState.busy?'Refreshing index\u2026':'Refresh index'}</button>}
      {effectiveScope==='workspace'&&<button type="button" className="a-soft" onClick={()=>setSearchScope('all')}>Search all workspaces</button>}
      {!includeArchived&&<button type="button" className="a-soft" onClick={()=>setIncludeArchived(true)}>Include archived</button>}
-     <button type="button" className="a-link" onClick={clear}>{active?'Clear search and filters':'Clear search'}</button>
     </div>
    </div>}
    {searchReady&&savedSearch.nextOffset!==null&&<div className="a-chat-search-more"><button type="button" className="a-soft" disabled={savedSearch.loadingMore} onClick={loadMoreSavedSearch}>{savedSearch.loadingMore?'Loading more\u2026':'Load more results'}</button></div>}
-  </>:<>
-  <ChatListViews page={page} view={view} act={viewAct}/>
-  <div className="a-search-tools">
-   <details className="a-search-filters"><summary>Filters{active?' · active':''}</summary><div className="a-search-filter-fields">
-    <LibraryFilters state={{...model.state,view}} act={viewAct}/>
-    <label>Location<select aria-label="Filter chats by location" value={view.navLocationFilter||'all'} onChange={e=>update({navLocationFilter:e.target.value})}><option value="all">All locations</option><option value="managed">No workspace</option></select></label>
-    {!layout&&<label>Status<select aria-label="Filter chats by status" value={view.navStatusFilter||'all'} onChange={e=>update({navStatusFilter:e.target.value})}><option value="all">Any status</option><option value="attention">Needs attention{counts.attention?` (${counts.attention})`:''}</option><option value="working">Working{counts.working?` (${counts.working})`:''}</option><option value="unread">Ready for you</option><option value="idle">Pick up again</option></select></label>}
-    <small>Use * and ? for patterns in names and paths.</small>
-   </div></details>
-   <label className="a-search-sort">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} onChange={e=>update({navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
-  </div>
-  <div className="a-search-result-summary"><span role="status">{page.unavailable?'Search unavailable':page.pending?'Searching…':`${page.total} ${page.total===1?'chat':'chats'}${view.navFilter?' found':''}`}</span>{active&&<button className="a-link" type="button" onClick={()=>clearFilters()}>Clear filters</button>}</div>
-  {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>update({navStatusFilter})}/>}
-  <div ref={results} aria-label="Search results"><ArchiveRowFocus.Provider value={captureArchiveFocus}>{layout?<LandingChats page={page} model={model} now={now} showLocation layout={layout} identity={identity} onPage={index=>update({navChatPage:{...page.scope,index}})}/>:<div className="a-nav-chats" aria-busy={!!page.pending}>{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<ChatRow chat={chat} model={model} now={now} showLocation/></React.Fragment>)}</div>}</ArchiveRowFocus.Provider></div>
-  {!page.total&&!page.pending&&!page.unavailable&&<div className="a-search-empty"><h2>No chats found</h2><p>Try another name or workspace, or clear your filters.</p><button type="button" className="a-soft" onClick={clear}>Clear search and filters</button></div>}
-  {layout!=='focus'&&<ChatPagination page={page} onChange={index=>update({navChatPage:{...page.scope,index}})}/>}
-  </>}
+  </section>}
  </section>;
 }
 export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layout,identity}){
