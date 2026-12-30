@@ -2,7 +2,9 @@
 // canonical `chats.search` + `recall.refresh`/`recall.status` + `message.reveal`
 // contract (like the host, the mock refuses unknown arguments and workspace
 // fields on all-workspaces searches, and pages by the requested offset/limit):
-// title + content matches, workspace vs all-workspaces scope switching,
+// the All chats catalog list and filters stay for typed queries, with saved
+// message matches added below (title + content), keyboard movement across both,
+// workspace vs all-workspaces scope switching,
 // offset pagination, incomplete-coverage notice + polled Refresh index action,
 // error retry, visible scope selection, cold / paginated / already-open
 // jump-to-message with temporary highlight, rejected-reveal fallback, and desktop
@@ -17,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { chromium, expect } from '@playwright/test';
 import { createShellHttpFixture, installFixtureEvents } from './shell-http-fixture.mjs';
+import { chatPage } from '../src/chat-navigation.js';
 
 function resolveChromiumExecutable() {
   const candidates = [
@@ -31,7 +34,7 @@ function resolveChromiumExecutable() {
   return candidates.find((candidate) => existsSync(candidate));
 }
 
-const out = process.env.AMPLIFIER_TEST_ARTIFACTS || 'output/browser-checks/chat-search';
+const out = process.env.AMPLIFIER_TEST_ARTIFACTS || 'output/browser-checks/saved-chat-search';
 await mkdir(out, { recursive: true });
 
 const alphaWorkspace = { id: 'ws-alpha', name: 'Alpha Release', path: '/fixture/alpha', available: true };
@@ -399,7 +402,19 @@ async function openFixture({ name, width, height, colorScheme }) {
   const refusedArguments = [];
   const pageErrors = [];
   const consoleErrors = [];
-  const shell = createShellHttpFixture(() => state);
+  // Answer the All chats catalog for the exact typed query, so its list and the
+  // saved message matches are both observable.
+  const shell = createShellHttpFixture(() => state, {
+    resourceValue: (resource, value, input) => resource !== 'sidebarSearch' ? value : {
+      sidebarNavigation: {
+        search: chatPage(
+          { ...input, view: { ...input.view, ...input.view.navRecentView, navChatScope: 'all' } },
+          null,
+          { section: 'search' },
+        ),
+      },
+    },
+  });
 
   const context = await browser.newContext({
     viewport: { width, height },
@@ -610,7 +625,7 @@ async function scopeButtonStyles(page) {
         height: el.getBoundingClientRect().height,
       };
     });
-  return { current: await read('Current workspace'), all: await read('All workspaces') };
+  return { current: await read('This workspace'), all: await read('All workspaces') };
 }
 
 function assertSelectedStyle(selected, other, minHeight) {
@@ -645,6 +660,7 @@ async function runJumpCases(viewport) {
     const { page, searchInput } = fixture;
     try {
       await searchInput.fill(jump.query);
+      await expect(page.getByRole('region', { name: 'Chat search', exact: true }).getByRole('status')).toHaveText(/found$/);
       const target = page.locator(`.a-chat-search-hit[data-hit-message-id="${jump.messageId}"]`).first();
       await expect(target).toBeVisible();
       fixture.controls.failNextReveal = jump.id === 'rejected';
@@ -692,10 +708,53 @@ async function runScenario({ name, width, height, colorScheme, fullFlow }) {
       return overflow;
     };
 
-    // 1. Default workspace scope search + incomplete coverage.notice + offset pagination
+    // 1. All chats searches every workspace by default. The catalog list and its
+    //    filters stay; saved message matches are added below them.
+    const area = page.getByRole('region', { name: 'Chat search', exact: true });
+    const section = area.getByRole('region', { name: 'Saved message matches', exact: true });
+    const catalog = area.getByLabel('Search results', { exact: true });
+    const catalogRows = area.locator('.a-nav-chat-select');
+    const scopeGroup = page.getByRole('group', { name: 'Search scope' });
     const resultsList = page.locator('.a-chat-search-results');
     await searchInput.fill('canary rollback');
     await expect(resultsList.getByText('Release Readiness Review')).toBeVisible();
+    await expect(resultsList.getByText('Operator Runbook Notes')).toBeVisible();
+    await expect(scopeGroup.getByRole('button', { name: 'All workspaces', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    assert.equal(searchCalls[0].scope, 'all');
+
+    const catalogIntact = async () => {
+      await expect(area.getByRole('status')).toHaveCount(1);
+      await expect(area.getByRole('status')).toHaveText('1 chat found');
+      await expect(catalog.locator('.a-nav-chat')).toHaveCount(1);
+      await expect(catalog).toContainText('Canary Rollback Scratchpad');
+      await expect(area.getByRole('combobox', { name: 'Group conversations' })).toBeVisible();
+      await expect(area.getByRole('combobox', { name: 'Sort conversations' })).toBeVisible();
+      await expect(area.locator('details')).not.toHaveAttribute('open', '');
+      await expect(area.locator('summary')).toBeVisible();
+      await expect(area.getByRole('button', { name: /Details and actions/ })).toHaveCount(1);
+      await expect(section).toBeVisible();
+      const catalogBox = await catalog.boundingBox();
+      const sectionBox = await section.boundingBox();
+      assert.ok(sectionBox.y >= catalogBox.y + catalogBox.height - 1, 'matches render below the catalog list');
+      assert.equal(await area.evaluate((el) => el.scrollWidth > el.clientWidth + 1), false, 'search region does not overflow');
+    };
+    await catalogIntact();
+
+    // Arrow keys move from the input through catalog rows into the matches, and back.
+    const hits = area.locator('.a-chat-search-hit');
+    await searchInput.press('ArrowDown');
+    await expect(catalogRows.first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(hits.first()).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(catalogRows.first()).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(searchInput).toBeFocused();
+
+    // One click narrows to the current workspace.
+    await scopeGroup.getByRole('button', { name: 'This workspace', exact: true }).click();
+    await expect(resultsList.getByText('Operator Runbook Notes')).toHaveCount(0);
+    await expect(section.locator('.a-chat-search-count')).toContainText('in Alpha Release');
     await expect(page.locator('.a-chat-search-coverage')).toContainText(
       '3 of 10 chats indexed. Refresh to search all message content.',
     );
@@ -704,6 +763,8 @@ async function runScenario({ name, width, height, colorScheme, fullFlow }) {
     await expect(resultsList.getByText('Content match · You')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Load more results' })).toBeVisible();
     await expect(page.locator('.a-chat-search-hit')).toHaveCount(20);
+    await catalogIntact();
+    await page.mouse.move(0, 0);
 
     const minScopeHeight = width <= 420 ? 44 : 36;
     const workspaceStyles = await scopeButtonStyles(page);
@@ -718,13 +779,13 @@ async function runScenario({ name, width, height, colorScheme, fullFlow }) {
     await expect(titleHit).toContainText('Title match');
     await expect(page.locator('.a-chat-search-hit')).toHaveCount(22);
     await expect(page.getByRole('button', { name: 'Load more results' })).toHaveCount(0);
-    assert.equal(searchCalls[0].scope, 'workspace');
-    assert.equal(searchCalls[0].workspaceId, 'ws-alpha');
-    assert.equal(searchCalls[0].workspace, '/fixture/alpha');
-    assert.equal(searchCalls[0].offset, 0);
-    assert.equal(searchCalls[0].limit, 20);
-    assert.equal(searchCalls[1].offset, 20);
+    assert.equal(searchCalls[1].scope, 'workspace');
+    assert.equal(searchCalls[1].workspaceId, 'ws-alpha');
+    assert.equal(searchCalls[1].workspace, '/fixture/alpha');
+    assert.equal(searchCalls[1].offset, 0);
     assert.equal(searchCalls[1].limit, 20);
+    assert.equal(searchCalls[2].offset, 20);
+    assert.equal(searchCalls[2].limit, 20);
 
     // 2. Scope switch to All workspaces -> reveals Beta Docs match (with workspacePath fallback)
     await page.getByRole('group', { name: 'Search scope' }).getByRole('button', { name: 'All workspaces', exact: true }).click();
@@ -738,15 +799,26 @@ async function runScenario({ name, width, height, colorScheme, fullFlow }) {
     const allStyles = await scopeButtonStyles(page);
     assertSelectedStyle(allStyles.all, allStyles.current, minScopeHeight);
 
-    // Capture search-results screenshot for this matrix cell (with coverage notice + multi-workspace hits)
+    // Capture the catalog list above the matches, then the matches with their
+    // coverage notice and multi-workspace hits.
     const searchShot = `${name}-search.png`;
+    await searchInput.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${out}/${searchShot}` });
+    const matchesShot = `${name}-matches.png`;
+    await section.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.screenshot({ path: `${out}/${matchesShot}` });
+    await checkNoOverflow('all-workspaces-results');
 
     if (fullFlow) {
       // 3. Empty result while coverage is incomplete must NOT claim chat does not exist,
       //    and one-click Refresh index dispatches recall.refresh and reveals the newly indexed match.
       await searchInput.fill('zephryx-99');
       await expect(page.getByRole('heading', { name: /No indexed matches yet/ })).toBeVisible();
+      // The catalog keeps its own empty state and clear action.
+      await expect(area.getByRole('status')).toHaveText('0 chats found');
+      await expect(area.getByRole('heading', { name: 'No chats found', exact: true })).toBeVisible();
+      await expect(area.getByRole('button', { name: 'Clear search and filters' })).toHaveCount(1);
+      await page.screenshot({ path: `${out}/${name}-no-matches.png` });
       await expect(page.getByText(/may still exist/)).toBeVisible();
       await page.locator('.a-chat-search-coverage button[data-action="recall.refresh"]').click();
       await expect(resultsList.getByText(/Unindexed deep-archive token/)).toBeVisible();
@@ -821,7 +893,7 @@ async function runScenario({ name, width, height, colorScheme, fullFlow }) {
       refreshCallsCount: refreshCalls.length,
       revealCallsCount: revealCalls.length,
       aroundCallsCount: aroundCalls.length,
-      screenshots: [searchShot, jumpShot],
+      screenshots: [searchShot, matchesShot, jumpShot],
       pageErrors,
       consoleErrors,
     });

@@ -479,9 +479,9 @@
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/new-chat-default"}
     },
     {
-      "id": "chat-search",
+      "id": "saved-chat-search",
       "command": ["node", "tests/chat-search-browser.mjs"],
-      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/chat-search"}
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/saved-chat-search"}
     }
   ]
 }

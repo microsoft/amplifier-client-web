@@ -268,7 +268,7 @@ test('ChatSearch handles debounced cancellation, workspace vs all-workspaces que
   const element = React.createElement(ChatSearch, {
    page,
    model,
-   view,
+   view: {navChatScope: 'workspace', ...view},
    viewAct: () => Promise.resolve({accepted: true}),
    now: nowSeconds,
    dispatch,
@@ -441,7 +441,7 @@ test('ChatSearch handles debounced cancellation, workspace vs all-workspaces que
   const incompleteEmptyText = renderedText(tree.root);
   assert.match(incompleteEmptyText, /No indexed matches yet/);
   assert.match(incompleteEmptyText, /may still exist/);
-  assert.doesNotMatch(incompleteEmptyText, /No saved chats matched/);
+  assert.doesNotMatch(incompleteEmptyText, /No saved message matches/);
 
   // Click one-click Refresh index -> dispatches recall.refresh and re-queries chats.search
   const scriptedReplies = [
@@ -539,7 +539,7 @@ const settle = () => sleep(220);
 const poll = () => sleep(800);
 
 // Every command stays pending until the test answers it, in any order.
-async function mounted(run, {navFilter = 'alpha', onModelAct} = {}) {
+async function mounted(run, {navFilter = 'alpha', onModelAct, page: catalogPage} = {}) {
  const calls = [], modelActs = [], revealErrors = [];
  const dispatch = (action, args, meta) => new Promise((resolve, reject) => calls.push({action, args, meta, resolve, reject}));
  const workspace = {id: 'ws-alpha', name: 'Alpha', path: '/alpha'};
@@ -552,11 +552,11 @@ async function mounted(run, {navFilter = 'alpha', onModelAct} = {}) {
    return onModelAct ? onModelAct(action, args) : {accepted: true};
   },
  };
- const page = {items: [], total: 0, pages: 1, scope: {section: 'search'}, activityCounts: {}};
+ const page = catalogPage || {items: [], total: 0, pages: 1, scope: {section: 'search'}, activityCounts: {}};
  let tree;
  const render = async (filter, props = {}) => {
   const element = React.createElement(ChatSearch, {
-   page, model, view: {navFilter: filter}, viewAct: async () => ({accepted: true}), now: 1000,
+   page, model, view: {navFilter: filter, navChatScope: 'workspace'}, viewAct: async () => ({accepted: true}), now: 1000,
    dispatch, activeWorkspace: workspace, onRevealError: error => revealErrors.push(error.message), ...props,
   });
   await act(async () => {if (tree) tree.update(element); else tree = create(element);});
@@ -564,8 +564,12 @@ async function mounted(run, {navFilter = 'alpha', onModelAct} = {}) {
  const buttons = () => tree.root.findAllByType('button');
  const f = {
   calls, modelActs, revealErrors, render,
-  text: () => renderedText(tree.root),
-  status: () => renderedText(tree.root.findByProps({role: 'status'})),
+  root: () => tree.root,
+  section: () => tree.root.findByProps({className: 'a-chat-search-section'}),
+  text: () => renderedText(f.section()),
+  // findByProps throws unless the catalog summary is the only status region.
+  catalog: () => renderedText(tree.root.findByProps({role: 'status'})),
+  count: () => renderedText(tree.root.findByProps({className: 'a-chat-search-count'})),
   alerts: () => tree.root.findAllByProps({role: 'alert'}).map(renderedText),
   hits: () => buttons().filter(b => b.props.className === 'a-chat-search-hit').map(b => b.props['data-session-id']),
   button: label => buttons().find(b => renderedText(b).trim() === label),
@@ -589,23 +593,23 @@ async function mounted(run, {navFilter = 'alpha', onModelAct} = {}) {
 test('before the first confirmed response the view is neutral and claims no absence', () => mounted(async f => {
  for (const expected of [0, 1]) {
   assert.equal(f.calls.length, expected);
-  assert.equal(f.status(), 'Searching saved chats\u2026');
-  assert.doesNotMatch(f.text(), /0 matches|No saved chats matched|No indexed matches/);
+  assert.equal(f.count(), 'Searching saved chats\u2026 in Alpha');
+  assert.doesNotMatch(f.text(), /0 matches|No saved message matches|No indexed matches/);
   await settle();
  }
  assert.deepEqual(f.calls[0].meta, {propagateError: true});
  await f.reply(0, found());
- assert.equal(f.status(), '0 matches found');
- assert.match(f.text(), /No saved chats matched/);
+ assert.equal(f.count(), '0 matches found in Alpha');
+ assert.match(f.text(), /No saved message matches/);
 }));
 
 test('missing coverage is incomplete and zero matches stay qualified', () => mounted(async f => {
  await settle();
  await f.reply(0, {accepted: true, result: {items: [], total: 0, nextOffset: null}});
- assert.equal(f.status(), 'No indexed matches yet');
+ assert.equal(f.count(), 'No indexed matches yet in Alpha');
  assert.match(f.text(), /No indexed matches yet for/);
  assert.match(f.text(), /Content indexing is incomplete/);
- assert.doesNotMatch(f.text(), /No saved chats matched|0 matches/);
+ assert.doesNotMatch(f.text(), /No saved message matches|0 matches/);
  assert.ok(f.refreshButton());
 }));
 
@@ -617,9 +621,10 @@ for (const [label, answer, expected] of [
 ]) test(`a ${label} search receipt fails visibly`, () => mounted(async f => {
  await settle();
  await answer(f);
- assert.equal(f.status(), 'Search failed');
+ assert.equal(f.count(), 'Search failed in Alpha');
+ assert.equal(f.catalog(), '0 chats found', 'the catalog is unaffected');
  assert.match(f.alerts().join(' '), expected);
- assert.doesNotMatch(f.text(), /No saved chats matched|0 matches/);
+ assert.doesNotMatch(f.text(), /No saved message matches|0 matches/);
 }));
 
 test('changing scope during the debounce sends only the current request', () => mounted(async f => {
@@ -640,7 +645,7 @@ test('a changed query, scope or archive choice immediately hides old rows and pa
  await f.render('alpha beta');
  assert.deepEqual(f.hits(), []);
  assert.equal(f.button('Load more results'), undefined);
- assert.equal(f.status(), 'Searching saved chats\u2026');
+ assert.equal(f.count(), 'Searching saved chats\u2026 in Alpha');
  await settle();
  await f.reply(1, found([hit('new')], {total: 2, nextOffset: 1}));
  await f.click(f.button('All workspaces'));
@@ -648,7 +653,7 @@ test('a changed query, scope or archive choice immediately hides old rows and pa
  assert.equal(f.button('Load more results'), undefined);
  await settle();
  await f.reply(2, found([hit('everywhere')], {total: 2, nextOffset: 1}));
- await f.click(f.button('Current workspace'));
+ await f.click(f.button('This workspace'));
  assert.deepEqual(f.hits(), []);
  await settle();
  await f.reply(3, found([hit('current')], {total: 2, nextOffset: 1}));
@@ -677,7 +682,7 @@ test('\'Clear filters\' resets the archive choice and drops archived rows and of
  assert.equal(f.archiveCheckbox().props.checked, false);
  assert.deepEqual(f.hits(), []);
  assert.equal(f.button('Load more results'), undefined);
- assert.equal(f.status(), 'Searching saved chats\u2026');
+ assert.equal(f.count(), 'Searching saved chats\u2026');
 
  await show({navArchive: 'active'});
  await settle();
@@ -760,6 +765,8 @@ test('an empty query sends nothing', () => mounted(async f => {
  await settle();
  assert.equal(f.calls.length, 0);
  assert.equal(f.button('All workspaces'), undefined, 'saved-search options stay out of the way');
+ assert.equal(f.root().findAllByProps({className: 'a-chat-search-section'}).length, 0);
+ assert.equal(f.catalog(), '0 chats found');
 }, {navFilter: ''}));
 
 test('recall.refresh polls sessionless status and re-runs the current query', () => mounted(async f => {
@@ -879,3 +886,53 @@ for (const newer of ['another result', 'a new query', 'unmount'])
   assert.deepEqual(f.modelActs.map(row => row.args.id), newer === 'another result' ? ['chat-title'] : []);
   assert.deepEqual(f.revealErrors, []);
  }));
+
+test('All chats searches every workspace by default; a workspace view starts there', () => mounted(async f => {
+ const pressed = () => ['This workspace', 'All workspaces'].map(label => f.button(label).props['aria-pressed']);
+ await f.render('alpha', {view: {navFilter: 'alpha', navChatScope: 'all'}});
+ await settle();
+ assert.deepEqual(pressed(), [false, true]);
+ assert.equal(f.calls.at(-1).args.scope, 'all');
+ assert.equal('workspaceId' in f.calls.at(-1).args, false);
+ assert.equal('workspace' in f.calls.at(-1).args, false);
+ // One click narrows the same query to the current workspace, and the choice sticks.
+ await f.click(f.button('This workspace'));
+ await settle();
+ assert.equal(f.calls.at(-1).args.scope, 'workspace');
+ assert.equal(f.calls.at(-1).args.workspaceId, 'ws-alpha');
+ await f.render('beta', {view: {navFilter: 'beta', navChatScope: 'all'}});
+ await settle();
+ assert.deepEqual(pressed(), [true, false]);
+ assert.equal(f.calls.at(-1).args.scope, 'workspace');
+}, {navFilter: ''}));
+
+test('a typed query keeps the catalog list and filters, with saved message matches added below', () => {
+ const chat = {id: 'chat-named', title: 'Alpha plan', workspaceId: 'ws-alpha', workspace: '/alpha', recentActivityAt: 900};
+ const catalogPage = {items: [chat], total: 1, pages: 1, index: 0, start: 0, end: 1, scope: {section: 'search'}, activityCounts: {}};
+ return mounted(async f => {
+  const rows = () => f.root().findAll(node => node.type === 'div' && node.props['data-session-id'] === 'chat-named');
+  const intact = () => {
+   assert.equal(f.catalog(), '1 chat found');
+   assert.equal(rows().length, 1);
+   assert.equal(f.root().findAllByProps({'aria-label': 'Search results'}).length, 1);
+   assert.equal(f.root().findAllByType('details').length, 1);
+   assert.equal(f.root().findAllByProps({'aria-label': 'Sort conversations'}).length, 1);
+  };
+  intact();
+  await settle();
+  intact();
+  await f.reply(0, found([hit('chat-content', {matchKind: 'content', messageId: 'm-1', snippet: 'alpha in a message'})]));
+  intact();
+  assert.equal(f.count(), '1 match found in Alpha');
+  assert.deepEqual(f.hits(), ['chat-content']);
+  assert.equal(f.section().props['aria-label'], 'Saved message matches');
+  const order = f.root().findAll(node => node.props['aria-label'] === 'Search results' || node.props.className === 'a-chat-search-section');
+  assert.deepEqual(order.map(node => node.props.className || 'catalog'), ['catalog', 'a-chat-search-section']);
+  assert.equal(f.section().findAll(node => node.type === 'button' && /^Clear/.test(renderedText(node))).length, 0);
+  await f.render('alpha p');
+  await settle();
+  await f.fail(1, 'Network down');
+  intact();
+  assert.match(f.alerts().join(' '), /Network down/);
+ }, {page: catalogPage});
+});
