@@ -40,6 +40,7 @@ function makeEnv({items, paneRect = {top: 100, bottom: 400, left: 0, right: 600,
    closest: sel => {
     if (spec.hidden && sel.includes('[hidden]')) return {};
     if (spec.pending && sel.includes('[data-part="questions"][data-pending]')) return {};
+    if (spec.form && sel === 'form') return spec.form;
     return null;
    },
    getClientRects: () => spec.hidden ? [] : [spec.rect],
@@ -246,4 +247,32 @@ test('draft image attachment renders a single preview button instead of split th
  const branch = jsx.slice(start, end);
  assert.equal((branch.match(/<button\b/g) || []).length, 1, 'draft image preview should be one focus target');
  assert.match(branch, /a-attachment-preview-button a-attachment-preview-name/);
+});
+
+test('defers to native Tab within the same inline form even when the next button is clipped, and keeps horizontally-scrolled table links reachable', () => {
+ const formMembers = [];
+ const editForm = {contains: el => formMembers.includes(el)};
+ const env = makeEnv({
+  items: [
+   {id: 'rail', inPane: false, rect: {top: 100, bottom: 130, left: 0, right: 40, height: 30, width: 40}},
+   {id: 'old-msg', inPane: true, rect: {top: -500, bottom: -470, left: 50, right: 100, height: 30, width: 50}},
+   {id: 'table-link-wide', inPane: true, rect: {top: 160, bottom: 184, left: 820, right: 940, height: 24, width: 120}},
+   {id: 'edit-textarea', inPane: true, form: editForm, rect: {top: 220, bottom: 320, left: 50, right: 500, height: 100, width: 450}},
+   {id: 'edit-cancel-clipped', inPane: true, form: editForm, rect: {top: 380, bottom: 419, left: 50, right: 130, height: 39, width: 80}},
+   {id: 'composer', inPane: false, tagName: 'DIV', isContentEditable: true, tabIndex: -1, rect: {top: 420, bottom: 480, left: 50, right: 500, height: 60, width: 450}},
+  ],
+  activeId: 'rail',
+ });
+ formMembers.push(env.byId.get('edit-textarea'), env.byId.get('edit-cancel-clipped'));
+
+ // Tab from rail lands on the horizontally-scrolled table link (vertically in view).
+ const ev1 = env.keyEvent({shiftKey: false});
+ assert.equal(handleTranscriptTab(ev1, env.pane, env.doc), true);
+ assert.equal(env.focused.at(-1).id, 'table-link-wide');
+
+ // Inside editForm, Tab from textarea to clipped Cancel button defers to native Tab instead of skipping Cancel.
+ env.doc.activeElement = env.byId.get('edit-textarea');
+ const ev2 = env.keyEvent({shiftKey: false});
+ assert.equal(handleTranscriptTab(ev2, env.pane, env.doc), false);
+ assert.equal(ev2.defaultPrevented, false);
 });

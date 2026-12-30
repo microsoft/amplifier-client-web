@@ -53,8 +53,7 @@ function hasExplicitNegativeTabIndex(el) {
    return !Number.isNaN(parsed) && parsed < 0;
   }
   // Plain contenteditable editing hosts report tabIndex === -1 in Chromium and
-  // WebKit despite being natively tabbable; never exclude them here.
-  if (el.isContentEditable) return false;
+  // WebKit despite being natively tabbable; only explicit negative tabindex excludes them.
   return false;
  }
  return !el.isContentEditable && typeof el.tabIndex === 'number' && el.tabIndex < 0;
@@ -82,16 +81,14 @@ export function isPendingInteractionControl(el) {
 }
 
 export function isInTranscriptViewport(el, paneRect) {
- if (!el || !paneRect || !(paneRect.height > 0) || !(paneRect.width > 0)) return false;
+ if (!el || !paneRect || !(paneRect.height > 0)) return false;
  const rect = el.getBoundingClientRect?.();
  if (!rect || !(rect.height > 0) || !(rect.width > 0)) return false;
- const vertFits = rect.height >= paneRect.height
+ // Judge transcript scroll visibility on the vertical axis only so links inside
+ // horizontally scrollable wide tables remain keyboard-reachable.
+ return rect.height >= paneRect.height
   ? (rect.bottom > paneRect.top + 1 && rect.top < paneRect.bottom - 1)
   : (rect.top >= paneRect.top - 1 && rect.bottom <= paneRect.bottom + 1);
- const horizFits = rect.width >= paneRect.width
-  ? (rect.right > paneRect.left + 1 && rect.left < paneRect.right - 1)
-  : (rect.left >= paneRect.left - 1 && rect.right <= paneRect.right + 1);
- return vertFits && horizFits;
 }
 
 function isAfter(a, b) {
@@ -148,6 +145,11 @@ export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
    ? [...paneItems].reverse().find(el => el !== active && isBefore(el, active))
    : paneItems.find(el => el !== active && isAfter(el, active));
 
+  // Keep Tab inside an active inline form (e.g. inline message edit or tool input form)
+  // even if the next button is partially clipped at the bottom edge.
+  const activeForm = active.closest?.('form');
+  if (activeForm && nativeNext && activeForm.contains?.(nativeNext)) return false;
+
   if (nextEligible) {
    const inView = isInTranscriptViewport(nextEligible, paneRect);
    if (nativeNext === nextEligible && !inView) return false;
@@ -155,7 +157,7 @@ export function handleTranscriptTab(event, pane, doc = pane?.ownerDocument) {
     // Fully inside viewport: check whether native focus could still scroll
     // a control taller than the viewport; if so, focus with preventScroll.
     const rect = nextEligible.getBoundingClientRect?.();
-    if (!rect || (rect.height < paneRect.height && rect.width < paneRect.width)) return false;
+    if (!rect || rect.height < paneRect.height) return false;
    }
    event.preventDefault();
    nextEligible.focus({preventScroll: inView});
