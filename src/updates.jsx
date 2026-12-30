@@ -17,7 +17,11 @@ import {ReleaseHistory,ReleaseNotices,UpdateReleaseSummary} from './release-note
 import {useNativeWindowState} from './native-window.jsx';
 const INTEGRITY_REASONS=new Set(['bundle-unlisted-file','bundle-missing-file','bundle-file-modified','bundle-manifest-mismatch','launcher-mismatch']);
 const UPDATE_STEPS=[['check','Check'],['download','Download'],['verify','Verify'],['restart','Restart']];
-export function desktopUpdateNotice(nativeUpdates,nativeLocal,deviceName,pendingAction=''){
+const NATIVE_CHECKING_RE=/\b(?:checking\s+(?:app|amplifier|desktop(?:\s+app)?|the\s+service['\u2019]s\s+current)\s+updates?|reading\s+this\s+installation['\u2019]s\s+update\s+channel)\b/i;
+function isNativeCheckingSummary(summary){
+ return String(summary||'').split(/\r?\n/).some(line=>NATIVE_CHECKING_RE.test(line.trim()));
+}
+export function desktopUpdateNotice(nativeUpdates,nativeLocal,deviceName,pendingAction='',{showChecking=false}={}){
  if(!nativeUpdates)return null;
  const summary=String(nativeUpdates.summary||'');
  const lines=summary.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
@@ -36,7 +40,7 @@ export function desktopUpdateNotice(nativeUpdates,nativeLocal,deviceName,pending
    message:`Starting desktop app update${target}\u2026`,
   };
  }
- if(pendingAction==='update-check'){
+ if(pendingAction==='update-check'||(showChecking&&isNativeCheckingSummary(summary))){
   return {
    ready:false,
    working:true,
@@ -288,7 +292,36 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
    setQuickDiagNotice('Open Advanced details below to copy or save diagnostics.');
   }
  }
- const nativeChecking=!!(native&&native.pending==='update-check');
+ const [nativeCheckActive,setNativeCheckActive]=React.useState(false);
+ const nativeCheckObserved=React.useRef(false),nativeCheckTimer=React.useRef(null);
+ const nativeSummaryChecking=isNativeCheckingSummary(nativeUpdates?.summary);
+ React.useEffect(()=>{
+  if(!nativeCheckActive)return;
+  if(nativeSummaryChecking||native?.pending==='update-check'||nativeUpdates?.canCheck===false){
+   nativeCheckObserved.current=true;
+   return;
+  }
+  if(nativeCheckObserved.current){
+   clearTimeout(nativeCheckTimer.current);
+   nativeCheckObserved.current=false;
+   setNativeCheckActive(false);
+  }
+ },[nativeCheckActive,native?.pending,nativeSummaryChecking,nativeUpdates?.canCheck,nativeUpdates?.summary]);
+ React.useEffect(()=>()=>clearTimeout(nativeCheckTimer.current),[]);
+ function triggerDesktopCheck(){
+  if(!native||native.pending)return;
+  nativeCheckObserved.current=false;
+  setNativeCheckActive(true);
+  clearTimeout(nativeCheckTimer.current);
+  nativeCheckTimer.current=setTimeout(()=>{nativeCheckObserved.current=false;setNativeCheckActive(false)},30000);
+  void Promise.resolve(native.perform('update-check')).catch(()=>{
+   clearTimeout(nativeCheckTimer.current);
+   nativeCheckObserved.current=false;
+   setNativeCheckActive(false);
+  });
+ }
+ const localDesktopCheck=!!(native&&(native.pending==='update-check'||nativeCheckActive));
+ const nativeChecking=!!(native&&(native.pending==='update-check'||(nativeCheckActive&&nativeSummaryChecking)));
  const controlsBusy=busy||overview.busy||localAction!==''||nativeChecking,disabledReason=controlsBusy?overview.detail:pending?overview.detail:overview.blocked?(application.detail||'App updates are unavailable for this installation.'):'';
  const canRefreshQueued=!!updates.pendingApp&&!updates.pendingApp.featureSelection&&!updates.pendingRestart&&!replacement&&!busy;
  const canRefreshRunner=overview.runnerOnlyPending&&!replacement&&!busy;
@@ -316,7 +349,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const updateOperation=React.useContext(UpdateActionContext);
  const checkLabel=checkButtonLabel({updates,application,overview,localAction,nativeChecking,canRefreshQueued,canRefreshRunner,controlsBusy,pending});
  const channelDisabled=busy||!!updates.pendingRestart||!!updates.safeUpdateStatus||!!updateOperation?.request||localAction!==''||nativeChecking||!!updates.applicationCheckPending||!!updates.pendingApp?.featureSelection;
- const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName,native?.pending||'');
+ const desktopNotice=desktopUpdateNotice(nativeUpdates,nativeLocal,nativeState?.deviceName,native?.pending||'',{showChecking:localDesktopCheck});
  const downloadProgress=downloadProgressView(updates);
  const checkConfirmed=confirmedCheckAt!==null&&updates.lastCheck===confirmedCheckAt&&(overview.tone==='ready'||overview.tone==='neutral')&&!isProcessing;
  const currentVersion=application.current?.replace(/^v/,'')||'';
@@ -375,7 +408,7 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
   <details ref={advancedRef} className="a-update-disclosure" data-part="ecosystem-update-details" open={detailsOpen} id={advancedId} onToggle={event=>setDetailsOpen(event.currentTarget.open)}><summary>{currentIssue?'Advanced details \u00b7 update issue':'Advanced details'}</summary><div className="a-update-disclosure-body">
    {updates.safeUpdateStatus&&<SafeUpdate updates={updates} act={act}/>}
    {!updates.safeUpdateStatus&&<UpdateRestart updates={updates} act={act}/>}
-   {native&&nativeState&&(nativeUpdates?.canCheck||nativeUpdates?.canRefresh)&&<div className="a-update-desktop-callout" data-part="desktop-app-update"><span>Desktop app{nativeState.appVersion?` ${nativeState.appVersion}`:''}</span><button type="button" className="a-soft" disabled={!!native.pending||!!desktopNotice?.working} onClick={()=>native.perform('update-check')}>{native.pending==='update-check'||desktopNotice?.working?'Checking\u2026':nativeUpdates.canRefresh?'Refresh desktop status':'Check desktop app'}</button></div>}
+   {native&&nativeState&&(nativeUpdates?.canCheck||nativeUpdates?.canRefresh||nativeCheckActive)&&<div className="a-update-desktop-callout" data-part="desktop-app-update"><span>Desktop app{nativeState.appVersion?` ${nativeState.appVersion}`:''}</span><button type="button" className="a-soft" disabled={!!native.pending||!!desktopNotice?.working||nativeCheckActive} onClick={triggerDesktopCheck}>{native.pending==='update-check'||nativeCheckActive||desktopNotice?.working?'Checking\u2026':nativeUpdates.canRefresh?'Refresh desktop status':'Check desktop app'}</button></div>}
   <UpdateSupport state={state} act={act}/>
    <UpdateDiagnostics state={state} act={act}/>
   </div></details>

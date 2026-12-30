@@ -1,5 +1,6 @@
 import {viewStorage} from './view-storage.js';
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {registerUnsavedDraft} from './settings-drafts.jsx';
 
 const textFor=intent=>(intent?.paths||[]).map(row=>row.path+(row.kind==='directory'&&!row.path.endsWith('/')?'/':'')).join('\n');
 
@@ -20,7 +21,7 @@ function WorkspaceAwarenessView({dispatch,sessionId,context,refresh}){
  useLayoutEffect(()=>()=>{inspectRequest.current++},[]);
  const loaded=own?.sessionId===sessionId&&awareness?.own.sessionId===sessionId;
  const saveDraft=value=>{setDraft(value);try{if(value)viewStorage.setItem(key,JSON.stringify(value));else viewStorage.removeItem(key)}catch{setNotice('Your draft stays on this page, but this browser could not save it for reload.')}};
- useEffect(()=>{if(!draft)return;const prevent=event=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent)},[draft]);
+ useEffect(()=>{if(!draft)return;const unregister=registerUnsavedDraft(()=>true);const prevent=event=>{event.preventDefault();event.returnValue=''};window.addEventListener('beforeunload',prevent);return()=>{unregister();window.removeEventListener('beforeunload',prevent)}},[draft]);
  const edit=text=>saveDraft({text,revision:draft?.revision??own.revision,executionRevision:draft?.executionRevision??awareness.own.executionRevision,id:crypto.randomUUID()});
  const save=async event=>{
   event.preventDefault();if(busy||!draft||!loaded)return;setBusy(true);setError('');setNotice('');

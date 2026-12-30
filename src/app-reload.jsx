@@ -1,13 +1,25 @@
 import React,{createContext,useContext,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {RefreshCw} from 'lucide-react';
 import {frontendBuild} from './feedback-diagnostics';
-import {createAutoReload,createBuildDiscovery,isEditableElement,reloadWhenSaved} from './app-reload.js';
+import {createAutoReload,createBuildDiscovery,hasActiveSelection,hasBlockingModal,isEditableElement,reloadWhenSaved} from './app-reload.js';
 import './app-reload.css';
 import {subscribeCanvasReload,hasLocalCanvasEdits,canvasReloadBlocked,canvasReloadMessage} from './canvas-reload-guard.js';
 import {viewStorageOwner,flushViewStorage} from './view-storage.js';
 import {NativeViewRestartContext} from './native-view-entry.jsx';
 import {hasUnsavedSettings} from './settings-drafts.jsx';
 import {retireMcpAppsForReload} from './mcp-app-teardown.js';
+
+function nativeStorageUnavailable(){
+ try{return Boolean(viewStorageOwner.identity()&&(!viewStorageOwner.attached()||!viewStorageOwner.ready()))}
+ catch{return true}
+}
+function hasNativeViewIdentity(){
+ try{return Boolean(viewStorageOwner.identity())}
+ catch{return false}
+}
+function deferReload(message){
+ return Object.assign(Error(message),{autoReloadDeferred:true});
+}
 
 export const AppReloadContext=createContext(null);
 export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorkspace,restartBlocked=()=>null}){
@@ -21,7 +33,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
  const restartOwner=useContext(NativeViewRestartContext);
  const restart=useRef({restartBlocked,prepareRestart});restart.current={restartBlocked,prepareRestart};
  useLayoutEffect(()=>{
-  if(!restartOwner||!viewStorageOwner.identity())return;
+  if(!restartOwner||!hasNativeViewIdentity())return;
   const owner={
    blocked:()=>!viewStorageOwner.attached()?'not-ready':
     hasUnsavedSettings()||canvasReloadBlocked(workspace.current)?'unsaved-editor':
@@ -44,33 +56,45 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
   ||canvasReloadBlocked(workspace.current)
   ||hasUnsavedSettings()
   ||restart.current.restartBlocked()
-  ||(viewStorageOwner.identity()&&(!viewStorageOwner.attached()||!viewStorageOwner.ready()))
+  ||nativeStorageUnavailable()
  );
- const runReload=async({automatic=false}={})=>{
-  if(!installed||currentReloadBlocked.current||pending.current)return;
+ const runReload=async({automatic=false,isCancelled=()=>false,markAttempted=()=>{}}={})=>{
+  if(!installed||currentReloadBlocked.current||pending.current){
+   if(automatic)throw deferReload('Deferred automatic reload while busy.');
+   return;
+  }
   pending.current=true;setBusy(true);setError('');
-  const assertReady=()=>{
-   if(currentBlocked.current)throw Error(currentBlocked.current);
-   if(canvasReloadBlocked(workspace.current))throw Error(canvasReloadMessage);
-   if(automatic){
-    const away=document.hidden||!document.hasFocus();
-    if(hasUnsavedSettings()||restart.current.restartBlocked()||Boolean(document.querySelector('dialog[open]'))||Boolean(window.getSelection()?.toString())||(!away&&isEditableElement(document.activeElement))){
-     throw Object.assign(Error('Deferred automatic reload while active.'),{autoReloadDeferred:true});
-    }
-    if(viewStorageOwner.identity()&&(!viewStorageOwner.attached()||!viewStorageOwner.ready())){
-     throw Object.assign(Error('Deferred automatic reload while view storage settles.'),{autoReloadDeferred:true});
-    }
+  const assertHardReady=()=>{
+   if(currentBlocked.current)throw automatic?deferReload(currentBlocked.current):Error(currentBlocked.current);
+   if(canvasReloadBlocked(workspace.current))throw automatic?deferReload(canvasReloadMessage):Error(canvasReloadMessage);
+  };
+  const assertAutoReady=()=>{
+   assertHardReady();
+   if(!automatic)return;
+   if(isCancelled())throw deferReload('Deferred automatic reload after user activity.');
+   const away=document.hidden||!document.hasFocus();
+   if(hasUnsavedSettings()||restart.current.restartBlocked()||hasBlockingModal()||hasActiveSelection()||isEditableElement(document.activeElement,{allowComposer:away})||nativeStorageUnavailable()){
+    throw deferReload('Deferred automatic reload while active.');
    }
   };
   try{
    await reloadWhenSaved({
     prepare:async()=>{
-     await preparation.current();
-     if(viewStorageOwner.identity())await flushViewStorage();
+     try{await preparation.current()}
+     catch(e){
+      if(automatic&&/draft changed while saving/i.test(String(e?.message||'')))throw deferReload(e.message);
+      throw e;
+     }
+     if(hasNativeViewIdentity())await flushViewStorage();
     },
-    assertReady,
+    assertReady:assertAutoReady,
+    assertBeforeRetire:assertAutoReady,
+    assertBeforeReload:assertHardReady,
     retire:retireMcpAppsForReload,
-    reload:()=>window.location.reload(),
+    reload:()=>{
+     if(automatic)markAttempted();
+     window.location.reload();
+    },
    });
   }catch(e){
    if(!automatic||!e?.autoReloadDeferred)setError(e.message||'Your changes could not be saved. Try again when connected.');
@@ -83,7 +107,7 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
  useEffect(()=>{
   if(!installed)return;
   const controller=createAutoReload({
-   onReload:()=>runReload({automatic:true}),
+   onReload:(_target,controls)=>runReload({automatic:true,...controls}),
    isBlocked:isAutoBlocked,
   });
   autoReloadRef.current=controller;
@@ -95,9 +119,6 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
   window.addEventListener('focus',onRefresh);
   window.addEventListener('blur',onRefresh);
   document.addEventListener('visibilitychange',onRefresh);
-  document.addEventListener('selectionchange',onRefresh);
-  document.addEventListener('focusin',onRefresh);
-  document.addEventListener('focusout',onRefresh);
   return()=>{
    controller.dispose();
    autoReloadRef.current=null;
@@ -105,9 +126,6 @@ export function useAppReload({client,blocked,prepare,prepareRestart,canvasWorksp
    window.removeEventListener('focus',onRefresh);
    window.removeEventListener('blur',onRefresh);
    document.removeEventListener('visibilitychange',onRefresh);
-   document.removeEventListener('selectionchange',onRefresh);
-   document.removeEventListener('focusin',onRefresh);
-   document.removeEventListener('focusout',onRefresh);
   };
  },[installed?.id,installed?.version]);
  useEffect(()=>{autoReloadRef.current?.refresh()},[reloadBlocked,busy]);

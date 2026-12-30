@@ -1437,6 +1437,34 @@ test('desktopUpdateNotice keeps install/reopen progress visible without leaking 
  assert.equal(desktopUpdateNotice({summary:'The app update did not finish. You can check again.',canCheck:true,canUpdate:false,canFinish:false},true,'This Mac'),null);
 });
 
+test('clicking Check desktop app keeps checking progress visible after bridge returns until Sparkle settles',async()=>{
+ const calls=[];
+ const makeNative=(pending,updates,isLocal=false)=>({
+  available:true,pending,
+  state:{deviceName:'Brian\u2019s MacBook Pro',appVersion:'0.1.39',connectedHost:{id:isLocal?'local':'remote',name:isLocal?'Brian\u2019s MacBook Pro':'Spark-2',isLocal,available:true},localService:{state:'running',summary:'Running',canRepair:true},updates},
+  perform:async action=>{calls.push(action)},
+ });
+ let root;
+ const mount=native=>React.createElement(UpdateSettings,{state:state({currentStatus:hostStatus('current','Application is up to date')}),act:()=>{},native,nativeSettings:true});
+ try{
+  await renderAct(async()=>{root=create(mount(makeNative('',{summary:'Desktop app is up to date.',canCheck:true,canUpdate:false,canFinish:false},false)))});
+  const btn=root.root.findByProps({'data-part':'desktop-app-update'}).findByType('button');
+  await renderAct(async()=>{btn.props.onClick()});
+  assert.deepEqual(calls,['update-check']);
+  // Real macOS flow: bridge returns immediately (pending='') while Sparkle runs asynchronously (canCheck=false, summary='Checking app updates…').
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Checking app updates\u2026',canCheck:false,canUpdate:false,canFinish:false},false)))});
+  const callout=root.root.findByProps({'data-part':'desktop-update-callout'});
+  assert.equal(callout.props['data-state'],'working');
+  assert.match(JSON.stringify(root.toJSON()),/Checking desktop app update on Brian\u2019s MacBook Pro/);
+  // Desktop-app row stays mounted and disabled while Sparkle is running.
+  assert.equal(root.root.findByProps({'data-part':'desktop-app-update'}).findByType('button').props.disabled,true);
+  // Once Sparkle finishes, checking clears cleanly.
+  await renderAct(async()=>{root.update(mount(makeNative('',{summary:'Desktop app is up to date.',canCheck:true,canUpdate:false,canFinish:false},false)))});
+  assert.equal(root.root.findAllByProps({'data-part':'desktop-update-callout'}).length,0);
+  assert.equal(root.root.findByProps({'data-part':'desktop-app-update'}).findByType('button').props.disabled,false);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
 test('broadcast desktop check from another window does not hijack local or remote hero status',async()=>{
  const makeNative=(pending,updates,isLocal)=>({
   available:true,pending,

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {changedFrontend,createAutoReload,isEditableElement,reloadWhenSaved} from '../src/app-reload.js';
+import {changedFrontend,createAutoReload,hasActiveSelection,hasBlockingModal,isEditableElement,reloadWhenSaved} from '../src/app-reload.js';
 import {registerMcpRetirement,retireMcpAppsForReload} from '../src/mcp-app-teardown.js';
 test('only a different valid installed frontend prompts reload, including a same-version rebuild',()=>{
  const loaded={id:'aaaaaaaaaaaaaaaa',version:'0.20.15'};
@@ -93,46 +93,130 @@ test('createAutoReload reloads after unfocused grace period and cancels if focus
  }finally{ctrl.dispose()}
 });
 
-test('createAutoReload waits for focused idle and never fires while editing, blocked, selecting, or in a dialog',async()=>{
+test('createAutoReload waits for focused idle, rechecks when blocked, and bumps idle on focus return',async()=>{
  const clock=createClock();
- let blocked=false,editing=true,selection=false,dialog=false,reloads=0;
+ let focused=true,blocked=false,editing=true,selection=false,dialog=false,reloads=0;
  const ctrl=createAutoReload({
   onReload:async()=>{reloads++},
   isBlocked:()=>blocked,
   isEditing:()=>editing,
-  isFocused:()=>true,
+  isFocused:()=>focused,
   isVisible:()=>true,
   hasSelection:()=>selection,
   hasOpenDialog:()=>dialog,
+  readAttempted:()=>null,
+  writeAttempted:()=>{},
+  now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
+  unfocusedDelayMs:20_000,idleDelayMs:120_000,blockedRecheckMs:30_000,
+ });
+ try{
+  ctrl.setTarget({id:'cccccccccccccccc',version:'0.3.4'});
+  // Editing in a focused field defers via the slow recheck timer without firing.
+  await clock.advance(200_000);
+  assert.equal(reloads,0);
+  // Returning from a short away period resets the idle timer instead of reloading immediately.
+  editing=false;ctrl.activity();
+  await clock.advance(110_000);
+  assert.equal(reloads,0);
+  focused=false;ctrl.refresh();
+  await clock.advance(15_000);
+  assert.equal(reloads,0);
+  focused=true;ctrl.refresh();
+  await clock.advance(119_999);
+  assert.equal(reloads,0);
+  // Blocking conditions defer firing and recheck every 30s without going dormant.
+  dialog=true;
+  await clock.advance(1);
+  assert.equal(reloads,0);
+  dialog=false;selection=true;
+  await clock.advance(30_000);
+  assert.equal(reloads,0);
+  selection=false;blocked=true;
+  await clock.advance(30_000);
+  assert.equal(reloads,0);
+  // Silent clearing of an imperative guard still reloads on the next recheck tick.
+  blocked=false;
+  await clock.advance(30_000);
+  assert.equal(reloads,1);
+ }finally{ctrl.dispose()}
+});
+
+test('createAutoReload cancels in-flight preparation on refocus, activity, or disposal before MCP retirement',async()=>{
+ const clock=createClock();
+ let focused=false,reloads=0,retires=0;
+ let releasePrepare;
+ const removeMcp=registerMcpRetirement(()=>{retires++});
+ const ctrl=createAutoReload({
+  onReload:async(_target,{isCancelled})=>{
+   await reloadWhenSaved({
+    prepare:()=>new Promise(resolve=>{releasePrepare=resolve}),
+    assertReady:()=>{if(isCancelled())throw Object.assign(Error('cancelled'),{autoReloadDeferred:true})},
+    assertBeforeRetire:()=>{if(isCancelled())throw Object.assign(Error('cancelled'),{autoReloadDeferred:true})},
+    assertBeforeReload:()=>{},
+    retire:retireMcpAppsForReload,
+    reload:()=>{reloads++},
+   });
+  },
+  isFocused:()=>focused,
+  isVisible:()=>true,
+  isEditing:()=>false,
+  hasSelection:()=>false,
+  hasOpenDialog:()=>false,
+  readAttempted:()=>null,
+  writeAttempted:()=>{},
   now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
   unfocusedDelayMs:20_000,idleDelayMs:120_000,
  });
  try{
-  ctrl.setTarget({id:'cccccccccccccccc',version:'0.3.4'});
-  // Editing in a focused field suppresses scheduling completely.
-  await clock.advance(200_000);
+  ctrl.setTarget({id:'ffffffffffffffff',version:'0.3.4'});
+  const firstRun=clock.advance(20_000);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(typeof releasePrepare,'function');
+  // User returns while prepare() is still pending -> must cancel before retire() and reload().
+  focused=true;ctrl.refresh();ctrl.activity();
+  releasePrepare();
+  await firstRun;
+  assert.equal(retires,0);
   assert.equal(reloads,0);
-  // Leaving the input schedules the idle timer, which activity resets.
-  editing=false;ctrl.activity();
-  await clock.advance(100_000);
+  // Disposal while prepare() is pending also cancels before retire() and reload().
+  releasePrepare=null;
+  focused=false;ctrl.refresh();
+  const secondRun=clock.advance(20_000);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(typeof releasePrepare,'function');
+  ctrl.dispose();
+  releasePrepare();
+  await secondRun;
+  assert.equal(retires,0);
   assert.equal(reloads,0);
-  ctrl.activity();
-  await clock.advance(100_000);
+ }finally{ctrl.dispose();removeMcp()}
+});
+
+test('createAutoReload prevents infinite reload loops across reloads via attempted build memory',async()=>{
+ const clock=createClock();
+ let attempted='1111111111111111',reloads=0;
+ const ctrl=createAutoReload({
+  onReload:async(_target,{markAttempted})=>{markAttempted();reloads++},
+  isFocused:()=>false,
+  isVisible:()=>true,
+  isEditing:()=>false,
+  hasSelection:()=>false,
+  hasOpenDialog:()=>false,
+  readAttempted:()=>attempted,
+  writeAttempted:id=>{attempted=id},
+  now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
+  unfocusedDelayMs:10_000,idleDelayMs:60_000,
+ });
+ try{
+  // Same build ID that was already attempted in this tab must not auto-reload again.
+  ctrl.setTarget({id:'1111111111111111',version:'0.3.4'});
+  await clock.advance(60_000);
   assert.equal(reloads,0);
-  // Blocking conditions suppress firing even past the idle threshold.
-  dialog=true;ctrl.refresh();
-  await clock.advance(50_000);
-  assert.equal(reloads,0);
-  dialog=false;selection=true;ctrl.refresh();
-  await clock.advance(50_000);
-  assert.equal(reloads,0);
-  selection=false;blocked=true;ctrl.refresh();
-  await clock.advance(50_000);
-  assert.equal(reloads,0);
-  // Clearing guards while already idle past 120s triggers reload immediately.
-  blocked=false;ctrl.refresh();
-  await clock.advance(0);
+  // A newer build ID is allowed and records itself before reloading.
+  ctrl.setTarget({id:'2222222222222222',version:'0.3.5'});
+  await clock.advance(10_000);
   assert.equal(reloads,1);
+  assert.equal(attempted,'2222222222222222');
  }finally{ctrl.dispose()}
 });
 
@@ -150,6 +234,8 @@ test('createAutoReload stops auto-retrying after a real failure but reschedules 
   isEditing:()=>false,
   hasSelection:()=>false,
   hasOpenDialog:()=>false,
+  readAttempted:()=>null,
+  writeAttempted:()=>{},
   now:clock.now,setTimer:clock.setTimer,clearTimer:clock.clearTimer,
   unfocusedDelayMs:10_000,idleDelayMs:60_000,
  });
@@ -173,11 +259,34 @@ test('createAutoReload stops auto-retrying after a real failure but reschedules 
  }finally{ctrl.dispose()}
 });
 
-test('isEditableElement distinguishes text inputs, selects, and contenteditable from buttons',()=>{
- assert.equal(isEditableElement({tagName:'INPUT'}),true);
+test('isEditableElement protects iframes and non-composer inputs while optionally exempting main composer when away',()=>{
+ const composerField={tagName:'DIV',isContentEditable:true,closest:sel=>sel==='.a-composer'?{}:null};
+ const modalInput={tagName:'INPUT',closest:()=>null};
+ const iframe={tagName:'IFRAME',closest:()=>null};
+ assert.equal(isEditableElement(modalInput),true);
+ assert.equal(isEditableElement(modalInput,{allowComposer:true}),true);
+ assert.equal(isEditableElement(iframe),true);
+ assert.equal(isEditableElement(iframe,{allowComposer:true}),true);
+ assert.equal(isEditableElement(composerField),true);
+ assert.equal(isEditableElement(composerField,{allowComposer:true}),false);
  assert.equal(isEditableElement({tagName:'TEXTAREA'}),true);
  assert.equal(isEditableElement({tagName:'SELECT'}),true);
- assert.equal(isEditableElement({tagName:'DIV',isContentEditable:true}),true);
  assert.equal(isEditableElement({tagName:'BUTTON',isContentEditable:false}),false);
  assert.equal(isEditableElement(null),false);
+});
+
+test('hasBlockingModal detects ARIA dialogs and alertdialogs while exempting clean Settings overlay and hidden nodes',()=>{
+ const makeNode=({hidden=false,part=null,inSettings=false,inHidden=false}={})=>({
+  hidden,
+  getAttribute:name=>name==='data-part'?part:null,
+  closest:sel=>sel==='.a-settings-overlay'?(inSettings?{}:null):sel==='[hidden],[inert]'?(inHidden?{}:null):null,
+ });
+ assert.equal(hasBlockingModal({querySelectorAll:()=>[makeNode()]}),true);
+ assert.equal(hasBlockingModal({querySelectorAll:()=>[makeNode({hidden:true})]}),false);
+ assert.equal(hasBlockingModal({querySelectorAll:()=>[makeNode({inHidden:true})]}),false);
+ assert.equal(hasBlockingModal({querySelectorAll:()=>[makeNode({part:'dialog',inSettings:true})]}),false);
+ assert.equal(hasBlockingModal({querySelectorAll:()=>[makeNode({part:'dialog',inSettings:true}),makeNode()]}),true);
+ assert.equal(hasActiveSelection({getSelection:()=>({isCollapsed:false})}),true);
+ assert.equal(hasActiveSelection({getSelection:()=>({isCollapsed:true})}),false);
+ assert.equal(hasActiveSelection({getSelection:()=>null}),false);
 });

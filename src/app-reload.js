@@ -61,54 +61,92 @@ export function createBuildDiscovery({loaded,onInstalled,read=readInstalledFront
  };
 }
 
-export async function reloadWhenSaved({prepare,reload,assertReady=()=>{},retire=async()=>{}}){
+export async function reloadWhenSaved({
+ prepare,
+ reload,
+ assertReady=()=>{},
+ assertBeforeRetire=assertReady,
+ assertBeforeReload=assertReady,
+ retire=async()=>{},
+}){
  assertReady();
  await prepare();
  // Preparation may yield while a surface receives another local edit.
- assertReady();
+ assertBeforeRetire();
  await retire();
- assertReady();
+ assertBeforeReload();
  reload();
 }
 
 export const AUTO_RELOAD_UNFOCUSED_MS=20_000;
 export const AUTO_RELOAD_IDLE_MS=120_000;
+export const AUTO_RELOAD_BLOCKED_RECHECK_MS=30_000;
+export const AUTO_RELOAD_STORAGE_KEY='amplifier.autoReloadAttemptedBuild';
 
-export function isEditableElement(node){
+export function isEditableElement(node,{allowComposer=false}={}){
  if(!node||typeof node!=='object')return false;
+ if(allowComposer&&typeof node.closest==='function'&&node.closest('.a-composer'))return false;
  const tag=String(node.tagName||'').toUpperCase();
- return tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||node.isContentEditable===true;
+ return tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT'||tag==='IFRAME'||node.isContentEditable===true;
+}
+
+export function hasBlockingModal(doc=typeof document!=='undefined'?document:null){
+ if(!doc||typeof doc.querySelectorAll!=='function')return false;
+ const nodes=doc.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]');
+ for(const node of nodes){
+  if(node.hidden||node.closest?.('[hidden],[inert]'))continue;
+  if(typeof getComputedStyle==='function'){
+   const style=getComputedStyle(node);
+   if(style.display==='none'||style.visibility==='hidden')continue;
+  }
+  // Settings hosts the Updates page itself and tracks its own unsaved forms via hasUnsavedSettings().
+  if(node.getAttribute?.('data-part')==='dialog'&&node.closest?.('.a-settings-overlay'))continue;
+  return true;
+ }
+ return false;
+}
+
+export function hasActiveSelection(win=typeof window!=='undefined'?window:null){
+ if(!win||typeof win.getSelection!=='function')return false;
+ const selection=win.getSelection();
+ return Boolean(selection&&selection.isCollapsed===false);
+}
+
+export function readAttemptedAutoReload(storage=typeof sessionStorage!=='undefined'?sessionStorage:null){
+ try{return storage?.getItem?.(AUTO_RELOAD_STORAGE_KEY)||null}catch{return null}
+}
+
+export function writeAttemptedAutoReload(id,storage=typeof sessionStorage!=='undefined'?sessionStorage:null){
+ try{if(id)storage?.setItem?.(AUTO_RELOAD_STORAGE_KEY,id)}catch{}
 }
 
 export function createAutoReload({
  onReload,
  isBlocked=()=>false,
- isEditing=()=>isEditableElement(typeof document!=='undefined'?document.activeElement:null),
+ isEditing=({away}={})=>isEditableElement(typeof document!=='undefined'?document.activeElement:null,{allowComposer:!!away}),
  isFocused=()=>typeof document!=='undefined'&&typeof document.hasFocus==='function'?document.hasFocus():true,
  isVisible=()=>typeof document!=='undefined'?!document.hidden:true,
- hasSelection=()=>typeof window!=='undefined'&&typeof window.getSelection==='function'&&Boolean(window.getSelection()?.toString()),
- hasOpenDialog=()=>typeof document!=='undefined'&&typeof document.querySelector==='function'&&Boolean(document.querySelector('dialog[open]')),
+ hasSelection=()=>hasActiveSelection(),
+ hasOpenDialog=()=>hasBlockingModal(),
+ readAttempted=readAttemptedAutoReload,
+ writeAttempted=writeAttemptedAutoReload,
  now=Date.now,
  setTimer=setTimeout,
  clearTimer=clearTimeout,
  unfocusedDelayMs=AUTO_RELOAD_UNFOCUSED_MS,
  idleDelayMs=AUTO_RELOAD_IDLE_MS,
+ blockedRecheckMs=AUTO_RELOAD_BLOCKED_RECHECK_MS,
 }){
- let stopped=false,running=false,timer,target=null,failedId=null;
+ let stopped=false,running=false,timer,target=null,failedId=null,generation=0;
  let lastActivityAt=now(),awaySince=null,targetAt=0;
 
  const isAway=()=>!isVisible()||!isFocused();
- const canAttempt=({requireNonEditing=true}={})=>{
-  if(stopped||running||!target||target.id===failedId)return false;
-  if(isBlocked()||hasOpenDialog()||hasSelection())return false;
-  if(requireNonEditing&&!isAway()&&isEditing())return false;
-  return true;
- };
+ const isGuardBlocked=away=>Boolean(isBlocked()||hasOpenDialog()||hasSelection()||isEditing({away}));
  const clear=()=>{clearTimer(timer);timer=undefined};
  const schedule=()=>{
   clear();
   if(stopped||running||!target||target.id===failedId)return;
-  if(isBlocked()||hasOpenDialog()||hasSelection())return;
+  if(readAttempted()===target.id){failedId=target.id;return}
   const current=now();
   const away=isAway();
   if(away){
@@ -118,18 +156,28 @@ export function createAutoReload({
    return;
   }
   awaySince=null;
-  if(isEditing())return;
   const readyAt=Math.max(lastActivityAt,targetAt)+idleDelayMs;
   timer=setTimer(attempt,Math.max(0,readyAt-current));
  };
  async function attempt(){
   timer=undefined;
-  if(!canAttempt())return;
+  if(stopped||running||!target||target.id===failedId)return;
+  if(readAttempted()===target.id){failedId=target.id;return}
+  const away=isAway();
+  if(isGuardBlocked(away)){
+   timer=setTimer(attempt,blockedRecheckMs);
+   return;
+  }
   const currentTarget=target;
+  const runGen=++generation;
+  const isCancelled=()=>stopped||generation!==runGen||target?.id!==currentTarget.id;
   running=true;
   let succeeded=false;
   try{
-   await onReload(currentTarget);
+   await onReload(currentTarget,{
+    isCancelled,
+    markAttempted:()=>writeAttempted(currentTarget.id),
+   });
    succeeded=true;
   }catch(error){
    if(error?.autoReloadDeferred){
@@ -149,6 +197,7 @@ export function createAutoReload({
   setTarget(next){
    const nextId=next?.id||null;
    if(target?.id===nextId)return;
+   generation++;
    target=nextId?next:null;
    if(nextId){
     targetAt=now();
@@ -161,18 +210,24 @@ export function createAutoReload({
    schedule();
   },
   activity(){
+   generation++;
    lastActivityAt=now();
    if(!isAway())awaySince=null;
    schedule();
   },
   refresh(){
+   const current=now();
    if(isAway()){
-    if(awaySince===null)awaySince=now();
+    if(awaySince===null)awaySince=current;
    }else{
+    if(awaySince!==null){
+     generation++;
+     lastActivityAt=current;
+    }
     awaySince=null;
    }
    schedule();
   },
-  dispose(){stopped=true;clear()},
+  dispose(){stopped=true;generation++;clear()},
  };
 }
