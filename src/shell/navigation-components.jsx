@@ -6,7 +6,7 @@ import {ArchiveButton,ArchiveContext,ArchiveRowFocus} from '../archive-feedback.
 import React,{useEffect,useLayoutEffect,useRef,useState,useContext,useId,useSyncExternalStore} from 'react';
 import {ShellContext} from './runtime';
 import {MessageCircle,Search,Pencil,Trash2,X,Check,ChevronRight,Pin,RefreshCw,LoaderCircle,AlertCircle,ArrowLeft,ArrowUpRight,Folder,MoreHorizontal,Plus} from 'lucide-react';
-import {chatPage,visibleWorkspaces,movePin,recentLimit,recentPageMatches,DEFAULT_CHAT_AGE,chatAge,chatFiltersActive} from '../chat-navigation';
+import {chatPage,chatAgentOptions,visibleWorkspaces,movePin,recentLimit,recentPageMatches,DEFAULT_CHAT_AGE,chatAge,chatFiltersActive} from '../chat-navigation';
 import {ChatAgeFilter,ChatFilterToggle,ChatFilterTray} from '../chat-filters';
 export {ChatAgeFilter};
 import {followLaterHistory} from '../history-scroll';
@@ -853,13 +853,16 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
   target?.focus();
  },[focusScope,model.host,notice,page]);
  const counts=page.activityCounts||{};
- const active=(view.navArchive||'active')!=='active'||(view.navStatusFilter||'all')!=='all'||view.navLocationFilter==='managed';
+ const agentFilter=typeof view.navAgentFilter==='string'?view.navAgentFilter.trim():'';
+ const knownAgents=chatAgentOptions(model.state,page);
+ const agentOptions=agentFilter&&!knownAgents.some(name=>name.toLowerCase()===agentFilter.toLowerCase())?[agentFilter,...knownAgents]:knownAgents;
+ const active=(view.navArchive||'active')!=='active'||(view.navStatusFilter||'all')!=='all'||view.navLocationFilter==='managed'||Boolean(agentFilter);
  useEffect(()=>{input.current?.focus({preventScroll:true})},[]);
  const update=value=>patch(viewAct,value);
  // Reset the local archive choice too: the view may already be 'active', or not updated yet.
  const clearFilters=extra=>{
   setIncludeArchived(false);
-  update({...extra,navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'});
+  update({...extra,navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAgentFilter:''});
  };
  const clear=()=>{
   clearFilters({navFilter:''});
@@ -957,6 +960,7 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
    <details className="a-search-filters"><summary>Filters{active?' · active':''}</summary><div className="a-search-filter-fields">
     <LibraryFilters state={{...model.state,view}} act={viewAct}/>
     <label>Location<select aria-label="Filter chats by location" value={view.navLocationFilter||'all'} onChange={e=>update({navLocationFilter:e.target.value})}><option value="all">All locations</option><option value="managed">No workspace</option></select></label>
+    {agentOptions.length>0&&<label>Agent<select aria-label="Filter chats by agent" value={agentFilter} data-action="view.update" onChange={e=>update({navAgentFilter:e.target.value})}><option value="">Any agent</option>{agentOptions.map(name=><option key={name} value={name}>{name}</option>)}</select></label>}
     {!layout&&<label>Status<select aria-label="Filter chats by status" value={view.navStatusFilter||'all'} onChange={e=>update({navStatusFilter:e.target.value})}><option value="all">Any status</option><option value="attention">Needs attention{counts.attention?` (${counts.attention})`:''}</option><option value="working">Working{counts.working?` (${counts.working})`:''}</option><option value="unread">Ready for you</option><option value="idle">Pick up again</option></select></label>}
     <small>Use * and ? for patterns in names and paths.</small>
    </div></details>
@@ -1031,13 +1035,18 @@ export function ChatSearch({page,model,view,viewAct,now,layout,identity='chats',
 }
 export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layout,identity}){
  const counts=page.activityCounts||{};
+ const agentFilter=typeof view.navAgentFilter==='string'?view.navAgentFilter.trim():'';
+ const knownAgents=chatAgentOptions(model.state,page);
+ const agentOptions=agentFilter&&!knownAgents.some(name=>name.toLowerCase()===agentFilter.toLowerCase())?[agentFilter,...knownAgents]:knownAgents;
+ const filtersActive=Boolean(view.navFilter||view.navArchive&&view.navArchive!=='active'||view.navStatusFilter&&view.navStatusFilter!=='all'||view.navLocationFilter==='managed'||agentFilter);
  return <>
   <div className="a-nav-search"><Search/><input aria-label="Filter conversations" maxLength={500} type="search" value={view.navFilter||''} placeholder={showLocation?'Find chats or paths · * ?':'Find chats · * ? patterns'} data-action="view.update" onChange={e=>patch(viewAct,{navFilter:e.target.value})}/></div>
   {page.scope?.section==='workspace'&&<ChatListViews page={page} view={view} act={viewAct}/>}
-  <details className="a-sidebar-filters"><summary>Filters{view.navFilter||view.navArchive&&view.navArchive!=='active'||view.navStatusFilter&&view.navStatusFilter!=='all'||view.navLocationFilter==='managed'?' · active':''}</summary>
+  <details className="a-sidebar-filters"><summary>Filters{filtersActive?' · active':''}</summary>
    <LibraryFilters state={{...model.state,view}} act={viewAct}/>
    <label className="a-managed-chat-filter">Sort<select aria-label="Sort conversations" value={view.navSort||'activity'} data-action="view.update" onChange={e=>patch(viewAct,{navSort:e.target.value})}><option value="activity">Recent activity</option><option value="created">Newest created</option><option value="name">Name</option></select></label>
    {showLocation&&<label className="a-managed-chat-filter">Location<select aria-label="Filter chats by location" value={view.navLocationFilter||'all'} data-action="view.update" onChange={e=>patch(viewAct,{navLocationFilter:e.target.value})}><option value="all">All locations</option><option value="managed">No workspace</option></select></label>}
+   {agentOptions.length>0&&<label className="a-managed-chat-filter">Agent<select aria-label="Filter chats by agent" value={agentFilter} data-action="view.update" onChange={e=>patch(viewAct,{navAgentFilter:e.target.value})}><option value="">Any agent</option>{agentOptions.map(name=><option key={name} value={name}>{name}</option>)}</select></label>}
    {!layout&&<div className="a-navigation-filters" role="group" aria-label="Conversation activity filters">
     <button type="button" aria-pressed={view.navStatusFilter==='attention'} data-action="view.update" onClick={()=>patch(viewAct,{navStatusFilter:view.navStatusFilter==='attention'?'all':'attention'})}><AlertCircle/>{counts.attention??0} need attention</button>
     <button type="button" aria-pressed={view.navStatusFilter==='working'} data-action="view.update" onClick={()=>patch(viewAct,{navStatusFilter:view.navStatusFilter==='working'?'all':'working'})}><LoaderCircle/>{counts.working??0} working</button>
@@ -1047,11 +1056,11 @@ export function ChatList({page,model,view,viewAct,now,showLocation,planAct,layou
   {page.pending&&<p role="status">Loading conversations…</p>}
   {layout&&<WorkStatusFilters value={view.navStatusFilter||'all'} counts={counts} onChange={navStatusFilter=>patch(viewAct,{navStatusFilter})}/>}
   {layout?<LandingChats {...{page,model,now,showLocation,planAct,layout,identity}} onPage={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>:<WorkspacePlans ids={page.items.map(chat=>chat.id).slice(0,50)} act={planAct}><div className="a-nav-chats">{page.items.map((chat,index)=><React.Fragment key={chat.id}>{chat.group&&(index===0||chat.group.id!==page.items[index-1].group?.id)&&<h2 className="a-chat-group-heading">{chat.group.title}</h2>}<div><ChatRow chat={chat} model={model} now={now} showLocation={showLocation}/>{planAct&&<WorkspacePlan id={chat.id}/>}</div></React.Fragment>)}</div></WorkspacePlans>}
-  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&chatFiltersActive(view)&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'?'No matching chats.':'Your conversations will appear here.'}</p>}
+  {!page.total&&!page.pending&&!page.unavailable&&<p className="a-nav-empty">{page.scope?.section==='recent'&&chatFiltersActive(view)&&Number(page.unfilteredTotal)>0?'No chats match your filters. Open Recent chat filters and choose Show all to see older or hidden chats.':view.navFilter||view.navStatusFilter&&view.navStatusFilter!=='all'||agentFilter?'No matching chats.':'Your conversations will appear here.'}</p>}
   {layout!=='focus'&&<ChatPagination page={page} onChange={index=>patch(viewAct,{navChatPage:{...page.scope,index}})}/>}
  </>;
 }
-const HOME_FILTERS={navArchive:'active',navCollection:null,navFilter:'',navStatusFilter:'all',navLocationFilter:'all',navSort:'activity'};
+const HOME_FILTERS={navArchive:'active',navCollection:null,navFilter:'',navStatusFilter:'all',navLocationFilter:'all',navAgentFilter:'',navSort:'activity'};
 function LegacyConversationList({host,workspaceHost}){
  const model=useNavigationController(host,'chats'),{state,act,view,workspace,history}=model;
  const workspaceModel=useNavigationController(workspaceHost||host,'workspaces'),workspaceState=workspaceModel.state,now=useActivityClock(),workspaceAct=workspaceHost?.dispatch||act;

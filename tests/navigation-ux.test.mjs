@@ -167,7 +167,7 @@ test('clearing local search restrictions leaves Recent preferences untouched',as
   await f.click('Clear filters');
   assert.equal(f.state().view.navAge,'7d');assert.equal(f.state().view.navShowAgentCreated,false);
   assert.equal(f.state().view.navFilter,'Old report');assert.equal(f.page().total,1);
-  assert.deepEqual(f.calls,[['view.update',{patch:{navArchive:'active',navStatusFilter:'all',navLocationFilter:'all'}}]]);
+  assert.deepEqual(f.calls,[['view.update',{patch:{navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAgentFilter:''}}]]);
  }finally{await f.close()}
 });
 for(const age of [...CHAT_AGES,'1y','invalid',undefined,null,''])test(`Search filter indicators ignore the Recent date preference (${String(age)})`,()=>{

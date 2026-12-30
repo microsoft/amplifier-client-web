@@ -53,6 +53,40 @@ export function isTopLevelChat(chat){
 function recentActivity(chat){
  return [chat.navigationActivityAt,chat.recentActivityAt,chat.createdAt].find(value=>typeof value==='number'&&Number.isFinite(value)&&value>=0)??0;
 }
+function chatAgentNames(chat){
+ const summary=chat?.agentSummary;
+ if(!summary||typeof summary!=='object')return [];
+ const seen=new Set(),names=[];
+ const add=raw=>{
+  if(typeof raw!=='string')return;
+  const label=raw.trim(),key=label.toLowerCase();
+  if(!label||seen.has(key))return;
+  seen.add(key);
+  names.push(label);
+ };
+ add(summary.primary);
+ if(Array.isArray(summary.participating))for(const item of summary.participating)add(item);
+ return names;
+}
+function normalizeAgentFilter(value){
+ return typeof value==='string'?value.trim():'';
+}
+function chatMatchesAgent(chat,agentFilter){
+ const target=agentFilter.toLowerCase();
+ return chatAgentNames(chat).some(name=>name.toLowerCase()===target);
+}
+export function chatAgentOptions(state,page){
+ const byKey=new Map();
+ const add=raw=>{
+  if(typeof raw!=='string')return;
+  const label=raw.trim(),key=label.toLowerCase();
+  if(!label||byKey.has(key))return;
+  byKey.set(key,label);
+ };
+ for(const item of page?.agentOptions||[])add(item);
+ for(const chat of [...(state?.sessions||[]),...(page?.items||[])])for(const name of chatAgentNames(chat))add(name);
+ return [...byKey.values()].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
+}
 function orderedChats(state,workspace,mode='workspace',pinFirst=true){
  const workspaces=visibleWorkspaces(state),byId=new Map(workspaces.map(row=>[row.id,row])),byPath=new Map(workspaces.map(row=>[row.path,row]));
  const pinned=new Set(state.pinnedSessionIds||[]);
@@ -79,13 +113,16 @@ export function chatPage(state,workspace,{section=null}={}){
  if(mode==='all'&&view.navLocationFilter==='managed')scope.locationFilter='managed';
  const statusFilter=view.navStatusFilter||'all';
  if(statusFilter!=='all')scope.statusFilter=statusFilter;
+ const agentFilter=normalizeAgentFilter(view.navAgentFilter);
+ if(agentFilter)scope.agentFilter=agentFilter;
  if(view.navArchive&&view.navArchive!=='active')scope.archive=view.navArchive;
  const projection=section?state.sidebarNavigation?.[section]:state.chatNavigation;
  const sameSort=value=>(value?.sort||'activity')===(scope.sort||'activity');
  const sameLocation=value=>(value?.locationFilter||'all')===(scope.locationFilter||'all');
- const saved=view.navChatPage,matches=saved&&sameLocation(saved)&&sameSort(saved)&&Object.entries(scope).every(([key,value])=>saved[key]===value);
+ const sameAgent=value=>normalizeAgentFilter(value?.agentFilter)===agentFilter;
+ const saved=view.navChatPage,matches=saved&&sameLocation(saved)&&sameSort(saved)&&sameAgent(saved)&&Object.entries(scope).every(([key,value])=>saved[key]===value);
  const requestedIndex=section==='pinned'?Math.max(0,Math.min((projection?.pages||1)-1,view.navPinnedPage||0)):matches&&Number.isSafeInteger(saved.index)?Math.max(0,Math.min((projection?.pages||1)-1,saved.index)):null;
- if(projection?.scope&&sameLocation(projection.scope)&&sameSort(projection.scope)&&Array.isArray(projection.items)&&Object.entries(scope).every(([key,value])=>projection.scope[key]===value)&&(requestedIndex===null||projection.index===requestedIndex))return projection;
+ if(projection?.scope&&sameLocation(projection.scope)&&sameSort(projection.scope)&&sameAgent(projection.scope)&&Array.isArray(projection.items)&&Object.entries(scope).every(([key,value])=>projection.scope[key]===value)&&(requestedIndex===null||projection.index===requestedIndex))return projection;
  // A bounded snapshot cannot answer a different search or page locally. The
  // control updates immediately, while the shared action fetches its real rows.
  if(state.library?.bounded){
@@ -99,6 +136,7 @@ export function chatPage(state,workspace,{section=null}={}){
  if(section==='recent')chats=chats.filter(chat=>(scope.showAgentCreated||chat.agentCreated!==true)&&(!scope.hidePinned||!chat.pinned));
  const seconds=section==='recent'?ageLimits[age]:undefined;
  if(seconds)chats=chats.filter(chat=>chat.recentActivityAt>0&&chat.recentActivityAt>=now-seconds);
+ if(agentFilter)chats=chats.filter(chat=>chatMatchesAgent(chat,agentFilter));
  const activityCounts={attention:0,working:0,unread:0,idle:0};
  chats=chats.map(chat=>({...chat,activity:activityFor(chat,state)}));
  for(const chat of chats)activityCounts[chat.activity.kind]=(activityCounts[chat.activity.kind]||0)+1;

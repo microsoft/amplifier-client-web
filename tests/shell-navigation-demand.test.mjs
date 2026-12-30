@@ -98,7 +98,7 @@ async function searchRoutingFixture(run){
 for(const label of ['Clear filters','Clear search and filters'])test(`search shell routing: ${label} updates only its local filters`,()=>searchRoutingFixture(async f=>{
  await f.click(label);
  assert.equal(f.commands.length,1);
- const expected={...searchChoices,navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',
+ const expected={...searchChoices,navArchive:'active',navStatusFilter:'all',navLocationFilter:'all',navAgentFilter:'',
   ...(label==='Clear search and filters'?{navFilter:''}:{})};
  assert.equal(f.commands[0].action,'shell.view.update');
  assert.deepEqual(f.commands[0].args.patch,{navRecentView:expected});
