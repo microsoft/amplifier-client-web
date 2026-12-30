@@ -4,7 +4,7 @@ import React,{act} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
-import {chatPage,chatAgentOptions,normalizeAgentSummary} from '../src/chat-navigation.js';
+import {chatPage,chatAgentOptions,normalizeAgentSummary,searchViewPatch} from '../src/chat-navigation.js';
 
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ChatOverview}=await vite.ssrLoadModule('/src/work-overview.jsx');
@@ -439,4 +439,17 @@ test('ChatList and ChatSearch expose Agent filter inside Filters disclosure and 
  }finally{
   await act(async()=>{root.unmount();});
  }
+});
+
+test('searchViewPatch omits inherited empty navAgentFilter on unrelated filter updates',()=>{
+ const afterClear={view:{navRecentView:{navStatusFilter:'all',navAgentFilter:''}}};
+ const unrelated=searchViewPatch(afterClear,{navStatusFilter:'working'});
+ assert.equal(Object.hasOwn(unrelated.navRecentView,'navAgentFilter'),false);
+ assert.equal(unrelated.navRecentView.navStatusFilter,'working');
+ const explicitClear=searchViewPatch({view:{navRecentView:{navAgentFilter:'Codex'}}},{navAgentFilter:''});
+ assert.equal(explicitClear.navRecentView.navAgentFilter,'');
+ // Retain '' while a stale server echo still carries the cleared agent so rapid typing cannot resurrect it.
+ const staleEcho={sidebarNavigation:{recentView:{navAgentFilter:'Codex'}},view:{navRecentView:{navAgentFilter:''}}};
+ const duringClear=searchViewPatch(staleEcho,{navFilter:'a'});
+ assert.equal(duringClear.navRecentView.navAgentFilter,'');
 });

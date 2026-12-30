@@ -1081,6 +1081,7 @@ function LegacyConversationList({host,workspaceHost}){
   if(name!=='view.update')return act(name,args);
   const next={...recentView,...args.patch};
   if(!Object.hasOwn(args.patch,'navChatPage'))delete next.navChatPage;
+  if(!Object.hasOwn(args.patch,'navAgentFilter')&&!next.navAgentFilter&&!sidebar?.recentView?.navAgentFilter)delete next.navAgentFilter;
   return patch(act,{navRecentView:next});
  };
  const browsing=view.navWorkspaceList!==false||!workspace;

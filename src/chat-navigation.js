@@ -147,6 +147,7 @@ export function searchViewPatch(snapshot,patch){
  const next={...snapshot?.sidebarNavigation?.recentView,...snapshot?.view?.navRecentView,...patch};
  delete next.navAge;delete next.navShowAgentCreated;delete next.navHidePinned;
  if(!Object.hasOwn(patch,'navChatPage'))delete next.navChatPage;
+ if(!Object.hasOwn(patch,'navAgentFilter')&&!next.navAgentFilter&&!snapshot?.sidebarNavigation?.recentView?.navAgentFilter)delete next.navAgentFilter;
  // The sidebar's workspace list keeps its agent choice at the top level.
  return Object.hasOwn(patch,'navAgentFilter')&&snapshot?.view?.navAgentFilter!==undefined
   ?{navAgentFilter:patch.navAgentFilter,navRecentView:next}:{navRecentView:next};
