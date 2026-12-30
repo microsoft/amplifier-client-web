@@ -13,6 +13,9 @@
 #amp-one .a-reaction-picker button:hover,#amp-one .a-reaction-picker button[aria-pressed=true],#amp-one .a-reaction-chip{background:var(--a-soft,#e1f0f4);border-color:var(--a-accent,#18708b)}
 #amp-one .a-message-interaction-error{flex-basis:100%;font-size:.85em}
 #amp-one .a-message:focus{outline:2px solid var(--a-accent,#18708b);outline-offset:5px;border-radius:.5rem}
+#amp-one .a-message[data-search-match=true]{background:color-mix(in srgb,var(--a-accent,#18708b) 12%,transparent);box-shadow:inset 3px 0 0 var(--a-accent,#18708b);border-radius:.5rem;transition:background .35s ease,box-shadow .35s ease}
+@media(prefers-reduced-motion:reduce){#amp-one .a-message[data-search-match=true]{transition:none}}
+@media(forced-colors:active){#amp-one .a-message[data-search-match=true]{outline:2px solid Highlight;outline-offset:3px;box-shadow:none}}
 @media(pointer:coarse){#amp-one .a-message .a-message-actions .a-icon{width:44px;height:44px;min-height:44px}#amp-one .a-reaction-picker{grid-template-columns:repeat(4,44px)}#amp-one .a-reaction-picker button,#amp-one .a-reaction-chip{min-width:44px;min-height:44px}}
 
 #amp-one .a-input-status{font-size:var(--a-text-sm,13px);line-height:1.5;color:var(--a-muted);margin:.35rem 0;overflow-wrap:anywhere}

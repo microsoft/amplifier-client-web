@@ -217,7 +217,7 @@ export function WorkspaceFiles({workspace,state,act}){
   {copied&&<p role="status">Path copied: {copied}</p>}
  </section>;
 }
-function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourceSlot}){
+function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourceSlot,onError}){
  const model=useNavigationController(host,'chats'),workspaceModel=useNavigationController(workspaceHost||host,'workspaces'),now=useActivityClock(),nav=useContext(WorkNavigationContext);
  const surface=workSurface(state),workspace=state.workspaces?.find(row=>row.id===state.view.workWorkspaceId)||workspaceModel.workspace,tab=state.view.workWorkspaceTab||'chats',active=!['chat','home'].includes(surface);
  const tabPrefix=useId().replaceAll(':',''),workspaceTabs=['chats','files','details',...(tab==='work'?['work']:[])];
@@ -294,6 +294,7 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
    return {accepted:false,error:error.message||'Search filters were not saved.'};
   });
  };
+ const activeSearchWorkspace=state.workspaces?.find(row=>row.id===(state.selectedWorkspaceId||state.view.workWorkspaceId))||workspace||model.workspace||null;
  const title=surface==='workspace'?workspacePending?'Loading workspace…':workspace?.name||'Workspace unavailable':surface==='workspaces'?'All workspaces':'All chats';
  const description=surface==='workspace'?null:surface==='workspaces'?'Find a workspace, browse its folders, or start something new.':'Find a conversation or see what needs your attention.';
  const readingKey=JSON.stringify([mode,tab,view.navFilter,view.navStatusFilter,view.navArchive,view.navSort,view.navGroup,view.navLocationFilter,page?.index,workspaceModel.state.workspaceExplorer?.page,workspaceModel.state.workspaceExplorer?.filter,workspaceModel.state.workspaceExplorer?.mode,workspaceModel.state.workspaceExplorer?.archive,workspaceModel.state.workspaceExplorer?.path]);
@@ -325,15 +326,15 @@ function WorkBrowser({host,workspaceHost,state,act,dispatch,presentation,resourc
    {surface==='workspace'&&workspacePending?<p role="status">Loading workspace…</p>:surface==='workspace'&&!workspace?<p>This workspace is no longer available. Choose another workspace from the sidebar.</p>:surface==='chats'?<div aria-busy={searchUpdate?.owner===host&&searchUpdate.pending||undefined}>
     {searchUpdate?.owner===host&&searchUpdate.pending&&<p role="status">Clearing search filters…</p>}
     {searchUpdate?.owner===host&&searchUpdate.error&&<p role="alert">{searchUpdate.error}</p>}
-    <ChatSearch page={page} model={model} view={view} viewAct={viewAct} now={now} layout={mode} identity={identity}/>
+    <ChatSearch page={page} model={model} view={view} viewAct={viewAct} now={now} layout={mode} identity={identity} dispatch={dispatch} activeWorkspace={activeSearchWorkspace} onRevealError={onError}/>
    </div>:tab==='chats'&&<div id={`${tabPrefix}-panel`} role="tabpanel" aria-labelledby={`${tabPrefix}-tab-chats`} tabIndex={0}><AdaptiveWorkChats model={model} state={state} act={act} presentation={presentation} workspaceId={state.view.workWorkspaceId} workspaceView={workspaceView} onWorkspaceView={setWorkspaceView}/></div>}
   </>}
  </>}</WorkLandingFrame>;
 }
-export function WorkSurface({shell,state,act,dispatch,navigationRef}){
+export function WorkSurface({shell,state,act,dispatch,navigationRef,onError}){
  const chats=shell.composition.instances.find(row=>row.package==='builtin.chats'),workspaces=shell.composition.instances.find(row=>row.package==='builtin.workspaces');
  if(!chats)return <div className="a-work-browser"><p>Your custom navigation is available in the sidebar. This browser uses the standard Chats component.</p><a href="?shell=recovery">Open with standard navigation</a></div>;
- return <WorkspaceSettingsBoundary state={state} act={act} dispatch={dispatch} navigationRef={navigationRef}>{visible=><WorkspaceResourcesOwner key={visible.client?.id||'local'} state={visible} act={act}>{resourceSlot=><div className="a-work-browser-host" hidden={workSurface(visible)==='chat'}>{workSurface(visible)==='home'?<AdaptiveWorkHome host={shell.hostFor(chats)} state={visible} act={act} presentation={shell.composition.presentation}/>:<WorkBrowser key={workSurface(visible)+':'+(visible.view.workWorkspaceId||'')} presentation={shell.composition.presentation} host={shell.hostFor(chats)} workspaceHost={workspaces?shell.hostFor(workspaces):undefined} state={visible} act={act} dispatch={dispatch} resourceSlot={resourceSlot}/>}</div>}</WorkspaceResourcesOwner>}</WorkspaceSettingsBoundary>;
+ return <WorkspaceSettingsBoundary state={state} act={act} dispatch={dispatch} navigationRef={navigationRef}>{visible=><WorkspaceResourcesOwner key={visible.client?.id||'local'} state={visible} act={act}>{resourceSlot=><div className="a-work-browser-host" hidden={workSurface(visible)==='chat'}>{workSurface(visible)==='home'?<AdaptiveWorkHome host={shell.hostFor(chats)} state={visible} act={act} presentation={shell.composition.presentation}/>:<WorkBrowser key={workSurface(visible)+':'+(visible.view.workWorkspaceId||'')} presentation={shell.composition.presentation} host={shell.hostFor(chats)} workspaceHost={workspaces?shell.hostFor(workspaces):undefined} state={visible} act={act} dispatch={dispatch} resourceSlot={resourceSlot} onError={onError}/>}</div>}</WorkspaceResourcesOwner>}</WorkspaceSettingsBoundary>;
 }
 
 function PushToTalkButton({voice,act}){

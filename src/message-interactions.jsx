@@ -136,8 +136,17 @@ export function MessageInteractions({message,sessionId,dispatch,allowPassageQuot
 }
 
 const handledFocusKey='amplifier.chat.last-reveal.v1';
+const MESSAGE_HIGHLIGHT_MS=4200;
 export function MessageFocus({session,scope,focus,detail,ensureVisible}){
- const attempted=useRef(''),completed=useRef('');
+ const attempted=useRef(''),completed=useRef(''),highlightTimer=useRef(null),highlightedNode=useRef(null);
+ const clearHighlight=()=>{
+  clearTimeout(highlightTimer.current);highlightTimer.current=null;
+  if(highlightedNode.current){
+   delete highlightedNode.current.dataset.searchMatch;
+   highlightedNode.current=null;
+  }
+ };
+ useEffect(()=>clearHighlight,[session?.id]);
  useEffect(()=>{
   if(!focus||focus.sessionId!==session?.id||detail.busy)return;
   const request=JSON.stringify([scope,focus.sessionId,focus.messageId,focus.revision]);
@@ -146,10 +155,14 @@ export function MessageFocus({session,scope,focus,detail,ensureVisible}){
   // must respect a disclosure the reader deliberately closed afterwards.
   try{if(scope&&sessionStorage.getItem(handledFocusKey)===request)return}catch{}
   const key=`${request}:${session.messageWindow?.offset??0}`;
-  const node=[...document.querySelectorAll('[data-message-id]')].find(row=>row.dataset.messageId===focus.messageId&&!row.closest('[hidden]'));
+  const node=[...document.querySelectorAll('.a-message[data-message-id]')].find(row=>row.dataset.messageId===focus.messageId&&!row.closest('[hidden]'));
   if(node){
    completed.current=request;
    try{if(scope)sessionStorage.setItem(handledFocusKey,request)}catch{}
+   clearHighlight();
+   node.dataset.searchMatch='true';
+   highlightedNode.current=node;
+   highlightTimer.current=setTimeout(clearHighlight,MESSAGE_HIGHLIGHT_MS);
    node.tabIndex=-1;node.scrollIntoView({block:'center'});node.focus({preventScroll:true});return;
   }
   let active=true;
