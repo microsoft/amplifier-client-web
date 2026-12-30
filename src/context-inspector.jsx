@@ -247,7 +247,7 @@ export function ContextInspector({session,act,open}){
 
  useEffect(()=>{if(selected){reader.current?.scrollTo({top:0});readerTitle.current?.focus({preventScroll:true})}},[selected?.id,body?.offset]);
  useEffect(()=>{itemList.current?.scrollTo({top:0})},[result?.selected?.callId,category,query,filter,sortBy]);
- useEffect(()=>{setSummaryExpanded(false);setMeasureExpanded(false)},[selected?.id]);
+ useEffect(()=>{if(selected?.id)setSummaryExpanded(false);setMeasureExpanded(false)},[selected?.id]);
 
  const choose=id=>{setCategory(id);setView('explorer');setSelected(null);setBody(null);setRawOverride(null);++bodyEpoch.current;setBodyBusy(false);setBodyError('')};
  const back=()=>{
