@@ -123,9 +123,9 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
   return()=>observer.disconnect();
  },[title,surface,session?.id]);
  return <header ref={header} className="a-work-header" data-part="header" {...fileDropHandlers}>
+  <button id="navigation-toggle" type="button" className="a-icon a-work-nav-toggle" aria-label={peek?.active?'Pin navigation open':navOpen?'Close navigation':'Open navigation'} aria-expanded={navOpen} aria-controls="workspace-navigation" data-action="view.update" {...peek?.trigger} onClick={()=>{const next=!!peek?.active||!navOpen;act('view.update',{patch:{navExpanded:next,...(!navigationNarrow?{navPinned:next}:{}),toolbarMenuOpen:false}});peek?.dismiss()}}><PanelLeft/>{!navOpen&&<AttentionBadge state={state}/>}</button>
   <button type="button" className="a-brand a-work-brand" data-instance-brand aria-label="Amplifier Home" title={state.instanceBranding?.name||'Amplifier Home'} onClick={()=>nav.home({navExpanded:false})}><img src={state.instanceBranding?instanceIcon(state.instanceBranding,192,instanceAccent):'/branding/icons/amplifier-icon-128.png'} alt=""/><span>{instanceLabel(state.instanceBranding)}</span></button>
   <NativeComputerButton/>
-  <button id="navigation-toggle" type="button" className="a-icon a-work-nav-toggle" aria-label={peek?.active?'Pin navigation open':navOpen?'Close navigation':'Open navigation'} aria-expanded={navOpen} aria-controls="workspace-navigation" data-action="view.update" {...peek?.trigger} onClick={()=>{const next=!!peek?.active||!navOpen;act('view.update',{patch:{navExpanded:next,...(!navigationNarrow?{navPinned:next}:{}),toolbarMenuOpen:false}});peek?.dismiss()}}><PanelLeft/>{!navOpen&&<AttentionBadge state={state}/>}</button>
   <nav className="a-site-navigation" aria-label="Site navigation">
    <button type="button" className="a-icon a-work-home-nav" aria-label="Home" title="Home" aria-current={surface==='home'?'page':undefined} onClick={()=>nav.home({navExpanded:false})}><HomeIcon/></button>
    <DestinationHistory history={nav.history} onVisit={nav.visitHistory} onRecent={nav.visitRecent} disabled={!!state.navigationPending}/>

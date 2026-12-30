@@ -8,6 +8,7 @@ import {
  observeResponseTopTarget,
 } from './response-top-rail.js';
 import {hasBlockingOverlay,isTextInputTarget} from './composer-focus.js';
+import {handleTranscriptTab} from './transcript-tab.js';
 
 // A work-status change is committed and the reading position settled in one
 // synchronous step. getSnapshotBeforeUpdate is the point before that commit
@@ -87,6 +88,13 @@ function useResponseTopRail(pane,onJumpTop){
  },[pane]);
 
  useEffect(()=>()=>{cancelScrollRef.current?.();cancelScrollRef.current=null},[pane]);
+
+ useEffect(()=>{
+  if(!pane||typeof document==='undefined')return;
+  const onTab=event=>{handleTranscriptTab(event,pane,document)};
+  document.addEventListener('keydown',onTab);
+  return()=>document.removeEventListener('keydown',onTab);
+ },[pane]);
 
  useLayoutEffect(()=>{
   if(responseTop&&latestLayoutRef.current&&controlRef.current){

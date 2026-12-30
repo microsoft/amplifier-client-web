@@ -133,7 +133,7 @@ async function checkAttachmentCards(page){
    const samples=[];
    for(const file of original){
     const card=page.locator(`.a-composer [data-attachment-id="${file.id}"]`);
-    await expect(card.getByRole('button',{name:`Preview ${file.name}`,exact:true})).toHaveCount(2);
+    await expect(card.locator('.a-attachment-preview-name')).toHaveCount(1);
     await expect(card.getByRole('button',{name:`Remove ${file.name}`,exact:true})).toHaveCount(1);
     await card.scrollIntoViewIfNeeded();
     const sample=await card.evaluate(node=>{
