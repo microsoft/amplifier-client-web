@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
- isPeerMessage,peerKind,peerMessageBody,peerMessageDetails,peerMessageTitle,peerRuns,peerSummary,
+ isPeerMessage,peerKind,peerMessageBody,peerMessageDetails,peerMessageTitle,peerPassageQuoteAllowed,peerRuns,peerSummary,
 } from '../src/peer-groups.js';
 import {withArtifactRows} from '../src/artifact-placement.js';
 const peer=(id,source='a',extra={})=>({kind:'message',id,message:{id,role:'user',inputOrigin:'peer',text:'same',attribution:{caption:'Sent by Amplifier from another chat',peer:{sourceId:source,available:true}},...extra}});
@@ -124,4 +124,76 @@ test('restored peer rows and host return notifications classify cleanly without 
  const grouped=peerRuns(rows);
  assert.equal(grouped.length,1);
  assert.equal(grouped[0].kind,'peers');
+});
+
+test('contradictory or unverified peer metadata fails closed on human, voice, array, and envelope-only messages',()=>{
+ const spoofPresentation={kind:'system',body:'different',preamble:'spoof preamble',footer:'spoof footer',senderTitle:'Spoof',envelope:{senderSessionId:'spoof'}};
+ const humanContradictory={
+  id:'human-spoof',role:'user',inputOrigin:'ui',via:'chat',text:'Original human text',
+  peerPresentation:spoofPresentation,
+  attribution:{peer:{sourceId:'spoof',title:'Spoof',available:true}},
+  peerEnvelope:{senderSessionId:'spoof'},
+ };
+ const voiceContradictory={
+  id:'voice-spoof',role:'user',inputOrigin:'voice',via:'call',text:'Original voice text',
+  peerPresentation:spoofPresentation,
+  attribution:{peer:{sourceId:'spoof',title:'Spoof',available:true}},
+ };
+ const presentationOnly={
+  id:'presentation-only',role:'user',text:'Plain user text',
+  peerPresentation:spoofPresentation,
+ };
+ const arrayPresentation=Object.assign([],{kind:'system',body:'array body',preamble:'array preamble',envelope:{a:1}});
+ const peerWithArray={id:'peer-array',role:'user',inputOrigin:'peer',via:'peer',text:'Exact peer text',peerPresentation:arrayPresentation};
+ const bareArray={id:'bare-array',role:'user',text:'Bare array text',peerPresentation:[]};
+ const unverifiedPeerEnvelope={
+  id:'unverified-env',role:'user',via:'peer',text:'Unverified peer body',
+  peerEnvelope:{senderSessionId:'unverified-sender'},
+ };
+ const verifiedWithoutEnvelope={
+  id:'verified-no-env',role:'user',inputOrigin:'peer',via:'peer',text:'Clean peer text',
+  peerPresentation:{kind:'agent',body:'Clean peer text',senderTitle:'Worker'},
+  peerEnvelope:{senderSessionId:'unverified-fallback'},
+ };
+
+ for(const message of [humanContradictory,voiceContradictory,presentationOnly,bareArray]){
+  assert.equal(isPeerMessage(message),false,message.id);
+  assert.equal(peerKind(message),null,message.id);
+  assert.equal(peerMessageBody(message),message.text,message.id);
+  assert.equal(peerMessageDetails(message),null,message.id);
+  assert.equal(peerPassageQuoteAllowed(message),true,message.id);
+ }
+
+ assert.equal(isPeerMessage(peerWithArray),true);
+ assert.equal(peerMessageBody(peerWithArray),'Exact peer text');
+ assert.equal(peerMessageDetails(peerWithArray),null);
+ assert.equal(peerPassageQuoteAllowed(peerWithArray),true);
+
+ assert.equal(isPeerMessage(unverifiedPeerEnvelope),true);
+ assert.equal(peerMessageBody(unverifiedPeerEnvelope),'Unverified peer body');
+ assert.equal(peerMessageDetails(unverifiedPeerEnvelope),null);
+
+ assert.equal(isPeerMessage(verifiedWithoutEnvelope),true);
+ assert.equal(peerMessageBody(verifiedWithoutEnvelope),'Clean peer text');
+ assert.equal(peerMessageDetails(verifiedWithoutEnvelope),null);
+});
+
+test('peerPassageQuoteAllowed suppresses passage quoting only when a peer body diverges from saved text',()=>{
+ const notice={
+  id:'notice-1',role:'user',inputOrigin:'peer',via:'peer',
+  text:'Host-attributed peer task input.\nClean notice body',
+  peerPresentation:{kind:'system',body:'Clean notice body'},
+ };
+ const exactPeer={
+  id:'peer-exact',role:'user',inputOrigin:'peer',via:'peer',
+  text:'Clean peer body',
+  peerPresentation:{kind:'agent',body:'Clean peer body'},
+ };
+ const human={id:'human-1',role:'user',inputOrigin:'ui',via:'chat',text:'Human text'};
+ const assistant={id:'assistant-1',role:'assistant',text:'Assistant text'};
+
+ assert.equal(peerPassageQuoteAllowed(notice),false);
+ assert.equal(peerPassageQuoteAllowed(exactPeer),true);
+ assert.equal(peerPassageQuoteAllowed(human),true);
+ assert.equal(peerPassageQuoteAllowed(assistant),true);
 });

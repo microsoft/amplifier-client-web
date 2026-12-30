@@ -3,7 +3,7 @@ import {ChevronRight,GitBranch,Copy,Check,ExternalLink} from 'lucide-react';
 import {MessageText} from './message-text';
 import {QuoteCard,MessageInteractions} from './message-interactions';
 import {AttachmentStrip} from './chat-controls';
-import {peerAttention,peerMessageBody,peerMessageDetails,peerMessageTitle,peerSummary} from './peer-groups.js';
+import {peerAttention,peerMessageBody,peerMessageDetails,peerMessageTitle,peerPassageQuoteAllowed,peerSenderTitle,peerSummary} from './peer-groups.js';
 import {useStepInspection} from './step-inspector';
 import {DisclosureRail} from './disclosure-rail.jsx';
 import './peer-message.css';
@@ -21,7 +21,7 @@ export function PeerRun({row,session,state,renderMessage}){
  const setOpen=value=>presentation.setOpen(old=>({...old,...Object.fromEntries(ids.map(id=>['group:'+session.id+':'+id,typeof value==='function'?value(open):value]))}));
  const sources=new Map(row.rows.flatMap(r=>r.message.attribution?.peer?.available?[[r.message.attribution.peer.sourceId,r.message.attribution.peer]]:[]));
  const unavailable=row.rows.filter(r=>r.message.attribution?.peer?.available===false).length;
- const senderTitles=sources.size===0&&unavailable===0?[...new Set(row.rows.map(r=>typeof r.message.peerPresentation?.senderTitle==='string'?r.message.peerPresentation.senderTitle.trim():'').filter(Boolean))]:[];
+ const senderTitles=sources.size===0&&unavailable===0?[...new Set(row.rows.map(r=>peerSenderTitle(r.message)||'').filter(Boolean))]:[];
  const focus=state.view?.messageFocus;
  useEffect(()=>{if(focus?.sessionId===session.id&&row.rows.some(r=>[r.message.id,r.message.nativeMessageId].includes(focus.messageId)))setOpen(true)},[focus?.revision]);
  const attention=peerAttention(row.rows.map(r=>r.message));
@@ -41,6 +41,7 @@ export function PeerMessage({message,session,state,act,dispatch,date,label,attri
  const title=peerMessageTitle(message,attribution);
  const body=peerMessageBody(message);
  const details=peerMessageDetails(message);
+ const allowPassageQuote=peerPassageQuoteAllowed(message);
  const {inspect,selected}=useStepInspection({message:inspecting?undefined:message,title});
  const focused=!inspecting&&focus?.sessionId===session.id&&[message.id,message.nativeMessageId].includes(focus.messageId);
  useEffect(()=>{if(focused)setOpen(true)},[focused,focus?.revision]);
@@ -67,7 +68,7 @@ export function PeerMessage({message,session,state,act,dispatch,date,label,attri
    <div className="a-message-body">
    <QuoteCard quote={message.replyTo} sessionId={session.id} dispatch={dispatch}/>
    <AttachmentStrip items={message.attachments} act={act} sessionId={session.id}/>
-   <MessageText text={body} role="user" sessionId={session.id} messageId={message.id} workspace={session.workspace} act={act} displayOnly={message.displayOnly}/>
+   <MessageText text={body} role="user" sessionId={session.id} messageId={message.id} workspace={session.workspace} act={act} displayOnly={message.displayOnly} mapSource={allowPassageQuote}/>
    </div>
    {details&&<details className="a-peer-details">
     <summary>Routing &amp; coordination details</summary>
@@ -78,7 +79,7 @@ export function PeerMessage({message,session,state,act,dispatch,date,label,attri
      {details.envelope&&<pre className="a-peer-details-json"><code>{JSON.stringify(details.envelope,null,2)}</code></pre>}
     </div>
    </details>}
-   <div className="a-message-actions"><button type="button" className="a-icon" aria-label="Copy peer message as Markdown" title="Copy original message" disabled={copying} onClick={copy}>{copied||copyResult?.status==='ready'?<Check/>:<Copy/>}</button>{!message.displayOnly&&<MessageInteractions message={message} sessionId={session.id} dispatch={dispatch}/>}</div>
+   <div className="a-message-actions"><button type="button" className="a-icon" aria-label="Copy peer message as Markdown" title="Copy original message" disabled={copying} onClick={copy}>{copied||copyResult?.status==='ready'?<Check/>:<Copy/>}</button>{!message.displayOnly&&<MessageInteractions message={message} sessionId={session.id} dispatch={dispatch} allowPassageQuote={allowPassageQuote}/>}</div>
    {(copied||copyResult?.status==='ready')&&<p role="status" className="a-caption">Copied Markdown</p>}
   </div>}
   {(error||copyResult?.status==='error')&&<p role="alert">{error||copyResult.message||'Could not copy this message.'}</p>}

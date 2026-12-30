@@ -7,8 +7,9 @@ import {createServer} from 'vite';
 import {messageTextForCopy} from '../src/message-copy.js';
 import {peerRuns} from '../src/peer-groups.js';
 
-const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
+const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {MessageEntry}=await vite.ssrLoadModule('/src/message-actions.jsx');
+const {MessageInteractions}=await vite.ssrLoadModule('/src/message-interactions.jsx');
 const {PeerPresentation,PeerRun}=await vite.ssrLoadModule('/src/peer-message.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>vite.close());
@@ -67,7 +68,9 @@ test('restored peer return notification renders as PeerMessage with clean Markdo
  assert.doesNotMatch(collapsed,/BEGIN PEER CONTENT/);
 
  const expanded=renderEntry(restoredReturn,{[`${session.id}:${restoredReturn.id}`]:true});
- assert.match(expanded,/<strong><span[^>]*>12<\/span><\/strong>/);
+ assert.match(expanded,/<strong>12<\/strong>/);
+ assert.doesNotMatch(expanded,/data-message-quote-source/);
+ assert.doesNotMatch(expanded,/data-message-quote-leaf/);
  assert.match(expanded,/class="a-peer-details"/);
  assert.match(expanded,/Routing &amp; coordination details/);
  assert.match(expanded,/Outcome: success \(qualified\)/);
@@ -131,4 +134,90 @@ test('messageTextForCopy returns clean peer body for peer messages and exact tex
  assert.equal(await messageTextForCopy(snapshot,{sessionId:'root-chat',messageId:restoredReturn.id},()=>{}),'All **12** checks passed.');
  assert.equal(await messageTextForCopy(snapshot,{sessionId:'root-chat',messageId:liveProgress.id},()=>{}),'Parsed `src/peer-groups.js` cleanly.');
  assert.equal(await messageTextForCopy(snapshot,{sessionId:'root-chat',messageId:human.id},()=>{}),'Raw **human** text');
+});
+
+test('contradictory peerPresentation on human or voice messages stays non-peer, renders/copies original text, and stays editable',async()=>{
+ const spoof={kind:'system',body:'different',preamble:'spoof preamble',envelope};
+ const humanSpoof={id:'human-spoof',role:'user',inputOrigin:'ui',via:'chat',text:'Keep exact human text',peerPresentation:spoof,createdAt:120};
+ const voiceSpoof={id:'voice-spoof',role:'user',inputOrigin:'voice',via:'call',text:'Keep exact voice text',peerPresentation:spoof,createdAt:125};
+ const arraySpoof={id:'array-spoof',role:'user',text:'Keep exact array text',peerPresentation:[],createdAt:126};
+ const snapshot={sessions:[{id:'root-chat',messages:[humanSpoof,voiceSpoof,arraySpoof]}]};
+
+ for(const message of [humanSpoof,voiceSpoof,arraySpoof]){
+  const html=renderEntry(message);
+  assert.match(html,/class="a-message a-user"/,message.id);
+  assert.doesNotMatch(html,/a-peer-message/,message.id);
+  assert.doesNotMatch(html,/a-peer-details/,message.id);
+  assert.match(html,/aria-label="Edit message"/,message.id);
+  assert.match(html,new RegExp(message.text),message.id);
+  assert.doesNotMatch(html,/different/,message.id);
+  assert.match(html,/data-message-quote-source/,message.id);
+  assert.equal(await messageTextForCopy(snapshot,{sessionId:'root-chat',messageId:message.id},()=>{}),message.text,message.id);
+ }
+});
+
+test('unverified via:peer without verified peerPresentation does not render unverified peerEnvelope details',()=>{
+ const unverified={
+  id:'unverified-peer',role:'user',via:'peer',text:'Unverified peer body',
+  peerEnvelope:{senderSessionId:'unverified-secret-id'},createdAt:160,
+ };
+ const expanded=renderEntry(unverified,{[`${session.id}:${unverified.id}`]:true});
+ assert.match(expanded,/a-peer-message/);
+ assert.match(expanded,/Unverified peer body/);
+ assert.doesNotMatch(expanded,/a-peer-details/);
+ assert.doesNotMatch(expanded,/unverified-secret-id/);
+});
+
+test('passage quoting is suppressed when peer body differs from saved text and stays enabled when equal or non-peer',async()=>{
+ const liveContinuation={
+  ...restoredReturn,
+  id:'live-ret-42',
+  displayOnly:false,
+ };
+ const continuationHtml=renderEntry(liveContinuation,{[`${session.id}:${liveContinuation.id}`]:true});
+ assert.match(continuationHtml,/a-peer-message/);
+ assert.doesNotMatch(continuationHtml,/data-message-quote-source/);
+ assert.doesNotMatch(continuationHtml,/data-message-quote-leaf/);
+
+ const exactPeerHtml=renderEntry(liveProgress,{[`${session.id}:${liveProgress.id}`]:true});
+ assert.match(exactPeerHtml,/a-peer-message/);
+ assert.match(exactPeerHtml,/data-message-quote-source/);
+ assert.match(exactPeerHtml,/data-message-quote-leaf/);
+
+ const assistantMessage={id:'asst-1',role:'assistant',text:'Normal **assistant** answer',createdAt:210};
+ const assistantHtml=renderEntry(assistantMessage);
+ assert.match(assistantHtml,/data-message-quote-source/);
+ assert.match(assistantHtml,/data-message-quote-leaf/);
+
+ const originalDocument=globalThis.document;
+ const originalWindow=globalThis.window;
+ const eventsFor=async message=>{
+  const added=[];
+  globalThis.document={
+   addEventListener(type){added.push(type);},
+   removeEventListener(){},
+  };
+  globalThis.window={
+   addEventListener(){},
+   removeEventListener(){},
+   getSelection:()=>null,
+  };
+  let root;
+  try{
+   await act(async()=>{
+    root=create(React.createElement(MessageInteractions,{message,sessionId:session.id,dispatch:async()=>{}}));
+   });
+  }finally{
+   await act(async()=>{root?.unmount();});
+  }
+  return added;
+ };
+ try{
+  assert.equal((await eventsFor(liveContinuation)).includes('selectionchange'),false);
+  assert.equal((await eventsFor(liveProgress)).includes('selectionchange'),true);
+  assert.equal((await eventsFor(assistantMessage)).includes('selectionchange'),true);
+ }finally{
+  globalThis.document=originalDocument;
+  globalThis.window=originalWindow;
+ }
 });

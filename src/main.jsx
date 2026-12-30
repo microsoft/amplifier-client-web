@@ -84,7 +84,7 @@ import {ReplyPreview,MessageFocus} from './message-interactions';
 import {MessageEntry,StreamingMessage,newestMessageIds,completedTurnEnds} from './message-actions';
 import {PeerPresentation,PeerRun} from './peer-message';
 import {chatArtifacts} from './canvas-library';
-import {peerRuns} from './peer-groups.js';
+import {peerPassageQuoteAllowed,peerRuns} from './peer-groups.js';
 import {ActivityGroup,useActivityFocus} from './grouped-work';
 import {usePeerPreview,PeerPreviewCanvas} from './peer-preview';
 import {useStepInspector,StepInspector,StepInspectionContext} from './step-inspector';
@@ -473,6 +473,10 @@ function App(){
    addingQuote.current=true;setQuoteNotice(makeQuoteNotice(sessionId,'Adding quote…'));
    return (async()=>{
     let prepared={...args,snapshotOnly:true};
+    if(args.selection){
+     const targetMessage=latest.current?.sessions?.find(session=>session.id===sessionId)?.messages?.find(item=>item.id===args.messageId);
+     if(targetMessage&&!peerPassageQuoteAllowed(targetMessage))throw Error('Passage quoting is unavailable for this message.');
+    }
     const source=meta.quoteSource;
     if(!args.selection&&typeof source==='string'&&[...source].length>12000)throw Error('Choose a passage of at most 12,000 characters. Nothing was shortened.');
     if(typeof source==='string'){

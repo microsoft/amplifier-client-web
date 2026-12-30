@@ -1,46 +1,69 @@
 // Keep saved rows and their identities intact. Group only activity with an
 // explicit origin. A peer transport alone does not identify its sender.
+const isPlainObject=value=>Boolean(value&&typeof value==='object'&&!Array.isArray(value));
+const nonPeerOrigins=new Set(['ui','voice','human','user']);
+const nonPeerChannels=new Set(['chat','call','voice']);
+const hasNonPeerOrigin=message=>(
+ (typeof message?.inputOrigin==='string'&&nonPeerOrigins.has(message.inputOrigin.trim().toLowerCase()))
+ ||(typeof message?.via==='string'&&nonPeerChannels.has(message.via.trim().toLowerCase()))
+);
+
 export function isPeerMessage(message){
- return message?.role==='user'&&(
-  message.inputOrigin==='peer'
+ if(message?.role!=='user')return false;
+ if(hasNonPeerOrigin(message))return false;
+ return message.inputOrigin==='peer'
   ||message.via==='peer'
-  ||Boolean(message.peerPresentation&&typeof message.peerPresentation==='object')
-  ||Boolean(message.attribution?.peer)
- );
+  ||isPlainObject(message.attribution?.peer);
+}
+
+function verifiedPeerPresentation(message){
+ return isPeerMessage(message)&&isPlainObject(message?.peerPresentation)?message.peerPresentation:null;
 }
 
 export function peerKind(message){
- const kind=message?.peerPresentation?.kind||message?.attribution?.kind;
+ if(!isPeerMessage(message))return null;
+ const presentation=verifiedPeerPresentation(message);
+ const kind=presentation?.kind||message?.attribution?.kind;
  if(kind==='system'||kind==='agent'||kind==='chat')return kind;
  if(message?.attribution?.caption==='Amplifier update')return 'system';
- if(message?.attribution?.peer||message?.attribution?.caption==='Sent by Amplifier from another chat')return 'agent';
+ if(isPlainObject(message?.attribution?.peer)||message?.attribution?.caption==='Sent by Amplifier from another chat')return 'agent';
  if(message?.attribution?.caption==='From another chat')return 'chat';
  return null;
 }
 
+export function peerSenderTitle(message){
+ const presentation=verifiedPeerPresentation(message);
+ return typeof presentation?.senderTitle==='string'&&presentation.senderTitle.trim()?presentation.senderTitle.trim():null;
+}
+
 export function peerMessageBody(message){
- if(typeof message?.peerPresentation?.body==='string')return message.peerPresentation.body;
+ const presentation=verifiedPeerPresentation(message);
+ if(typeof presentation?.body==='string')return presentation.body;
  return message?.text||'';
 }
 
+export function peerPassageQuoteAllowed(message){
+ if(!isPeerMessage(message))return true;
+ return peerMessageBody(message)===(message?.text??'');
+}
+
 export function peerMessageDetails(message){
- const presentation=message?.peerPresentation;
- const preamble=typeof presentation?.preamble==='string'&&presentation.preamble.trim()?presentation.preamble.trim():null;
- const footer=typeof presentation?.footer==='string'&&presentation.footer.trim()?presentation.footer.trim():null;
- const outcome=typeof presentation?.outcome==='string'&&presentation.outcome.trim()?presentation.outcome.trim():null;
- const qualified=typeof presentation?.qualified==='boolean'?presentation.qualified:null;
- const envelope=presentation?.envelope&&typeof presentation.envelope==='object'&&!Array.isArray(presentation.envelope)
-  ?presentation.envelope
-  :(message?.peerEnvelope&&typeof message.peerEnvelope==='object'&&!Array.isArray(message.peerEnvelope)?message.peerEnvelope:null);
+ const presentation=verifiedPeerPresentation(message);
+ if(!presentation)return null;
+ const preamble=typeof presentation.preamble==='string'&&presentation.preamble.trim()?presentation.preamble.trim():null;
+ const footer=typeof presentation.footer==='string'&&presentation.footer.trim()?presentation.footer.trim():null;
+ const outcome=typeof presentation.outcome==='string'&&presentation.outcome.trim()?presentation.outcome.trim():null;
+ const qualified=typeof presentation.qualified==='boolean'?presentation.qualified:null;
+ const envelope=isPlainObject(presentation.envelope)?presentation.envelope:null;
  if(!preamble&&!footer&&!envelope)return null;
  return {preamble,footer,outcome,qualified,envelope};
 }
 
 export function peerMessageTitle(message,attribution){
- const peer=message?.attribution?.peer;
+ const peer=isPeerMessage(message)&&isPlainObject(message?.attribution?.peer)?message.attribution.peer:null;
  if(peer?.available)return 'Message from '+peer.title;
  const kind=peerKind(message);
- const senderTitle=typeof message?.peerPresentation?.senderTitle==='string'&&message.peerPresentation.senderTitle.trim()?message.peerPresentation.senderTitle.trim():null;
+ const senderTitle=peerSenderTitle(message);
  if(kind==='system')return senderTitle?'Coordination notice from '+senderTitle:'Coordination notice';
  if(senderTitle&&(kind==='agent'||kind==='chat'))return 'Message from '+senderTitle;
  return attribution||'Chat update';
