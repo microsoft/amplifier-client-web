@@ -27,7 +27,8 @@ function toTargetMap(list){
 
 // One gesture snapshots up to nine currently visible sidebar rows (including
 // duplicates across sections). Holding Cmd/Ctrl alone reveals numbers after
-// 400ms; pressing Cmd/Ctrl+1..9 switches immediately.
+// 400ms; pressing Cmd/Ctrl+1..9 switches immediately and keeps numbers visible
+// across repeated digit taps until Cmd/Ctrl is released.
 export function ChatShortcutScope({navigation,enabled,scope,children}){
  const [targetMap,setTargetMap]=useState(EMPTY_MAP),cancelRef=useRef(()=>{});
  useEffect(()=>{cancelRef.current()},[scope]);
@@ -63,7 +64,6 @@ export function ChatShortcutScope({navigation,enabled,scope,children}){
     const target=list[Number(digit)-1];
     if(!target)return;
     const nav=navigation.current;
-    cancel();disarmed=true;
     const button=target.element.isConnected&&target.element.dataset.sessionId===target.id&&visibleInSidebar(target.element,nav)
      ?target.element.querySelector('.a-nav-chat-select'):null;
     if(visible(button)&&!button.disabled)button.click();
