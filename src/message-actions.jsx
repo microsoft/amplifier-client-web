@@ -48,8 +48,11 @@ export function completedTurnEnds(session){
   turn++;
   let end=i+1;while(end<messages.length&&messages[end].role!=='user')end++;
   // A quiet acknowledgment has no reply to hold Fork, so the message does.
-  const reply=messages.slice(i+1,end).findLast(m=>m.role==='assistant');
-  const silent=reply?quiet.has(reply.id):inputStatus(messages[i])?.receipt==='quiet';
+  const reply=messages.slice(i+1,end).findLast(m=>m.role==='assistant'),status=inputStatus(messages[i]);
+  const silent=reply?quiet.has(reply.id):status?.receipt==='quiet';
+  // One acknowledgment can cover earlier steering inputs; only its target forks.
+  const target=silent&&(status?.quietAck?.messageId||reply?.quietAck?.targetMessageId);
+  if(target&&target!==messages[i].id)continue;
   const last=silent?messages[i]:reply;if(!last)continue;
   const record=session.execution?.turns?.find(t=>t.inputId===messages[i].inputId&&messages[i].inputId);
   const finished=record?['completed','complete','done'].includes(record.phase||record.status):end<messages.length||!['working','running','starting','stopping','error'].includes(session.status);
@@ -78,7 +81,7 @@ export function StreamingMessage({session,state,embedded=false}){
   <article className="a-message a-assistant" data-stream-id={message.id}>{session.externalAgent&&<p className="a-message-attribution">{externalAgentLabel(session,session.externalAgent.activeAgentId||session.externalAgent.id)}</p>}{body}</article>;
 }
 
-export function MessageEntry({message:m,session,state,connected=true,statusCurrent=true,act,stamp,working,forkTurn,pausedChat,retry,discard,dispatch=act,captureRetryFocus,expandedObservation=false,newest=false,omitMedia=false,workEmbedded=false,latestHuman=false,onShowDecision}){
+export function MessageEntry({message:m,session,state,connected=true,statusCurrent=true,act,stamp,working,forkTurn,pausedChat,retry,discard,dispatch=act,captureRetryFocus,expandedObservation=false,newest=false,omitMedia=false,workEmbedded=false,latestHuman=false,onShowDecision,quietReply=false}){
  const [loadingEdit,setSaving]=useState(false),[localCopied,setLocalCopied]=useState(false),[copying,setCopying]=useState(false),[detailError,setDetailError]=useState(''),edit=state.view?.messageEdit,editing=edit?.sessionId===session.id&&edit?.messageId===m.id;
  const pendingEdit=usePendingMessageEdit(JSON.stringify([state.client?.hostInstanceId,state.client?.id,session.id,m.inputId||m.commandId||m.id]),setDetailError),saving=loadingEdit||pendingEdit.pending&&!pendingEdit.unconfirmed;
  const [text,setText]=useState(editing?edit.text:''),pendingText=useRef(null),submitting=useRef(false),copyGeneration=useRef(0);
@@ -186,6 +189,13 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  };
  if(m.observation)return null;
  if(isPeerMessage(m))return <PeerMessage message={m} session={session} state={state} act={act} dispatch={dispatch} date={date} label={label} attribution={attribution} newest={newest}/>;
+ // Cards and media bound to this exact message ID.
+ const linked=<>
+  {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!m.ephemeral&&!localDelivery&&!editing&&!!m.id&&<ChatReferences key={`${session.id}:${m.id}`} sessionId={session.id} messageId={m.id} revision={session.chatReferenceRevision||''} available={session.linkedChatReferencesAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
+  {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!editing&&!omitMedia&&<InlineMedia sessionId={session.id} messageId={m.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
+ </>;
+ // A quiet acknowledgment is its reaction, so only the text bubble goes.
+ if(quietReply)return <div className="a-message a-assistant a-quiet-reply" data-message-id={m.id} data-input-id={m.inputId||m.commandId}>{linked}</div>;
  const voiceWork=isVoiceWorkMessage(m);
  const channel=messageChannelLabel(m,{voiceWork,outbox,attribution});
  const content=<>
@@ -198,8 +208,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
    {!localDelivery&&<label className="a-inline-checkbox"><input type="checkbox" checked={!!edit?.fork} disabled={editLocked} aria-busy={saving||undefined} data-action="view.update" onChange={e=>{if(editLocked||submitting.current||pendingEdit.isPending())return;patch({...edit,text,fork:e.target.checked})}}/>Create a separate chat (fork)</label>}
    <div className="a-message-edit-actions"><button className="a-soft" type="button" disabled={editLocked} data-action="view.update" onClick={e=>cancelEdit(e.currentTarget,e.detail===0)}>Cancel</button><button className="a-primary" type="submit" disabled={editLocked||!text.trim()} data-action="message.edit" data-operation-pending={saving||undefined} aria-busy={saving||undefined} onPointerDown={editTouchSubmit.current.onPointerDown} onMouseDown={editTouchSubmit.current.onMouseDown} onClick={event=>{editTouchSubmit.current.onClick(event);}}><ArrowUp/>{pendingEdit.unconfirmed?'Delivery unconfirmed':saving?'Starting…':!localDelivery&&edit?.fork?'Create edited chat':'Save & regenerate'}</button></div>
   </form>:m.replyTo?.version===2?<QuotedDocument document={m.replyTo} sessionId={session.id} dispatch={dispatch}/>:<MessageText text={m.text|| (working?'…':'')} role={m.role} sessionId={session.id} messageId={m.id} workspace={session.workspace} act={act} displayOnly={m.displayOnly}/>}
-  {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!m.ephemeral&&!localDelivery&&!editing&&!!m.id&&<ChatReferences key={`${session.id}:${m.id}`} sessionId={session.id} messageId={m.id} revision={session.chatReferenceRevision||''} available={session.linkedChatReferencesAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
-  {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!editing&&!omitMedia&&<InlineMedia sessionId={session.id} messageId={m.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
+  {linked}
   </div>
   <AssistantReactions message={m}/>
   {participantAttribution&&<p className="a-message-attribution">{participantAttribution}</p>}

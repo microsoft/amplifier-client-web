@@ -40,6 +40,9 @@
 @media(pointer:coarse){#amp-one button.a-receipt{min-height:44px;min-width:44px}}
 @media(prefers-reduced-motion:reduce){#amp-one .a-input-status-row,#amp-one .a-input-status-row *{animation:none;transition:none}}
 @media(forced-colors:active){#amp-one button.a-receipt{color:LinkText;border:1px solid transparent}}
+/* A quiet reply keeps linked media and cards, and takes no room without them. */
+#amp-one .a-message.a-quiet-reply{min-height:0;padding:0;border:0;background:none}
+#amp-one .a-messages>.a-quiet-reply:not(:has(.a-inline-media>*,.a-chat-references>*)){height:0;margin-top:calc(-1 * var(--_a-message-gap,18px))}
 #amp-one .a-input-duration{font-variant-numeric:tabular-nums}
 #amp-one .a-input-status-detail{display:block;font-size:.85em;max-width:48rem}
 #amp-one .a-user .a-input-status-detail{margin-left:auto}

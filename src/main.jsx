@@ -83,7 +83,7 @@ import {withArtifactRows} from './artifact-placement';
 import {ReplyPreview,MessageFocus} from './message-interactions';
 import {MessageEntry,StreamingMessage,newestMessageIds,completedTurnEnds} from './message-actions';
 import {ReceiptAnnouncer} from './input-status.jsx';
-import {latestHumanMessageId,withoutQuietReplies} from './input-status.js';
+import {latestHumanMessageId,quietReplyIds,withoutQuietReplies} from './input-status.js';
 import {PeerPresentation,PeerRun} from './peer-message';
 import {chatArtifacts} from './canvas-library';
 import {peerPassageQuoteAllowed,peerRuns} from './peer-groups.js';
@@ -1025,7 +1025,7 @@ function App(){
  const attachmentSupport=externalAttachmentAvailability(session,recipientAgentId,{external:externalConversation,shared:sharedConversation});
  const messages=useMemo(()=>outboxMessages(session?.messages||[],outbox.entries,session?.id,outboxSource,session?.queuedMessages?.items),[session?.messages,session?.queuedMessages,outbox.entries,session?.id,outboxSource]);
  // A quiet acknowledgment is its reaction and receipt, not a second bubble.
- const shownMessages=useMemo(()=>withoutQuietReplies(messages),[messages]);
+ const quietIds=useMemo(()=>quietReplyIds(messages),[messages]),shownMessages=useMemo(()=>withoutQuietReplies(messages),[messages]);
  // A history window can end before the newest message; ask the live tail then.
  const latestHumanId=useMemo(()=>latestHumanMessageId(detail.focused?selectedSession?.messages:messages),[detail.focused,selectedSession?.messages,messages]);
  const historyPending=conversationHistoryPending(session,state?.navigationPending,messages),ownership=ownershipState(session),executionUnavailable=session?.workspaceAvailable===false||!!session?.historyReadOnlyReason||ownership.blocked;
@@ -1062,7 +1062,7 @@ function App(){
  const turnEnds=useMemo(()=>completedTurnEnds(session),[session?.messages,session?.sharedHistoryUserTurnOffset,session?.execution?.turns,session?.status]);
  const workPlacement=useMemo(()=>turnPlacements(messages,execution),[messages,execution]),newest=useMemo(()=>newestMessageIds(shownMessages),[shownMessages]);
  const voiceStream=useMemo(()=>voiceWorkStream(session),[session?.streaming,session?.streamingId,session?.streamingInputId]);
- const rawConversationRows=useMemo(()=>withoutQuietReplies(withModelChanges(withArtifactRows(voiceWorkRows(conversationWorkRows(messages,workPlacement),execution,voiceStream)),session?.execution?.turns),messages),[messages,workPlacement,execution,voiceStream,session?.execution?.turns]);
+ const rawConversationRows=useMemo(()=>withModelChanges(withArtifactRows(voiceWorkRows(conversationWorkRows(messages,workPlacement),execution,voiceStream)),session?.execution?.turns),[messages,workPlacement,execution,voiceStream,session?.execution?.turns]);
  const interim=useInterimReplies(rawConversationRows,execution,shell.composition?.presentation?.collapseInterimReplies===true,session?.id,messagesPane,state?.view?.executionExpanded,act,messagesPaneNode);
  const artifactBoundaries=useMemo(()=>new Set([
   ...chatArtifacts(state||{}).flatMap(row=>(row.publications||[{messageId:row.messageId}]).map(link=>link.messageId)),
@@ -1760,7 +1760,7 @@ function App(){
   else if(needsInput.messageId)await ensureMessageVisible(needsInput.messageId);
   else chatScroll.current?.reveal();
  };
- const renderMessage=(row,options={})=><MessageEntry key={row.id} message={row.message} latestHuman={row.message.id===latestHumanId} onShowDecision={showDecision} session={session||{id:null}} state={state} connected={connected} statusCurrent={!detail.focused} act={act} stamp={nowLabel} working={working} forkTurn={turnEnds.get(row.id)} newest={newest.has(row.id)} pausedChat={pausedChat} retry={retryMessage} discard={discardMessage} dispatch={dispatch} captureRetryFocus={captureRetryFocus} {...options}/>;
+ const renderMessage=(row,options={})=><MessageEntry key={row.id} message={row.message} latestHuman={row.message.id===latestHumanId} quietReply={quietIds.has(row.message.id)} onShowDecision={showDecision} session={session||{id:null}} state={state} connected={connected} statusCurrent={!detail.focused} act={act} stamp={nowLabel} working={working} forkTurn={turnEnds.get(row.id)} newest={newest.has(row.id)} pausedChat={pausedChat} retry={retryMessage} discard={discardMessage} dispatch={dispatch} captureRetryFocus={captureRetryFocus} {...options}/>;
  const renderRow=row=>row.kind==='activity'?<ActivityGroup key={row.id} row={row} turns={groupedTurns} state={state} act={act} renderRow={renderRow}/>:row.kind==='model-change'?<ModelChange key={row.id} change={row.change}/>:row.kind==='artifacts'?<ArtifactLinks key={row.id} state={state} message={row.message} act={act} dispatch={dispatch}/>:row.kind==='work'?<ConversationWork key={row.id} row={row} data={execution} state={state} act={act} dispatch={dispatch} session={session} working={working} renderMessage={renderMessage}/>:row.kind==='peers'?<PeerRun key={row.id} row={row} session={session} state={state} renderMessage={renderMessage}/>:renderMessage(row);
  const failureRow=historyDisplayPending?null:noticeRowId(conversationRows,session?.failure,execution.turns);
  const contextRow=historyDisplayPending?null:noticeRowId(conversationRows,selectedSession?.contextDegradation,execution.turns);
@@ -1831,7 +1831,7 @@ function App(){
    </TranscriptViewport>
    {/* Outside the message log: one announcer for this open chat only. */}
    {selectedSession&&!browsing&&<ReceiptAnnouncer key={selectedSession.id} messages={selectedSession.messages}
-    ready={!state.navigationPending&&!selectedSession.historyLoading&&selectedSession.historyLoaded!==false}/>}
+    ready={!state.navigationPending&&!selectedSession.historyLoading&&!selectedSession.historyError&&selectedSession.historyLoaded!==false}/>}
    {!externalConversation&&!browsing&&<ComputerActivity/>}
    <form ref={composerForm} tabIndex={-1} aria-label="Message composer" className="a-composer a-compact-composer" data-part="composer" data-action="conversation.send" onSubmit={send}>
     {draftStorageError&&<p role="alert" className="a-upload-status">This browser could not keep a recovery copy of your draft. Keep this tab open until it is saved.</p>}

@@ -23,6 +23,11 @@ const user=(receipt,extra={},{id='u',inputId='one',phase=receipt==='problem'?'fa
  inputStatus:{version:1,inputId,generationId:'generation-'+inputId,phase,basis:'observed',updatedAt:10,...(receipt?{receipt}:{}),...extra},
 });
 const assistant=(text,extra={},id='a')=>({id,role:'assistant',text,...extra});
+// Host wire shape: both sides name the acknowledged human message.
+const ack=(emoji='👍',messageId='u')=>({quietAck:{emoji,messageId}});
+const marked=(emoji='👍',targetMessageId='u',extra={},id='a')=>assistant(emoji,{quietAck:{emoji,targetMessageId},...extra},id);
+// The host's quiet-acknowledgment set and the labels its chips must carry.
+const quietEmoji=[['👍','Thumbs up'],['👎','Thumbs down'],['❤️','Heart'],['🎉','Celebrate'],['😂','Laugh'],['😮','Surprised'],['🤔','Thinking'],['👀','Looking'],['🙏','Thanks'],['🔥','Fire'],['✅','Check']];
 const html=(message,props={})=>renderToStaticMarkup(React.createElement(InputStatus,{message,...props}));
 const words=markup=>markup.replace(/<[^>]*>/g,'');
 const entry=(message,props={})=>renderToStaticMarkup(React.createElement(MessageEntry,{message,session:{id:'chat',messages:[message]},state:{view:{},selectedSessionId:'chat'},act:()=>{},working:false,...props}));
@@ -34,7 +39,8 @@ test('the reaction picker starts with thumbs up and thumbs down and adds no perm
  assert.deepEqual(toolbar(),['Reply to message','React to message']);
  await act(async()=>root.root.findByProps({'aria-label':'React to message'}).props.onClick({currentTarget:{closest:()=>null,getBoundingClientRect:()=>({top:200})}}));
  const picker=root.root.findByProps({'aria-label':'Choose reaction'}).findAllByType('button');
- assert.deepEqual(picker.map(button=>button.children.join('')),['👍','👎','❤️','🎉','😂','😮','😢','✅']);
+ assert.deepEqual(picker.map(button=>button.children.join('')),['👍','👎','❤️','🎉','😂','😮','🤔','👀','🙏','🔥','😢','✅']);
+ assert.deepEqual(picker.map(button=>button.props['aria-label']),['Thumbs up','Thumbs down','Heart','Celebrate','Laugh','Surprised','Thinking','Looking','Thanks','Fire','Sad','Check']);
  assert.deepEqual(picker.slice(0,2).map(button=>button.props['aria-label']),['Thumbs up','Thumbs down']);
  await act(async()=>root.unmount());
 });
@@ -167,29 +173,84 @@ test('the Needs you button navigates to needsInput.id and never submits a decisi
 });
 
 test('only a flagged empty or single-emoji reply is suppressed',()=>{
- const quiet=user('quiet',{quietAck:{emoji:'👍',messageId:'a'}});
- for(const text of ['👍','👍🏽','❤️',' ✅ ',''])assert.deepEqual([...quietReplyIds([quiet,assistant(text)])],['a'],JSON.stringify(text));
- assert.deepEqual([...quietReplyIds([user(undefined),assistant('👍',{quietAck:{emoji:'👍',targetMessageId:'u'}})])],['a']);
+ const quiet={...user('quiet',ack()),assistantReactions:['👍']};
+ for(const text of ['👍','👍🏽',' 👍 ',''])assert.deepEqual([...quietReplyIds([quiet,{...marked(),text}])],['a'],JSON.stringify(text));
+ assert.equal(quietReplyIds([marked()]).size,0,'A window without the acknowledged message keeps the bubble');
+ assert.equal(quietReplyIds([{...quiet,assistantReactions:[]},marked()]).size,0,'No chip, no suppression');
+ assert.equal(quietReplyIds([{...quiet,assistantReactions:['✅']},marked()]).size,0,'A different chip is not this acknowledgment');
+ assert.equal(quietReplyIds([{...quiet,via:'peer'},marked()]).size,0,'Only a person\'s message is acknowledged');
  for(const patch of [{text:'👍 Done, see the file'},{text:'5'},{text:'👍👍'},{attachments:[{id:'f'}]},{partial:true},{streaming:true}])
-  assert.equal(quietReplyIds([quiet,{...assistant('👍'),...patch}]).size,0,JSON.stringify(patch));
+  assert.equal(quietReplyIds([quiet,{...marked(),...patch}]).size,0,JSON.stringify(patch));
+ // An input status names the human message, so it can never hide a reply.
+ assert.equal(quietReplyIds([{...user('quiet',ack('👍','a')),assistantReactions:['👍']},assistant('👍')]).size,0);
+ assert.equal(quietReplyIds([quiet,assistant('👍',{quietAck:{emoji:'👍',messageId:'u'}})]).size,0,'Replies use targetMessageId');
  const plain=[user('done'),assistant('👍')];
  assert.equal(withoutQuietReplies(plain),plain,'Unflagged replies render normally and keep identity');
- assert.deepEqual(withoutQuietReplies([quiet,assistant('👍')]).map(row=>row.id),['u']);
+ assert.deepEqual(withoutQuietReplies([quiet,marked()]).map(row=>row.id),['u']);
+});
+
+test('every host quiet acknowledgment emoji keeps a labeled chip when its bubble is suppressed',()=>{
+ assert.equal(quietEmoji.length,11);
+ for(const [emoji,label] of quietEmoji){
+  const person={...user('quiet',ack(emoji)),assistantReactions:[emoji]},reply=marked(emoji);
+  assert.deepEqual([...quietReplyIds([person,reply])],['a'],label);
+  const markup=entry(person,{latestHuman:true});
+  assert.equal(markup.match(/class="a-assistant-reaction"/g)?.length,1,label);
+  assert.ok(markup.includes(`aria-label="Amplifier reacted: ${label}"`),label);
+  assert.ok(markup.includes(`<span aria-hidden="true">${emoji}</span>`),label);
+  const shell=entry(reply,{quietReply:true});
+  assert.doesNotMatch(shell,/a-detail-text|a-message-actions|<button/,label);
+  assert.equal(words(shell),'',label);
+ }
+});
+
+test('a suppressed reply keeps its linked media under the same message ID',async()=>{
+ const reply=marked(),session={id:'chat',messages:[user('quiet',ack()),reply],linkedMediaAvailable:true};
+ const markup=entry(reply,{session,quietReply:true});
+ assert.match(markup,/a-quiet-reply" data-message-id="a"/);
+ assert.match(markup,/class="a-inline-media"/);
+ assert.match(entry(reply,{session}),/a-message-actions/,'The same reply renders in full when it is not quiet');
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=url=>{requests.push(String(url));return new Promise(()=>{})};
+ try{
+  let root;
+  await act(async()=>{root=create(React.createElement(MessageEntry,{message:reply,session,state:{view:{}},act:()=>{},quietReply:true}))});
+  const media=requests.filter(url=>url.includes('/api/outputs/media'));
+  assert.equal(media.length,1);assert.match(media[0],/sessionId=chat&messageId=a$/);
+  await act(async()=>root.unmount());
+ }finally{globalThis.fetch=original}
+});
+
+test('two inputs sharing one acknowledgment speak it once and offer one Fork',()=>{
+ const shared={...ack('👍','u2'),generationId:'shared'};
+ const first=user('quiet',shared,{id:'u1',inputId:'one'}),second={...user('quiet',shared,{id:'u2',inputId:'two'}),assistantReactions:['👍']};
+ const messages=[first,second,marked('👍','u2')];
+ const before=[user('working',{generationId:'shared'},{id:'u1',inputId:'one',phase:'working'}),user('working',{generationId:'shared'},{id:'u2',inputId:'two',phase:'working'})];
+ const spoken=observeReceipts(observeReceipts(null,before).seen,messages);
+ assert.deepEqual(spoken.announcements,['Amplifier reacted with 👍. No written reply.']);
+ assert.deepEqual(observeReceipts(spoken.seen,messages).announcements,[]);
+ // Evidence arriving for one input at a time still speaks only once.
+ const partial=observeReceipts(observeReceipts(null,before).seen,[first,before[1]]);
+ assert.equal(partial.announcements.length,1);
+ assert.deepEqual(observeReceipts(partial.seen,messages).announcements,[]);
+ assert.deepEqual(said(before,before.map(row=>({...row,inputStatus:{...row.inputStatus,phase:'failed',receipt:'problem'}}))),['Turn failed']);
+ for(const rows of [messages,[first,marked('👍','u2',{},'early'),second,marked('👍','u2')]])
+  assert.deepEqual([...completedTurnEnds({status:'idle',messages:rows})],[['u2',{messageId:'u2',turn:2}]]);
+ assert.equal(html(first),'','The earlier input has no second receipt');
+ assert.deepEqual([...quietReplyIds(messages)],['a']);
 });
 
 test('work and files anchored to a suppressed reply keep their place',()=>{
- const messages=[user('quiet',{quietAck:{emoji:'👍',messageId:'a'}}),assistant('👍'),{id:'next',role:'user'}];
+ const messages=[user('quiet',ack()),marked(),{id:'next',role:'user'}];
  const turns={turns:[{id:'t',anchorMessageId:'a'}],nodes:[]};
- const rows=withArtifactRows(conversationWorkRows(messages,turnPlacements(messages,turns)));
- const shown=withoutQuietReplies(rows,messages).map(row=>row.id);
- assert.ok(shown.indexOf('work:t')>shown.indexOf('u')&&shown.indexOf('work:t')<shown.indexOf('next'),shown.join());
- assert.ok(shown.includes('artifacts:a'));
- assert.deepEqual(rows.map(row=>row.id).filter(id=>id!=='a'),shown);
+ const rows=withArtifactRows(conversationWorkRows(messages,turnPlacements(messages,turns))).map(row=>row.id);
+ assert.ok(rows.indexOf('work:t')>rows.indexOf('a')&&rows.indexOf('work:t')<rows.indexOf('next'),rows.join());
+ assert.ok(rows.includes('a')&&rows.includes('artifacts:a'),'The reply row stays, to carry its media');
 });
 
 test('a quiet turn keeps Fork on the person\'s message and its status without any reaction chip',()=>{
- const quiet=user('quiet',{quietAck:{emoji:'👍',messageId:'a'}});
- for(const messages of [[quiet,assistant('👍')],[quiet],[quiet,assistant('Working on it',{},'interim'),assistant('👍')]]){
+ const quiet={...user('quiet',ack()),assistantReactions:['👍']};
+ for(const messages of [[quiet,marked()],[quiet],[quiet,assistant('Working on it',{},'interim'),marked()]]){
   const session={status:'idle',messages};
   assert.deepEqual([...completedTurnEnds(session)],[['u',{messageId:'u',turn:1}]]);
   const markup=entry({...quiet,assistantReactions:[]},{latestHuman:true,forkTurn:completedTurnEnds(session).get('u')});
@@ -201,12 +262,57 @@ test('a quiet turn keeps Fork on the person\'s message and its status without an
  assert.equal(completedTurnEnds({status:'idle',messages:[user('done')]}).size,0);
 });
 
+test('an equal-time read replaces a superseded decision or receipt',async()=>{
+ const decision=(id,count=1,kind='question')=>user('needs_input',{needsInput:{kind,id,count}});
+ const current=decision('old'),read=row=>({inputStatus:row.inputStatus});
+ for(const next of [decision('new'),decision('old',2),decision('old',1,'approval'),user('done')])
+  assert.deepEqual(overlayAnnotation(current,read(next)).inputStatus,next.inputStatus);
+ const quiet=user('quiet',ack());
+ assert.equal(overlayAnnotation(user('done'),read(quiet)).inputStatus.receipt,'quiet');
+ // Without any lifecycle time, the bound decision still moves forward.
+ const untimed=id=>{const row=decision(id);delete row.inputStatus.updatedAt;return row};
+ assert.equal(overlayAnnotation(untimed('old'),read(untimed('new'))).inputStatus.needsInput.id,'new');
+ assert.equal(overlayAnnotation({...current,inputStatus:undefined},read(untimed('new'))).inputStatus.needsInput.id,'new');
+ // A receipt that streamed in after the read wins over that read.
+ const {useVisibleMessageAnnotations}=await server.ssrLoadModule('/src/message-annotations.jsx');
+ const originals={document:globalThis.document,observer:globalThis.IntersectionObserver,fetch:globalThis.fetch};
+ const pane={querySelectorAll:()=>[{dataset:{messageId:'u'}}]};
+ globalThis.document={querySelector:()=>pane};
+ globalThis.IntersectionObserver=class{constructor(run){this.run=run}observe(target){this.run([{target,isIntersecting:true}])}disconnect(){}};
+ globalThis.fetch=async()=>new Response(JSON.stringify({sessionId:'chat',revision:1,items:{u:{reactions:[],inputStatus:decision('read').inputStatus}}}));
+ let seen,root;
+ const Probe=({session})=>{seen=useVisibleMessageAnnotations(session,true).messages[0].inputStatus.needsInput.id;return null};
+ const render=row=>React.createElement(Probe,{session:{id:'chat',messages:[row]}});
+ try{
+  await act(async()=>{root=create(render(decision('old')))});
+  // The observer effect is installed only after the first render settles.
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,80)));
+  assert.equal(seen,'read');
+  await act(async()=>root.update(render(decision('streamed'))));
+  assert.equal(seen,'streamed');
+  await act(async()=>root.unmount());
+ }finally{globalThis.document=originals.document;globalThis.IntersectionObserver=originals.observer;globalThis.fetch=originals.fetch}
+});
+
+test('a bound decision needs no lifecycle evidence, only its exact input',()=>{
+ const needsInput={kind:'question',id:'q',count:1};
+ const bare=(patch={},row={})=>user('needs_input',{needsInput,basis:'no_evidence',...patch},{phase:'unknown',...row});
+ assert.equal(receiptStatus(bare()).kind,'needs_input');
+ assert.equal(receiptStatus(bare({needsInput:{kind:'approval',id:'p',count:1}})).kind,'needs_input');
+ assert.match(html(bare()),/<button[^>]*data-receipt="needs_input"/);
+ assert.equal(receiptStatus({...bare(),inputId:undefined,nativeInputId:'one',displayOnly:true}).kind,'needs_input');
+ for(const row of [bare({inputId:'other'}),bare({needsInput:undefined}),bare({needsInput:{kind:'question'}}),bare({needsInput:{kind:'other',id:'q'}}),
+  bare({receipt:'done'}),{...bare(),nativeInputId:'other'},{...bare(),nativeInputAmbiguous:true},{...bare(),displayOnly:true}])
+  assert.equal(receiptStatus(row,{latest:true}),null);
+});
+
 test('delayed annotation reads stay fresh without replacing newer receipts',()=>{
  const current=user('needs_input',{needsInput:{kind:'question',id:'q',count:1}});
  const status=(updatedAt,receipt)=>({version:1,inputId:'one',phase:'done',basis:'observed',updatedAt,receipt});
  assert.equal(overlayAnnotation(current,{inputStatus:status(11,'done')}).inputStatus.receipt,'done');
  assert.equal(overlayAnnotation(current,{inputStatus:status(11,'done')}).inputStatus.needsInput,undefined);
- for(const updatedAt of [9,10])assert.equal(overlayAnnotation(current,{inputStatus:status(updatedAt,'done')}).inputStatus.receipt,'needs_input');
+ assert.equal(overlayAnnotation(current,{inputStatus:status(9,'done')}).inputStatus.receipt,'needs_input');
+ assert.equal(overlayAnnotation(current,{inputStatus:status(10,undefined)}).inputStatus.receipt,'needs_input','A pre-receipt read erases nothing');
  assert.equal(overlayAnnotation(user(undefined),{inputStatus:status(10,'quiet')}).inputStatus.receipt,'quiet');
  assert.deepEqual(overlayAnnotation(assistant('👍'),{quietAck:{emoji:'👍',targetMessageId:'u'}}).quietAck,{emoji:'👍',targetMessageId:'u'});
 });
@@ -217,7 +323,7 @@ test('announcements cover Needs you, problems and quiet acknowledgments once, an
  for(const receipt of ['working','background','done','empty','interrupted'])assert.deepEqual(said(working,[user(receipt)]),[],receipt);
  assert.deepEqual(said(working,[user('needs_input',{needsInput:{kind:'question',id:'q'}})]),['Needs you']);
  assert.deepEqual(said(working,[user('problem')]),['Turn failed']);
- assert.deepEqual(said(working,[user('quiet',{quietAck:{emoji:'👍',messageId:'a'}})]),['Amplifier reacted with 👍. No written reply.']);
+ assert.deepEqual(said(working,[user('quiet',ack())]),['Amplifier reacted with 👍. No written reply.']);
  assert.deepEqual(said(working,[user('quiet')]),['Amplifier finished without a written reply.']);
  let {seen}=observeReceipts(null,working);const heard=[];
  for(const receipt of ['needs_input','working','needs_input']){
@@ -252,6 +358,10 @@ test('one polite region speaks for the open chat only',async()=>{
  // Another chat starts from its own silent baseline.
  await act(async()=>root.update(render('two',[user('needs_input')])));
  assert.equal(spoken(),'');
+ // A failed first load is not a baseline, so the retried history stays silent.
+ await act(async()=>root.update(render('three',[],false)));
+ await act(async()=>root.update(render('three',[user('needs_input'),user('problem',{},{id:'n',inputId:'two'})])));
+ assert.equal(spoken(),'');
  await act(async()=>root.unmount());
 });
 
@@ -263,6 +373,10 @@ test('source wiring: one announcer outside the log, quiet rows filtered once, ac
  assert.ok(main.indexOf('<ReceiptAnnouncer ')>main.indexOf('</TranscriptViewport>'));
  assert.match(main,/<ReceiptAnnouncer key=\{selectedSession\.id\}/);
  assert.match(main,/withoutQuietReplies\(messages\)/);
+ assert.match(main,/quietReply=\{quietIds\.has\(row\.message\.id\)\}/);
+ assert.doesNotMatch(main,/withoutQuietReplies\(withModelChanges/);
+ assert.match(main,/ready=\{[^}]*!selectedSession\.historyError/);
+ assert.match(css,/\.a-quiet-reply:not\(:has\(\.a-inline-media>\*,\.a-chat-references>\*\)\)\{height:0/);
  assert.match(css,/@media\(pointer:coarse\)\{#amp-one button\.a-receipt\{min-height:44px;min-width:44px\}\}/);
  assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{#amp-one \.a-input-status-row/);
  assert.match(css,/@media\(forced-colors:active\)\{#amp-one button\.a-receipt/);

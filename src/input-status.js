@@ -9,7 +9,10 @@ export function inputStatus(message){
  const inputId=message.inputId||message.nativeInputId;
  if(!inputId)return null;
  const status=message.inputStatus;
- if(status?.version===1&&status.inputId===inputId&&phases.has(status.phase)&&typeof status.basis==='string'&&status.basis.trim()&&status.basis!=='no_evidence'){
+ // A pending decision bound to this input needs no lifecycle observation.
+ const decision=status?.receipt==='needs_input'&&['approval','question'].includes(status.needsInput?.kind)&&
+  typeof status.needsInput.id==='string'&&!!status.needsInput.id;
+ if(status?.version===1&&status.inputId===inputId&&phases.has(status.phase)&&typeof status.basis==='string'&&status.basis.trim()&&(status.basis!=='no_evidence'||decision)){
   // A held live direction is a delivery outcome: no response ran for it, so
   // there is no failed turn to report or retry. MessageDelivery already says
   // "Not sent" with the host's reason.
@@ -77,21 +80,20 @@ export function receiptLabel(status,connected=true,current=true){
 // Only an empty or single-emoji reply is redundant. A quiet flag never hides
 // written words, files, or a partial response.
 const emojiOnly=/^(?:\p{Extended_Pictographic}[\p{Emoji_Modifier}\uFE0F\u200D]*)?$/u;
+// The host marks each such reply with the human message it acknowledged; an
+// input status names that same human message, never the reply. The bubble goes
+// only when that message is here to show the reaction in its place.
 export function quietReplyIds(messages=[]){
- const named=new Set();
- for(const message of messages){
-  if(message.role!=='user')continue;
-  const status=inputStatus(message);
-  if(status?.receipt==='quiet'&&status.quietAck?.messageId)named.add(status.quietAck.messageId);
- }
- return new Set(messages.filter(message=>message.role==='assistant'&&(message.quietAck||named.has(message.id))&&
+ const reacted=new Map(messages.filter(isHumanMessage).map(message=>[message.id,message.assistantReactions]));
+ return new Set(messages.filter(message=>message.role==='assistant'&&message.quietAck&&
+  reacted.get(message.quietAck.targetMessageId)?.includes(message.quietAck.emoji)&&
   !message.partial&&!message.streaming&&!message.attachments?.length&&emojiOnly.test((message.text||'').trim())).map(message=>message.id));
 }
-// Takes messages, or rendered rows with their messages. Rows are filtered only
-// after placement, so work and files anchored to the reply stay where they were.
-export function withoutQuietReplies(rows,messages=rows){
+// Messages that still have their own text. Rendered rows keep every reply, so
+// linked media, files and work stay where they were.
+export function withoutQuietReplies(messages){
  const hidden=quietReplyIds(messages);
- return hidden.size?rows.filter(row=>!hidden.has(row.id)):rows;
+ return hidden.size?messages.filter(message=>!hidden.has(message.id)):messages;
 }
 
 function announcementText(status){
@@ -103,8 +105,10 @@ function announcementText(status){
 // Speak changes seen while a chat is open, never what loading it revealed. A
 // null `previous` is the silent baseline. Afterwards only a message already seen
 // with host evidence, or one appended below the known ones, can be announced.
+// One generation covers several inputs, so an event is spoken once per chat.
 export function observeReceipts(previous,messages){
- const seen=new Map(previous||[]),announcements=[];
+ const seen=new Map(previous||[]),spoken=new Set(),fresh=new Map();
+ for(const entry of seen.values())for(const key of entry.said)spoken.add(key);
  const identity=message=>message.inputId||message.nativeInputId||message.commandId||message.id;
  const lastKnown=previous?messages.findLastIndex(message=>message.role==='user'&&previous.has(identity(message))):-1;
  messages.forEach((message,index)=>{
@@ -114,11 +118,11 @@ export function observeReceipts(previous,messages){
   const status=receiptStatus(message,{latest:true}),said=new Set(old?.said);
   const text=status&&announcementText(status);
   if(text){
-   const key=status.kind+':'+(status.kind==='needs_input'?status.needsInput?.id:status.quietAck?.messageId||status.generationId);
-   if(!said.has(key)&&(old?.observed||appended))announcements.push(text);
+   const key=status.kind+':'+(status.kind==='needs_input'?status.needsInput?.id||id:status.quietAck?.messageId||status.generationId||id);
+   if(!spoken.has(key)&&(old?.observed||appended))fresh.set(key,text);
    said.add(key);
   }
   seen.set(id,{appended,observed:old?.observed||!!message.inputStatus,said});
  });
- return {seen,announcements};
+ return {seen,announcements:[...fresh.values()]};
 }

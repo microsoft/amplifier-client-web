@@ -9,7 +9,8 @@ import {selectedQuote} from './message-quote-selection.js';
 import {peerPassageQuoteAllowed} from './peer-groups.js';
 import './message-interactions.css';
 
-const reactions=[['👍','Thumbs up'],['👎','Thumbs down'],['❤️','Heart'],['🎉','Celebrate'],['😂','Laugh'],['😮','Surprised'],['😢','Sad'],['✅','Check']];
+// Every reaction the host accepts, so each quiet acknowledgment has a chip.
+const reactions=[['👍','Thumbs up'],['👎','Thumbs down'],['❤️','Heart'],['🎉','Celebrate'],['😂','Laugh'],['😮','Surprised'],['🤔','Thinking'],['👀','Looking'],['🙏','Thanks'],['🔥','Fire'],['😢','Sad'],['✅','Check']];
 
 export function AssistantReactions({message}){
  const selected=reactions.filter(([emoji])=>message.assistantReactions?.includes(emoji));
@@ -79,7 +80,7 @@ export function MessageInteractions({message,sessionId,dispatch,allowPassageQuot
  },[owner,message.text,passageQuoteEnabled]);
  if(controller.current?.owner!==owner){
   const key='amplifier.reactions.v1:'+owner;
-  let restored=[];try{restored=JSON.parse(viewStorage.getItem(key)||'[]').filter(row=>typeof row.id==='string'&&typeof row.clientId==='string'&&reactions.some(([emoji])=>emoji===row.emoji)&&typeof row.present==='boolean'&&typeof row.desired==='boolean').slice(0,8)}catch{}
+  let restored=[];try{restored=JSON.parse(viewStorage.getItem(key)||'[]').filter(row=>typeof row.id==='string'&&typeof row.clientId==='string'&&reactions.some(([emoji])=>emoji===row.emoji)&&typeof row.present==='boolean'&&typeof row.desired==='boolean').slice(0,reactions.length)}catch{}
   controller.current={owner,value:reactionControllers.acquire(owner,()=>createReactionController({sessionId,messageId:message.id,clientId,restored,
    save:rows=>{try{if(rows.length)viewStorage.setItem(key,JSON.stringify(rows));else viewStorage.removeItem(key);return true}catch{return false}},
    send:row=>dispatch('message.reaction',{sessionId,messageId:message.id,emoji:row.emoji,present:row.present},{id:row.id,feedback:false,presentation:true}),
@@ -130,7 +131,7 @@ export function MessageInteractions({message,sessionId,dispatch,allowPassageQuot
    <button type="button" disabled={busy} title="Add this exact passage without leaving your place" onClick={quoteSelected}>Quote selection</button>}
  </div>,anchor.current?.closest('#amp-one')||document.body)}
  <div className="a-reaction-control" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape'){setOpen(false);e.currentTarget.querySelector('button')?.focus()}}}>
-  <button ref={reactionTrigger} type="button" className="a-icon" aria-label="React to message" title="React to message" aria-expanded={open} onClick={e=>{const pane=e.currentTarget.closest('.a-messages')?.getBoundingClientRect();setBelow(e.currentTarget.getBoundingClientRect().top-(pane?.top||0)<110);setOpen(!open)}}><Smile/></button>
+  <button ref={reactionTrigger} type="button" className="a-icon" aria-label="React to message" title="React to message" aria-expanded={open} onClick={e=>{const pane=e.currentTarget.closest('.a-messages')?.getBoundingClientRect();setBelow(e.currentTarget.getBoundingClientRect().top-(pane?.top||0)<160);setOpen(!open)}}><Smile/></button>
   {open&&<div className="a-reaction-picker" data-below={below} role="group" aria-label="Choose reaction">{reactions.map(([emoji,label])=><button key={emoji} type="button" aria-label={label} aria-pressed={chosen.includes(emoji)} data-action="message.reaction" onClick={e=>{reaction.set(emoji,!chosen.includes(emoji));setOpen(false);e.currentTarget.closest('.a-reaction-control')?.querySelector('button')?.focus({preventScroll:true})}}>{emoji}</button>)}</div>}
  </div>{chosen.map(emoji=><button key={emoji} type="button" className="a-reaction-chip" aria-label={`Remove ${reactions.find(r=>r[0]===emoji)?.[1]||emoji} reaction`} aria-pressed="true" title={state.pending.includes(emoji)?'Reaction not yet confirmed':'Remove reaction'} data-pending={state.pending.includes(emoji)||undefined} data-action="message.reaction" onClick={event=>removeReaction(event,emoji)}>{emoji}</button>)}<span className="a-sr-only" role="status">{state.unknown?'Reaction not confirmed':state.pending.length?'Saving reaction':''}</span>{(error||state.error||state.unknown)&&<span className="a-message-interaction-error" role="alert">{error||state.error||'Reaction not confirmed.'}{state.unknown&&<button type="button" disabled={state.checking} onClick={()=>reaction.reconcile()}>Check saved reaction</button>}</span>}</>;
 }
