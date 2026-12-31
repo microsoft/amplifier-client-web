@@ -88,7 +88,7 @@ import {peerPassageQuoteAllowed,peerRuns} from './peer-groups.js';
 import {ActivityGroup,useActivityFocus} from './grouped-work';
 import {usePeerPreview,PeerPreviewCanvas} from './peer-preview';
 import {useStepInspector,StepInspector,StepInspectionContext} from './step-inspector';
-import {WorkspaceRail,AgentCanvas,SessionHistoryControls} from './shell-panels';
+import {WorkspaceRail,AgentCanvas,SessionHistoryControls,hasDisposedPrimaryInline,projectDisposedOverview,useDisposedOverview} from './shell-panels';
 import './app-toolbar.css';
 import {inertModalSiblings,useNarrowScreen,useNavigationPeek,NAVIGATION_NARROW_QUERY} from './responsive-navigation';
 import {NewChatSetup,newChatSetup} from './new-chat';
@@ -300,6 +300,7 @@ function App(){
   return()=>{for(const name of ['pointerdown','keydown','input','focusin','compositionstart'])document.removeEventListener(name,supersede,true);window.removeEventListener('blur',leave);document.removeEventListener('visibilitychange',hide)};
  },[]);
  const [connectionFailure,setConnectionFailure]=useState(null);
+ const {scope:disposedOverviewScope,active:disposedOverviewActive,ref:disposedOverviewRef,open:openDisposedOverview,clear:clearDisposedOverview}=useDisposedOverview(state,{browsing:workSurface(state)!=='chat'});
  const workspaceLinkReceiver=useRef(null),workspaceLinkAction=useRef(null),workspaceLinkCurrent=useRef(null),[workspaceLink,setWorkspaceLink]=useState(null);
  const reportError=useCallback(error=>{
   if(transportFailure(error)&&latest.current)setConnectionFailure(previous=>retainUnconfirmed(previous,noticeFailure(error,latest.current)));
@@ -535,7 +536,10 @@ function App(){
    ?conversationNavigation.current.beginFocus(latest.current,selectedId,{interaction:focusInteraction.current,desktop:desktopFocus()})
    :draftFocus?conversationNavigation.current.beginFocus(latest.current,null,draftFocus):null;
   if(navigationToken&&serverState.current){latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));setState(pendingView.current.apply(latest.current))}
-  if(action==='canvas.visibility')args={sessionId:latest.current?.selectedSessionId??null,canvasId:latest.current?.canvas?.id??null,...args};
+  if(action==='canvas.visibility'){
+   if(args.open===false)clearDisposedOverview();
+   args={sessionId:latest.current?.selectedSessionId??null,canvasId:latest.current?.canvas?.id??null,...args};
+  }
   const pending=action==='canvas.visibility'?pendingView.current.addCanvas(latest.current,args.open):action==='view.update'?(meta.pendingViewToken??pendingView.current.add(args.patch||{},args.sessionId)):null;
   if(pending&&latest.current)setState(pendingView.current.apply(latest.current));
   // Mute stays reversible while host bookkeeping is pending. Hangup renders
@@ -964,7 +968,7 @@ function App(){
   });
   return()=>{alive=false;actionCatalog.clear();clearTimeout(timer);clearTimeout(retryTimer);controller.abort();source?.close();window.removeEventListener('online',wake);window.removeEventListener('pageshow',restored);document.removeEventListener('visibilitychange',visible);setFeedbackEventStream('closed')};
  },[acceptState,actionCatalog,bootAttempt,reconnected,reportError]);
- useEffect(()=>{window.amplifier=Object.freeze({shellClientId:clientId,getShellState:()=>shell.data,getState:()=>({...pendingView.current.apply(latest.current),renderedView:visibleView(root.current,clientId)}),getActions:()=>catalog,dispatch,subscribe:fn=>{stateListeners.current.add(fn);return()=>stateListeners.current.delete(fn)}});return()=>{delete window.amplifier}},[catalog,dispatch,shell.data]);
+ useEffect(()=>{window.amplifier=Object.freeze({shellClientId:clientId,getShellState:()=>shell.data,getState:()=>{const applied=pendingView.current.apply(latest.current);const projected=projectDisposedOverview(applied,disposedOverviewRef.current,{browsing:workSurface(applied)!=='chat'});return {...projected,renderedView:visibleView(root.current,clientId)}},getActions:()=>catalog,dispatch,subscribe:fn=>{stateListeners.current.add(fn);return()=>stateListeners.current.delete(fn)}});return()=>{delete window.amplifier}},[catalog,dispatch,shell.data]);
  useEffect(()=>{const timer=setTimeout(publishView,300);return()=>clearTimeout(timer)},[state,draft,voice,publishView,shell.data]);
  useEffect(()=>{let timer;const schedule=()=>{clearTimeout(timer);timer=setTimeout(publishView,200)};document.addEventListener('visibilitychange',schedule);document.addEventListener('selectionchange',schedule);document.addEventListener('focusin',schedule);document.addEventListener('input',schedule);window.addEventListener('resize',schedule);return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',schedule);document.removeEventListener('selectionchange',schedule);document.removeEventListener('focusin',schedule);document.removeEventListener('input',schedule);window.removeEventListener('resize',schedule)}},[publishView]);
  useEffect(()=>{if(!state)return;const serverDraft=state.view?.draft||'';if(serverDraft!==lastDraft.current){setDraft(serverDraft);lastDraft.current=serverDraft}},[state?.view?.draft,state?.selectedSessionId]);
@@ -1719,7 +1723,22 @@ function App(){
   home:(extra={})=>act('view.update',{patch:homePatch(presentation,extra,view)}),
   setPresentation:patch=>updatePresentation(patch).catch(reportError)};
  const previewVisible=!!peerPreview.active&&!browsing,inspectorVisible=!!stepInspector.active&&!browsing;
- const layoutState=browsing?{...settingsState,canvas:{...state?.canvas,open:false}}:previewVisible||inspectorVisible?{...settingsState,peerPreview:previewVisible,stepInspector:inspectorVisible,canvas:{...state?.canvas,open:true}}:settingsState;
+ const canvasState=projectDisposedOverview(settingsState,disposedOverviewScope,{browsing});
+ const toggleCanvas=()=>{
+  const current=pendingView.current.apply(latest.current);
+  if(!current?.selectedSessionId)return;
+  if(disposedOverviewActive){
+   clearDisposedOverview();
+   if(current.view?.canvasFocused)act('view.update',{patch:{canvasFocused:false}});
+   return;
+  }
+  if(!current.canvas?.open&&hasDisposedPrimaryInline(current)){
+   openDisposedOverview({sessionId:current.selectedSessionId,canvasId:current.canvas?.id??null});
+   return;
+  }
+  act('canvas.visibility',{open:!current.canvas?.open});
+ };
+ const layoutState=browsing?{...settingsState,canvas:{...state?.canvas,open:false}}:previewVisible||inspectorVisible?{...settingsState,peerPreview:previewVisible,stepInspector:inspectorVisible,canvas:{...state?.canvas,open:true}}:canvasState;
  const captureRetryFocus=trigger=>{
   const current=captureFocusInteraction(),id=session?.id,doc=trigger?.ownerDocument;
   const keyboard=doc?.activeElement===trigger&&trigger.matches(':focus-visible');
@@ -1764,7 +1783,7 @@ function App(){
   <style>{responsiveNavigation}</style><style>{workShellCss}</style><style>{windowControlsOverlayCss}</style><style>{chatPresentationCss}</style><style>{mainRefreshCss}</style><style>{canvasExperienceCss}</style><style>{compactComposerCss}</style>
   <div className="a-window-chrome-blend" aria-hidden="true"/>
 
-  <WorkHeader state={state} session={session} act={act} open={open} narrow={narrow} presentation={presentation} instanceAccent={instanceAccent.rendered} panelOpen={!!panel} fileDropHandlers={browsing?undefined:chatDrop.handlers}/>
+  <WorkHeader state={canvasState} session={session} act={act} open={open} narrow={narrow} presentation={presentation} instanceAccent={instanceAccent.rendered} panelOpen={!!panel} onToggleCanvas={toggleCanvas} fileDropHandlers={browsing?undefined:chatDrop.handlers}/>
   <AppReloadNotice/><ComputerDialogs/>
   {!panel&&<ArchiveNotice value={archiveValue}/>}
   {workspaceLink?.status==='failed'&&<div className="a-alert" role="alert" data-workspace-link-failure data-chat-link-failure={workspaceLink.kind==='chat'||undefined}><span>Couldn’t open {workspaceLink.kind==='settings'?'Settings':'chat'}: {actionErrorMessage(workspaceLink.error)}</span><button type="button" onClick={()=>workspaceLinkReceiver.current.retry()}>Retry opening {workspaceLink.kind==='settings'?'Settings':'chat'}</button><button type="button" aria-label={'Dismiss '+(workspaceLink.kind==='settings'?'Settings':'chat')+' link'} onClick={()=>workspaceLinkReceiver.current.dismiss()}><X/></button></div>}
@@ -1842,7 +1861,7 @@ function App(){
     <ComposerReturnHelp id={composerReturnHelpId}/>
     </ComposerOwnership>
    </form>
-  </section><McpAppThemeProvider scheme={requestedScheme}><AgentCanvas suppressed={browsing||previewVisible||inspectorVisible} state={settingsState} act={act} dispatch={dispatch} settingsSurface={settingsSurface} captureFileFocus={()=>{
+  </section><McpAppThemeProvider scheme={requestedScheme}><AgentCanvas suppressed={browsing||previewVisible||inspectorVisible} state={canvasState} act={act} dispatch={dispatch} settingsSurface={settingsSurface} captureFileFocus={()=>{
    const revision=canvasFileNavigation.current,interaction=focusInteraction.current,auth=authenticationBoundary().generation;
    return ()=>revision===canvasFileNavigation.current&&interaction===focusInteraction.current&&auth===authenticationBoundary().generation;
   }} permissionHistoryCurrent={key=>{

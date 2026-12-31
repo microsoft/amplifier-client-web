@@ -55,7 +55,7 @@ test('ChatOverview renders flat hairline sections in order (header, participants
  });
  const html=renderToStaticMarkup(React.createElement(ChatOverview,{state,act:()=>{},changeDraft:()=>{}}));
  assert.match(html,/Context inspector/);
- assert.deepEqual([...html.matchAll(/data-overview-section="([^"]+)"/g)].map(match=>match[1]),['header','participants','outputs','sources','context','activity']);
+ assert.deepEqual([...html.matchAll(/data-overview-section="([^"]+)"/g)].map(match=>match[1]),['header','participants','outputs','sources','review','publishing','context','activity']);
  assert.match(html,/Chat coordination review/);
  assert.match(html,/Usage, budget &amp; quota/);
  assert.match(html,/aria-label="Chat actions"/);

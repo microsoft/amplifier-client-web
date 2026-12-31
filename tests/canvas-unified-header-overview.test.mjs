@@ -9,9 +9,12 @@ const server = await createServer({
  appType: 'custom',
  optimizeDeps: { noDiscovery: true, include: [] },
 });
-const { AgentCanvas } = await server.ssrLoadModule('/src/shell-panels.jsx');
+const { AgentCanvas, CanvasToggle, hasDisposedPrimaryInline, projectDisposedOverview, retainDisposedOverview, useDisposedOverview } = await server.ssrLoadModule('/src/shell-panels.jsx');
+const { showingOverview } = await server.ssrLoadModule('/src/panel-layout.jsx');
 const { ChatOverview } = await server.ssrLoadModule('/src/work-overview.jsx');
+const { ArchiveContext } = await server.ssrLoadModule('/src/archive-feedback.jsx');
 const { CanvasTabs } = await server.ssrLoadModule('/src/canvas-library.jsx');
+const { useCanvasReading } = await server.ssrLoadModule('/src/canvas-overview-state.jsx');
 const { developerModePreference } = await server.ssrLoadModule('/src/developer-mode.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 test.after(() => server.close());
@@ -839,5 +842,493 @@ test('Settings Canvas tab stays selected when canvas.kind is settings while non-
  } finally {
   if (root) await act(async () => root.unmount());
   if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+ }
+});
+
+test('Overview Chat actions restores focus to the trigger button when Archive, Pin, or Copy activates', async () => {
+ const prevDoc = globalThis.document;
+ const prevWin = globalThis.window;
+ const prevRO = globalThis.ResizeObserver;
+ let focusCalls = [];
+ const triggerMock = {
+  focus: opts => focusCalls.push(opts),
+  closest: () => null,
+  getBoundingClientRect: () => ({ top: 40, bottom: 66, left: 260, right: 286, width: 26, height: 26 }),
+ };
+ globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+ globalThis.document = {
+  addEventListener() {},
+  removeEventListener() {},
+  getElementById: () => null,
+  body: { querySelector: () => null },
+ };
+ globalThis.window = {
+  innerWidth: 1200,
+  innerHeight: 900,
+  addEventListener() {},
+  removeEventListener() {},
+ };
+ const archiveCalls = [];
+ const actCalls = [];
+ const archiveValue = {
+  notice: null,
+  pending: [],
+  run: (chat, archive) => archiveCalls.push({ id: chat.id, archive }),
+  dismiss() {},
+  keep() {},
+  expire() {},
+ };
+ const state = baseCanvasState({ view: { canvasDraft: { library: true } } });
+ let root;
+ try {
+  await act(async () => {
+   root = create(
+    React.createElement(
+     ArchiveContext.Provider,
+     { value: archiveValue },
+     React.createElement(ChatOverview, {
+      state,
+      act: async (action, args) => { actCalls.push([action, args]); return { accepted: true }; },
+      changeDraft: () => {},
+     }),
+    ),
+    {
+     createNodeMock: el => {
+      if (el.props.className === 'a-ov-chat-actions') {
+       return {
+        querySelector: selector => (selector === 'button' ? triggerMock : null),
+        contains: () => false,
+        closest: () => null,
+        getBoundingClientRect: () => ({ top: 40, bottom: 66, left: 260, right: 286, width: 26, height: 26 }),
+       };
+      }
+      if (el.props.className === 'a-canvas-popover a-ov-actions-popover') {
+       return {
+        offsetWidth: 264,
+        offsetHeight: 320,
+        contains: () => false,
+        querySelectorAll: () => [],
+       };
+      }
+      return null;
+     },
+    },
+   );
+  });
+
+  // Open Chat actions menu -> activate Archive -> closes via close(true) and focuses trigger button
+  await act(async () => {
+   root.root.findByProps({ 'aria-label': 'Chat actions' }).props.onClick();
+  });
+  const archiveWrap = root.root.findByProps({ className: 'a-ov-popover-archive' });
+  const archiveBtn = archiveWrap.findByType('button');
+  await act(async () => {
+   archiveBtn.props.onClick({ nativeEvent: { isTrusted: false }, detail: 1, currentTarget: {} });
+   archiveWrap.props.onClick();
+  });
+  assert.deepEqual(archiveCalls, [{ id: 'chat-1', archive: true }]);
+  assert.equal(focusCalls.length, 1, 'Activating Archive must restore focus to Chat actions trigger');
+  assert.deepEqual(focusCalls[0], { preventScroll: true });
+  assert.equal(root.root.findAllByProps({ role: 'menu', 'aria-label': 'Chat actions' }).length, 0);
+
+  // Reopen -> activate Pin -> restores focus to trigger button as well
+  await act(async () => {
+   root.root.findByProps({ 'aria-label': 'Chat actions' }).props.onClick();
+  });
+  const pinBtn = root.root.findByProps({ 'data-action': 'session.pin' });
+  await act(async () => { pinBtn.props.onClick(); });
+  assert.equal(focusCalls.length, 2, 'Activating Pin must restore focus to Chat actions trigger');
+  assert.deepEqual(actCalls.at(-1), ['session.pin', { id: 'chat-1', pinned: true }]);
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+  if (prevRO === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = prevRO;
+ }
+});
+
+test('Disposed primary inline preview opens Canvas Overview cleanly without resetting the inline preview', async () => {
+ const prevDoc = globalThis.document;
+ globalThis.document = { addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: { querySelector: () => null } };
+ const disposedInlineState = baseCanvasState({
+  canvas: { open: false, id: 'html-1', kind: 'html', title: 'Interactive mockup', _presentationDisposed: true, sessionId: 'chat-1', workspaceId: 'ws-1' },
+  canvasArtifacts: [
+   { id: 'html-1', kind: 'html', title: 'Interactive mockup', tabOpen: true, sessionId: 'chat-1', workspaceId: 'ws-1' },
+  ],
+  canvasWorkspace: {
+   presentations: [{ id: 'html-1', version: 1, presentation: 'inline', sessionId: 'chat-1' }],
+   views: [{ viewId: 'inline-1', resourceId: 'html-1', resourceRevision: 1, generation: 1, selectedVersion: 1 }],
+  },
+  view: { canvasDraft: {} },
+ });
+ assert.equal(hasDisposedPrimaryInline(disposedInlineState), true);
+ assert.equal(showingOverview(disposedInlineState), true, 'Disposed primary must show Overview even when inline views exist');
+
+ const hiddenInlineState = {
+  ...disposedInlineState,
+  canvasWorkspace: { presentations: [], views: [] },
+ };
+ assert.equal(hasDisposedPrimaryInline(hiddenInlineState), false, 'Cleared inline presentation returns to normal server canvas.visibility');
+
+ const localScope = { sessionId: 'chat-1', canvasId: 'html-1' };
+ const projected = projectDisposedOverview(disposedInlineState, localScope, { browsing: false });
+ assert.equal(projected.canvas.open, true);
+ assert.equal(projected.canvas._presentationDisposed, true);
+ assert.equal(projectDisposedOverview(disposedInlineState, localScope, { browsing: true }), disposedInlineState);
+ assert.equal(projectDisposedOverview(disposedInlineState, { sessionId: 'chat-2', canvasId: 'html-1' }), disposedInlineState);
+
+ let toggleInvoked = 0;
+ let root;
+ try {
+  await act(async () => {
+   root = create(
+    React.createElement(
+     React.Fragment,
+     null,
+     React.createElement(CanvasToggle, { state: disposedInlineState, act: () => { throw Error('Should use onToggle'); }, onToggle: () => { toggleInvoked++; } }),
+     React.createElement(AgentCanvas, { state: projected, act: async () => ({ accepted: true }) }),
+    ),
+   );
+  });
+  await act(async () => {
+   root.root.findByProps({ id: 'canvas-toggle' }).props.onClick();
+  });
+  assert.equal(toggleInvoked, 1);
+  const panel = root.root.findByProps({ id: 'workspace-canvas' });
+  assert.equal(panel.props.hidden, false);
+  assert.equal(panel.props['data-mode'], 'overview');
+  assert.equal(root.root.findAllByProps({ 'aria-label': 'Chat actions' }).length, 1);
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+ }
+
+ // Full lifecycle: open -> browse -> return NEVER resurrects local sheet,
+ // and losing matching inline presentation while disposed canvas ID stays unchanged clears scope completely.
+ assert.equal(retainDisposedOverview(hiddenInlineState, localScope, { browsing: false }), null);
+ assert.equal(projectDisposedOverview(hiddenInlineState, localScope, { browsing: false }), hiddenInlineState);
+ let hookApi = null;
+ let projectedState = null;
+ function DisposedOverviewHarness({ state, browsing }) {
+  hookApi = useDisposedOverview(state, { browsing });
+  projectedState = projectDisposedOverview(state, hookApi.scope, { browsing });
+  return null;
+ }
+ let hookRoot;
+ try {
+  await act(async () => {
+   hookRoot = create(React.createElement(DisposedOverviewHarness, { state: disposedInlineState, browsing: false }));
+  });
+  assert.equal(hookApi.active, false);
+  assert.equal(projectedState.canvas.open, false);
+
+  // 1. Open -> browse -> return: browsing clears stored scope so returning stays closed
+  await act(async () => {
+   hookApi.open({ sessionId: 'chat-1', canvasId: 'html-1' });
+  });
+  assert.equal(hookApi.active, true);
+  assert.equal(projectedState.canvas.open, true);
+
+  await act(async () => {
+   hookRoot.update(React.createElement(DisposedOverviewHarness, { state: disposedInlineState, browsing: true }));
+  });
+  assert.equal(hookApi.active, false);
+  assert.equal(hookApi.ref.current, null);
+  assert.equal(projectedState.canvas.open, false);
+
+  await act(async () => {
+   hookRoot.update(React.createElement(DisposedOverviewHarness, { state: disposedInlineState, browsing: false }));
+  });
+  assert.equal(hookApi.active, false, 'Returning from browsing must never resurrect the local disposed overview');
+  assert.equal(projectedState.canvas.open, false);
+
+  // 2. Open -> lose matching inline presentation (same disposed canvas ID) -> stays cleared even if inline presentation returns
+  await act(async () => {
+   hookApi.open({ sessionId: 'chat-1', canvasId: 'html-1' });
+  });
+  assert.equal(hookApi.active, true);
+  assert.equal(projectedState.canvas.open, true);
+
+  await act(async () => {
+   hookRoot.update(React.createElement(DisposedOverviewHarness, { state: hiddenInlineState, browsing: false }));
+  });
+  assert.equal(hookApi.active, false, 'Losing matching inline presentation must clear local disposed overview immediately');
+  assert.equal(hookApi.ref.current, null);
+  assert.equal(projectedState.canvas.open, false);
+
+  await act(async () => {
+   hookRoot.update(React.createElement(DisposedOverviewHarness, { state: disposedInlineState, browsing: false }));
+  });
+  assert.equal(hookApi.active, false, 'Reappearing inline presentation must never resurrect cleared local overview');
+  assert.equal(projectedState.canvas.open, false);
+ } finally {
+  if (hookRoot) await act(async () => hookRoot.unmount());
+ }
+});
+
+test('Publishing and Outputs & review are reachable on 0-artifact chats, lazy when closed, and restored after reload', async () => {
+ const prevDoc = globalThis.document;
+ const prevWin = globalThis.window;
+ const prevSessionStorage = globalThis.sessionStorage;
+ const store = new Map();
+ globalThis.sessionStorage = {
+  getItem: key => (store.has(key) ? store.get(key) : null),
+  setItem: (key, value) => store.set(key, String(value)),
+  removeItem: key => store.delete(key),
+ };
+ globalThis.document = { addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: { querySelector: () => null } };
+ globalThis.window = { addEventListener() {}, removeEventListener() {}, sessionStorage: globalThis.sessionStorage };
+ const calls = [];
+ const actFn = async (action, args) => {
+  calls.push([action, args]);
+  if (action === 'publishing.target.list') return { accepted: true, result: { targets: [], selectedTargetId: 'loopback', selectedTargetRevision: 0 } };
+  if (action === 'publishing.list') return { accepted: true, result: { sites: [], releases: [], receipts: [] } };
+  return { accepted: true, result: {} };
+ };
+ const zeroArtifactState = baseCanvasState({
+  canvas: { open: true, placeholder: true },
+  canvasArtifacts: [],
+  canvasWorkspace: { views: [] },
+  view: { canvasDraft: { library: true } },
+ });
+ let root;
+ try {
+  await act(async () => {
+   root = create(React.createElement(AgentCanvas, { state: zeroArtifactState, act: actFn, dispatch: actFn }));
+  });
+  const review = root.root.findByProps({ 'data-overview-section': 'review' });
+  const publishing = root.root.findByProps({ 'data-overview-section': 'publishing' });
+  assert.equal(review.props.open, false);
+  assert.equal(publishing.props.open, false);
+  assert.equal(calls.some(([action]) => action.startsWith('publishing.') || action.startsWith('outputs.')), false, 'Closed disclosures must fire zero network calls');
+
+  // Open Publishing disclosure -> persists to sessionStorage and mounts Managed publishing
+  await act(async () => {
+   const target = { open: true };
+   publishing.props.onToggle({ target, currentTarget: target });
+  });
+  assert.equal(root.root.findByProps({ 'data-overview-section': 'publishing' }).props.open, true);
+  assert.equal(root.root.findAllByProps({ 'aria-label': 'Managed publishing' }).length, 1);
+
+  // Unmount and remount AgentCanvas (page.reload()) -> Publishing stays open without draft.delivery
+  await act(async () => root.unmount());
+  root = null;
+  await act(async () => {
+   root = create(React.createElement(AgentCanvas, { state: zeroArtifactState, act: actFn, dispatch: actFn }));
+  });
+  assert.equal(root.root.findByProps({ 'data-overview-section': 'publishing' }).props.open, true, 'Reload must retain open Publishing disclosure on 0-artifact chats');
+  assert.equal(root.root.findAllByProps({ 'aria-label': 'Managed publishing' }).length, 1);
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+  if (prevSessionStorage === undefined) delete globalThis.sessionStorage; else globalThis.sessionStorage = prevSessionStorage;
+ }
+});
+
+test('Collapsing Publishing disclosure while publishing.target.list is in flight prevents follow-up publishing.list', async () => {
+ const prevDoc = globalThis.document;
+ const prevWin = globalThis.window;
+ const prevSessionStorage = globalThis.sessionStorage;
+ const store = new Map();
+ globalThis.sessionStorage = {
+  getItem: key => (store.has(key) ? store.get(key) : null),
+  setItem: (key, value) => store.set(key, String(value)),
+  removeItem: key => store.delete(key),
+ };
+ globalThis.document = { addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: { querySelector: () => null } };
+ globalThis.window = { addEventListener() {}, removeEventListener() {}, sessionStorage: globalThis.sessionStorage };
+ const calls = [];
+ let resolveTargets;
+ const targetListPromise = new Promise(resolve => { resolveTargets = resolve; });
+ const actFn = async (action, args) => {
+  calls.push([action, args]);
+  if (action === 'publishing.target.list') return targetListPromise;
+  if (action === 'publishing.list') return { accepted: true, result: { sites: [], releases: [], receipts: [] } };
+  return { accepted: true, result: {} };
+ };
+ const zeroArtifactState = baseCanvasState({
+  selectedSessionId: 'chat-pub-unmount',
+  sessions: [{ ...baseCanvasState().sessions[0], id: 'chat-pub-unmount' }],
+  canvas: { open: true, placeholder: true },
+  canvasArtifacts: [],
+  canvasWorkspace: { views: [] },
+  view: { canvasDraft: { library: true } },
+ });
+ let root;
+ try {
+  await act(async () => {
+   root = create(React.createElement(AgentCanvas, { state: zeroArtifactState, act: actFn, dispatch: actFn }));
+  });
+  const publishing = () => root.root.findByProps({ 'data-overview-section': 'publishing' });
+  assert.equal(publishing().props.open, false);
+
+  // Open Publishing disclosure -> starts deferred publishing.target.list
+  await act(async () => {
+   const target = { open: true };
+   publishing().props.onToggle({ target, currentTarget: target });
+  });
+  assert.equal(root.root.findAllByProps({ 'aria-label': 'Managed publishing' }).length, 1);
+  assert.deepEqual(calls.map(([action]) => action), ['publishing.target.list']);
+
+  // Collapse Publishing disclosure while target list is still pending -> unmounts PublishingSettings
+  await act(async () => {
+   const target = { open: false };
+   publishing().props.onToggle({ target, currentTarget: target });
+  });
+  assert.equal(publishing().props.open, false);
+  assert.equal(root.root.findAllByProps({ 'aria-label': 'Managed publishing' }).length, 0);
+
+  // Resolve deferred publishing.target.list -> MUST NOT initiate follow-up publishing.list
+  await act(async () => {
+   resolveTargets({ accepted: true, result: { targets: [], selectedTargetId: 'loopback', selectedTargetRevision: 0 } });
+   await Promise.resolve();
+   await Promise.resolve();
+  });
+  assert.deepEqual(calls.map(([action]) => action), ['publishing.target.list'], 'Unmounted PublishingSettings must not fire follow-up publishing.list');
+ } finally {
+  resolveTargets?.({ accepted: true, result: { targets: [], selectedTargetId: 'loopback', selectedTargetRevision: 0 } });
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+  if (prevSessionStorage === undefined) delete globalThis.sessionStorage; else globalThis.sessionStorage = prevSessionStorage;
+ }
+});
+
+test('Canvas tab strip preserves exact scrollLeft across hide/reopen cycles and cold scroll-arrow settling', async () => {
+ const prevWin = globalThis.window;
+ const prevDoc = globalThis.document;
+ const prevRO = globalThis.ResizeObserver;
+ const prevSessionStorage = globalThis.sessionStorage;
+ const store = new Map();
+ const resizeCallbacks = [];
+ globalThis.sessionStorage = {
+  getItem: key => (store.has(key) ? store.get(key) : null),
+  setItem: (key, value) => store.set(key, String(value)),
+  removeItem: key => store.delete(key),
+ };
+ globalThis.window = {
+  matchMedia: () => ({ matches: false }),
+  addEventListener() {},
+  removeEventListener() {},
+  sessionStorage: globalThis.sessionStorage,
+ };
+ globalThis.document = {
+  getElementById: () => null,
+  addEventListener() {},
+  removeEventListener() {},
+ };
+ globalThis.ResizeObserver = class {
+  constructor(cb) { this.cb = cb; }
+  observe() { resizeCallbacks.push(this.cb); }
+  disconnect() {
+   const idx = resizeCallbacks.indexOf(this.cb);
+   if (idx >= 0) resizeCallbacks.splice(idx, 1);
+  }
+ };
+
+ // Simulate real browser geometry: arrows take 63px; hidden panel collapses clientWidth and scrollWidth to 0.
+ let panelHidden = false;
+ let arrowsVisible = false;
+ let rawScrollLeft = 0;
+ const scrollListeners = new Set();
+ const strip = {
+  get scrollWidth() { return panelHidden ? 0 : 2491; },
+  get clientWidth() { return panelHidden ? 0 : (arrowsVisible ? 400 : 463); },
+  get scrollLeft() { return panelHidden ? 0 : rawScrollLeft; },
+  set scrollLeft(value) {
+   const max = Math.max(0, this.scrollWidth - this.clientWidth);
+   rawScrollLeft = Math.max(0, Math.min(value, max));
+  },
+  getClientRects: () => (panelHidden ? [] : [{ width: arrowsVisible ? 400 : 463, height: 30 }]),
+  addEventListener(type, fn) { if (type === 'scroll') scrollListeners.add(fn); },
+  removeEventListener(type, fn) { if (type === 'scroll') scrollListeners.delete(fn); },
+  querySelectorAll: () => [],
+  getBoundingClientRect: () => ({ left: 0, right: arrowsVisible ? 400 : 463 }),
+ };
+ const syncArrows = root => {
+  const scrollWrap = root.root.findByProps({ className: 'a-canvas-tab-scroll' });
+  arrowsVisible = scrollWrap.props['data-overflow'] === 'true';
+ };
+ const manyArtifacts = Array.from({ length: 12 }, (_, i) => ({
+  id: `art-${i + 1}`,
+  kind: 'markdown',
+  title: `Document ${i + 1}`,
+  tabOpen: true,
+  sessionId: 'chat-scroll',
+  workspaceId: 'ws-1',
+ }));
+ const makeState = open => baseCanvasState({
+  selectedSessionId: 'chat-scroll',
+  canvas: { open, id: 'art-12', kind: 'markdown', title: 'Document 12', sessionId: 'chat-scroll', workspaceId: 'ws-1' },
+  canvasArtifacts: manyArtifacts,
+ });
+
+ let root;
+ try {
+  await act(async () => {
+   root = create(
+    React.createElement(CanvasTabs, { state: makeState(true), act: async () => ({ accepted: true }), overview: true, compact: false }),
+    { createNodeMock: el => (el.props.className === 'a-canvas-document-tabs' ? strip : null) },
+   );
+  });
+  syncArrows(root);
+  assert.equal(arrowsVisible, true);
+
+  // Scroll to the far right (2091) and emit scroll event to record reading position
+  strip.scrollLeft = 2091;
+  assert.equal(strip.scrollLeft, 2091);
+  await act(async () => {
+   for (const fn of scrollListeners) fn({ currentTarget: strip });
+  });
+
+  // Two hide/reopen cycles (firing ResizeObserver while hidden at clientWidth=0) must keep exact 2091
+  for (let cycle = 0; cycle < 2; cycle++) {
+   panelHidden = true;
+   await act(async () => {
+    for (const cb of [...resizeCallbacks]) cb();
+    root.update(React.createElement(CanvasTabs, { state: makeState(false), act: async () => ({ accepted: true }), overview: true, compact: false }));
+   });
+   syncArrows(root);
+   assert.equal(arrowsVisible, true, 'Hiding Canvas must not collapse scroll arrows and widen strip by 63px');
+
+   panelHidden = false;
+   rawScrollLeft = 0;
+   await act(async () => {
+    root.update(React.createElement(CanvasTabs, { state: makeState(true), act: async () => ({ accepted: true }), overview: true, compact: false }));
+   });
+   syncArrows(root);
+   assert.equal(strip.scrollLeft, 2091, `Cycle ${cycle + 1} must restore exact scrollLeft 2091 without 63px drift`);
+  }
+
+  // Cold mount (reload): starts with arrowsVisible=false (clientWidth 463 -> clamps to 2028), then settles to arrowsVisible=true (400 -> restores 2091)
+  await act(async () => root.unmount());
+  root = null;
+  arrowsVisible = false;
+  rawScrollLeft = 0;
+  function ReadingHarness({ layoutKey }) {
+   const ref = React.useRef(strip);
+   useCanvasReading(ref, 'chat-scroll', 'tabs', true, layoutKey);
+   return null;
+  }
+  await act(async () => {
+   root = create(React.createElement(ReadingHarness, { layoutKey: false }));
+  });
+  assert.equal(strip.scrollLeft, 2028, 'Pre-arrow wider strip clamps 2091 to 2028');
+  // Browser emits a scroll event at the clamped value before arrows settle; it must not overwrite 2091
+  await act(async () => {
+   for (const fn of scrollListeners) fn({ currentTarget: strip });
+  });
+  arrowsVisible = true;
+  await act(async () => {
+   root.update(React.createElement(ReadingHarness, { layoutKey: true }));
+  });
+  assert.equal(strip.scrollLeft, 2091, 'Cold mount must restore exact scrollLeft 2091 after scroll arrows settle');
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+  if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+  if (prevRO === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = prevRO;
+  if (prevSessionStorage === undefined) delete globalThis.sessionStorage; else globalThis.sessionStorage = prevSessionStorage;
  }
 });

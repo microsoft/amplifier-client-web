@@ -217,7 +217,7 @@ function OverviewChatActions({ session, state, act }) {
   act('view.update', { patch: { panel } });
  };
  const copyValue = async (text, label) => {
-  setOpen(false);
+  close(true);
   setNotice('');
   try {
    await writeClipboardText(text);
@@ -263,7 +263,7 @@ function OverviewChatActions({ session, state, act }) {
       className="a-canvas-popover-row"
       role="menuitem"
       data-action="session.pin"
-      onClick={() => { setOpen(false); act('session.pin', { id: session.id, pinned: !pinned }); }}
+      onClick={() => { close(true); act('session.pin', { id: session.id, pinned: !pinned }); }}
      >
       <Pin aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>{pinned ? 'Unpin' : 'Pin'}</strong></span>
      </button>
@@ -301,7 +301,7 @@ function OverviewChatActions({ session, state, act }) {
       </button>
      )}
      <div className="a-canvas-popover-hr" />
-     <div className="a-ov-popover-archive" onClick={() => setOpen(false)}>
+     <div className="a-ov-popover-archive" onClick={() => close(true)}>
       <ArchiveButton chat={session} archived={archived} />
      </div>
      {isTopLevelChat(session) && (
@@ -361,10 +361,11 @@ function DeveloperOverviewSection({ session, act, visible = true }) {
 
 function OverviewDisclosure({ id, title, draft, defaultOpen = false, onSectionChange, lazy = false, children }) {
  const open = overviewSectionOpen(draft, id, defaultOpen);
- const [visited, setVisited] = useState(open);
+ const [expanded, setExpanded] = useState(open);
  const body = useRef(null);
  const heading = useRef(null);
- useEffect(() => { if (open) setVisited(true); }, [open]);
+ useEffect(() => { setExpanded(open); }, [open]);
+ const mounted = !lazy || open || expanded;
  return (
   <details
    className="a-ov-disclosure"
@@ -373,8 +374,8 @@ function OverviewDisclosure({ id, title, draft, defaultOpen = false, onSectionCh
    onToggle={event => {
     if (event.target !== event.currentTarget) return;
     const next = event.currentTarget.open;
-    if (next) setVisited(true);
-    else if (body.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
+    setExpanded(next);
+    if (!next && body.current?.contains(document.activeElement)) heading.current?.focus({ preventScroll: true });
     if (next !== open) onSectionChange?.(overviewSectionPatch(draft, id, next));
    }}
   >
@@ -383,7 +384,7 @@ function OverviewDisclosure({ id, title, draft, defaultOpen = false, onSectionCh
     <ChevronRight className="a-overview-chevron" aria-hidden="true" />
    </summary>
    <div ref={body} className="a-ov-disclosure-body">
-    {(!lazy || open || visited) && children}
+    {mounted && children}
    </div>
   </details>
  );
@@ -406,14 +407,6 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
  const finishedWorkers = workers.filter(row => !activeWorkers.includes(row));
  const finishedWorkerCount = session?.workerSummary?.finished ?? finishedWorkers.length;
  const recentFinishedWorkers = session?.workerSummary?.recentFinished ?? finishedWorkers.slice(-5);
- const sessionKey = session?.id ?? '__draft__';
- const deliveryTarget = draft.delivery === 'outputs' || draft.delivery === 'publishing';
- const [deliveryRevealedFor, setDeliveryRevealedFor] = useState(() => (deliveryTarget ? sessionKey : null));
- useEffect(() => {
-  if (deliveryTarget) setDeliveryRevealedFor(sessionKey);
- }, [deliveryTarget, sessionKey]);
- const deliveryRevealed = deliveryRevealedFor === sessionKey;
- const showDelivery = outputs.length > 0 || deliveryTarget || deliveryRevealed;
 
  const sources = [
   ...new Map((session?.messages || []).flatMap(row => row.attachments || []).map(row => [row.id || row.name, row])).values(),
@@ -585,7 +578,7 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
       </ul>
      </div>
     )}
-    {showDelivery && (
+    {session && (
      <>
       <OverviewDisclosure
        id="review"
