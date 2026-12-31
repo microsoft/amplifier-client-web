@@ -448,7 +448,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  };
 
  const latestEvent=canvas.events?.at(-1);
- const activeViewTitle=usageView?'Usage & budget':settings?'Settings':'';
+ const activeViewTitle=usageView?'Usage & budget':settings&&canvas.kind!=='settings'?'Settings':'';
  return <CanvasModalAllowedContext.Provider value={registerPopover}><CanvasVersionLoadProvider view={resourceView}><CanvasPrimaryActionsHost.Provider value={actionsHost}><CanvasControlsHost.Provider value={controlsHost}><aside ref={panel} id="workspace-canvas" className="a-canvas-panel" hidden={suppressed||!canvas.open||!state.selectedSessionId} inert={suppressed||!canvas.open||!state.selectedSessionId} aria-hidden={suppressed||!canvas.open||!state.selectedSessionId||undefined} data-part="canvas" data-navigation={navigation.mode} data-navigation-preference={navigation.preference} data-compact-actions={compactActions?'true':'false'} data-mode={overview?'overview':usageView?'usage':'artifact'} data-focused={focused} data-controls={controls} data-pinned={!!view.canvasControlsPinned} aria-label="Canvas" role={focused?'dialog':undefined} aria-modal={focused||undefined} aria-owns={focused?'canvas-toggle':undefined} onKeyDown={event=>{
   if(event.key==='Escape'&&(addMenuOpen||moreMenuOpen)){event.preventDefault();if(addMenuOpen)closeAddMenu(true);if(moreMenuOpen)closeMoreMenu(true);return}
   if(controls&&event.key==='Escape'&&!event.defaultPrevented&&!event.target.closest('dialog[open]')){event.preventDefault();closeControls()}

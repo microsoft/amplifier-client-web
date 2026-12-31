@@ -792,3 +792,52 @@ test('Compact folded More-menu actions restore focus to More trigger and announc
   if (prevRO === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = prevRO;
  }
 });
+
+test('Settings Canvas tab stays selected when canvas.kind is settings while non-settings tabs deselect under settingsCanvas', async () => {
+ const prevDoc = globalThis.document;
+ globalThis.document = { addEventListener() {}, removeEventListener() {}, getElementById: () => null, body: { querySelector: () => null } };
+ let root;
+ try {
+  const settingsTabState = baseCanvasState({
+   view: { canvasFocused: false, canvasControlsExpanded: false, settingsCanvas: true, canvasDraft: {} },
+   canvas: {
+    open: true,
+    id: 'settings-1',
+    kind: 'settings',
+    title: 'Settings',
+    sessionId: 'chat-1',
+    workspaceId: 'ws-1',
+    revision: 1,
+    latestVersion: 1,
+    view: {},
+   },
+   canvasArtifacts: [
+    { id: 'art-1', kind: 'markdown', title: 'README.md', path: '/work/amplifier/README.md', tabOpen: true, sessionId: 'chat-1', workspaceId: 'ws-1' },
+    { id: 'settings-1', kind: 'settings', title: 'Settings', tabOpen: true, sessionId: 'chat-1', workspaceId: 'ws-1' },
+   ],
+  });
+  await act(async () => {
+   root = create(React.createElement(AgentCanvas, { state: settingsTabState, act: async () => ({ accepted: true }) }));
+  });
+  const settingsTab = root.root.findByProps({ 'data-artifact-id': 'settings-1' });
+  const settingsEntry = root.root.findAllByProps({ className: 'a-canvas-document-entry' })
+   .find(node => node.findAllByProps({ 'data-artifact-id': 'settings-1' }).length > 0);
+  assert.equal(settingsTab.props['aria-selected'], true, 'Settings Canvas tab must remain aria-selected="true"');
+  assert.equal(settingsEntry.props['data-selected'], true, 'Settings Canvas tab entry must remain data-selected="true"');
+
+  const overlayState = baseCanvasState({
+   view: { canvasFocused: false, canvasControlsExpanded: false, settingsCanvas: true, canvasDraft: {} },
+  });
+  await act(async () => {
+   root.update(React.createElement(AgentCanvas, { state: overlayState, act: async () => ({ accepted: true }) }));
+  });
+  const docTab = root.root.findByProps({ 'data-artifact-id': 'art-1' });
+  const docEntry = root.root.findAllByProps({ className: 'a-canvas-document-entry' })
+   .find(node => node.findAllByProps({ 'data-artifact-id': 'art-1' }).length > 0);
+  assert.equal(docTab.props['aria-selected'], false, 'Non-settings document tab must deselect when settingsCanvas overlays it');
+  assert.equal(docEntry.props['data-selected'], false, 'Non-settings document tab entry must deselect when settingsCanvas overlays it');
+ } finally {
+  if (root) await act(async () => root.unmount());
+  if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+ }
+});

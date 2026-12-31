@@ -136,3 +136,30 @@ test('integrated native chrome omits duplicate brand navigation but keeps the Ho
   assert.match(source,/className="a-icon a-work-home-nav"[^]*?aria-label="Home"[^]*?onClick=\{\(\)=>nav\.home\(/);
   assert.match(source,/className="a-brand a-work-brand" data-instance-brand/,'Normal and stacked headers retain instance branding');
 });
+
+test('focused Canvas header in canvas-experience.css excludes WCO so WCO chrome background paint is preserved',async()=>{
+  const canvasCss=await readFile(new URL('../src/canvas-experience.css',import.meta.url),'utf8');
+  const wcoCss=await readFile(new URL('../src/window-controls-overlay.css',import.meta.url),'utf8');
+  const canvasRules=[...canvasCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const focusedBgRule=canvasRules.find(
+    ([,head,body])=>head.includes('.a-canvas-panel[data-focused=true] .a-canvas-head')&&/\bbackground\s*:/.test(body),
+  );
+  assert.ok(focusedBgRule,'canvas-experience.css must style the focused Canvas header');
+  assert.ok(
+    focusedBgRule[1].includes('#amp-one.a-chat-shell:where(:not([data-window-controls-overlay=true])) .a-canvas-panel[data-focused=true] .a-canvas-head'),
+    'canvas-experience.css must wrap the WCO exclusion in :where() so focused touch header stays 48px at specificity (1,4,0)',
+  );
+  assert.ok(
+    !focusedBgRule[1].includes('#amp-one.a-chat-shell:not([data-window-controls-overlay=true])'),
+    'canvas-experience.css must not raise specificity above (1,4,0) and override @media(pointer:coarse) 48px focused header height',
+  );
+  assert.ok(
+    !focusedBgRule[1].includes('#amp-one.a-chat-shell .a-canvas-panel[data-focused=true] .a-canvas-head'),
+    'canvas-experience.css must not unconditionally override focused Canvas header background under WCO',
+  );
+  const wcoFocusedRule=[...wcoCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(
+    ([,head])=>head.trim()==='#amp-one[data-window-controls-overlay=true] .a-canvas-panel[data-focused=true] .a-canvas-head',
+  );
+  assert.ok(wcoFocusedRule,'window-controls-overlay.css must define focused Canvas header rule');
+  assert.match(wcoFocusedRule[2],/background:\s*var\(--a-chrome-bg,\s*var\(--a-bg\)\)/);
+});

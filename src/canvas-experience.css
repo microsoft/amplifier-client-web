@@ -2,7 +2,7 @@
    flat hairline-divided Canvas Overview (no separate footer, no card chrome). */
 #amp-one .a-canvas-panel{container:canvas / inline-size}
 #amp-one .a-canvas-chrome{position:relative;flex:none;border-bottom:1px solid var(--a-line);background:var(--a-soft)}
-#amp-one .a-canvas-head,#amp-one.a-approachable-shell .a-canvas-head,#amp-one.a-chat-shell .a-canvas-panel[data-focused=true] .a-canvas-head{display:flex;align-items:center;justify-content:space-between;gap:4px;height:42px;min-height:42px;padding:0 6px;min-width:0;max-width:100%;box-sizing:border-box;flex-wrap:nowrap;border:0;background:transparent}
+#amp-one .a-canvas-head,#amp-one.a-approachable-shell .a-canvas-head,#amp-one.a-chat-shell:where(:not([data-window-controls-overlay=true])) .a-canvas-panel[data-focused=true] .a-canvas-head{display:flex;align-items:center;justify-content:space-between;gap:4px;height:42px;min-height:42px;padding:0 6px;min-width:0;max-width:100%;box-sizing:border-box;flex-wrap:nowrap;border:0;background:transparent}
 #amp-one .a-canvas-head-left{display:flex;align-items:center;gap:3px;min-width:0;flex:1 1 0;height:32px;overflow:hidden}
 #amp-one .a-canvas-head-right{display:flex;align-items:center;gap:2px;flex:none}
 #amp-one .a-canvas-head-sep{width:1px;height:16px;background:var(--a-line);margin:0 3px;flex:none}
