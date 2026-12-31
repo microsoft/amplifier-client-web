@@ -196,12 +196,12 @@ try{
    await expect(device).toBeVisible();await expect(device).toHaveAccessibleDescription(/Browser notifications are blocked/);
    await expect(page.getByRole('checkbox',{name:'Questions & approvals',exact:true})).toHaveAccessibleDescription(/never answers or approves/);
    await expect(page.getByRole('checkbox',{name:'Response badge',exact:true})).toBeVisible();
-   await expect(page.getByRole('checkbox',{name:'Include a response preview',exact:true})).toBeVisible();
+   await expect(page.getByRole('radio',{name:'Include a response preview',exact:true})).toBeVisible();
    await expect(page.getByLabel('Topic name',{exact:true})).toBeHidden();
    const setup=page.getByText('Set up phone notifications',{exact:true});
    await setup.focus();await page.keyboard.press('Enter');
    await expect(page.getByLabel('Topic name',{exact:true})).toBeVisible();
-   assert.deepEqual(await page.locator('.a-notification-steps h4').allTextContents(),['1. Choose a topic','2. Subscribe on your phone']);
+   assert.deepEqual(await page.locator('.a-notification-steps h4').allTextContents(),['1. Choose a topic','2. Subscribe on your phone','When to notify']);
    await setup.focus();await page.keyboard.press('Space');
    await expect(page.getByLabel('Topic name',{exact:true})).toBeHidden();await expect(setup).toBeFocused();
    await page.keyboard.press('Tab');

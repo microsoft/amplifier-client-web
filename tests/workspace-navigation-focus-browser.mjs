@@ -480,6 +480,8 @@ async function journey(row,theme){
    row.detailsReverse=await active(page);
    assert.equal(row.detailsReverse.name,'Files');assert.ok(visibleFocus(row.detailsReverse));
    await page.keyboard.press('ArrowRight');await expect(details).toBeFocused();
+   // Focus moves before the panel is swapped; Tab only once Details is what follows the tabs.
+   await expect(details).toHaveAttribute('aria-selected','true');await expect(page.locator('.a-work-details code')).toHaveText(north);await seen();
    await page.keyboard.press('Tab');
    if(await page.evaluate(()=>document.activeElement?.getAttribute('role')==='tabpanel'))await page.keyboard.press('Tab');
    row.detailsForward=await active(page);
