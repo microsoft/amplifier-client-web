@@ -6,6 +6,10 @@ const page=(id,title,scope,options={})=>({
  id,title,scope,readActions:[],writeActions:[],keywords:[],sections:[],...options
 });
 
+// The host's #2393 actions; only apply changes another computer.
+const remoteInstallReads=['remoteInstall.discover','remoteInstall.probe','remoteInstall.plan','remoteInstall.status'];
+const remoteInstallWrites=['remoteInstall.apply'];
+
 // Canonical navigation and search index for the bundled Settings surface.
 // Values and credentials are deliberately absent; this describes controls and
 // their owners, not a snapshot of anyone's configuration.
@@ -218,9 +222,9 @@ export const settingsCatalog={
     ])],
    }),
    page('linked-instances','Linked instances','Connections between Amplifiers',{
-    parent:'computers',
-    keywords:['another Amplifier','remote computer','linked service','Desktop Companion','Tempo'],
-    sections:[section('Linked instances',[control('Connections between Amplifiers',['link computer','remote'])])],
+    parent:'computers',readActions:remoteInstallReads,writeActions:remoteInstallWrites,
+    keywords:['another Amplifier','remote computer','linked service','Desktop Companion','Tempo','set up another Linux computer','SSH','Tailscale','remote install'],
+    sections:[section('Linked instances',[control('Connections between Amplifiers',['link computer','remote','install on Linux','SSH'],remoteInstallReads,remoteInstallWrites)])],
    }),
    page('remote-sign-in','Sign-in from other devices','Browsers on other devices',{
     keywords:['password','remote sign-in','another device','browser sign-in','LAN','Tailnet'],
