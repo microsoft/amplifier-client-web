@@ -163,7 +163,7 @@ try{
  const savedRow=page.locator('[data-message-id="native-window:failed"]'),savedStatus=savedRow.locator('.a-input-status');
  const checkSaved=async()=>{
   await expect(savedStatus).toHaveAttribute('data-input-phase','failed');
-  await expect(savedStatus.locator('summary > [aria-live="polite"][aria-atomic="true"]')).toHaveText('Turn failed');
+  await expect(savedStatus.locator('summary > .a-receipt-label')).toHaveText('Turn failed');
   await expect(savedStatus.locator('.a-input-duration')).toHaveCount(0);
   await expect(savedStatus.locator('summary')).toHaveAccessibleName(/^Turn failed.*Status observed /);
   await expect(page.locator('[data-message-id="native-window:done"] .a-input-status')).toHaveCount(0);

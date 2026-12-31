@@ -2,7 +2,7 @@ import {messageTime} from './message-time';
 import {MessageInteractions,QuoteCard,QuotedDocument,AssistantReactions} from './message-interactions';
 import {MessageDelivery} from './message-delivery';
 import {InputStatus} from './input-status.jsx';
-import {inputStatus} from './input-status.js';
+import {inputStatus,quietReplyIds} from './input-status.js';
 import {deliveryRecovery} from './pending-delivery-checks';
 import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {MessageText} from './message-text';
@@ -42,11 +42,15 @@ export function completedTurnEnds(session){
  const messages=session?.messages||[],ends=new Map();
  const numbered=session?.messageWindow?.mode!=='cursor'||Number.isInteger(session?.sharedHistoryUserTurnOffset);
  let turn=Number(session?.sharedHistoryUserTurnOffset)||0;
+ const quiet=quietReplyIds(messages);
  for(let i=0;i<messages.length;i++){
   if(messages[i].role!=='user')continue;
   turn++;
   let end=i+1;while(end<messages.length&&messages[end].role!=='user')end++;
-  const last=messages.slice(i+1,end).findLast(m=>m.role==='assistant');if(!last)continue;
+  // A quiet acknowledgment has no reply to hold Fork, so the message does.
+  const reply=messages.slice(i+1,end).findLast(m=>m.role==='assistant');
+  const silent=reply?quiet.has(reply.id):inputStatus(messages[i])?.receipt==='quiet';
+  const last=silent?messages[i]:reply;if(!last)continue;
   const record=session.execution?.turns?.find(t=>t.inputId===messages[i].inputId&&messages[i].inputId);
   const finished=record?['completed','complete','done'].includes(record.phase||record.status):end<messages.length||!['working','running','starting','stopping','error'].includes(session.status);
   if(finished&&messages[i].id&&!messages[i].displayOnly&&!last.displayOnly)ends.set(last.id,{messageId:messages[i].id,turn:numbered?turn:null});
@@ -74,7 +78,7 @@ export function StreamingMessage({session,state,embedded=false}){
   <article className="a-message a-assistant" data-stream-id={message.id}>{session.externalAgent&&<p className="a-message-attribution">{externalAgentLabel(session,session.externalAgent.activeAgentId||session.externalAgent.id)}</p>}{body}</article>;
 }
 
-export function MessageEntry({message:m,session,state,connected=true,statusCurrent=true,act,stamp,working,forkTurn,pausedChat,retry,discard,dispatch=act,captureRetryFocus,expandedObservation=false,newest=false,omitMedia=false,workEmbedded=false}){
+export function MessageEntry({message:m,session,state,connected=true,statusCurrent=true,act,stamp,working,forkTurn,pausedChat,retry,discard,dispatch=act,captureRetryFocus,expandedObservation=false,newest=false,omitMedia=false,workEmbedded=false,latestHuman=false,onShowDecision}){
  const [loadingEdit,setSaving]=useState(false),[localCopied,setLocalCopied]=useState(false),[copying,setCopying]=useState(false),[detailError,setDetailError]=useState(''),edit=state.view?.messageEdit,editing=edit?.sessionId===session.id&&edit?.messageId===m.id;
  const pendingEdit=usePendingMessageEdit(JSON.stringify([state.client?.hostInstanceId,state.client?.id,session.id,m.inputId||m.commandId||m.id]),setDetailError),saving=loadingEdit||pendingEdit.pending&&!pendingEdit.unconfirmed;
  const [text,setText]=useState(editing?edit.text:''),pendingText=useRef(null),submitting=useRef(false),copyGeneration=useRef(0);
@@ -96,7 +100,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  // not continuation of the failed attempt. Keep the shortcut on the latest
  // failed input and bind confirmation to its content, not unrelated updates.
  const retryable=statusCurrent&&connected&&state.selectedSessionId===session.id&&
-  !!m.id&&!!m.inputId&&failed?.phase==='failed'&&!m.displayOnly&&!external&&!session.externalAgent&&!quoted&&!delivery&&
+  !!m.id&&!!m.inputId&&failed?.phase==='failed'&&(!failed.receipt||failed.receipt==='problem')&&!m.displayOnly&&!external&&!session.externalAgent&&!quoted&&!delivery&&
   session.messages?.at(-1)?.id===m.id;
  const retrySource=retryable?JSON.stringify([editIdentity,blocked,quoted,delivery?.status,external,session.externalAgent,m.displayOnly,m.role,edit,statusCurrent,connected,failed?.generationId,failed?.phase,session.messages?.at(-1)?.id,
   m.attachments,m.replyTo,session.workspace,session.location?.kind,session.runtimeSessionId||session.nativeIdentity||session.id]):null;
@@ -201,7 +205,7 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
   {participantAttribution&&<p className="a-message-attribution">{participantAttribution}</p>}
   {attribution&&<p className="a-message-attribution">{attribution}</p>}
   {/* Execution failures stay actionable; MessageDelivery alone owns pending delivery. */}
-  {!editing&&<InputStatus message={m} act={act} sessionId={session.id} state={state}
+  {!editing&&<InputStatus message={m} latest={latestHuman} connected={connected} current={statusCurrent} onShowDecision={onShowDecision} act={act} sessionId={session.id} state={state}
    onRetry={retryable?()=>{if(!editLocked&&!submitting.current&&!pendingEdit.isPending())setRetryConfirmation(retrySource)}:undefined}
    retryDisabled={editLocked} retrying={saving} retryConfirmation={retryable&&retryConfirmation===retrySource}
    onConfirmRetry={retryFailed} onCancelRetry={()=>setRetryConfirmation(null)}/>}

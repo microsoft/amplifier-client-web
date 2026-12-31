@@ -6,8 +6,10 @@ export function overlayAnnotation(row,annotation){
  const exact=row.inputId||row.nativeInputId,current=row.inputStatus;
  // Reactions and input status have different clocks. A delayed annotation read
  // must never replace a newer streamed correction, even when refresh fails.
+ // At the same time, a read may only add a receipt the current record lacks.
  const useCached=cached?.version===1&&cached.inputId===exact&&
-  Number.isFinite(cached.updatedAt)&&(!current||cached.updatedAt>(current.updatedAt??-1));
+  Number.isFinite(cached.updatedAt)&&(!current||cached.updatedAt>(current.updatedAt??-1)||
+  cached.updatedAt===current.updatedAt&&!current.receipt&&!!cached.receipt);
  return {...row,...reactions,...(useCached?{inputStatus:cached}:{})};
 }
 
@@ -31,7 +33,7 @@ export function useVisibleMessageAnnotations(session,enabled){
     const value=await request('/api/conversation/annotations',{method:'POST',body:{sessionId:id,messageIds},signal:controller.signal});
     if(disposed||controller.signal.aborted||owner.current!==id)return;
     if(value.sessionId!==id||!Number.isSafeInteger(value.revision)||value.revision<revision||!value.items||messageIds.some(messageId=>!Array.isArray(value.items[messageId]?.reactions)))throw Error('Message reactions could not be refreshed.');
-    setSaved({id,revision:value.revision,items:Object.fromEntries(messageIds.map(messageId=>[messageId,{reactions:[...value.items[messageId].reactions],assistantReactions:[...(value.items[messageId].assistantReactions||[])],...(value.items[messageId].inputStatus?{inputStatus:value.items[messageId].inputStatus}:{}),annotationRevision:value.revision}]))});setError(null);
+    setSaved({id,revision:value.revision,items:Object.fromEntries(messageIds.map(messageId=>[messageId,{reactions:[...value.items[messageId].reactions],assistantReactions:[...(value.items[messageId].assistantReactions||[])],...(value.items[messageId].inputStatus?{inputStatus:value.items[messageId].inputStatus}:{}),...(value.items[messageId].quietAck?{quietAck:value.items[messageId].quietAck}:{}),annotationRevision:value.revision}]))});setError(null);
    }catch(e){if(!disposed&&!controller.signal.aborted&&owner.current===id)setError({id,message:e.message||'Message reactions could not be refreshed.'})}
   };
   const observer=new IntersectionObserver(entries=>{

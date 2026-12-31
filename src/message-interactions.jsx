@@ -9,7 +9,7 @@ import {selectedQuote} from './message-quote-selection.js';
 import {peerPassageQuoteAllowed} from './peer-groups.js';
 import './message-interactions.css';
 
-const reactions=[['👍','Thumbs up'],['❤️','Heart'],['😂','Laugh'],['🎉','Celebrate'],['😮','Surprised'],['😢','Sad'],['👎','Thumbs down'],['✅','Check']];
+const reactions=[['👍','Thumbs up'],['👎','Thumbs down'],['❤️','Heart'],['🎉','Celebrate'],['😂','Laugh'],['😮','Surprised'],['😢','Sad'],['✅','Check']];
 
 export function AssistantReactions({message}){
  const selected=reactions.filter(([emoji])=>message.assistantReactions?.includes(emoji));

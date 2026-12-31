@@ -23,8 +23,10 @@ test('display-only evidence still requires its exact unambiguous native binding'
  for(const patch of [{nativeInputAmbiguous:true},{inputId:'other'},{nativeInputId:undefined},{inputStatus:{...row.inputStatus,inputId:'other'}},{via:'peer'}])
   assert.equal(inputStatus({...row,...patch}),null);
 });
-test('source wiring: per-message execution presentation keeps failures only, without a success disclosure or timer',()=>{
- assert.match(input,/if\(!status\|\|status\.phase!=='failed'\)return null/);
+test('source wiring: per-message execution presentation is one host receipt, without a success disclosure or timer',()=>{
+ assert.match(input,/const status=receiptStatus\(message,\{latest\}\)/);
+ assert.match(input,/if\(!status\)return null/);
+ assert.match(input,/if\(status\.kind!=='problem'\)/);
  assert.doesNotMatch(input,/setInterval|workingDuration|Added to context|Model inclusion and execution|This input’s turn finished|Observed context insertion/);
  assert.match(input,/ConversationFailure/);
  assert.match(input,/Report this problem/);

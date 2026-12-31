@@ -33,3 +33,92 @@ export function workingDuration(status,now=Date.now()/1000,connected=true){
  const seconds=Math.floor(end-status.startedAt);
  return `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
 }
+
+// The host derives one receipt per exact input. Entries saved before receipts
+// existed have none, so nothing about their ending is inferred here.
+const receipts=new Set(['working','background','done','needs_input','problem','interrupted','quiet','empty']);
+const routine=new Set(['working','background','done','quiet']);
+
+export function isHumanMessage(message){
+ return message?.role==='user'&&!message.observation&&!message.agentId&&!message.peerEnvelope&&!message.scheduledRunId&&!message.taskInput&&
+  !message.attribution?.caption&&!['peer','schedule'].includes(message.via)&&
+  !['agent','peer','scheduler','approval','observation','system'].includes(message.inputOrigin)&&
+  !['agent','system','unknown'].includes(message.inputActor?.kind);
+}
+export const latestHumanMessageId=messages=>messages?.findLast(isHumanMessage)?.id??null;
+
+// At most one receipt per message. Routine receipts belong to the latest human
+// message; unresolved exceptions stay where they happened until the host
+// resolves them.
+export function receiptStatus(message,{latest=false}={}){
+ const status=inputStatus(message);
+ if(!status)return null;
+ const kind=receipts.has(status.receipt)?status.receipt:null;
+ if(!kind)return status.phase==='failed'?{...status,kind:'problem'}:null;
+ if(routine.has(kind)){
+  // Delivery owns the slot until the message has reached the host.
+  const undelivered=message.localDelivery||message.delivery&&message.delivery.status!=='accepted'||
+   message.steering&&!['applied','next_turn'].includes(message.steering.disposition);
+  if(!latest||undelivered||!isHumanMessage(message))return null;
+ }
+ return {...status,kind};
+}
+
+export function receiptLabel(status,connected=true,current=true){
+ const live=connected&&current,lost=connected?'':' \u00b7 connection lost';
+ if(status.kind==='working')return live?'Working':'Working last observed'+lost;
+ if(status.kind==='background')return live?'Working in the background':'Background work last observed'+lost;
+ if(status.kind==='needs_input')return status.needsInput?.count>1?`Needs you (${status.needsInput.count})`:'Needs you';
+ if(status.kind==='problem')return status.phase==='failed'?statusLabel(status):'Hit a problem';
+ if(status.kind==='quiet')return status.quietAck?.emoji?`Reacted with ${status.quietAck.emoji}`:'Finished quietly';
+ return {done:'Finished',interrupted:'Stopped before finishing',empty:'Finished without a reply'}[status.kind];
+}
+
+// Only an empty or single-emoji reply is redundant. A quiet flag never hides
+// written words, files, or a partial response.
+const emojiOnly=/^(?:\p{Extended_Pictographic}[\p{Emoji_Modifier}\uFE0F\u200D]*)?$/u;
+export function quietReplyIds(messages=[]){
+ const named=new Set();
+ for(const message of messages){
+  if(message.role!=='user')continue;
+  const status=inputStatus(message);
+  if(status?.receipt==='quiet'&&status.quietAck?.messageId)named.add(status.quietAck.messageId);
+ }
+ return new Set(messages.filter(message=>message.role==='assistant'&&(message.quietAck||named.has(message.id))&&
+  !message.partial&&!message.streaming&&!message.attachments?.length&&emojiOnly.test((message.text||'').trim())).map(message=>message.id));
+}
+// Takes messages, or rendered rows with their messages. Rows are filtered only
+// after placement, so work and files anchored to the reply stay where they were.
+export function withoutQuietReplies(rows,messages=rows){
+ const hidden=quietReplyIds(messages);
+ return hidden.size?rows.filter(row=>!hidden.has(row.id)):rows;
+}
+
+function announcementText(status){
+ if(status.kind==='needs_input')return 'Needs you';
+ if(status.kind==='problem')return status.phase==='failed'?'Turn failed':'Amplifier hit a problem';
+ if(status.kind==='quiet')return status.quietAck?.emoji?`Amplifier reacted with ${status.quietAck.emoji}. No written reply.`:'Amplifier finished without a written reply.';
+ return null;
+}
+// Speak changes seen while a chat is open, never what loading it revealed. A
+// null `previous` is the silent baseline. Afterwards only a message already seen
+// with host evidence, or one appended below the known ones, can be announced.
+export function observeReceipts(previous,messages){
+ const seen=new Map(previous||[]),announcements=[];
+ const identity=message=>message.inputId||message.nativeInputId||message.commandId||message.id;
+ const lastKnown=previous?messages.findLastIndex(message=>message.role==='user'&&previous.has(identity(message))):-1;
+ messages.forEach((message,index)=>{
+  if(message.role!=='user')return;
+  const id=identity(message),old=previous?.get(id);
+  const appended=old?old.appended:!!previous&&(previous.size===0||lastKnown>=0&&index>lastKnown);
+  const status=receiptStatus(message,{latest:true}),said=new Set(old?.said);
+  const text=status&&announcementText(status);
+  if(text){
+   const key=status.kind+':'+(status.kind==='needs_input'?status.needsInput?.id:status.quietAck?.messageId||status.generationId);
+   if(!said.has(key)&&(old?.observed||appended))announcements.push(text);
+   said.add(key);
+  }
+  seen.set(id,{appended,observed:old?.observed||!!message.inputStatus,said});
+ });
+ return {seen,announcements};
+}
