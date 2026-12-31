@@ -1,13 +1,22 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {request} from './api';
 
+// The parts of a receipt the host can change without a newer observation time.
+const receiptKey=status=>JSON.stringify([status?.receipt,status?.needsInput?.kind,status?.needsInput?.id,
+ status?.needsInput?.messageId,status?.needsInput?.count,status?.quietAck?.messageId,status?.quietAck?.emoji]);
+const observedAt=status=>Number.isFinite(status?.updatedAt)?status.updatedAt:-1;
+
 export function overlayAnnotation(row,annotation){
- const {inputStatus:cached,...reactions}=annotation;
+ const {inputStatus:cached,readAgainst,...reactions}=annotation;
  const exact=row.inputId||row.nativeInputId,current=row.inputStatus;
  // Reactions and input status have different clocks. A delayed annotation read
  // must never replace a newer streamed correction, even when refresh fails.
- const useCached=cached?.version===1&&cached.inputId===exact&&
-  Number.isFinite(cached.updatedAt)&&(!current||cached.updatedAt>(current.updatedAt??-1));
+ // At the same time, a read may replace the receipt it was read against, not
+ // one that streamed in afterwards.
+ const useCached=cached?.version===1&&cached.inputId===exact&&(current?
+  observedAt(cached)>observedAt(current)||observedAt(cached)===observedAt(current)&&
+   receiptKey(cached)!==receiptKey(current)&&(readAgainst===undefined?!!cached.receipt:readAgainst===receiptKey(current)):
+  observedAt(cached)>=0||!!cached.receipt);
  return {...row,...reactions,...(useCached?{inputStatus:cached}:{})};
 }
 
@@ -18,6 +27,7 @@ export function useVisibleMessageAnnotations(session,enabled){
  const key=JSON.stringify((session?.messages||[]).filter(row=>!row.displayOnly).map(row=>row.id));
  const [saved,setSaved]=useState(null),[error,setError]=useState(null),[retry,setRetry]=useState(0);
  const owner=useRef(id);owner.current=id;
+ const rows=useRef(null);rows.current=session?.messages;
  useEffect(()=>{
   if(!enabled||!id||typeof document==='undefined'||!globalThis.IntersectionObserver)return;
   const pane=document.querySelector('.a-messages');if(!pane)return;
@@ -27,11 +37,12 @@ export function useVisibleMessageAnnotations(session,enabled){
    timer=null;const messageIds=[...visible].sort().slice(0,100),next=JSON.stringify([revision,messageIds]);
    if(!messageIds.length||next===signature)return;
    signature=next;abort?.abort();const controller=new AbortController();abort=controller;
+   const readAgainst=new Map((rows.current||[]).map(row=>[row.id,receiptKey(row.inputStatus)]));
    try{
     const value=await request('/api/conversation/annotations',{method:'POST',body:{sessionId:id,messageIds},signal:controller.signal});
     if(disposed||controller.signal.aborted||owner.current!==id)return;
     if(value.sessionId!==id||!Number.isSafeInteger(value.revision)||value.revision<revision||!value.items||messageIds.some(messageId=>!Array.isArray(value.items[messageId]?.reactions)))throw Error('Message reactions could not be refreshed.');
-    setSaved({id,revision:value.revision,items:Object.fromEntries(messageIds.map(messageId=>[messageId,{reactions:[...value.items[messageId].reactions],assistantReactions:[...(value.items[messageId].assistantReactions||[])],...(value.items[messageId].inputStatus?{inputStatus:value.items[messageId].inputStatus}:{}),annotationRevision:value.revision}]))});setError(null);
+    setSaved({id,revision:value.revision,items:Object.fromEntries(messageIds.map(messageId=>[messageId,{reactions:[...value.items[messageId].reactions],assistantReactions:[...(value.items[messageId].assistantReactions||[])],...(value.items[messageId].inputStatus?{inputStatus:value.items[messageId].inputStatus}:{}),...(value.items[messageId].quietAck?{quietAck:value.items[messageId].quietAck}:{}),annotationRevision:value.revision,readAgainst:readAgainst.get(messageId)}]))});setError(null);
    }catch(e){if(!disposed&&!controller.signal.aborted&&owner.current===id)setError({id,message:e.message||'Message reactions could not be refreshed.'})}
   };
   const observer=new IntersectionObserver(entries=>{

@@ -82,6 +82,8 @@ import {ArtifactLinks} from './inline-artifacts';
 import {withArtifactRows} from './artifact-placement';
 import {ReplyPreview,MessageFocus} from './message-interactions';
 import {MessageEntry,StreamingMessage,newestMessageIds,completedTurnEnds} from './message-actions';
+import {ReceiptAnnouncer} from './input-status.jsx';
+import {latestHumanMessageId,quietReplyIds,withoutQuietReplies} from './input-status.js';
 import {PeerPresentation,PeerRun} from './peer-message';
 import {chatArtifacts} from './canvas-library';
 import {peerPassageQuoteAllowed,peerRuns} from './peer-groups.js';
@@ -1022,6 +1024,10 @@ function App(){
  const recipientAgentId=recipientChoices[recipientKey]??session?.messages?.findLast(row=>row.recipientAgentId)?.recipientAgentId??externalParticipants(session)[0]?.id??'';
  const attachmentSupport=externalAttachmentAvailability(session,recipientAgentId,{external:externalConversation,shared:sharedConversation});
  const messages=useMemo(()=>outboxMessages(session?.messages||[],outbox.entries,session?.id,outboxSource,session?.queuedMessages?.items),[session?.messages,session?.queuedMessages,outbox.entries,session?.id,outboxSource]);
+ // A quiet acknowledgment is its reaction and receipt, not a second bubble.
+ const quietIds=useMemo(()=>quietReplyIds(messages),[messages]),shownMessages=useMemo(()=>withoutQuietReplies(messages),[messages]);
+ // A history window can end before the newest message; ask the live tail then.
+ const latestHumanId=useMemo(()=>latestHumanMessageId(detail.focused?selectedSession?.messages:messages),[detail.focused,selectedSession?.messages,messages]);
  const historyPending=conversationHistoryPending(session,state?.navigationPending,messages),ownership=ownershipState(session),executionUnavailable=session?.workspaceAvailable===false||!!session?.historyReadOnlyReason||ownership.blocked;
  // Pending New chat fences input without replacing the current transcript.
  const historyDisplayPending=conversationHistoryPending(session,!!state?.navigationPending&&!state?.draftNavigationPending,messages);
@@ -1054,7 +1060,7 @@ function App(){
  const availableAttachments=(session?.draftAttachments||state?.draftAttachments||[]).filter(file=>!outbox.entries.some(row=>outboxMatches(row,outboxSource)&&row.sessionId===session?.id&&row.attachmentIds.includes(file.id)));
  useEffect(()=>{for(const entry of outbox.entries){const owner=state?.sessions?.find(row=>row.id===entry.sessionId);if(!outboxMatches(entry,deliveryScope(state,owner)))continue;const saved=owner?.messages?.find(row=>row.inputId===entry.commandId);if(['accepted','queued_for_update','held'].includes(saved?.delivery?.status)||owner?.queuedMessages?.items?.some(item=>item.id===entry.commandId))outbox.update(entry.id,null)}},[state]);
  const turnEnds=useMemo(()=>completedTurnEnds(session),[session?.messages,session?.sharedHistoryUserTurnOffset,session?.execution?.turns,session?.status]);
- const workPlacement=useMemo(()=>turnPlacements(messages,execution),[messages,execution]),newest=useMemo(()=>newestMessageIds(messages),[messages]);
+ const workPlacement=useMemo(()=>turnPlacements(messages,execution),[messages,execution]),newest=useMemo(()=>newestMessageIds(shownMessages),[shownMessages]);
  const voiceStream=useMemo(()=>voiceWorkStream(session),[session?.streaming,session?.streamingId,session?.streamingInputId]);
  const rawConversationRows=useMemo(()=>withModelChanges(withArtifactRows(voiceWorkRows(conversationWorkRows(messages,workPlacement),execution,voiceStream)),session?.execution?.turns),[messages,workPlacement,execution,voiceStream,session?.execution?.turns]);
  const interim=useInterimReplies(rawConversationRows,execution,shell.composition?.presentation?.collapseInterimReplies===true,session?.id,messagesPane,state?.view?.executionExpanded,act,messagesPaneNode);
@@ -1748,7 +1754,13 @@ function App(){
    focusComposerEditor();
   });
  };
- const renderMessage=(row,options={})=><MessageEntry key={row.id} message={row.message} session={session||{id:null}} state={state} connected={connected} statusCurrent={!detail.focused} act={act} stamp={nowLabel} working={working} forkTurn={turnEnds.get(row.id)} newest={newest.has(row.id)} pausedChat={pausedChat} retry={retryMessage} discard={discardMessage} dispatch={dispatch} captureRetryFocus={captureRetryFocus} {...options}/>;
+ // Show the latest page or open the source group so a decision card can mount.
+ const showDecision=async needsInput=>{
+  if(detail.focused)detail.latest();
+  else if(needsInput.messageId)await ensureMessageVisible(needsInput.messageId);
+  else chatScroll.current?.reveal();
+ };
+ const renderMessage=(row,options={})=><MessageEntry key={row.id} message={row.message} latestHuman={row.message.id===latestHumanId} quietReply={quietIds.has(row.message.id)} onShowDecision={showDecision} session={session||{id:null}} state={state} connected={connected} statusCurrent={!detail.focused} act={act} stamp={nowLabel} working={working} forkTurn={turnEnds.get(row.id)} newest={newest.has(row.id)} pausedChat={pausedChat} retry={retryMessage} discard={discardMessage} dispatch={dispatch} captureRetryFocus={captureRetryFocus} {...options}/>;
  const renderRow=row=>row.kind==='activity'?<ActivityGroup key={row.id} row={row} turns={groupedTurns} state={state} act={act} renderRow={renderRow}/>:row.kind==='model-change'?<ModelChange key={row.id} change={row.change}/>:row.kind==='artifacts'?<ArtifactLinks key={row.id} state={state} message={row.message} act={act} dispatch={dispatch}/>:row.kind==='work'?<ConversationWork key={row.id} row={row} data={execution} state={state} act={act} dispatch={dispatch} session={session} working={working} renderMessage={renderMessage}/>:row.kind==='peers'?<PeerRun key={row.id} row={row} session={session} state={state} renderMessage={renderMessage}/>:renderMessage(row);
  const failureRow=historyDisplayPending?null:noticeRowId(conversationRows,session?.failure,execution.turns);
  const contextRow=historyDisplayPending?null:noticeRowId(conversationRows,selectedSession?.contextDegradation,execution.turns);
@@ -1796,7 +1808,7 @@ function App(){
    <MessageFocus session={session} scope={state.client?.historyScope||state.client?.hostInstanceId} focus={state.view?.messageFocus} detail={detail} ensureVisible={ensureMessageVisible}/>
    <ReadingSettleBoundary scroll={chatScroll} sessionId={session?.id} status={session?.workProjection?.status}/>
    <TranscriptViewport pane={messagesPaneNode} focused={detail.focused} pendingQuestions={session?.questions?.filter(row=>row.status==='pending').length||0} active={responseActive||state.selectedActivity?.kind==='attention'||session?.approvals?.some(row=>!row.status||row.status==='pending')||session?.questions?.some(row=>row.status==='pending')||session?.secretRequests?.some(row=>row.status==='pending')} onEnd={()=>detail.focused?detail.latest():chatScroll.current?.reveal()} onJumpTop={top=>chatScroll.current?.restoreTop(top)}
-    navigation={session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={messages} liveTail={selectedSession?.messages?.at(-1)?.id} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}>
+    navigation={session&&!historyDisplayPending&&<ConversationRail paneRef={messagesPane} sessionId={session.id} messages={shownMessages} liveTail={selectedSession?.messages?.at(-1)?.id} onJump={id=>messages.some(row=>row.id===id)?chatScroll.current?.jump(id):detail.around(id)}/>}>
     <div className="a-messages" ref={setMessagesPane} data-part="messages" data-view-source={session?"conversation":undefined} data-session-id={session?.id??undefined} data-host-instance-id={state.client?.hostInstanceId} data-work-projection={workProjectionReceipt(session,state.client?.hostInstanceId)} role="log" aria-label="Conversation messages" aria-live="polite" aria-busy={historyDisplayPending||!!detail.busy}>
      {historyDisplayPending?<SessionHistoryControls session={{...session,historyLoading:!session?.historyError,messages:[],sharedHistoryOffset:0,historyActivity:null}} act={act}/>:<>
       <div className="a-session-history">{detail.controls}</div>
@@ -1817,6 +1829,9 @@ function App(){
      {!historyDisplayPending&&!detail.focused&&session&&<QueuedMessages key={session.id} session={selectedSession} state={state} dispatch={dispatch} onEdit={editQueuedMessage} onDraftFocus={()=>focusComposerEditor()} disabled={executionUnavailable||browsing||referencingDraft}/>}
     </div>
    </TranscriptViewport>
+   {/* Outside the message log: one announcer for this open chat only. */}
+   {selectedSession&&!browsing&&<ReceiptAnnouncer key={selectedSession.id} messages={selectedSession.messages}
+    ready={!state.navigationPending&&!selectedSession.historyLoading&&!selectedSession.historyError&&selectedSession.historyLoaded!==false}/>}
    {!externalConversation&&!browsing&&<ComputerActivity/>}
    <form ref={composerForm} tabIndex={-1} aria-label="Message composer" className="a-composer a-compact-composer" data-part="composer" data-action="conversation.send" onSubmit={send}>
     {draftStorageError&&<p role="alert" className="a-upload-status">This browser could not keep a recovery copy of your draft. Keep this tab open until it is saved.</p>}
