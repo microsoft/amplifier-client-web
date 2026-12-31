@@ -294,6 +294,34 @@ test('an equal-time read replaces a superseded decision or receipt',async()=>{
  }finally{globalThis.document=originals.document;globalThis.IntersectionObserver=originals.observer;globalThis.fetch=originals.fetch}
 });
 
+test('an equal-time navigation target correction replaces the cached status',()=>{
+ const target=messageId=>user('needs_input',{needsInput:{kind:'question',id:'q',count:1,messageId}});
+ assert.equal(overlayAnnotation(target('wrong'),{inputStatus:target('right').inputStatus}).inputStatus.needsInput.messageId,'right');
+});
+
+test('an equal-time authoritative read clears needs_input only while the row it was read against is current',async()=>{
+ const decision=id=>user('needs_input',{needsInput:{kind:'question',id,count:1}});
+ const {useVisibleMessageAnnotations}=await server.ssrLoadModule('/src/message-annotations.jsx');
+ const originals={document:globalThis.document,observer:globalThis.IntersectionObserver,fetch:globalThis.fetch};
+ const pane={querySelectorAll:()=>[{dataset:{messageId:'u'}}]};
+ globalThis.document={querySelector:()=>pane};
+ globalThis.IntersectionObserver=class{constructor(run){this.run=run}observe(target){this.run([{target,isIntersecting:true}])}disconnect(){}};
+ globalThis.fetch=async()=>new Response(JSON.stringify({sessionId:'chat',revision:1,items:{u:{reactions:[],inputStatus:user(undefined).inputStatus}}}));
+ let seen,root;
+ const Probe=({session})=>{seen=useVisibleMessageAnnotations(session,true).messages[0].inputStatus;return null};
+ const render=row=>React.createElement(Probe,{session:{id:'chat',messages:[row]}});
+ try{
+  await act(async()=>{root=create(render(decision('old')))});
+  await act(async()=>new Promise(resolve=>setTimeout(resolve,80)));
+  assert.equal(seen.receipt,undefined);
+  assert.equal(seen.needsInput,undefined);
+  await act(async()=>root.update(render(decision('streamed'))));
+  assert.equal(seen.receipt,'needs_input');
+  assert.equal(seen.needsInput.id,'streamed');
+  await act(async()=>root.unmount());
+ }finally{globalThis.document=originals.document;globalThis.IntersectionObserver=originals.observer;globalThis.fetch=originals.fetch}
+});
+
 test('a bound decision needs no lifecycle evidence, only its exact input',()=>{
  const needsInput={kind:'question',id:'q',count:1};
  const bare=(patch={},row={})=>user('needs_input',{needsInput,basis:'no_evidence',...patch},{phase:'unknown',...row});

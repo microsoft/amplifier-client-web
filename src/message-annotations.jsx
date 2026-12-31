@@ -3,7 +3,7 @@ import {request} from './api';
 
 // The parts of a receipt the host can change without a newer observation time.
 const receiptKey=status=>JSON.stringify([status?.receipt,status?.needsInput?.kind,status?.needsInput?.id,
- status?.needsInput?.count,status?.quietAck?.messageId,status?.quietAck?.emoji]);
+ status?.needsInput?.messageId,status?.needsInput?.count,status?.quietAck?.messageId,status?.quietAck?.emoji]);
 const observedAt=status=>Number.isFinite(status?.updatedAt)?status.updatedAt:-1;
 
 export function overlayAnnotation(row,annotation){
@@ -14,8 +14,8 @@ export function overlayAnnotation(row,annotation){
  // At the same time, a read may replace the receipt it was read against, not
  // one that streamed in afterwards.
  const useCached=cached?.version===1&&cached.inputId===exact&&(current?
-  observedAt(cached)>observedAt(current)||observedAt(cached)===observedAt(current)&&!!cached.receipt&&
-   receiptKey(cached)!==receiptKey(current)&&(readAgainst===undefined||readAgainst===receiptKey(current)):
+  observedAt(cached)>observedAt(current)||observedAt(cached)===observedAt(current)&&
+   receiptKey(cached)!==receiptKey(current)&&(readAgainst===undefined?!!cached.receipt:readAgainst===receiptKey(current)):
   observedAt(cached)>=0||!!cached.receipt);
  return {...row,...reactions,...(useCached?{inputStatus:cached}:{})};
 }
