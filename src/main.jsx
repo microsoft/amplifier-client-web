@@ -88,7 +88,7 @@ import {peerPassageQuoteAllowed,peerRuns} from './peer-groups.js';
 import {ActivityGroup,useActivityFocus} from './grouped-work';
 import {usePeerPreview,PeerPreviewCanvas} from './peer-preview';
 import {useStepInspector,StepInspector,StepInspectionContext} from './step-inspector';
-import {WorkspaceRail,AgentCanvas,SessionHistoryControls,hasDisposedPrimaryInline,projectDisposedOverview} from './shell-panels';
+import {WorkspaceRail,AgentCanvas,SessionHistoryControls,hasDisposedPrimaryInline,projectDisposedOverview,useDisposedOverview} from './shell-panels';
 import './app-toolbar.css';
 import {inertModalSiblings,useNarrowScreen,useNavigationPeek,NAVIGATION_NARROW_QUERY} from './responsive-navigation';
 import {NewChatSetup,newChatSetup} from './new-chat';
@@ -300,8 +300,7 @@ function App(){
   return()=>{for(const name of ['pointerdown','keydown','input','focusin','compositionstart'])document.removeEventListener(name,supersede,true);window.removeEventListener('blur',leave);document.removeEventListener('visibilitychange',hide)};
  },[]);
  const [connectionFailure,setConnectionFailure]=useState(null);
- const [disposedOverviewOpen,setDisposedOverviewOpen]=useState(null);
- const disposedOverviewRef=useRef(null);
+ const {scope:disposedOverviewScope,active:disposedOverviewActive,ref:disposedOverviewRef,open:openDisposedOverview,clear:clearDisposedOverview}=useDisposedOverview(state,{browsing:workSurface(state)!=='chat'});
  const workspaceLinkReceiver=useRef(null),workspaceLinkAction=useRef(null),workspaceLinkCurrent=useRef(null),[workspaceLink,setWorkspaceLink]=useState(null);
  const reportError=useCallback(error=>{
   if(transportFailure(error)&&latest.current)setConnectionFailure(previous=>retainUnconfirmed(previous,noticeFailure(error,latest.current)));
@@ -538,7 +537,7 @@ function App(){
    :draftFocus?conversationNavigation.current.beginFocus(latest.current,null,draftFocus):null;
   if(navigationToken&&serverState.current){latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));setState(pendingView.current.apply(latest.current))}
   if(action==='canvas.visibility'){
-   if(args.open===false){disposedOverviewRef.current=null;setDisposedOverviewOpen(null)}
+   if(args.open===false)clearDisposedOverview();
    args={sessionId:latest.current?.selectedSessionId??null,canvasId:latest.current?.canvas?.id??null,...args};
   }
   const pending=action==='canvas.visibility'?pendingView.current.addCanvas(latest.current,args.open):action==='view.update'?(meta.pendingViewToken??pendingView.current.add(args.patch||{},args.sessionId)):null;
@@ -1549,13 +1548,6 @@ function App(){
  const helpersSupported=useMemo(()=>suggestionOwner&&suggestionOwner===hostCatalog?.scope?chatHelpersSupported(state,hostCatalog.rows):chatHelpersSupported(state),[hostCatalog,suggestionOwner,state]);
  const settingsSurface=<SettingsExperience chatHelpersSupported={helpersSupported} state={settingsState} session={settingsSession} act={settingsAct} dispatch={dispatch} setupRequest={setupRequest} onSetupError={reportError} open={open} close={()=>canvasSettingsVisible?act('canvas.tabClose',{id:state.canvas.id}):dismissPanel()} navigationRef={settingsNavigation} instanceAccent={instanceAccent.rendered} appearance={<><AppearanceSettings state={state} appearance={appearance} act={dispatch} editor={appearanceEditor} previewOwner={appearancePreviewOwner} preferenceStatus={appearancePreferenceStatus} themeSurfaces={activeThemeSurfaces} onPreferenceChange={updateAppearancePreference} onPreferenceSelect={selectAppearanceProfile}/><LayoutSettings/></>}/>;
  const browsing=workSurface(state)!=='chat';
- useEffect(()=>{
-  if(!disposedOverviewOpen)return;
-  if(state?.selectedSessionId!==disposedOverviewOpen.sessionId||(state?.canvas?.id??null)!==disposedOverviewOpen.canvasId||!state?.canvas?._presentationDisposed||state?.canvas?.open){
-   disposedOverviewRef.current=null;
-   setDisposedOverviewOpen(null);
-  }
- },[disposedOverviewOpen,state?.selectedSessionId,state?.canvas?.id,state?.canvas?._presentationDisposed,state?.canvas?.open]);
  const beginAnswerFocus=(form,args,scope)=>{
   const pane=messagesPane.current,origin=document.activeElement,section=form?.closest('[data-part="questions"]');
   if(!section||!pane?.contains(section)||!form.contains(origin))return;
@@ -1731,22 +1723,17 @@ function App(){
   home:(extra={})=>act('view.update',{patch:homePatch(presentation,extra,view)}),
   setPresentation:patch=>updatePresentation(patch).catch(reportError)};
  const previewVisible=!!peerPreview.active&&!browsing,inspectorVisible=!!stepInspector.active&&!browsing;
- const canvasState=projectDisposedOverview(settingsState,disposedOverviewOpen,{browsing});
- const disposedOverviewActive=canvasState!==settingsState;
- disposedOverviewRef.current=disposedOverviewActive?disposedOverviewOpen:null;
+ const canvasState=projectDisposedOverview(settingsState,disposedOverviewScope,{browsing});
  const toggleCanvas=()=>{
   const current=pendingView.current.apply(latest.current);
   if(!current?.selectedSessionId)return;
   if(disposedOverviewActive){
-   disposedOverviewRef.current=null;
-   setDisposedOverviewOpen(null);
+   clearDisposedOverview();
    if(current.view?.canvasFocused)act('view.update',{patch:{canvasFocused:false}});
    return;
   }
   if(!current.canvas?.open&&hasDisposedPrimaryInline(current)){
-   const scope={sessionId:current.selectedSessionId,canvasId:current.canvas?.id??null};
-   disposedOverviewRef.current=scope;
-   setDisposedOverviewOpen(scope);
+   openDisposedOverview({sessionId:current.selectedSessionId,canvasId:current.canvas?.id??null});
    return;
   }
   act('canvas.visibility',{open:!current.canvas?.open});

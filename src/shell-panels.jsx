@@ -38,10 +38,35 @@ export function hasDisposedPrimaryInline(state){
  const views=state?.canvasWorkspace?.views||[];
  return views.some(row=>row.resourceId===canvas.id&&typeof row.viewId==='string'&&row.viewId.startsWith('inline-'));
 }
-export function projectDisposedOverview(state,localOverview,{browsing=false}={}){
- if(!localOverview||browsing||!state?.selectedSessionId||state.canvas?.open||!state.canvas?._presentationDisposed)return state;
- if(state.selectedSessionId!==localOverview.sessionId||(state.canvas?.id??null)!==localOverview.canvasId)return state;
+export function retainDisposedOverview(state,localOverview,{browsing=false}={}){
+ if(!localOverview||browsing||!state?.selectedSessionId||state.canvas?.open||!hasDisposedPrimaryInline(state))return null;
+ if(state.selectedSessionId!==localOverview.sessionId||(state.canvas?.id??null)!==localOverview.canvasId)return null;
+ return localOverview;
+}
+export function projectDisposedOverview(state,localOverview,options){
+ if(!retainDisposedOverview(state,localOverview,options))return state;
  return {...state,canvas:{...state.canvas,open:true}};
+}
+export function useDisposedOverview(state,{browsing=false}={}){
+ const [scope,setScope]=useState(null);
+ const scopeRef=useRef(null);
+ const retained=retainDisposedOverview(state,scope,{browsing});
+ scopeRef.current=retained;
+ useEffect(()=>{
+  if(scope&&!retained){
+   scopeRef.current=null;
+   setScope(null);
+  }
+ },[scope,retained]);
+ const open=useCallback(target=>{
+  scopeRef.current=target;
+  setScope(target);
+ },[]);
+ const clear=useCallback(()=>{
+  scopeRef.current=null;
+  setScope(null);
+ },[]);
+ return {scope:retained,active:!!retained,ref:scopeRef,open,clear};
 }
 export function reopenCanvas(state,act){
  return act('canvas.visibility',{open:true});

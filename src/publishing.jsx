@@ -43,7 +43,9 @@ export function PublishingSettings({session,act}){
   return response.result;
  }
  async function refresh({reconcile=false,followSelection=false,target=targetRef.current}={}){
-  const saved=await read('publishing.target.list');update(()=>setRegistry(saved));
+  const saved=await read('publishing.target.list');
+  if(!mounted.current)return;
+  update(()=>setRegistry(saved));
   if(followSelection)target=record.pending?.args.targetId||saved.selectedTargetId||'loopback';
   displayTarget(target);
   if(record.pending?.action.startsWith('publishing.target.'))return saved;
