@@ -74,13 +74,20 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
  },[]);
  const current=useRef(state);current.current=state;
  useCanvasReading(strip,state.selectedSessionId,'tabs',!!state.canvas?.open,showScrollArrows);
- const reveal=id=>{const node=strip.current,tab=[...(node?.querySelectorAll('[role=tab]')||[])].find(el=>el.dataset.artifactId===id);if(!tab)return;const outer=node.getBoundingClientRect(),inner=(tab.closest?.('.a-canvas-document-entry')||tab).getBoundingClientRect();if(inner.left<outer.left)node.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)node.scrollLeft+=Math.min(inner.left-outer.left,inner.right-outer.right)};
+ const tabFor=id=>[...(strip.current?.querySelectorAll('[role=tab]')||[])].find(el=>el.dataset.artifactId===id);
+ const reveal=id=>{const node=strip.current,tab=tabFor(id);if(!tab)return;const outer=node.getBoundingClientRect(),inner=(tab.closest?.('.a-canvas-document-entry')||tab).getBoundingClientRect();if(inner.left<outer.left)node.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)node.scrollLeft+=Math.min(inner.left-outer.left,inner.right-outer.right)};
  const focusDocument=id=>{
-  const target=compactRef.current?trigger.current:[...(strip.current?.querySelectorAll('[role=tab]')||[])].find(el=>el.dataset.artifactId===id);
+  const target=compactRef.current?trigger.current:tabFor(id);
   if(!target?.getClientRects().length||target.closest('[inert],[hidden]'))return false;
   if(!compactRef.current){reveal(id);setFocusId(id)}
   target.focus({preventScroll:true});
   return true;
+ };
+ // Programmatic moves carry no input. Closing the picker leaves focus in it, on its trigger or on
+ // nothing; the chosen tab may already hold it. Anywhere else, something newer moved it.
+ const focusMovedElsewhere=id=>{
+  const focused=globalThis.document?.activeElement;
+  return !!focused&&focused!==document.body&&focused!==document.documentElement&&focused!==trigger.current&&!panelRef.current?.contains(focused)&&focused!==tabFor(id);
  };
  useImperativeHandle(documentFocusRef,()=>id=>{
   if(active?.id===id&&!openRef.current)focusDocument(id);
@@ -90,8 +97,13 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
   const pendingFocus=pendingTabFocus.current;
   if(!pendingFocus)return;
   if(focusIntent.current!==pendingFocus.intent||state.selectedSessionId!==pendingFocus.sessionId||openRef.current||!state.canvas?.open){pendingTabFocus.current=null;return}
-  if(focusDocument(pendingFocus.id))pendingTabFocus.current=null;
- },[rows.length,state.canvas?.id,state.canvas?.open,overview,state.selectedSessionId]);
+  // A newer document, or focus moved anywhere but the picker that stood in for the tab, wins.
+  if(state.canvas.id===pendingFocus.id)pendingFocus.shown=true;
+  else if(pendingFocus.shown||state.canvas.id!==pendingFocus.previousActiveId){pendingTabFocus.current=null;return}
+  if(focusMovedElsewhere(pendingFocus.id)){pendingTabFocus.current=null;return}
+  // A narrow header can still widen into tabs, so only reaching the tab itself settles this.
+  if(focusDocument(pendingFocus.id)&&!compact)pendingTabFocus.current=null;
+ },[rows.length,state.canvas?.id,state.canvas?.open,overview,state.selectedSessionId,compact]);
  useLayoutEffect(()=>{
   const node=strip.current;if(!node||!state.canvas?.open||overview)return;
   const observer=new ResizeObserver(()=>reveal(state.canvas?.id));observer.observe(node);
@@ -119,7 +131,7 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
  };
  useOutsideDismiss(open,pickerWrap,reason=>close(reason!=='outside'),panelRef);
  async function choose(row){
-  if(pending)return;setPending(true);setError('');const sessionId=state.selectedSessionId,fromDialog=openRef.current,intent=focusIntent.current,generation=dialogGeneration.current;
+  if(pending)return;setPending(true);setError('');const sessionId=state.selectedSessionId,fromDialog=openRef.current,intent=focusIntent.current,generation=dialogGeneration.current,previousActiveId=state.canvas?.id;
   try{
    const result=await dispatch('canvas.select',{id:row.id,...(row.id===state.canvas?.id&&state.canvas.selectedVersion!=null?{version:state.canvas.selectedVersion}:{})});
    if(current.current.selectedSessionId!==sessionId)return;
@@ -129,8 +141,12 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
    setOpen(false);
    requestAnimationFrame(()=>{
     const latest=current.current;
-    if(focusIntent.current!==intent||latest.selectedSessionId!==sessionId||openRef.current||!latest.canvas?.open)return;
-    if(!focusDocument(row.id))pendingTabFocus.current={id:row.id,intent,sessionId};
+    // This frame can run before the picker's close has rendered; newer input is what `intent` detects.
+    if(focusIntent.current!==intent||latest.selectedSessionId!==sessionId||!latest.canvas?.open)return;
+    // The previous document only means the choice has not rendered yet; any other one replaced it.
+    if(latest.canvas.id!==row.id&&latest.canvas.id!==previousActiveId)return;
+    if(focusMovedElsewhere(row.id))return;
+    if(!focusDocument(row.id)||compactRef.current)pendingTabFocus.current={id:row.id,previousActiveId,intent,sessionId,shown:latest.canvas.id===row.id};
    });
   }catch(err){setError(err.message)}finally{setPending(false)}
  }

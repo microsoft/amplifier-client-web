@@ -104,19 +104,38 @@ try{
  state.notificationSettings={server:'https://old.example',desktop:true};state.revision++;
  await page.evaluate(value=>window.emitState(value),shell.state());
  await openSettingsPage(page,'notifications');
- await page.getByText('Set up phone notifications',{exact:true}).click();
- await page.getByLabel(/^Topic/).fill('synthetic-private-topic');
- await page.getByRole('button',{name:'Save phone connection',exact:true}).click();const notification=await pending('notifications.save');
+ // A non-secret preference is an app action: its progress outlives the HTTP receipt.
+ const needsInput=page.locator('#notify-needs-input'),wanted=!await needsInput.isChecked();
+ await needsInput.click();const notification=await pending('notifications.save');
+ assert.deepEqual(notification.body.args,{patch:{needsInput:wanted}});
+ assert.equal(await needsInput.getAttribute('aria-busy'),'true');
  state.actionStatus['notifications.save']={phase:'working',commandId:notification.body.id};state.revision++;
  await notification.route.fulfill({json:{accepted:true,operationId:notification.body.id,state:shell.state()}});
- await page.waitForFunction(()=>!document.querySelector('button[data-action="notifications.save"][data-action-pending]'));
- assert.equal(await page.getByRole('button',{name:'Saving…',exact:true}).isDisabled(),true);
- // This form intentionally allows a newer edit while the old snapshot saves.
- await page.getByLabel(/^Topic/).fill('newer-synthetic-topic');
+ await page.waitForFunction(()=>!document.querySelector('input[data-action="notifications.save"][data-action-pending]'));
+ assert.equal(await needsInput.isDisabled(),true);
+ assert.equal(await needsInput.isChecked(),wanted);
+ // A newer private draft remains editable while the older preference saves.
+ await page.getByText('Set up phone notifications',{exact:true}).click();
+ await page.getByLabel(/^Topic/).fill('synthetic-private-topic');
+ state.notificationSettings={...state.notificationSettings,needsInput:wanted};
  state.actionStatus['notifications.save'].phase='ready';state.revision++;
  await page.evaluate(value=>window.emitState(value),shell.state());
  await page.getByText('Notification preferences saved.',{exact:true}).waitFor();
- assert.equal(await page.getByLabel(/^Topic/).inputValue(),'newer-synthetic-topic');
+ assert.equal(await needsInput.isDisabled(),false);
+ assert.equal(await page.getByLabel(/^Topic/).inputValue(),'synthetic-private-topic');
+ // The topic is a private credential write: hold it to observe the pending form.
+ let release,arrived;const held=new Promise(resolve=>{arrived=resolve});
+ await page.route('**/api/notifications/credentials',route=>{release=()=>route.fulfill({json:{accepted:true}});arrived(route.request().postDataJSON())});
+ await page.getByRole('button',{name:'Save phone connection',exact:true}).click();
+ assert.deepEqual(await held,{channel:'ntfy',topic:'synthetic-private-topic'});
+ assert.equal(await page.getByRole('button',{name:'Saving\u2026',exact:true}).isDisabled(),true);
+ // The submitted secret is frozen while it saves, so no newer edit can be lost.
+ assert.equal(await page.getByLabel(/^Topic/).isDisabled(),true);
+ await release();
+ await page.getByText('Phone notification credentials saved privately.',{exact:true}).waitFor();
+ assert.equal(await page.getByLabel(/^Topic/).inputValue(),'');
+ assert.equal(await page.getByLabel(/^Topic/).isDisabled(),false);
+ assert.ok(!JSON.stringify(calls).includes('synthetic-private-topic'),'the topic never travels as an app action');
  await openSettingsPage(page,'repair');await page.getByRole('button',{name:'Create full backup',exact:true}).click();const backup=await pending('maintenance.backup');
  state.actionStatus['maintenance.backup']={phase:'working',commandId:backup.body.id};state.management={phase:'working',operation:'maintenance.backup'};state.revision++;
  await backup.route.fulfill({json:{accepted:true,state:shell.state()}});

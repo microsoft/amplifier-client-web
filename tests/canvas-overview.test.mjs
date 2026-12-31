@@ -12,13 +12,15 @@ const oldId=resolve('src/canvas-library-focus-negative.jsx');
 const oldRemoveId=resolve('src/canvas-library-remove-negative.jsx');
 const originGate='if(!fromDialog||dialogGeneration.current!==generation||!openRef.current)return;';
 const intentGate='focusIntent.current!==intent||latest.selectedSessionId';
-assert.ok(source.includes(originGate)&&source.includes(intentGate),'Negative control must mutate the actual guards');
+const movedGate='if(focusMovedElsewhere(row.id))return;';
+assert.ok(source.includes(originGate)&&source.includes(intentGate)&&source.includes(movedGate),'Negative control must mutate the actual guards');
 const removeGate='if(!ownsInteraction())return;';
 assert.equal(source.split(removeGate).length-1,2,'Remove negative must disable both actual settlement and frame guards');
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},
  plugins:[{name:'canvas-focus-negative-control',resolveId(id){if(id===oldId||id===oldRemoveId)return id},
   load(id){if(id===oldRemoveId)return source.replaceAll(removeGate,'');if(id!==oldId)return;return source
    .replace(originGate,'')
+   .replace(movedGate,'')
    .replace(intentGate,'latest.selectedSessionId')}}]});
 test.after(()=>vite.close());
 const {overviewSectionOpen,overviewSectionPatch,CanvasOverviewSection}=await vite.ssrLoadModule('/src/canvas-overview-state.jsx');
@@ -79,6 +81,7 @@ async function controlledTabs(Component,run,{compact=false}={}){
  const keys=['window','document','requestAnimationFrame','ResizeObserver','IS_REACT_ACT_ENVIRONMENT'];
  const previous=Object.fromEntries(keys.map(key=>[key,globalThis[key]]));
  const listeners=new Map(),stripListeners=new Map(),frames=[],calls=[],events=[];
+ let narrow=compact;
  const emit=(type,event={composedPath:()=>[]})=>{for(const fn of [...(listeners.get(type)||[])])fn(event)};
  let focused=null,root,pending,model={...state,canvas:{open:true,id:'a',selectedVersion:2},canvasArtifacts:['a','b'].map(id=>({id,title:'Document '+id,kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'}))};
  const nodes=new Map();
@@ -93,16 +96,18 @@ async function controlledTabs(Component,run,{compact=false}={}){
  const dialog={get open(){return root?root.root.findAllByProps({role:'dialog','aria-label':'Documents in this chat'}).length>0:false}};
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;
  globalThis.window={innerWidth:1200,innerHeight:800,addEventListener(){},removeEventListener(){}};
- globalThis.document={get activeElement(){return focused},getElementById:()=>null,body:{querySelector:()=>null},addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,new Set());listeners.get(type).add(fn)},removeEventListener(type,fn){listeners.get(type)?.delete(fn)}};
+ // A browser drops focus to the body when the picker that held it is removed.
+ globalThis.document={get activeElement(){return focused===search&&!dialog.open?null:focused},getElementById:()=>null,body:{querySelector:()=>null},addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,new Set());listeners.get(type).add(fn)},removeEventListener(type,fn){listeners.get(type)?.delete(fn)}};
  globalThis.requestAnimationFrame=fn=>{frames.push(fn);return frames.length};
  globalThis.ResizeObserver=class{observe(){}disconnect(){}};
  const dispatch=(action,args)=>{calls.push({action,args});return new Promise((resolve,reject)=>{pending={resolve,reject,args,action}})};
- const render=()=>React.createElement(Component,{state:model,dispatch,compact});
+ const render=()=>React.createElement(Component,{state:model,dispatch,compact:narrow});
  const findTab=id=>root.root.findAllByType('button').find(n=>id==='overview'?n.props['aria-label']==='Chat overview':n.props['data-artifact-id']===id);
  const key=async(value)=>{emit('keydown',{key:value,composedPath:()=>[]});await act(async()=>root.root.findByProps({className:'a-canvas-navigation'}).props.onKeyDown({key:value,target:focused,preventDefault(){}}))};
  const openList=async()=>{if(!dialog.open)await act(async()=>root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick())};
  const choose=async(id,modal=false)=>{
   if(modal){await openList();emit('pointerdown',{composedPath:()=>[panel]});
+   focused=search; // a browser keeps focus inside the picker while a row is chosen
    await act(async()=>{root.root.findAllByType('li').find(n=>n.findAllByType('strong')[0].children.join('')==='Document '+id).findAllByType('button')[0].props.onClick()});
   }else{node(id).focus();emit('keydown',{key:'Enter',composedPath:()=>[]});await act(async()=>{findTab(id).props.onClick()})}
  };
@@ -118,9 +123,25 @@ async function controlledTabs(Component,run,{compact=false}={}){
   }pending.resolve(receipt)
  })};
  const flush=async()=>{await act(async()=>{while(frames.length)frames.shift()()})};
+ // act() holds the close render until it exits, so this frame runs while the picker is still open.
+ // focused=null stands for the search field the browser drops with the picker.
+ const frameBeforeClose=async()=>{await act(async()=>{
+  model={...model,canvas:{...model.canvas,id:pending.args.id}};pending.resolve({accepted:true});
+  for(let turn=0;turn<5&&!frames.length;turn++)await Promise.resolve();
+  assert.ok(frames.length,'the focus frame is queued');assert.equal(dialog.open,true,'the close has not rendered');
+  focused=null;while(frames.length)frames.shift()();
+  root.update(render());
+ })};
  try{
   await act(async()=>{root=create(render(),{createNodeMock:element=>element.props.role==='dialog'?panel:element.props.type==='search'?search:element.props.className==='a-canvas-docs-anchor'?anchor:element.props.className==='a-canvas-document-tabs'?strip:element.props.className==='a-canvas-navigation'?tabs:element.props['aria-haspopup']==='dialog'?trigger:null})});
-  await run({choose,remove,openList,key,settle,flush,calls,events,dialog,node,findTab,
+  await run({choose,remove,openList,key,settle,flush,frameBeforeClose,calls,events,dialog,node,findTab,
+   // Receipt accepted before the selected document has rendered.
+   async acknowledge(){await act(async()=>pending.resolve({accepted:true}))},
+   // The removed picker leaves focus on the body; the mock has to say so.
+   blur(){focused=null},
+   async widen(){await act(async()=>{narrow=false;root.update(render())})},
+   async show(id){await act(async()=>{model={...model,canvas:{...model.canvas,id}};root.update(render())})},
+   async closeElsewhere(id){await act(async()=>{model={...model,canvasArtifacts:model.canvasArtifacts.map(row=>row.id===id?{...row,tabOpen:false}:row)};root.update(render())})},
    closeButton:id=>root.root.findByProps({className:'a-canvas-document-tabs'}).findByProps({'aria-label':'Close tab Document '+id}),
    async clickClose(id){emit('pointerdown',{composedPath:()=>[]});await act(async()=>{root.root.findByProps({className:'a-canvas-document-tabs'}).findByProps({'aria-label':'Close tab Document '+id}).props.onClick()})},
    get focused(){return focused},get errors(){return root.root.findAllByProps({role:'alert'}).map(n=>n.children.join(''))},newKey(){emit('keydown',{key:'a',composedPath:()=>[]})},supersede(){emit('pointerdown',{composedPath:()=>[]});trigger.focus()},
@@ -175,6 +196,49 @@ test('actual modal choose never overrides a newer input or Escape',async()=>{
  await controlledTabs(CanvasTabs,async h=>{await h.choose('b',true);h.newKey();await h.settle();await h.flush();assert.equal(h.dialog.open,false);assert.ok(!h.events.includes('focus:b'))});
  await controlledTabs(CanvasTabs,async h=>{await h.choose('b',true);await h.cancel();await h.settle();await h.flush();assert.equal(h.events.at(-1),'focus:trigger');assert.equal(h.dialog.open,false)});
  await controlledTabs(CanvasTabs,async h=>{await h.choose('b',true);await h.settle({accepted:false,error:'Unsaved input'});await h.flush();assert.equal(h.dialog.open,true);assert.ok(!h.events.includes('focus:b'))});
+});
+test('a focus frame that beats the picker close still reaches the chosen tab',()=>controlledTabs(CanvasTabs,async h=>{
+ await h.openList();await h.flush();await h.choose('b',true);await h.frameBeforeClose();
+ assert.equal(h.dialog.open,false);assert.equal(h.focused,h.node('b'));
+}));
+const chooseThenWiden=(between,check)=>controlledTabs(CanvasTabs,async h=>{
+ await h.openList();await h.flush();await h.choose('b',true);h.blur();await h.settle();await h.flush();
+ assert.equal(h.focused,h.trigger,'the picker stands in while the header is narrow');
+ await between(h);await h.widen();await check(h);
+},{compact:true});
+test('a narrow header hands focus from the picker to the chosen tab once tabs appear',async()=>{
+ const reached=h=>assert.equal(h.focused,h.node('b'));
+ await chooseThenWiden(()=>{},reached);
+ await chooseThenWiden(h=>h.closeElsewhere('a'),reached); // unrelated updates keep the wait
+});
+test('the waiting tab focus yields to newer input, moved focus and a newer document',async()=>{
+ const stayed=h=>assert.ok(!h.events.includes('focus:b'),h.events.join());
+ await chooseThenWiden(h=>h.newKey(),stayed);
+ await chooseThenWiden(h=>h.supersede(),stayed);
+ await chooseThenWiden(h=>h.node('overview').focus(),stayed);
+ await chooseThenWiden(h=>h.show('a'),stayed);
+});
+test('the first focus frame yields to focus moved without input',async()=>{
+ for(const compact of [false,true])await controlledTabs(CanvasTabs,async h=>{
+  await h.openList();await h.flush();await h.choose('b',true);await h.settle();
+  h.node('overview').focus(); // programmatic: no keydown or pointerdown
+  await h.flush();assert.equal(h.focused,h.node('overview'),h.events.join());
+  if(compact){h.blur();await h.widen();assert.ok(!h.events.includes('focus:b'),'no restoration is left waiting')}
+ },{compact});
+});
+test('a newer document that replaces the choice before it renders cancels the focus move',async()=>{
+ // After the first frame, while the tab is still waiting for a wider header.
+ await controlledTabs(CanvasTabs,async h=>{
+  await h.openList();await h.flush();await h.choose('b',true);await h.acknowledge();await h.flush();
+  assert.equal(h.focused,h.trigger);
+  await h.show('c');await h.widen();assert.ok(!h.events.includes('focus:b'),h.events.join());
+ },{compact:true});
+ // Before the first frame.
+ for(const compact of [false,true])await controlledTabs(CanvasTabs,async h=>{
+  await h.openList();await h.flush();await h.choose('b',true);await h.acknowledge();await h.show('c');await h.flush();
+  if(compact)await h.widen();
+  assert.ok(!h.events.includes('focus:b')&&!h.events.includes('focus:trigger'),h.events.join());
+ },{compact});
 });
 const closeRetainsHome=Component=>controlledTabs(Component,async h=>{
  await h.remove('b');await h.key('Home');await h.settle();await h.flush();

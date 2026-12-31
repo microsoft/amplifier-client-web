@@ -211,14 +211,19 @@ try{
   });
   await check('U08.root.notification-pending-refuses-discard.'+width,async()=>{
    await mount('root',{initialPage:'notifications'});
+   // The topic goes to the private credential route; hold it so the save stays pending.
+   const writes=[];await page.route('**/api/notifications/credentials',route=>{writes.push(route)});
    await page.getByText('Set up phone notifications',{exact:true}).click();
    await page.getByLabel('Topic name',{exact:true}).fill('inert-pending-topic');
    await page.getByRole('button',{name:'Save phone connection',exact:true}).click();
+   await expect.poll(()=>writes.length).toBe(1);
    const before=await page.evaluate(()=>window.fixtureClosed());
    await page.getByRole('button',{name:'Close settings',exact:true}).click();await page.getByRole('button',{name:'Discard changes',exact:true}).click();
    assert.equal(await page.evaluate(()=>window.fixtureClosed()),before);
    await expect(page.getByLabel('Topic name',{exact:true})).toHaveValue('inert-pending-topic');
-   assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save').length),1);
+   assert.equal(writes.length,1);
+   assert.equal(await page.evaluate(()=>window.calls.some(c=>c.name==='notifications.save')),false);
+   await writes[0].abort();await page.unroute('**/api/notifications/credentials');
   });
   await check('U08.root.external-unknown-refuses-discard.'+width,async()=>{
    await mount('root',{initialPage:'external-agents'});
