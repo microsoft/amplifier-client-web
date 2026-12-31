@@ -136,7 +136,14 @@ test('source integration retains scroll owner, removes pinned cluster and dedupl
  const scrollRule=css.match(/\.a-conversation>\.a-transcript-viewport>\.a-messages\{([^}]*)\}/)?.[1];
  assert.ok(scrollRule);
  assert.doesNotMatch(scrollRule,/(?:^|;)padding-bottom:/,'Do not stack unconditional physical padding onto the scroll-content inset');
- assert.match(scrollRule,/(?:^|;)scroll-padding-block:16px(?:;|$)/,'Keep native scroll-target clearance without reserving obsolete overlay space');
+ // Native focus scrolling must clear the floating button: its offset, 44px
+ // height and both focus outlines. This adds no layout space.
+ const [,top,offset,room]=scrollRule.match(/(?:^|;)scroll-padding-block:(\d+)px calc\(var\(--a-chat-jump-offset,(\d+)px\) \+ (\d+)px\)(?:;|$)/)||[];
+ assert.equal(Number(top),16,'Keep the ordinary scroll-target clearance above');
+ assert.equal(jumpRule.match(/inset:auto 0 var\(--a-chat-jump-offset,(\d+)px\)/)?.[1],offset,'Clearance follows the follow control offset');
+ const height=Number(css.match(/\.a-chat-jump button\{[^}]*;height:(\d+)px/)?.[1]);
+ const outline=css.match(/\.a-chat-jump button:focus-visible\{outline:(\d+)px[^;]*;outline-offset:(\d+)px/);
+ assert.ok(Number(room)>=height+2*(Number(outline[1])+Number(outline[2])),'A keyboard-focused approval action stays above End & follow');
  const inset=await readFile(new URL('../src/main-refresh.css',import.meta.url),'utf8');
  assert.match(inset,/--_a-message-pad-block:32px/,'Retain the modest ordinary transcript inset');
  assert.match(inset,/\.a-messages::after\{margin-top:calc\(-1 \* var\(--_a-message-gap\)\)\}/);
