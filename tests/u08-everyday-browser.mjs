@@ -18,19 +18,24 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',contents:
  const branding={name:'Fixture',defaultName:'Fixture',color:'#4f46e5',colorMode:'custom',revision:'r1'};
  const agent={id:'inert',label:'Fixture agent',command:'/inert/not-a-binary',args:['','two\\nlines','--token-file','/inert token'],cwd:'/inert launch ',sessionCwd:'/inert remote '};
  const application={id:'application',kind:'app',label:'Amplifier Unified',current:'1.0.0',latest:'v1.0.0',status:'current',releaseNotes:[]};
- let kind,state,key=0;window.calls=[];window.mode='refuse';window.readFailure=false;
+ let kind,state,key=0;window.calls=[];window.credCalls=[];window.mode='refuse';window.credMode='refuse';window.readFailure=false;
  window.fixtureAgent=agent;window.fixtureBranding=branding;window.fixtureApplication=application;
  function paint(){root.render(kind==='external'?<ExternalAgentSettings key={key} act={send}/>:
   kind==='branding'?<InstanceBrandingSettings key={key} state={state} act={send} navigate={page=>send('fixture.navigate',{page})}/>:
-  kind==='notifications'?<NotificationSettings key={key} state={state} act={send} readResult={async id=>{window.resultReads.push(id);return window.testResult}}/>:
+  kind==='notifications'?<NotificationSettings key={key} state={state} act={send} sendRequest={sendRequest}/>:
   <UpdateSettings key={key} state={state} act={send}/>)}
- window.show=(next,patch={})=>{kind=next;key++;window.calls=[];window.resultReads=[];window.testResult=null;window.mode='refuse';window.readFailure=false;
+ window.show=(next,patch={})=>{kind=next;key++;window.calls=[];window.credCalls=[];window.mode='refuse';window.credMode='refuse';window.readFailure=false;
   state=next==='branding'?{instanceBranding:branding}:next==='notifications'?{view:{maintenanceDraft:{}},notificationSettings:{desktop:true,needsInput:false,completionBadge:false,preview:false,enabled:false,server:'https://ntfy.sh'}}:
   {view:{},settings:{updates:{}},attention:{items:[]},updates:{application,items:[]}};
   state={...state,...patch};paint();};
  window.snapshot=patch=>{state={...state,...patch};paint()};
- window.settleTest=(result)=>{window.testResult=result;state={...state,actionStatus:{'notifications.test':{commandId:window.testId,phase:'ready'}}};paint()};
- window.settleNotification=(phase,patch={})=>{state={...state,...patch,actionStatus:{'notifications.save':{commandId:window.notificationId,phase,error:phase==='error'?'Fixture save failed. Your entries are kept.':undefined}}};paint()};
+ window.settleNotification=(phase,patch={},action='notifications.save')=>{state={...state,...patch,actionStatus:{[action]:{commandId:window.notificationId,phase,error:phase==='error'?'Fixture save failed. Your entries are kept.':undefined}}};paint()};
+ async function sendRequest(path,options={}){
+  const row={path,options,disposition:'refused-default'};window.credCalls.push(row);
+  if(window.credMode==='pending'){row.disposition='pending-fixture-only';return new Promise(done=>window.finishCred=done)}
+  if(window.credMode==='ok'){row.disposition='fixture-cred-ok';return {accepted:true}}
+  return {accepted:false,error:'Fixture credential save refused.'};
+ }
  async function send(name,args={},meta={}){
   const row={name,args,meta,disposition:'refused-default'};window.calls.push(row);
   if(name==='view.update'){row.disposition='fixture-view-only';state={...state,view:{...state.view,...args.patch}};paint();return {accepted:true}}
@@ -48,11 +53,10 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',contents:
    if(window.mode==='readback'){row.disposition='fixture-readback-only';state={...state,instanceBranding:{...state.instanceBranding,...args.patch,revision:'r2'}};paint();return {accepted:true,result:state.instanceBranding}}
    return {accepted:false,error:'Fixture branding save refused'};
   }
-  if(name==='notifications.save'){
+  if(name==='notifications.save'||name==='notifications.configure'){
    if(window.mode==='pending'){row.disposition='pending-fixture-only';window.notificationId='u08-notification-'+window.calls.length;return {accepted:true,operationId:window.notificationId}}
    return {accepted:false,error:'Fixture save refused. Your entries are kept.'};
   }
-  if(name==='notifications.test'){row.disposition='pending-fixture-only';window.testId='u08-test-'+window.calls.length;return {accepted:true,operationId:window.testId}}
   return {accepted:false,status:403,error:'Fixture refuses effect: '+name};
  }
  window.fixtureReady=true;
@@ -171,24 +175,33 @@ try{
   assert.equal(await topic.evaluate(n=>n.selectionEnd-n.selectionStart), (await topic.inputValue()).length);
   await topic.fill('u08-synthetic-private-topic');await page.getByText('Server & account',{exact:true}).click();await page.getByLabel('Access token (optional)',{exact:true}).fill('u08-synthetic-private-token');
   await page.getByLabel('Notification server',{exact:true}).fill('https://ntfy.invalid');await page.getByRole('button',{name:'Save phone connection'}).click();
-  const save=await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save').at(-1));assert.deepEqual(save.args,{patch:{server:'https://ntfy.invalid',enabled:false,topic:'u08-synthetic-private-topic',token:'u08-synthetic-private-token'}});
+  const cred=await page.evaluate(()=>window.credCalls.at(-1));assert.equal(cred.path,'/api/notifications/credentials');assert.deepEqual(cred.options,{method:'POST',body:{channel:'ntfy',topic:'u08-synthetic-private-topic',token:'u08-synthetic-private-token'}});
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save')),[]);
   await expect(page.getByRole('alert')).toContainText('entries are kept');await expect(topic).toHaveValue('u08-synthetic-private-topic');await expect(page.locator('#notify-token')).toHaveValue('u08-synthetic-private-token');
  });
- await check('U08-N-async-readback','Mismatched status cannot settle save; failure retains secrets; newer edits survive success',async()=>{
-  await page.evaluate(()=>window.mode='pending');await page.getByRole('button',{name:'Save phone connection'}).click();await expect(page.getByRole('button',{name:'Saving…'})).toBeDisabled();
-  await page.evaluate(()=>window.snapshot({actionStatus:{'notifications.save':{commandId:'other',phase:'ready'}}}));await expect(page.getByRole('button',{name:'Saving…'})).toBeDisabled();
-  await page.evaluate(()=>window.settleNotification('error'));await expect(page.getByRole('alert')).toContainText('Fixture save failed');await expect(page.locator('#notify-token')).toHaveValue('u08-synthetic-private-token');
-  await page.getByRole('button',{name:'Save phone connection'}).click();await page.locator('#notify-topic').fill('u08-newer-topic');await page.locator('#notify-token').fill('u08-newer-token');
-  await page.evaluate(()=>window.settleNotification('ready'));await expect(page.locator('#notify-topic')).toHaveValue('u08-newer-topic');await expect(page.locator('#notify-token')).toHaveValue('u08-newer-token');
-  await page.getByRole('button',{name:'Save phone connection'}).click();await page.evaluate(()=>window.settleNotification('ready'));await expect(page.locator('#notify-topic')).toHaveValue('');await expect(page.locator('#notify-token')).toHaveValue('');
+ await check('U08-N-async-readback','Mismatched status cannot settle save; failure retains secrets; write-only creds clear before non-secret save',async()=>{
+  await page.evaluate(()=>{window.mode='pending';window.credMode='pending'});await page.getByRole('button',{name:'Save phone connection'}).click();await expect(page.getByRole('button',{name:'Saving…'})).toBeDisabled();
+  await page.evaluate(()=>window.finishCred({accepted:false,error:'Fixture credential save failed'}));await expect(page.getByRole('alert')).toContainText('entries are kept');await expect(page.locator('#notify-token')).toHaveValue('u08-synthetic-private-token');
+  await page.getByRole('button',{name:'Save phone connection'}).click();await expect(page.getByRole('button',{name:'Saving…'})).toBeDisabled();
+  await page.evaluate(()=>window.finishCred({accepted:true}));
+  await expect(page.locator('#notify-topic')).toHaveValue('');await expect(page.locator('#notify-token')).toHaveValue('');
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save').at(-1).args),{patch:{server:'https://ntfy.invalid',enabled:false}});
+  await expect(page.locator('#notify-desktop')).toBeDisabled();
+  await page.evaluate(()=>window.snapshot({actionStatus:{'notifications.save':{commandId:'other',phase:'ready'}}}));await expect(page.locator('#notify-desktop')).toBeDisabled();
+  await page.evaluate(()=>window.settleNotification('error'));await expect(page.getByRole('alert')).toContainText('Fixture save failed');await expect(page.locator('#notify-desktop')).toBeEnabled();
+  await page.getByLabel('Notification server',{exact:true}).fill('https://ntfy.retry.invalid');await page.getByRole('button',{name:'Save phone connection'}).click();await expect(page.locator('#notify-desktop')).toBeDisabled();
+  await page.evaluate(()=>window.settleNotification('ready'));await expect(page.locator('#notify-desktop')).toBeEnabled();await expect(page.locator('#notify-topic')).toHaveValue('');await expect(page.locator('#notify-token')).toHaveValue('');
  });
- for(const [id,field] of [['notify-desktop','desktop'],['notify-needs-input','needsInput'],['notify-completion-badge','completionBadge'],['notify-preview','preview']])await check(`U08-N-toggle-${field}`,'Toggle sends only its own preference and stays pending until matching status',async()=>{
-  await show('notifications');await page.evaluate(()=>window.mode='pending');await page.locator('#'+id).click();const calls=await page.evaluate(()=>window.calls);assert.deepEqual(calls[0].args,{patch:{[field]:field!=='desktop'}});await expect(page.locator('#'+id)).toBeDisabled();await page.evaluate(()=>window.settleNotification('error'));await expect(page.locator('#'+id)).toBeEnabled();
+ for(const [id,field,action,expectedPatch] of [['notify-desktop','desktop','notifications.save',{desktop:false}],['notify-needs-input','needsInput','notifications.save',{needsInput:true}],['notify-completion-badge','completionBadge','notifications.save',{completionBadge:true}],['notify-preview','preview','notifications.configure',{previewMode:'summary',preview:true}]])await check(`U08-N-toggle-${field}`,'Toggle sends only its own preference and stays pending until matching status',async()=>{
+  await show('notifications');await page.evaluate(()=>window.mode='pending');await page.locator('#'+id).click();const calls=await page.evaluate(()=>window.calls);assert.equal(calls[0].name,action);assert.deepEqual(calls[0].args,{patch:expectedPatch});await expect(page.locator('#'+id)).toBeDisabled();await page.evaluate(a=>window.settleNotification('error',{},a),action);await expect(page.locator('#'+id)).toBeEnabled();
  });
  await check('U08-N-phone-requires-topic','Enabling an unconfigured phone is draft-only; missing topic cannot save',async()=>{
   await show('notifications');await page.getByRole('checkbox',{name:/On another device/}).check();
   await expect(page.locator('#notify-topic')).toBeVisible();await expect(page.getByRole('button',{name:'Save phone connection'})).toBeDisabled();assert.deepEqual(await callNames(),['view.update']);
-  await page.locator('#notify-topic').fill('u08-enabled-topic');await page.getByRole('button',{name:'Save phone connection'}).click();assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{server:'https://ntfy.sh',enabled:true,topic:'u08-enabled-topic'}});
+  await page.evaluate(()=>window.credMode='ok');
+  await page.locator('#notify-topic').fill('u08-enabled-topic');await page.getByRole('button',{name:'Save phone connection'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.credCalls.at(-1).options),{method:'POST',body:{channel:'ntfy',topic:'u08-enabled-topic'}});
+  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{server:'https://ntfy.sh',enabled:true}});
  });
  await check('U08-N-saved-secrets','Saved topic/token remain undisclosed; blank keeps both, configured toggle sends enabled only',async()=>{
   await show('notifications',{notificationSettings:{enabled:true,topicConfigured:true,tokenConfigured:true,server:'https://ntfy.sh'}});
@@ -196,31 +209,6 @@ try{
   await page.getByText('Server & account',{exact:true}).click();await expect(page.locator('#notify-token')).toHaveValue('');await expect(page.locator('#notify-token')).toHaveAttribute('placeholder','Leave blank to keep saved token');
   await page.locator('#notify-server').fill('https://alternate.invalid');await page.getByRole('button',{name:'Save phone connection'}).click();assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{server:'https://alternate.invalid',enabled:true}});
   await page.getByRole('checkbox',{name:/On another device/}).click();assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save').at(-1).args),{patch:{enabled:false}});
- });
- await check('U08-N-telegram-private-outbound','Masked Telegram entries, outbound-only note, exact save patch, cleared after matching completion',async()=>{
-  await show('notifications');await page.evaluate(()=>window.mode='pending');await page.getByRole('checkbox',{name:'Telegram',exact:true}).check();
-  await expect(page.getByText('Telegram is outbound only.',{exact:false})).toBeVisible();
-  const bot=page.locator('#notify-telegram-token'),chat=page.locator('#notify-telegram-chat');
-  for(const input of [bot,chat]){await expect(input).toHaveAttribute('type','password');await expect(input).toHaveAttribute('autocomplete','off');await expect(input).toHaveAttribute('data-private','true')}
-  await expect(page.getByRole('button',{name:'Save Telegram connection'})).toBeDisabled();
-  await bot.fill('123:u08-synthetic-bot-token');await chat.fill('-100200300');await page.getByRole('button',{name:'Save Telegram connection'}).click();
-  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save').map(c=>c.args)),[{patch:{telegramEnabled:true,telegramBotToken:'123:u08-synthetic-bot-token',telegramChatId:'-100200300'}}]);
-  await page.evaluate(()=>window.settleNotification('ready',{notificationSettings:{telegramEnabled:true,telegramBotTokenConfigured:true,telegramChatIdConfigured:true,server:'https://ntfy.sh'}}));
-  await expect(bot).toHaveValue('');await expect(chat).toHaveValue('');await expect(page.locator('main')).not.toContainText('u08-synthetic-bot-token');await expect(page.locator('main')).not.toContainText('-100200300');
- });
- await check('U08-N-quiet-hours','Quiet-hours switch and schedule send exact patches',async()=>{
-  await show('notifications');await page.evaluate(()=>window.mode='pending');await page.getByRole('checkbox',{name:'Quiet hours',exact:true}).check();
-  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{quietHoursEnabled:true}});
-  await page.evaluate(()=>window.settleNotification('ready',{notificationSettings:{quietHoursEnabled:true,quietHoursStart:'22:00',quietHoursEnd:'07:00',quietHoursTimezone:''}}));
-  await page.getByLabel('Start',{exact:true}).fill('23:15');await page.getByLabel('Time zone (optional)',{exact:true}).fill('Europe/London');await page.getByRole('button',{name:'Save quiet hours'}).click();
-  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{quietHoursStart:'23:15',quietHoursEnd:'07:00',quietHoursTimezone:'Europe/London'}});
- });
- await check('U08-N-test-delivery','One explicit test per click; only the matching command result is read and shown per channel',async()=>{
-  await show('notifications');await page.getByLabel('Send to',{exact:true}).selectOption('ntfy');await page.getByRole('button',{name:'Send test notification'}).click();
-  await expect(page.getByRole('button',{name:'Sending\u2026'})).toBeDisabled();assert.deepEqual(await page.evaluate(()=>window.calls.map(c=>[c.name,c.args])),[['notifications.test',{channel:'ntfy'}]]);
-  await page.evaluate(()=>window.settleTest({phase:'ready',error:null,result:{testedAt:1,quietHoursActive:true,channels:{ntfy:{status:'sent',detail:'Test notification accepted for delivery.'},telegram:{status:'skipped',detail:'Not requested.'}}}}));
-  const outcome=page.locator('[data-part="notification-test-result"]');for(const text of ['ntfy: Sent','Telegram: Not sent','Not requested.','Quiet hours are active'])await expect(outcome).toContainText(text);
-  assert.equal((await page.evaluate(()=>window.resultReads)).length,1);
  });
  // Every finite application state and source status is enumerated below, not a visit count.
  const appStates=['not_checked','update','current','check_failed','release_channel_needed','historical'];

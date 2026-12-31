@@ -95,28 +95,28 @@ test('notification secrets wait for confirmed completion and preserve edits per 
  const prior={window:globalThis.window,document:globalThis.document};
  globalThis.window=new EventTarget();globalThis.document=new EventTarget();
  t.after(()=>{for(const [key,value] of Object.entries(prior)){if(value===undefined)delete globalThis[key];else globalThis[key]=value}});
- let renderer,request,state={view:{}},sequence=0;
- const send=()=>{request=deferred();return request.promise};
- const render=()=>React.createElement(NotificationSettings,{state,act:send});
+ let renderer,credRequest,state={view:{}};
+ const actCalls=[],credCalls=[];
+ const send=(action,args)=>{actCalls.push([action,args]);return Promise.resolve({accepted:true})};
+ const sendRequest=(path,options)=>{credCalls.push({path,options});credRequest=deferred();return credRequest.promise};
+ const render=()=>React.createElement(NotificationSettings,{state,act:send,sendRequest});
  await act(async()=>{renderer=create(render())});
- const inputs=()=>['notify-topic','notify-token'].map(id=>renderer.root.findByProps({id}));
+ const inputs=()=>[renderer.root.findByProps({id:'notify-topic'}),renderer.root.findByProps({id:'notify-token'})];
  const fill=(index,value)=>act(()=>inputs()[index].props.onChange({target:{value}}));
  const save=()=>renderer.root.findAllByType('button').find(row=>row.children.includes('Save phone connection')).props.onClick();
- const complete=async(id,phase)=>{state={...state,actionStatus:{'notifications.save':{commandId:id,phase,error:phase==='error'?'Try again':undefined}}};await act(()=>renderer.update(render()))};
  try{
   await fill(0,'fixture-topic');await fill(1,'fixture-token');let submitted;
-  for(const result of [undefined,{accepted:false}]){
-   await act(()=>{submitted=save()});await act(async()=>{request.resolve(result);await submitted});
+  for(const result of [undefined,{accepted:false,error:'Try again'}]){
+   await act(()=>{submitted=save()});await act(async()=>{credRequest.resolve(result);await submitted});
    assert.deepEqual(inputs().map(row=>row.props.value),['fixture-topic','fixture-token']);
   }
-  await act(()=>{submitted=save()});await act(async()=>{request.resolve({accepted:true,operationId:'failed'});await submitted});
-  await complete('failed','error');assert.deepEqual(inputs().map(row=>row.props.value),['fixture-topic','fixture-token']);
   await act(()=>{submitted=save()});await fill(0,'changed');await fill(0,'fixture-topic');
-  await act(async()=>{request.resolve({accepted:true,operationId:'saved'});await submitted});
-  assert.deepEqual(inputs().map(row=>row.props.value),['fixture-topic','fixture-token'],'Acknowledgment is not completion');
-  await complete('saved','ready');
+  assert.deepEqual(inputs().map(row=>row.props.value),['fixture-topic','fixture-token'],'In-flight submission preserves inputs');
+  await act(async()=>{credRequest.resolve({accepted:true});await submitted});
   assert.deepEqual(inputs().map(row=>row.props.value),['fixture-topic',''],'Only the unchanged field clears');
-  await act(()=>{submitted=save()});await act(async()=>{request.resolve({accepted:true,operationId:'again'});await submitted});await complete('again','ready');
+  await act(()=>{submitted=save()});await act(async()=>{credRequest.resolve({accepted:true});await submitted});
   assert.deepEqual(inputs().map(row=>row.props.value),['','']);
+  assert.equal(actCalls.length,0,'Private ntfy credentials never travel through app action args');
+  assert.equal(credCalls.every(row=>row.path==='/api/notifications/credentials'&&row.options.method==='POST'&&row.options.body.channel==='ntfy'),true);
  }finally{await act(()=>renderer.unmount())}
 });
