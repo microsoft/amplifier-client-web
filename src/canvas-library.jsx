@@ -90,8 +90,14 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
   const pendingFocus=pendingTabFocus.current;
   if(!pendingFocus)return;
   if(focusIntent.current!==pendingFocus.intent||state.selectedSessionId!==pendingFocus.sessionId||openRef.current||!state.canvas?.open){pendingTabFocus.current=null;return}
-  if(focusDocument(pendingFocus.id))pendingTabFocus.current=null;
- },[rows.length,state.canvas?.id,state.canvas?.open,overview,state.selectedSessionId]);
+  // A newer document, or focus moved anywhere but the picker that stood in for the tab, wins.
+  if(state.canvas.id===pendingFocus.id)pendingFocus.shown=true;
+  else if(pendingFocus.shown){pendingTabFocus.current=null;return}
+  const focused=globalThis.document?.activeElement;
+  if(focused&&focused!==document.body&&focused!==trigger.current){pendingTabFocus.current=null;return}
+  // A narrow header can still widen into tabs, so only reaching the tab itself settles this.
+  if(focusDocument(pendingFocus.id)&&!compact)pendingTabFocus.current=null;
+ },[rows.length,state.canvas?.id,state.canvas?.open,overview,state.selectedSessionId,compact]);
  useLayoutEffect(()=>{
   const node=strip.current;if(!node||!state.canvas?.open||overview)return;
   const observer=new ResizeObserver(()=>reveal(state.canvas?.id));observer.observe(node);
@@ -129,8 +135,9 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
    setOpen(false);
    requestAnimationFrame(()=>{
     const latest=current.current;
-    if(focusIntent.current!==intent||latest.selectedSessionId!==sessionId||openRef.current||!latest.canvas?.open)return;
-    if(!focusDocument(row.id))pendingTabFocus.current={id:row.id,intent,sessionId};
+    // This frame can run before the picker's close has rendered; newer input is what `intent` detects.
+    if(focusIntent.current!==intent||latest.selectedSessionId!==sessionId||!latest.canvas?.open)return;
+    if(!focusDocument(row.id)||compactRef.current)pendingTabFocus.current={id:row.id,intent,sessionId,shown:latest.canvas.id===row.id};
    });
   }catch(err){setError(err.message)}finally{setPending(false)}
  }

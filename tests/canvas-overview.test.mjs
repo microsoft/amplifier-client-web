@@ -79,6 +79,7 @@ async function controlledTabs(Component,run,{compact=false}={}){
  const keys=['window','document','requestAnimationFrame','ResizeObserver','IS_REACT_ACT_ENVIRONMENT'];
  const previous=Object.fromEntries(keys.map(key=>[key,globalThis[key]]));
  const listeners=new Map(),stripListeners=new Map(),frames=[],calls=[],events=[];
+ let narrow=compact;
  const emit=(type,event={composedPath:()=>[]})=>{for(const fn of [...(listeners.get(type)||[])])fn(event)};
  let focused=null,root,pending,model={...state,canvas:{open:true,id:'a',selectedVersion:2},canvasArtifacts:['a','b'].map(id=>({id,title:'Document '+id,kind:'markdown',tabOpen:true,sessionId:'chat-a',workspaceId:'workspace-a'}))};
  const nodes=new Map();
@@ -97,7 +98,7 @@ async function controlledTabs(Component,run,{compact=false}={}){
  globalThis.requestAnimationFrame=fn=>{frames.push(fn);return frames.length};
  globalThis.ResizeObserver=class{observe(){}disconnect(){}};
  const dispatch=(action,args)=>{calls.push({action,args});return new Promise((resolve,reject)=>{pending={resolve,reject,args,action}})};
- const render=()=>React.createElement(Component,{state:model,dispatch,compact});
+ const render=()=>React.createElement(Component,{state:model,dispatch,compact:narrow});
  const findTab=id=>root.root.findAllByType('button').find(n=>id==='overview'?n.props['aria-label']==='Chat overview':n.props['data-artifact-id']===id);
  const key=async(value)=>{emit('keydown',{key:value,composedPath:()=>[]});await act(async()=>root.root.findByProps({className:'a-canvas-navigation'}).props.onKeyDown({key:value,target:focused,preventDefault(){}}))};
  const openList=async()=>{if(!dialog.open)await act(async()=>root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick())};
@@ -118,9 +119,23 @@ async function controlledTabs(Component,run,{compact=false}={}){
   }pending.resolve(receipt)
  })};
  const flush=async()=>{await act(async()=>{while(frames.length)frames.shift()()})};
+ // act() holds the close render until it exits, so this frame runs while the picker is still open.
+ // focused=null stands for the search field the browser drops with the picker.
+ const frameBeforeClose=async()=>{await act(async()=>{
+  model={...model,canvas:{...model.canvas,id:pending.args.id}};pending.resolve({accepted:true});
+  for(let turn=0;turn<5&&!frames.length;turn++)await Promise.resolve();
+  assert.ok(frames.length,'the focus frame is queued');assert.equal(dialog.open,true,'the close has not rendered');
+  focused=null;while(frames.length)frames.shift()();
+  root.update(render());
+ })};
  try{
   await act(async()=>{root=create(render(),{createNodeMock:element=>element.props.role==='dialog'?panel:element.props.type==='search'?search:element.props.className==='a-canvas-docs-anchor'?anchor:element.props.className==='a-canvas-document-tabs'?strip:element.props.className==='a-canvas-navigation'?tabs:element.props['aria-haspopup']==='dialog'?trigger:null})});
-  await run({choose,remove,openList,key,settle,flush,calls,events,dialog,node,findTab,
+  await run({choose,remove,openList,key,settle,flush,frameBeforeClose,calls,events,dialog,node,findTab,
+   // The removed picker leaves focus on the body; the mock has to say so.
+   blur(){focused=null},
+   async widen(){await act(async()=>{narrow=false;root.update(render())})},
+   async show(id){await act(async()=>{model={...model,canvas:{...model.canvas,id}};root.update(render())})},
+   async closeElsewhere(id){await act(async()=>{model={...model,canvasArtifacts:model.canvasArtifacts.map(row=>row.id===id?{...row,tabOpen:false}:row)};root.update(render())})},
    closeButton:id=>root.root.findByProps({className:'a-canvas-document-tabs'}).findByProps({'aria-label':'Close tab Document '+id}),
    async clickClose(id){emit('pointerdown',{composedPath:()=>[]});await act(async()=>{root.root.findByProps({className:'a-canvas-document-tabs'}).findByProps({'aria-label':'Close tab Document '+id}).props.onClick()})},
    get focused(){return focused},get errors(){return root.root.findAllByProps({role:'alert'}).map(n=>n.children.join(''))},newKey(){emit('keydown',{key:'a',composedPath:()=>[]})},supersede(){emit('pointerdown',{composedPath:()=>[]});trigger.focus()},
@@ -175,6 +190,27 @@ test('actual modal choose never overrides a newer input or Escape',async()=>{
  await controlledTabs(CanvasTabs,async h=>{await h.choose('b',true);h.newKey();await h.settle();await h.flush();assert.equal(h.dialog.open,false);assert.ok(!h.events.includes('focus:b'))});
  await controlledTabs(CanvasTabs,async h=>{await h.choose('b',true);await h.cancel();await h.settle();await h.flush();assert.equal(h.events.at(-1),'focus:trigger');assert.equal(h.dialog.open,false)});
  await controlledTabs(CanvasTabs,async h=>{await h.choose('b',true);await h.settle({accepted:false,error:'Unsaved input'});await h.flush();assert.equal(h.dialog.open,true);assert.ok(!h.events.includes('focus:b'))});
+});
+test('a focus frame that beats the picker close still reaches the chosen tab',()=>controlledTabs(CanvasTabs,async h=>{
+ await h.openList();await h.flush();await h.choose('b',true);await h.frameBeforeClose();
+ assert.equal(h.dialog.open,false);assert.equal(h.focused,h.node('b'));
+}));
+const chooseThenWiden=(between,check)=>controlledTabs(CanvasTabs,async h=>{
+ await h.openList();await h.flush();await h.choose('b',true);h.blur();await h.settle();await h.flush();
+ assert.equal(h.focused,h.trigger,'the picker stands in while the header is narrow');
+ await between(h);await h.widen();await check(h);
+},{compact:true});
+test('a narrow header hands focus from the picker to the chosen tab once tabs appear',async()=>{
+ const reached=h=>assert.equal(h.focused,h.node('b'));
+ await chooseThenWiden(()=>{},reached);
+ await chooseThenWiden(h=>h.closeElsewhere('a'),reached); // unrelated updates keep the wait
+});
+test('the waiting tab focus yields to newer input, moved focus and a newer document',async()=>{
+ const stayed=h=>assert.ok(!h.events.includes('focus:b'),h.events.join());
+ await chooseThenWiden(h=>h.newKey(),stayed);
+ await chooseThenWiden(h=>h.supersede(),stayed);
+ await chooseThenWiden(h=>h.node('overview').focus(),stayed);
+ await chooseThenWiden(h=>h.show('a'),stayed);
 });
 const closeRetainsHome=Component=>controlledTabs(Component,async h=>{
  await h.remove('b');await h.key('Home');await h.settle();await h.flush();
