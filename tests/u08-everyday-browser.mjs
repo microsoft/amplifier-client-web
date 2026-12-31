@@ -179,8 +179,9 @@ try{
   assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save')),[]);
   await expect(page.getByRole('alert')).toContainText('entries are kept');await expect(topic).toHaveValue('u08-synthetic-private-topic');await expect(page.locator('#notify-token')).toHaveValue('u08-synthetic-private-token');
  });
- await check('U08-N-async-readback','Mismatched status cannot settle save; failure retains secrets; write-only creds clear before non-secret save',async()=>{
+ await check('U08-N-async-readback','Mismatched status cannot settle save; failure retains secrets; write-only creds clear before non-secret save; newer edits survive success',async()=>{
   await page.evaluate(()=>{window.mode='pending';window.credMode='pending'});await page.getByRole('button',{name:'Save phone connection'}).click();await expect(page.getByRole('button',{name:'Saving…'})).toBeDisabled();
+  await expect(page.locator('#notify-topic')).toBeDisabled();await expect(page.locator('#notify-token')).toBeDisabled();
   await page.evaluate(()=>window.finishCred({accepted:false,error:'Fixture credential save failed'}));await expect(page.getByRole('alert')).toContainText('entries are kept');await expect(page.locator('#notify-token')).toHaveValue('u08-synthetic-private-token');
   await page.getByRole('button',{name:'Save phone connection'}).click();await expect(page.getByRole('button',{name:'Saving…'})).toBeDisabled();
   await page.evaluate(()=>window.finishCred({accepted:true}));
@@ -190,7 +191,8 @@ try{
   await page.evaluate(()=>window.snapshot({actionStatus:{'notifications.save':{commandId:'other',phase:'ready'}}}));await expect(page.locator('#notify-desktop')).toBeDisabled();
   await page.evaluate(()=>window.settleNotification('error'));await expect(page.getByRole('alert')).toContainText('Fixture save failed');await expect(page.locator('#notify-desktop')).toBeEnabled();
   await page.getByLabel('Notification server',{exact:true}).fill('https://ntfy.retry.invalid');await page.getByRole('button',{name:'Save phone connection'}).click();await expect(page.locator('#notify-desktop')).toBeDisabled();
-  await page.evaluate(()=>window.settleNotification('ready'));await expect(page.locator('#notify-desktop')).toBeEnabled();await expect(page.locator('#notify-topic')).toHaveValue('');await expect(page.locator('#notify-token')).toHaveValue('');
+  await page.locator('#notify-topic').fill('u08-newer-topic');await page.locator('#notify-token').fill('u08-newer-token');
+  await page.evaluate(()=>window.settleNotification('ready'));await expect(page.locator('#notify-desktop')).toBeEnabled();await expect(page.locator('#notify-topic')).toHaveValue('u08-newer-topic');await expect(page.locator('#notify-token')).toHaveValue('u08-newer-token');
  });
  for(const [id,field,action,expectedPatch] of [['notify-desktop','desktop','notifications.save',{desktop:false}],['notify-needs-input','needsInput','notifications.save',{needsInput:true}],['notify-completion-badge','completionBadge','notifications.save',{completionBadge:true}],['notify-preview','preview','notifications.configure',{previewMode:'summary',preview:true}]])await check(`U08-N-toggle-${field}`,'Toggle sends only its own preference and stays pending until matching status',async()=>{
   await show('notifications');await page.evaluate(()=>window.mode='pending');await page.locator('#'+id).click();const calls=await page.evaluate(()=>window.calls);assert.equal(calls[0].name,action);assert.deepEqual(calls[0].args,{patch:expectedPatch});await expect(page.locator('#'+id)).toBeDisabled();await page.evaluate(a=>window.settleNotification('error',{},a),action);await expect(page.locator('#'+id)).toBeEnabled();
