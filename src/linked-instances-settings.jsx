@@ -3,7 +3,7 @@ import {ClipboardPaste,Copy} from 'lucide-react';
 import {hostNow} from './api.js';
 import {writeClipboardText} from './clipboard-copy.js';
 import {LinkQrReader} from './link-qr.jsx';
-import {LINK_INVITATION_MAX,linkInvitation,linkedInstancesRequest} from './linked-instances-api.js';
+import {LINK_INVITATION_MAX,linkInvitation,linkedInstancesRequest,remoteInstallRequest} from './linked-instances-api.js';
 import './linked-instances.css';
 
 // These outcomes attest to the exact enrollment, including on retry. A
@@ -104,6 +104,331 @@ function Join({onJoin,disabled}){
  </div>;
 }
 
+// Set up another Linux computer (#2393). The host does all SSH work; this view
+// reviews it and sends the plan's own apply arguments once, after a click.
+const REMOTE_POLL_MS=2000;
+const LINGER_COMMAND='sudo loginctl enable-linger ';
+const inProgress=operation=>operation?.phase==='queued'||operation?.phase==='running';
+const sourceNames={tailscale:'Tailscale',ssh_config:'SSH config',both:'Tailscale and SSH config'};
+const modeNames={install_and_link:'Install and link',link_only:'Link existing Amplifier'};
+const sshIdentity='Setup uses the SSH or Tailscale SSH sign-in already set up on the computer that runs Amplifier. It never asks for a password or private key.';
+function remoteError(error){
+ if(error.status===404&&/^Unknown action/.test(error.message))return 'This Amplifier cannot set up other computers yet. Update Amplifier, then try again.';
+ return error.accepted===false&&error.message?error.message:'Amplifier could not complete that request. Check the connection and try again.';
+}
+
+function useRemoteSetup(active,onFinished){
+ const [open,setOpen]=useState(false),[found,setFound]=useState(null),[scanning,setScanning]=useState(false),
+  [form,setForm]=useState({target:'',user:'',port:''}),[report,setReport]=useState(null),[trusted,setTrusted]=useState(false),
+  [address,setAddress]=useState(''),[channel,setChannel]=useState('stable'),[plan,setPlan]=useState(null),
+  [operation,setOperation]=useState(null),[busy,setBusy]=useState(''),[notice,setNotice]=useState(null),
+  [stalled,setStalled]=useState(''),[unconfirmed,setUnconfirmed]=useState(null);
+ // One check, plan or apply at a time. The ref refuses a second click before React renders.
+ const step=useRef(null),reads=useRef(new Set()),trigger=useRef(null),sent=useRef('');
+ useEffect(()=>()=>{step.current?.abort();step.current=null;for(const read of reads.current)read.abort();reads.current.clear()},[]);
+ async function run(label,work){
+  if(step.current)return;
+  const controller=new AbortController();step.current=controller;
+  trigger.current=globalThis.document?.activeElement;setBusy(label);setNotice(null);
+  try{await work(controller.signal);}
+  catch(error){if(!controller.signal.aborted)setNotice(remoteError(error));}
+  finally{if(step.current===controller){step.current=null;setBusy('');}}
+ }
+ async function read(work){
+  const controller=new AbortController();reads.current.add(controller);
+  try{await work(controller.signal);}finally{reads.current.delete(controller);}
+ }
+ function discover(){
+  setScanning(true);
+  return read(async signal=>{
+   try{const result=await remoteInstallRequest('discover',{},signal);if(!signal.aborted)setFound(result);}
+   catch(error){if(!signal.aborted)setFound({error:remoteError(error)});}
+   finally{if(!signal.aborted)setScanning(false);}
+  });
+ }
+ // A setup may still be running from before Settings was closed.
+ function resume(){
+  return read(async signal=>{
+   try{
+    const {operations}=await remoteInstallRequest('status',{limit:5},signal);
+    const running=operations.find(inProgress);
+    if(running&&!signal.aborted)setOperation(current=>current||running);
+   }catch{}
+  });
+ }
+ function toggle(){
+  if(!open){
+   if(!scanning&&!found?.candidates)discover();
+   if(!operation)resume();
+  }
+  setOpen(!open);
+ }
+ function reset(){setReport(null);setPlan(null);setTrusted(false);setAddress('');setNotice(null);}
+ function edit(patch){setForm(previous=>({...previous,...patch}));reset();}
+ function connection(values){
+  return {target:values.target.trim(),...(values.user.trim()?{user:values.user.trim()}:{}),...(values.port?{port:Number(values.port)}:{})};
+ }
+ function check(values,fingerprint){
+  return run('Checking the computer\u2026 This can take a minute.',async signal=>{
+   setPlan(null);
+   const next=await remoteInstallRequest('probe',{...connection(values),...(fingerprint?{knownHostKeySha256:fingerprint}:{})},signal);
+   if(signal.aborted)return;
+   if(!fingerprint||next.hostKeyStatus==='mismatch')setTrusted(false);
+   setReport(next);
+  });
+ }
+ function choose(host){
+  if(step.current)return;
+  const next={...form,target:host};setForm(next);reset();
+  return check(next);
+ }
+ function review(){
+  return run('Making the plan\u2026',async signal=>{
+   const next=await remoteInstallRequest('plan',{...connection(form),mode:report.recommendedMode,
+    knownHostKeySha256:report.hostKeySha256,...(report.hostKeyStatus==='unknown'&&trusted?{trustNewHostKey:true}:{}),
+    ...(address.trim()?{publicOrigin:address.trim()}:{}),
+    ...(report.recommendedMode==='install_and_link'&&channel!=='stable'?{channel}:{})},signal);
+   if(!signal.aborted)setPlan(next);
+  });
+ }
+ async function find(wanted,signal){
+  let match;
+  try{
+   const {operations}=await remoteInstallRequest('status',{limit:10},signal);
+   match=operations.find(row=>row.target===wanted.target&&row.mode===wanted.mode&&row.startedAt>=wanted.since);
+  }catch{
+   if(!signal.aborted)setNotice('Amplifier could not confirm that setup started. Nothing is sent again. Check progress before you make a new plan.');
+   return;
+  }
+  if(signal.aborted)return;
+  if(match){setOperation(match);setUnconfirmed(null);}
+  else setNotice('No matching setup was found. Nothing is sent again. Check the computer before you make a new plan.');
+ }
+ function apply(){
+  // A plan's token is sent once, even from a handler that predates the reply.
+  if(!plan||step.current||sent.current===plan.apply.confirmationToken)return;
+  if(hostNow()>=plan.expiresAt){setPlan(null);setNotice('This plan expired. Review a new plan.');return;}
+  return run('Starting setup\u2026',async signal=>{
+   const reviewed=plan,since=hostNow()-5;
+   sent.current=reviewed.apply.confirmationToken;
+   try{
+    const started=await remoteInstallRequest('apply',reviewed.apply,signal);
+    if(!signal.aborted){setPlan(null);setUnconfirmed(null);setOperation(started);}
+   }catch(error){
+    if(signal.aborted)return;
+    // The host keeps a plan it refused only because that computer is busy.
+    if(error.accepted===false&&error.code==='remote_install_busy'){sent.current='';await resume();throw error;}
+    setPlan(null);
+    if(error.accepted===false&&error.code!=='remote_install_token_used')throw error;
+    const wanted={target:reviewed.target,mode:reviewed.mode,since};
+    setUnconfirmed(wanted);await find(wanted,signal);
+   }
+  });
+ }
+ const following=inProgress(operation)&&!stalled;
+ useEffect(()=>{
+  if(!active||!following)return;
+  const controller=new AbortController(),operationId=operation.operationId;
+  let timer,failures=0;
+  async function poll(){
+   try{
+    const next=await remoteInstallRequest('status',{operationId},controller.signal);
+    if(controller.signal.aborted)return;
+    failures=0;setOperation(next);
+    if(inProgress(next))timer=setTimeout(poll,REMOTE_POLL_MS);
+   }catch(error){
+    if(controller.signal.aborted)return;
+    if(error.code==='remote_install_not_found')setStalled('lost');
+    else if(++failures<5)timer=setTimeout(poll,REMOTE_POLL_MS*failures);
+    else setStalled('unreachable');
+   }
+  }
+  timer=setTimeout(poll,REMOTE_POLL_MS);
+  return()=>{controller.abort();clearTimeout(timer)};
+ },[active,following,operation?.operationId]);
+ const finished=operation&&!inProgress(operation)?operation.operationId:'';
+ useEffect(()=>{if(finished)onFinished(operation)},[finished]);
+ function done(){setOperation(null);setStalled('');setUnconfirmed(null);setForm({target:'',user:'',port:''});reset();discover();}
+ return {open,toggle,found,scanning,discover,form,edit,check,choose,report,trusted,setTrusted,address,setAddress,
+  channel,setChannel,review,plan,setPlan,apply,operation,done,busy,notice,stalled,retry:()=>setStalled(''),
+  checkProgress:unconfirmed&&(()=>run('Checking progress\u2026',signal=>find(unconfirmed,signal))),trigger};
+}
+
+// Moves focus to a new result unless the person has since moved somewhere else.
+function ResultHeading({stamp,trigger,children}){
+ const heading=useRef(null);
+ useEffect(()=>{
+  const focused=globalThis.document?.activeElement;
+  if(!focused||focused===document.body||focused===trigger.current)heading.current?.focus();
+ },[stamp]);
+ return <h4 ref={heading} tabIndex={-1}>{children}</h4>;
+}
+
+function HostNote({text}){
+ const at=text.indexOf(LINGER_COMMAND);
+ return <p>{at<0?text:<>{text.slice(0,at)}<code>{text.slice(at)}</code></>}</p>;
+}
+
+function Discovery({setup}){
+ const {found,scanning}=setup;
+ return <div className="a-remote-found">
+  {scanning&&<p role="status">Looking for computers{'\u2026'}</p>}
+  {found?.error&&<p role="alert" className="a-danger">{found.error}</p>}
+  {found?.candidates&&<>
+   {found.candidates.length===0?<p>No computers were found. Enter one below.</p>:<ul aria-label="Computers found">
+    {found.candidates.map(row=>{
+     const name=row.displayName||row.host;
+     const details=[row.host!==name&&row.host,sourceNames[row.source],row.os,row.online===false&&'offline'].filter(Boolean).join(' \u00b7 ');
+     return <li key={row.source+' '+row.host}>{row.alreadyLinked
+      ?<div className="a-remote-linked"><strong>{name}</strong><span className="a-remote-badge">Already linked</span><span className="a-caption">{details}</span></div>
+      :<button type="button" className="a-soft a-remote-host" disabled={!!setup.busy} aria-pressed={setup.form.target===row.host} onClick={()=>setup.choose(row.host)}>
+       <strong>{name}</strong><span className="a-caption">{details}</span>
+      </button>}</li>;
+    })}
+   </ul>}
+   {found.tailscaleAvailable===false&&<p className="a-caption">Tailscale devices could not be listed. Tailscale is not available on the computer that runs Amplifier.</p>}
+   {found.sshConfigRead===false&&<p className="a-caption">No SSH config was read.</p>}
+   {found.sshConfigIncludesSkipped&&<p className="a-caption">Files that your SSH config includes were not read.</p>}
+   {found.linkedInstancesAvailable===false&&<p className="a-caption">Already linked computers could not be marked.</p>}
+   {found.truncated&&<p className="a-caption">The list is shortened. Enter a missing computer below.</p>}
+  </>}
+  <button type="button" className="a-link" disabled={scanning} onClick={setup.discover}>Scan again</button>
+ </div>;
+}
+
+function ProbeResult({setup}){
+ const {report,trusted,busy}=setup;
+ const mismatch=report.hostKeyStatus==='mismatch',unknown=report.hostKeyStatus==='unknown';
+ const confirmKey=unknown&&!report.probed&&!!report.hostKeySha256&&!report.errorCode;
+ const platform=report.platform,install=report.recommendedMode==='install_and_link';
+ const ready=report.probed&&platform?.supported&&report.recommendedMode&&!(install&&!report.systemdUser)&&
+  (report.hostKeyStatus==='trusted'||unknown&&trusted);
+ const suggested=report.linking?.suggestedOrigin;
+ return <div className="a-remote-card">
+  <ResultHeading stamp={report} trigger={setup.trigger}>{mismatch?'Refused: the host key does not match':'Check results for '+report.target}</ResultHeading>
+  {report.hostKeySha256&&<p>Host key ({mismatch?'mismatch':unknown?'not yet known':'trusted'}): <code>{report.hostKeySha256}</code></p>}
+  {platform&&<p>System: {platform.os}{platform.arch?' \u00b7 '+platform.arch:''}</p>}
+  {platform&&!platform.supported&&<p role="alert" className="a-danger">Not supported yet. {platform.reason}</p>}
+  {report.probed&&platform?.supported&&<>
+   <p><strong>{report.existingInstall
+    ?`Amplifier is already installed${report.installation?.version?' (version '+report.installation.version+')':''}.`
+    :'Amplifier is not installed. It can be installed and linked.'}</strong></p>
+   {install&&<p>Keeps running after sign-out (systemd linger): {report.linger===true?'on':report.linger===false?'off':'unknown'}</p>}
+   {install&&!report.systemdUser&&<p className="a-danger">systemd user services are not available, so setup cannot continue.</p>}
+  </>}
+  {confirmKey?<>
+   <p>Compare this fingerprint with the one on that computer. Nothing has been sent yet.</p>
+   <label className="a-remote-trust"><input type="checkbox" checked={trusted} disabled={!!busy} onChange={event=>setup.setTrusted(event.target.checked)}/>I compared the fingerprint and I trust this computer</label>
+   <button type="button" className="a-primary" disabled={!trusted||!!busy} onClick={()=>setup.check(setup.form,report.hostKeySha256)}>Continue with this key</button>
+  </>:report.notes.map((note,index)=><HostNote key={index} text={note}/>)}
+  {ready&&!setup.plan&&<form className="a-remote-form" onSubmit={event=>{event.preventDefault();setup.review()}}>
+   <details open={!suggested||undefined}><summary>Options</summary>
+    <label>Address this computer uses to reach it
+     <input type="url" value={setup.address} required={!suggested} maxLength={300} disabled={!!busy} placeholder={suggested||'https://computer.example.ts.net:8941'} autoCapitalize="off" spellCheck={false} onChange={event=>setup.setAddress(event.target.value)}/>
+    </label>
+    {install&&<label>Release channel
+     <select value={setup.channel} disabled={!!busy} onChange={event=>setup.setChannel(event.target.value)}>
+      <option value="stable">Stable</option><option value="preview">Preview</option><option value="experimental">Experimental</option>
+     </select>
+    </label>}
+   </details>
+   <button type="submit" className="a-primary" disabled={!!busy||!suggested&&!setup.address.trim()}>Review plan</button>
+  </form>}
+ </div>;
+}
+
+function PlanReview({setup}){
+ const {plan,busy}=setup;
+ const [now,setNow]=useState(hostNow);
+ const expired=now>=plan.expiresAt,install=plan.mode==='install_and_link';
+ useEffect(()=>{
+  if(expired)return;
+  const timer=setTimeout(()=>setNow(hostNow()),Math.min(1000,Math.max(50,(plan.expiresAt-now)*1000)));
+  return()=>clearTimeout(timer);
+ },[now,expired,plan.expiresAt]);
+ return <div className="a-remote-card">
+  <ResultHeading stamp={plan} trigger={setup.trigger}>Review before you continue</ResultHeading>
+  <p>{plan.summary}</p>
+  <ol>{plan.steps.map(step=><li key={step}>{step}</li>)}</ol>
+  <dl>
+   <dt>Computer</dt><dd>{(plan.user?plan.user+'@':'')+plan.target+(plan.port?' (port '+plan.port+')':'')}</dd>
+   <dt>Action</dt><dd>{modeNames[plan.mode]}</dd>
+   {install&&plan.recipe&&<><dt>Release</dt><dd>{plan.recipe.version} ({plan.recipe.channel})</dd><dt>Release SHA-256</dt><dd><code>{plan.recipe.sha256}</code></dd></>}
+   <dt>Host key</dt><dd><code>{plan.security.hostKeySha256}</code>{plan.security.newHostKey&&<strong className="a-remote-new-key">New host key. You chose to trust it now.</strong>}</dd>
+   <dt>Address</dt><dd>{plan.publicOrigin}</dd>
+   <dt>Confirm before</dt><dd>{new Date(plan.expiresAt*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</dd>
+  </dl>
+  {install&&<p>If setup fails, only the unfinished new installation is removed.</p>}
+  {plan.scope&&<p className="a-caption">{plan.scope}</p>}
+  <p className="a-caption">{sshIdentity}</p>
+  {expired&&<p role="alert">This plan expired. Review a new plan.</p>}
+  <div className="a-link-actions">
+   <button type="button" className="a-primary" disabled={!!busy||expired} onClick={setup.apply}>{install?'Confirm install and link':'Confirm link'}</button>
+   <button type="button" className="a-soft" disabled={!!busy} onClick={()=>setup.setPlan(null)}>{expired?'Review again':'Cancel'}</button>
+  </div>
+ </div>;
+}
+
+function Progress({setup,links,onDone}){
+ const {operation,stalled}=setup;
+ const {phase,target,rollbackResult}=operation;
+ const linked=links?.find(link=>link.instanceId===operation.linkedInstanceId&&!link.revoked);
+ const headline=phase==='ready'?'Linked '+target:phase==='rolled_back'?`Setup of ${target} failed and was rolled back`:
+  phase==='failed'?`Setup of ${target} did not finish`:phase==='queued'?'Waiting to set up '+target:'Setting up '+target;
+ return <div className="a-remote-card">
+  <div className="a-remote-progress" role="status" aria-live="polite">
+   <ResultHeading stamp={operation.operationId} trigger={setup.trigger}>{headline}</ResultHeading>
+   <p>{modeNames[operation.mode]}</p>
+   {/* The host words each step; a queued operation has no message yet. */}
+   {operation.message?<HostNote text={operation.message}/>:inProgress(operation)&&<p>Waiting to start.</p>}
+   {rollbackResult&&<p>Cleanup: {rollbackResult==='unknown'?'unknown. Check that computer before you try again.':rollbackResult}</p>}
+   {phase==='ready'&&<p>{linked?`It is in your links as ${linkName(linked)}.`:'Use Refresh links to see it in your links.'}</p>}
+   {stalled==='lost'&&<p>Amplifier restarted and no longer has this progress. Check that computer before you try again.</p>}
+   {stalled==='unreachable'&&<p>Progress could not be read. Setup may still be running.</p>}
+  </div>
+  <div className="a-link-actions">
+   {stalled==='unreachable'&&<button type="button" className="a-soft" onClick={setup.retry}>Check progress</button>}
+   {(!inProgress(operation)||stalled)&&<button type="button" className="a-soft" onClick={onDone}>Done</button>}
+  </div>
+ </div>;
+}
+
+function RemoteSetup({setup,links}){
+ const toggle=useRef(null);
+ const {form,busy,operation}=setup;
+ const port=Number(form.port),portValid=!form.port||/^\d+$/.test(form.port)&&port>=1&&port<=65535;
+ return <div className="a-remote-setup">
+  <button ref={toggle} type="button" className="a-soft" aria-expanded={setup.open} onClick={setup.toggle}>Set up another Linux computer (SSH)</button>
+  {setup.open&&<div className="a-remote-panel">
+   <p>Install Amplifier on a Linux computer and link it, or link the Amplifier already there.</p>
+   <p className="a-caption">{sshIdentity}</p>
+   <p role="status">{busy}</p>
+   {setup.notice&&<p role="alert" className="a-danger">{setup.notice}</p>}
+   {operation?<Progress setup={setup} links={links} onDone={()=>{toggle.current?.focus();setup.done()}}/>:<>
+    {setup.checkProgress&&<button type="button" className="a-soft" disabled={!!busy} onClick={setup.checkProgress}>Check unconfirmed setup</button>}
+    <Discovery setup={setup}/>
+    <form className="a-remote-form" aria-label="Choose a computer" onSubmit={event=>{event.preventDefault();if(form.target.trim()&&portValid)setup.check(form)}}>
+     <label>Computer name, SSH alias or IP address
+      <input value={form.target} maxLength={253} disabled={!!busy} autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={event=>setup.edit({target:event.target.value})}/>
+     </label>
+     <div className="a-remote-fields">
+      <label>Account (optional)
+       <input value={form.user} maxLength={32} disabled={!!busy} autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={event=>setup.edit({user:event.target.value})}/>
+      </label>
+      <label>Port (optional)
+       <input value={form.port} inputMode="numeric" maxLength={5} disabled={!!busy} aria-invalid={!portValid} autoComplete="off" onChange={event=>setup.edit({port:event.target.value})}/>
+      </label>
+     </div>
+     {!portValid&&<p role="alert" className="a-danger">The port must be a number from 1 to 65535.</p>}
+     <button type="submit" className="a-soft" disabled={!!busy||!form.target.trim()||!portValid}>Check computer</button>
+    </form>
+    {setup.report&&<ProbeResult setup={setup}/>}
+    {setup.plan&&<PlanReview setup={setup}/>}
+   </>}
+  </div>}
+ </div>;
+}
+
 export function LinkedInstancesSettings({active=true}){
  const [list,setList]=useState(null),[notSupported,setNotSupported]=useState(false),[busy,setBusy]=useState(''),
   [mode,setMode]=useState(null),[result,setResult]=useState(null),[origin,setOrigin]=useState(''),[offer,setOffer]=useState(null),
@@ -130,11 +455,15 @@ export function LinkedInstancesSettings({active=true}){
   const received=await linkedInstancesRequest('list',{},signal);
   if(!signal.aborted){setList(received);setNotSupported(false);}
  }
+ const remote=useRemoteSetup(active,async operation=>{
+  setChecks(previous=>{const next={...previous};delete next[operation.linkedInstanceId];return next});
+  try{await refresh(new AbortController().signal);}catch{}
+ });
  function load(){return run('Loading linked instances…',async signal=>{
   try{await refresh(signal);}
   catch(error){
    if(signal.aborted)return;
-    if(error.status===404||error.status===405||error.code==='link_unsupported'){setNotSupported(true);setList(null);return;}
+    if(error.status===404||error.status===405||error.code==='link_unsupported'){setNotSupported(error.code==='link_unsupported'?'off':true);setList(null);return;}
    throw Object.assign(error,{displayText:error.status===401||error.status===403?'Sign in as the owner of this Amplifier to manage linking.':'Could not load linked instances. Try Refresh links.'});
   }
  });}
@@ -271,5 +600,7 @@ export function LinkedInstancesSettings({active=true}){
    {mode==='join'&&<Join disabled={!!busy||pending} onJoin={code=>change('join',{code})}/>}
   </>}
   {!list&&<button type="button" className="a-soft" disabled={!!busy} onClick={load}>Refresh links</button>}
+  {list&&<RemoteSetup setup={remote} links={list.links}/>}
+  {notSupported==='off'&&<p className="a-caption">To set up another computer, first turn on linked instances on this one (linked_instances, an HTTPS address and local TLS), then restart Amplifier.</p>}
  </section>;
 }

@@ -36,3 +36,36 @@ export async function linkedInstancesRequest(route,body={},signal){
  }
  return result;
 }
+
+// Set up another Linux computer (#2393). Action names, arguments and result
+// fields are the host's remoteInstall.* contract. SSH runs on the host with its
+// own identity; no key or password passes through this client.
+const operationPhases=new Set(['queued','running','ready','failed','rolled_back']);
+const installMode=value=>value==='install_and_link'||value==='link_only';
+const text=value=>typeof value==='string'&&value.length>0;
+const operationRecord=value=>value&&text(value.operationId)&&operationPhases.has(value.phase);
+const validInstall={
+ discover:value=>Array.isArray(value.candidates)&&value.candidates.every(row=>row&&text(row.host)&&typeof row.alreadyLinked==='boolean'),
+ probe:value=>text(value.target)&&['trusted','unknown','mismatch'].includes(value.hostKeyStatus)&&
+  typeof value.probed==='boolean'&&Array.isArray(value.notes),
+ // The reviewed plan and the exact arguments it asks to apply must agree.
+ plan:value=>installMode(value.mode)&&text(value.publicOrigin)&&text(value.security?.hostKeySha256)&&
+  Number.isFinite(value.expiresAt)&&Array.isArray(value.steps)&&text(value.apply?.confirmationToken)&&
+  value.apply.target===value.target&&value.apply.mode===value.mode&&value.apply.publicOrigin===value.publicOrigin&&
+  value.apply.hostKeySha256===value.security.hostKeySha256,
+ apply:operationRecord,
+ status:(value,args)=>args.operationId?operationRecord(value)&&value.operationId===args.operationId:
+  Array.isArray(value.operations)&&value.operations.every(operationRecord),
+};
+
+export async function remoteInstallRequest(name,args={},signal){
+ if(!Object.hasOwn(validInstall,name))throw new TypeError('Unknown remote setup operation.');
+ const receipt=await request('/api/actions',{
+  method:'POST',body:{action:'remoteInstall.'+name,args,id:crypto.randomUUID()},signal,cache:'no-store',redirect:'error',
+ });
+ const result=receipt?.result;
+ if(receipt?.accepted!==true||!result||typeof result!=='object'||!validInstall[name](result,args)){
+  throw Object.assign(Error('Remote setup response was not confirmed.'),{unconfirmed:true});
+ }
+ return result;
+}
