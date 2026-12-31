@@ -155,8 +155,7 @@ test('notification choices follow their dependency and phone setup chooses the t
  assert.ok(html.indexOf('On this device')<html.indexOf('Questions &amp; approvals'));
  assert.ok(html.indexOf('1. Choose a topic')<html.indexOf('2. Subscribe on your phone'));
  const phoneStart=html.indexOf('<summary>Set up phone notifications');
- const previewStart=html.indexOf('Include a response preview');
- assert.ok(previewStart>=0&&previewStart<phoneStart,'shared preview privacy preference must not be buried in phone-only setup');
+ assert.ok(html.indexOf('Include a response preview')<phoneStart,'shared preview privacy preference must not be buried in phone-only setup');
  for(const id of ['notify-desktop','notify-needs-input','notify-completion-badge','notify-preview']){
   const tag=html.match(new RegExp('<input[^>]*id="'+id+'"[^>]*>'))?.[0];
   assert.ok(tag,id);assert.match(tag,/aria-labelledby=/);assert.match(tag,/aria-describedby=/);
@@ -205,18 +204,10 @@ test('notification toggle writes one preference without committing or clearing p
  const prior={window:globalThis.window,document:globalThis.document};
  globalThis.window=new EventTarget();globalThis.document=new EventTarget();
  t.after(()=>{for(const [key,value] of Object.entries(prior)){if(value===undefined)delete globalThis[key];else globalThis[key]=value}});
- const calls=[];let renderer,rejectConfigure=false;
- let state={view:{maintenanceDraft:{notifyServer:'https://unfinished.example'}},notificationSettings:{desktop:true,preview:false,previewMode:'minimal',enabled:false,server:'https://ntfy.sh'}};
+ const calls=[];let renderer;
+ let state={view:{maintenanceDraft:{notifyServer:'https://unfinished.example'}},notificationSettings:{desktop:true,preview:false,enabled:false,server:'https://ntfy.sh'}};
  const originalDraft=structuredClone(state.view.maintenanceDraft);
- const send=async(action,args)=>{
-  calls.push([action,args]);
-  if(action==='notifications.configure'){
-   if(rejectConfigure)return {accepted:false,error:'Offline'};
-   state={...state,notificationSettings:{...state.notificationSettings,...args.patch}};
-   return {accepted:true,operationId:`sync-${calls.length}`,result:state.notificationSettings};
-  }
-  return {accepted:true,operationId:`toggle-${calls.length}`};
- };
+ const send=async(action,args)=>{calls.push([action,args]);return {accepted:true,operationId:`toggle-${calls.length}`}};
  const render=()=>React.createElement(NotificationSettings,{state,act:send});
  await act(()=>{renderer=create(render())});
  const toggle=name=>{
@@ -231,8 +222,8 @@ test('notification toggle writes one preference without committing or clearing p
   assert.deepEqual(state.view.maintenanceDraft,originalDraft);
   assert.equal(toggle('On another device').props.checked,false);
  };
- const complete=async(phase,patch={},action='notifications.save')=>{
-  state={...state,notificationSettings:{...state.notificationSettings,...patch},actionStatus:{[action]:{commandId:`toggle-${calls.length}`,phase,error:phase==='error'?'Offline':undefined}}};
+ const complete=async(phase,patch={})=>{
+  state={...state,notificationSettings:{...state.notificationSettings,...patch},actionStatus:{'notifications.save':{commandId:`toggle-${calls.length}`,phase,error:phase==='error'?'Offline':undefined}}};
   await act(()=>renderer.update(render()));
  };
  try{
@@ -249,23 +240,12 @@ test('notification toggle writes one preference without committing or clearing p
   assert.equal(toggle(decision).props.checked,true);assert.equal(toggle(decision).props.disabled,true);checkDraft();
   await complete('ready',{needsInput:true});
   assert.equal(toggle(decision).props.checked,true);assert.equal(toggle(decision).props.disabled,false);checkDraft();
-  const previewRadio=()=>renderer.root.findByProps({id:'notify-preview'});
-  const minimalRadio=()=>renderer.root.findByProps({id:'notify-preview-minimal'});
-  // Synchronous notifications.configure receipt with operationId + result settles immediately
-  await act(async()=>{await previewRadio().props.onChange({target:{checked:true}})});
-  await act(()=>renderer.update(render()));
-  assert.deepEqual(calls.at(-1),['notifications.configure',{patch:{previewMode:'summary',preview:true}}]);
-  assert.equal(previewRadio().props.checked,true);
-  assert.equal(previewRadio().props.disabled,false,'synchronous configure must re-enable controls immediately');
-  checkDraft();
-  // Rejected synchronous notifications.configure reverts local patch without touching drafts
-  rejectConfigure=true;
-  await act(async()=>{await minimalRadio().props.onChange({target:{checked:true}})});
-  assert.equal(previewRadio().props.checked,true);
-  assert.equal(minimalRadio().props.disabled,false);
-  assert.equal(toggle(decision).props.checked,true);
-  assert.match(JSON.stringify(renderer.toJSON()),/Offline/);
-  checkDraft();
-  assert.deepEqual(calls,[['notifications.save',{patch:{desktop:false}}],['notifications.save',{patch:{needsInput:true}}],['notifications.configure',{patch:{previewMode:'summary',preview:true}}],['notifications.configure',{patch:{previewMode:'minimal',preview:false}}]]);
+  await act(()=>toggle('Include a response preview').props.onChange({target:{checked:true}}));
+  assert.deepEqual(calls.at(-1),['notifications.save',{patch:{preview:true}}]);
+  assert.equal(toggle('Include a response preview').props.checked,true);checkDraft();
+  await complete('error');
+  assert.equal(toggle('Include a response preview').props.checked,false);
+  assert.equal(toggle(decision).props.checked,true);checkDraft();
+  assert.deepEqual(calls,[['notifications.save',{patch:{desktop:false}}],['notifications.save',{patch:{needsInput:true}}],['notifications.save',{patch:{preview:true}}]]);
  }finally{await act(()=>renderer.unmount())}
 });

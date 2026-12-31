@@ -16,20 +16,9 @@ import {ConfigurationDiagnostics} from './registry';
 import {AIConnectionDetail,ConnectionPreference,NewChatDefaultCard} from './ai-connection-detail';
 import {providerOptions} from './provider-options';
 import {aiServices,aiService,matchingSetupOperation,setupPending,keyFieldAutoComplete} from './ai-connections-data';
-import {request as apiRequest} from './api';
+import {readManagementResult} from './management-result';
 
-export async function readCredentialCompletion(id,{signal,read=apiRequest}={}){
- const path='/managementResults/'+id.replaceAll('~','~0').replaceAll('/','~1');
- let result;
- try{result=await read('/api/state/detail?'+new URLSearchParams({path,limit:'2'}),{signal})}
- catch(error){
-  if(error.status===400&&error.message==='Invalid request: That state path does not exist.')return null;
-  throw error;
- }
- if(result.path!==path||result.type!=='object'||result.nextOffset!==null)return null;
- const value=Object.fromEntries((result.items||[]).map(item=>[item.key,item.value]));
- return ['ready','error'].includes(value.phase)?value:null;
-}
+export const readCredentialCompletion=readManagementResult;
 
 export function AIConnections({state,session,act,navigate,onReturnToChat,readCompletion=readCredentialCompletion}){
  const layout=useContext(SettingsLayoutContext);

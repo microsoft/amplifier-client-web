@@ -22,13 +22,14 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',contents:
  window.fixtureAgent=agent;window.fixtureBranding=branding;window.fixtureApplication=application;
  function paint(){root.render(kind==='external'?<ExternalAgentSettings key={key} act={send}/>:
   kind==='branding'?<InstanceBrandingSettings key={key} state={state} act={send} navigate={page=>send('fixture.navigate',{page})}/>:
-  kind==='notifications'?<NotificationSettings key={key} state={state} act={send}/>:
+  kind==='notifications'?<NotificationSettings key={key} state={state} act={send} readResult={async id=>{window.resultReads.push(id);return window.testResult}}/>:
   <UpdateSettings key={key} state={state} act={send}/>)}
- window.show=(next,patch={})=>{kind=next;key++;window.calls=[];window.mode='refuse';window.readFailure=false;
+ window.show=(next,patch={})=>{kind=next;key++;window.calls=[];window.resultReads=[];window.testResult=null;window.mode='refuse';window.readFailure=false;
   state=next==='branding'?{instanceBranding:branding}:next==='notifications'?{view:{maintenanceDraft:{}},notificationSettings:{desktop:true,needsInput:false,completionBadge:false,preview:false,enabled:false,server:'https://ntfy.sh'}}:
   {view:{},settings:{updates:{}},attention:{items:[]},updates:{application,items:[]}};
   state={...state,...patch};paint();};
  window.snapshot=patch=>{state={...state,...patch};paint()};
+ window.settleTest=(result)=>{window.testResult=result;state={...state,actionStatus:{'notifications.test':{commandId:window.testId,phase:'ready'}}};paint()};
  window.settleNotification=(phase,patch={})=>{state={...state,...patch,actionStatus:{'notifications.save':{commandId:window.notificationId,phase,error:phase==='error'?'Fixture save failed. Your entries are kept.':undefined}}};paint()};
  async function send(name,args={},meta={}){
   const row={name,args,meta,disposition:'refused-default'};window.calls.push(row);
@@ -51,6 +52,7 @@ const bundle=await build({stdin:{resolveDir:process.cwd(),loader:'jsx',contents:
    if(window.mode==='pending'){row.disposition='pending-fixture-only';window.notificationId='u08-notification-'+window.calls.length;return {accepted:true,operationId:window.notificationId}}
    return {accepted:false,error:'Fixture save refused. Your entries are kept.'};
   }
+  if(name==='notifications.test'){row.disposition='pending-fixture-only';window.testId='u08-test-'+window.calls.length;return {accepted:true,operationId:window.testId}}
   return {accepted:false,status:403,error:'Fixture refuses effect: '+name};
  }
  window.fixtureReady=true;
@@ -194,6 +196,31 @@ try{
   await page.getByText('Server & account',{exact:true}).click();await expect(page.locator('#notify-token')).toHaveValue('');await expect(page.locator('#notify-token')).toHaveAttribute('placeholder','Leave blank to keep saved token');
   await page.locator('#notify-server').fill('https://alternate.invalid');await page.getByRole('button',{name:'Save phone connection'}).click();assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{server:'https://alternate.invalid',enabled:true}});
   await page.getByRole('checkbox',{name:/On another device/}).click();assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save').at(-1).args),{patch:{enabled:false}});
+ });
+ await check('U08-N-telegram-private-outbound','Masked Telegram entries, outbound-only note, exact save patch, cleared after matching completion',async()=>{
+  await show('notifications');await page.evaluate(()=>window.mode='pending');await page.getByRole('checkbox',{name:'Telegram',exact:true}).check();
+  await expect(page.getByText('Telegram is outbound only.',{exact:false})).toBeVisible();
+  const bot=page.locator('#notify-telegram-token'),chat=page.locator('#notify-telegram-chat');
+  for(const input of [bot,chat]){await expect(input).toHaveAttribute('type','password');await expect(input).toHaveAttribute('autocomplete','off');await expect(input).toHaveAttribute('data-private','true')}
+  await expect(page.getByRole('button',{name:'Save Telegram connection'})).toBeDisabled();
+  await bot.fill('123:u08-synthetic-bot-token');await chat.fill('-100200300');await page.getByRole('button',{name:'Save Telegram connection'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='notifications.save').map(c=>c.args)),[{patch:{telegramEnabled:true,telegramBotToken:'123:u08-synthetic-bot-token',telegramChatId:'-100200300'}}]);
+  await page.evaluate(()=>window.settleNotification('ready',{notificationSettings:{telegramEnabled:true,telegramBotTokenConfigured:true,telegramChatIdConfigured:true,server:'https://ntfy.sh'}}));
+  await expect(bot).toHaveValue('');await expect(chat).toHaveValue('');await expect(page.locator('main')).not.toContainText('u08-synthetic-bot-token');await expect(page.locator('main')).not.toContainText('-100200300');
+ });
+ await check('U08-N-quiet-hours','Quiet-hours switch and schedule send exact patches',async()=>{
+  await show('notifications');await page.evaluate(()=>window.mode='pending');await page.getByRole('checkbox',{name:'Quiet hours',exact:true}).check();
+  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{quietHoursEnabled:true}});
+  await page.evaluate(()=>window.settleNotification('ready',{notificationSettings:{quietHoursEnabled:true,quietHoursStart:'22:00',quietHoursEnd:'07:00',quietHoursTimezone:''}}));
+  await page.getByLabel('Start',{exact:true}).fill('23:15');await page.getByLabel('Time zone (optional)',{exact:true}).fill('Europe/London');await page.getByRole('button',{name:'Save quiet hours'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.calls.at(-1).args),{patch:{quietHoursStart:'23:15',quietHoursEnd:'07:00',quietHoursTimezone:'Europe/London'}});
+ });
+ await check('U08-N-test-delivery','One explicit test per click; only the matching command result is read and shown per channel',async()=>{
+  await show('notifications');await page.getByLabel('Send to',{exact:true}).selectOption('ntfy');await page.getByRole('button',{name:'Send test notification'}).click();
+  await expect(page.getByRole('button',{name:'Sending\u2026'})).toBeDisabled();assert.deepEqual(await page.evaluate(()=>window.calls.map(c=>[c.name,c.args])),[['notifications.test',{channel:'ntfy'}]]);
+  await page.evaluate(()=>window.settleTest({phase:'ready',error:null,result:{testedAt:1,quietHoursActive:true,channels:{ntfy:{status:'sent',detail:'Test notification accepted for delivery.'},telegram:{status:'skipped',detail:'Not requested.'}}}}));
+  const outcome=page.locator('[data-part="notification-test-result"]');for(const text of ['ntfy: Sent','Telegram: Not sent','Not requested.','Quiet hours are active'])await expect(outcome).toContainText(text);
+  assert.equal((await page.evaluate(()=>window.resultReads)).length,1);
  });
  // Every finite application state and source status is enumerated below, not a visit count.
  const appStates=['not_checked','update','current','check_failed','release_channel_needed','historical'];

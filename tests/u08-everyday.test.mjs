@@ -92,11 +92,10 @@ test('U08-U-notice-timeout: missing, malformed and unmatched details never mark 
 });
 test('U08-N-draft: dirty/review/discard guard keeps secrets local and refuses discard of pending identity',async()=>{
  const prior={window:globalThis.window,document:globalThis.document};globalThis.window=new EventTarget();globalThis.document=new EventTarget();
- const entries=new Map(),calls=[],credCalls=[],registry={register:(id,entry)=>entries.set(id,entry),remove:id=>entries.delete(id)};
- let root,state={view:{maintenanceDraft:{other:'kept'}},notificationSettings:{server:'https://ntfy.sh',enabled:false}},resolve,resolveCred;
+ const entries=new Map(),calls=[],registry={register:(id,entry)=>entries.set(id,entry),remove:id=>entries.delete(id)};
+ let root,state={view:{maintenanceDraft:{other:'kept'}},notificationSettings:{server:'https://ntfy.sh',enabled:false}},resolve;
  const send=async(name,args)=>{calls.push({name,args});if(name==='notifications.save')return new Promise(done=>resolve=done);if(name==='view.update'){state={...state,view:{...state.view,...args.patch}};root.update(render());return {accepted:true}}};
- const sendRequest=async(path,options)=>{credCalls.push({path,options});return new Promise(done=>resolveCred=done)};
- const render=()=>React.createElement(SettingsDraftProvider,{value:registry},React.createElement(NotificationSettings,{state,act:send,sendRequest}));
+ const render=()=>React.createElement(SettingsDraftProvider,{value:registry},React.createElement(NotificationSettings,{state,act:send}));
  try{
   await renderAct(async()=>root=create(render()));const entry=()=>entries.get('notifications');
   assert.equal(entry()?.dirty,false,'Clean notification editor must register its draft guard');
@@ -105,18 +104,13 @@ test('U08-N-draft: dirty/review/discard guard keeps secrets local and refuses di
   await renderAct(async()=>entry().discard());assert.equal(entry().dirty,false);assert.equal(root.root.findByProps({id:'notify-topic'}).props.value,'');
   await edit(root,'notify-topic','PENDING-TOPIC');await edit(root,'notify-token','PENDING-TOKEN');
   let save;await renderAct(async()=>{save=button(root,'Save phone connection').props.onClick()});
-  assert.equal(entry().discard(),false,'In-flight credential receipt must not be abandoned');assert.equal(root.root.findByProps({id:'notify-token'}).props.value,'PENDING-TOKEN');
-  assert.equal(credCalls.length,1);assert.equal(credCalls[0].path,'/api/notifications/credentials');assert.doesNotMatch(JSON.stringify(calls),/PENDING-/);
-  await renderAct(async()=>{resolveCred({accepted:false,error:'Refused'});await save});
-  await renderAct(async()=>entry().discard());assert.equal(root.root.findByProps({id:'notify-token'}).props.value,'');assert.equal(entry().dirty,false);
-  state={...state,view:{maintenanceDraft:{other:'kept',notifyServer:'https://draft.invalid',notifyEnabled:true}}};await renderAct(async()=>root.update(render()));assert.equal(entry().dirty,true);
-  await edit(root,'notify-topic','SERVER-TOPIC');
-  await renderAct(async()=>{save=button(root,'Save phone connection').props.onClick()});
-  await renderAct(async()=>{resolveCred({accepted:true})});
+  assert.equal(entry().discard(),false,'In-flight receipt must not be abandoned');assert.equal(root.root.findByProps({id:'notify-token'}).props.value,'PENDING-TOKEN');
   await renderAct(async()=>{resolve({accepted:true,operationId:'exact-notification-id'});await save});
   assert.equal(entry().discard(),false,'Accepted pending command must remain protected');
   state={...state,actionStatus:{'notifications.save':{commandId:'other-id',phase:'ready'}}};await renderAct(async()=>root.update(render()));assert.equal(entry().discard(),false);
   state={...state,actionStatus:{'notifications.save':{commandId:'exact-notification-id',phase:'error'}}};await renderAct(async()=>root.update(render()));
+  await renderAct(async()=>entry().discard());assert.equal(root.root.findByProps({id:'notify-token'}).props.value,'');assert.equal(entry().dirty,false);
+  state={...state,view:{maintenanceDraft:{other:'kept',notifyServer:'https://draft.invalid',notifyEnabled:true}}};await renderAct(async()=>root.update(render()));assert.equal(entry().dirty,true);
   await renderAct(async()=>entry().discard());assert.equal(entry().dirty,false);assert.equal(state.view.maintenanceDraft.other,'kept');assert.equal(root.root.findByProps({id:'notify-server'}).props.value,'https://ntfy.sh');
  }finally{await renderAct(async()=>root?.unmount());globalThis.window=prior.window;globalThis.document=prior.document}
 });
