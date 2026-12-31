@@ -32,7 +32,7 @@
 .a-remote-setup :is(p,h4,ul,ol,dl,dd) { margin:0; }
 .a-remote-panel > p[role=status]:empty { margin-block-end:-.7rem; }
 .a-remote-found ul { list-style:none; padding:0; display:grid; grid-template-columns:minmax(0,1fr); gap:.4rem; }
-.a-remote-setup ol { padding-inline-start:1.4rem; }
+.a-remote-setup ol,.a-remote-progress ul { padding-inline-start:1.4rem; }
 .a-remote-setup dt { font-weight:600; }
 .a-remote-setup dd { margin-block-end:.4rem; }
 .a-remote-setup code { overflow-wrap:anywhere; user-select:all; }
@@ -41,7 +41,8 @@
 .a-remote-setup label { display:grid; grid-template-columns:minmax(0,1fr); gap:.3rem; min-width:0; }
 .a-linked-instances .a-remote-setup input:not([type=checkbox]),#amp-one .a-linked-instances .a-remote-setup input:not([type=checkbox]) { box-sizing:border-box; width:100%; min-width:0; min-height:44px; font-size:16px; }
 .a-linked-instances .a-remote-setup :is(button,select,summary),#amp-one .a-linked-instances .a-remote-setup :is(button,select,summary) { min-height:44px; max-width:100%; white-space:normal; }
-.a-linked-instances .a-remote-setup summary { display:flex; align-items:center; cursor:pointer; }
+/* list-item keeps the open/closed marker; flex would remove it. */
+.a-linked-instances .a-remote-setup summary { display:list-item; box-sizing:border-box; padding-block:.7rem; cursor:pointer; }
 .a-remote-setup details[open] { display:grid; grid-template-columns:minmax(0,1fr); gap:.6rem; }
 .a-linked-instances .a-remote-setup .a-remote-host { display:grid; justify-self:stretch; justify-items:start; gap:.15rem; width:100%; text-align:start; }
 .a-remote-host[aria-pressed=true] { outline:2px solid currentColor; outline-offset:-2px; }

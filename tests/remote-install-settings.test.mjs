@@ -37,10 +37,10 @@ const probed=(extra={})=>({target:'box',user:null,port:null,resolvedHost:'box',r
 function planned(args,{newKey=false,expiresAt=Math.floor(Date.now()/1000)+600}={}){
  const install=args.mode==='install_and_link';
  const recipe=install?{channel:'recommended',version:'0.146.0',url:'https://example.test/a.whl',sha256:DIGEST}:null;
- const binding={target:args.target,mode:args.mode,hostKeySha256:SHA,publicOrigin:args.publicOrigin||ORIGIN,
+ const binding={target:args.target,...(args.user?{user:args.user}:{}),...(args.port?{port:args.port}:{}),mode:args.mode,hostKeySha256:SHA,publicOrigin:args.publicOrigin||ORIGIN,
   ...(install?{recipeVersion:recipe.version,recipeSha256:DIGEST}:{})};
  return {summary:install?'Install Amplifier 0.146.0 on box and link it at '+ORIGIN+'.':'Link the Amplifier already on box.',
-  steps:['Create a single-use link code there','Join it from this computer'],mode:args.mode,target:args.target,user:null,port:null,
+  steps:['Create a single-use link code there','Join it from this computer'],mode:args.mode,target:args.target,user:args.user??null,port:args.port??null,
   publicOrigin:binding.publicOrigin,recipe,
   security:{hostKeySha256:SHA,hostKeyStatus:newKey?'unknown':'trusted',newHostKey:newKey,recipeSha256:binding.recipeSha256||null,
    bootstrapSha256:install?DIGEST:null,rollbackEligible:install},
@@ -358,24 +358,69 @@ test('an operation lost to a host restart is stated and not polled again',async 
  assert.equal(api.of('status').length,reads);assert.equal(buttons(root,'Done').length,1);
 });
 
-test('an unconfirmed apply is never resent; the running operation is found by reading status',async t=>{
- let listed=false;
- const api=host({apply:()=>{listed=true;return {status:502,body:{}}},status:args=>ok(args.operationId?operation():{operations:listed?[operation()]:[]})});
+const unconfirmedHeading=/Setup of box is not confirmed/;
+const listReads=api=>api.of('status').filter(call=>call.args.limit===10).length;
+const operationReads=api=>api.of('status').filter(call=>call.args.operationId).length;
+
+for(const [title,match] of [['a running',{}],['a finished',{phase:'ready',message:'Linked. Install & Link only.',linkedInstanceId:'peer-box'}]]){
+ test(`an uncertain apply stays unconfirmed even when ${title} operation looks the same`,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let listed=false;
+  const api=host({apply:()=>{listed=true;return {status:502,body:{}}},status:args=>ok(args.operationId?operation():{operations:listed?[operation(match)]:[]})});
+  const root=await reviewed(t);await click(root,'Confirm install and link');
+  const unclaimed=()=>{
+   assert.match(page(root),unconfirmedHeading);
+   assert.match(page(root),/did not confirm which operation started\. Nothing is sent again/);
+   assert.match(page(root),/It might not come from your confirmation/);
+   assert.doesNotMatch(page(root),/Setting up box|Linked box|It is in your links/);
+  };
+  unclaimed();
+  assert.equal(root.root.findByProps({'aria-label':'Recent activity'}).findAllByType('li').length,1);
+  assert.equal(root.root.findByProps({'aria-label':'Recent activity'}).findAllByType('button').length,0,'records are read-only');
+  assert.equal(buttons(root,'Confirm install and link').length,0,'the used plan cannot be sent again');
+  await tick(t,60000);
+  assert.equal(operationReads(api),0,'a similar operation is not followed');
+  assert.equal(listReads(api),1);
+  await click(root,'Check status');unclaimed();assert.equal(listReads(api),2);
+  const reads=api.of('status').length;
+  await click(root,'Set up another Linux computer (SSH)');await click(root,'Set up another Linux computer (SSH)');
+  unclaimed();assert.equal(api.of('status').length,reads,'reopening does not adopt a running setup');
+  assert.equal(api.of('apply').length,1);
+  await click(root,'Dismiss');
+  assert.doesNotMatch(page(root),unconfirmedHeading);
+  assert.equal(api.of('apply').length,1);
+ });
+}
+
+test('an uncertain apply with no matching record says what is not known',async t=>{
+ let fail=false;
+ const api=host({apply:()=>({status:502,body:{}}),status:args=>fail?refuse('busy',undefined,500):
+  ok({operations:args.limit===10?[operation({target:'other'}),operation({mode:'link_only'}),operation({startedAt:1})]:[]})});
  const root=await reviewed(t);await click(root,'Confirm install and link');
+ assert.match(page(root),unconfirmedHeading);
+ assert.match(page(root),/No recent activity for this computer was found\. Setup might still have started/);
+ fail=true;await click(root,'Check status');
+ assert.match(page(root),/Recent activity could not be read/);
+ assert.match(page(root),unconfirmedHeading);
  assert.equal(api.of('apply').length,1);
- assert.deepEqual(api.of('status').at(-1).args,{limit:10});
- assert.match(page(root),/Setting up box/);
 });
 
-test('an unconfirmed apply with no operation says so and offers only a read',async t=>{
- const api=host({apply:()=>({status:502,body:{}}),status:args=>ok({operations:args.limit===10?[operation({target:'other'})]:[]})});
+test('a used plan follows only the operation id that the host names',async t=>{
+ const api=host({apply:()=>refuse('That plan was already used. It started operation '+OPERATION+'.','remote_install_token_used')});
  const root=await reviewed(t);await click(root,'Confirm install and link');
+ assert.match(page(root),/Setting up box/);
+ assert.doesNotMatch(page(root),unconfirmedHeading);
+ assert.deepEqual(api.of('status').at(-1).args,{operationId:OPERATION});
+ assert.equal(listReads(api),0);
  assert.equal(api.of('apply').length,1);
- assert.match(page(root),/No matching setup was found\. Nothing is sent again/);
- assert.equal(buttons(root,'Confirm install and link').length,0,'the used plan cannot be sent again');
- await click(root,'Check unconfirmed setup');
- assert.equal(api.of('apply').length,1);
- assert.equal(api.of('status').filter(call=>call.args.limit===10).length,2);
+});
+
+test('a used plan with no named operation stays unconfirmed',async t=>{
+ const api=host({apply:()=>refuse('That plan was already used.','remote_install_token_used'),status:args=>ok(args.limit===10?{operations:[operation()]}:{operations:[]})});
+ const root=await reviewed(t);await click(root,'Confirm install and link');
+ assert.match(page(root),unconfirmedHeading);
+ assert.doesNotMatch(page(root),/Setting up box/);
+ assert.equal(listReads(api),1);assert.equal(operationReads(api),0);
 });
 
 test('a refused apply drops the single-use plan and shows the host reason',async t=>{
@@ -408,5 +453,123 @@ test('a plan whose apply arguments differ from what is shown is not offered',asy
  host({plan:args=>{const value=planned(args);value.apply.publicOrigin='https://elsewhere.example.test:8941';return ok(value)}});
  const root=await reviewed(t);
  assert.equal(buttons(root,'Confirm install and link').length,0);
+ assert.match(page(root),/could not complete that request/);
+});
+
+function fakeDocument(t){
+ const listeners=new Set();
+ const document={visibilityState:'visible',activeElement:null,body:{},hasFocus:()=>false,
+  addEventListener:(name,listener)=>{if(name==='visibilitychange')listeners.add(listener)},
+  removeEventListener:(name,listener)=>{if(name==='visibilitychange')listeners.delete(listener)}};
+ globalThis.document=document;t.after(()=>{delete globalThis.document});
+ return {listeners,set:async state=>{document.visibilityState=state;await act(async()=>{for(const listener of listeners)listener()});await settle()}};
+}
+
+test('automatic checks end at a finite budget and continue only as status reads',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const view=fakeDocument(t),api=host();
+ const root=await reviewed(t);await click(root,'Confirm install and link');
+ const resume='Still running \u2014 Check status';
+ for(let i=0;i<100;i++)await tick(t);
+ await view.set('hidden');await view.set('visible');
+ for(let i=0;i<79;i++)await tick(t);
+ assert.equal(operationReads(api),179);
+ assert.equal(buttons(root,resume).length,0);
+ for(let i=0;i<10;i++)await tick(t);
+ assert.equal(operationReads(api),180,'hiding the page does not reset the budget');
+ assert.match(page(root),/Automatic checks are paused/);
+ await view.set('hidden');await view.set('visible');await tick(t,60000);
+ assert.equal(operationReads(api),180);
+ await click(root,resume);await tick(t);
+ assert.equal(operationReads(api),181);
+ assert.equal(buttons(root,resume).length,0);
+ assert.equal(api.of('apply').length,1);assert.equal(api.of('plan').length,1);
+});
+
+test('checks pause while the page is hidden or the section is collapsed',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const view=fakeDocument(t),api=host();
+ let root;
+ await act(async()=>{root=create(React.createElement(LinkedInstancesSettings,{active:true}))});await settle();
+ await click(root,'Set up another Linux computer (SSH)');await choose(root,'Box');await submit(root,'Review plan');
+ await click(root,'Confirm install and link');await tick(t);
+ assert.equal(operationReads(api),1);
+ await view.set('hidden');await tick(t,60000);
+ assert.equal(operationReads(api),1,'a hidden document does not poll');
+ await view.set('visible');await tick(t);
+ assert.equal(operationReads(api),2);
+ await click(root,'Set up another Linux computer (SSH)');await tick(t,60000);
+ assert.equal(operationReads(api),2,'a collapsed section does not poll');
+ await click(root,'Set up another Linux computer (SSH)');await tick(t);
+ assert.equal(operationReads(api),3);
+ assert.equal(api.of('apply').length,1);
+ assert.ok(view.listeners.size>0);
+ await act(async()=>root.unmount());
+ assert.equal(view.listeners.size,0,'the visibility listener is removed');
+ await tick(t,60000);
+ assert.equal(operationReads(api),3);
+});
+
+test('a discovered computer is not checked with an invalid port',async t=>{
+ const api=host(),root=await opened(t);
+ for(const port of ['70000','0','22x']){
+  await type(root,'Port (optional)',port);await choose(root,'Box');
+  assert.equal(api.of('probe').length,0,port);
+  assert.match(page(root),/from 1 to 65535/);
+ }
+ await type(root,'Port (optional)','2222');await choose(root,'Box');
+ assert.deepEqual(api.of('probe').map(call=>call.args),[{target:'box',port:2222}]);
+});
+
+async function reviewedManually(t){
+ const root=await opened(t);
+ await type(root,'Computer name, SSH alias or IP address','box');
+ await type(root,'Account (optional)','dev');await type(root,'Port (optional)','2222');
+ await submit(root,'Check computer');await submit(root,'Review plan');
+ return root;
+}
+
+test('a plan with an account and port applies exactly what is shown',async t=>{
+ const api=host(),root=await reviewedManually(t);
+ assert.match(page(root),/dev@box \(port 2222\)/);
+ await click(root,'Confirm install and link');
+ assert.deepEqual(api.of('apply')[0].args,{confirmationToken:TOKEN,target:'box',user:'dev',port:2222,mode:'install_and_link',
+  hostKeySha256:SHA,publicOrigin:ORIGIN,recipeVersion:'0.146.0',recipeSha256:DIGEST});
+});
+
+for(const [difference,change] of [
+ ['another target',plan=>{plan.apply.target='other'}],
+ ['another account',plan=>{plan.apply.user='root'}],
+ ['a missing account',plan=>{delete plan.apply.user}],
+ ['an account that is not shown',plan=>{plan.user=null}],
+ ['another port',plan=>{plan.apply.port=22}],
+ ['a missing port',plan=>{delete plan.apply.port}],
+ ['a port that is not shown',plan=>{plan.port=null}],
+ ['another mode',plan=>{plan.apply.mode='link_only'}],
+ ['another host key',plan=>{plan.apply.hostKeySha256='SHA256:'+'B'.repeat(43)}],
+ ['another release version',plan=>{plan.apply.recipeVersion='0.147.0'}],
+ ['another release digest',plan=>{plan.apply.recipeSha256='ab'.repeat(32)}],
+ ['no release digest',plan=>{delete plan.apply.recipeSha256}],
+ ['no shown release',plan=>{plan.recipe=null}],
+ ['an unshown trust flag',plan=>{plan.apply.trustNewHostKey=true}],
+ ['an unshown expected key',plan=>{plan.apply.knownHostKeySha256=SHA}],
+ ['a host key other than the checked one',plan=>{plan.security.hostKeySha256=plan.apply.hostKeySha256='SHA256:'+'B'.repeat(43)}],
+ ['a new host key that was not trusted',plan=>{plan.security.newHostKey=true}],
+]){
+ test(`a plan whose apply arguments have ${difference} is not offered`,async t=>{
+  const api=host({plan:args=>{const value=planned(args);change(value);return ok(value)}});
+  const root=await reviewedManually(t);
+  assert.equal(api.of('plan').length,1);
+  assert.equal(buttons(root,'Confirm install and link').length,0);
+  assert.equal(buttons(root,'Confirm link').length,0);
+  assert.match(page(root),/could not complete that request/);
+ });
+}
+
+test('a link plan must not carry a release',async t=>{
+ host({probe:()=>ok(probed({recommendedMode:'link_only',existingInstall:true})),
+  plan:args=>{const value=planned(args);value.apply.recipeVersion='0.146.0';return ok(value)}});
+ const root=await opened(t);await choose(root,'Box');await submit(root,'Review plan');
+ assert.equal(buttons(root,'Confirm link').length,0);
  assert.match(page(root),/could not complete that request/);
 });
