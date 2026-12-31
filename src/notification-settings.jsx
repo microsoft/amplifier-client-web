@@ -219,6 +219,21 @@ export function normalizeNotificationState(raw) {
         ? 'summary'
         : 'minimal';
 
+  const hasRawChatId =
+    typeof rawTg.chatId === 'string'
+      ? rawTg.chatId.trim() !== ''
+      : Boolean(rawTg.chatId);
+  const chatIdConfigured =
+    typeof rawTg.chatIdConfigured === 'boolean'
+      ? rawTg.chatIdConfigured || Boolean(rawTg.paired || hasRawChatId)
+      : Boolean(rawTg.paired || hasRawChatId || notify.telegramChatIdConfigured);
+  const allowFromCount =
+    Number.isInteger(rawTwoWay.allowFromCount) && rawTwoWay.allowFromCount >= 0
+      ? rawTwoWay.allowFromCount
+      : Array.isArray(rawTwoWay.allowFrom)
+        ? rawTwoWay.allowFrom.length
+        : 0;
+
   return {
     desktop: notify.desktop !== false,
     needsInput: notify.needsInput === true,
@@ -237,7 +252,7 @@ export function normalizeNotificationState(raw) {
       enabled: rawTg.enabled === true,
       botTokenConfigured: rawTg.botTokenConfigured === true,
       botUsername: cleanBotUsername(rawTg.botUsername || ''),
-      chatId: rawTg.chatId != null ? String(rawTg.chatId) : '',
+      chatIdConfigured,
       ownerLabel: typeof rawTg.ownerLabel === 'string' ? rawTg.ownerLabel : '',
       silent: rawTg.silent === true,
       lastDelivery: normalizeLastDelivery(rawTg),
@@ -249,6 +264,7 @@ export function normalizeNotificationState(raw) {
       twoWay: {
         enabled: rawTwoWay.enabled === true,
         dmPolicy: rawTwoWay.dmPolicy === 'pairing' ? 'pairing' : 'allowlist',
+        allowFromCount,
         pendingPairings: Array.isArray(rawTwoWay.pendingPairings)
           ? rawTwoWay.pendingPairings
           : [],
@@ -273,7 +289,7 @@ function telegramStatusPill(tg) {
   if (tg.lastDelivery?.status === 'error') {
     return { label: 'Delivery needs attention', tone: 'error' };
   }
-  if (tg.botTokenConfigured && tg.chatId) {
+  if (tg.botTokenConfigured && tg.chatIdConfigured) {
     return {
       label: tg.botUsername ? `Connected \u00b7 @${tg.botUsername}` : 'Connected',
       tone: 'ok',
@@ -382,7 +398,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       if (!Object.keys(local).length) return local;
       let changed = false;
       const next = { ...local };
-      for (const key of ['botTokenConfigured', 'botUsername', 'chatId', 'ownerLabel', 'enabled']) {
+      for (const key of ['botTokenConfigured', 'botUsername', 'chatIdConfigured', 'ownerLabel', 'enabled']) {
         if (
           Object.prototype.hasOwnProperty.call(next, key) &&
           (curr[key] === next[key] || curr[key] !== prev[key])
@@ -393,7 +409,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       }
       if (
         Object.prototype.hasOwnProperty.call(next, 'ownerLabel') &&
-        curr.chatId !== prev.chatId
+        curr.chatIdConfigured !== prev.chatIdConfigured
       ) {
         delete next.ownerLabel;
         changed = true;
@@ -412,7 +428,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   }, [
     normalized.telegram.botTokenConfigured,
     normalized.telegram.botUsername,
-    normalized.telegram.chatId,
+    normalized.telegram.chatIdConfigured,
     normalized.telegram.ownerLabel,
     normalized.telegram.enabled,
     normalized.telegram.lastDelivery?.status,
@@ -483,7 +499,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
   };
 
   const tgShowBody =
-    tgExpanded || tg.enabled || tg.botTokenConfigured || !!tg.chatId || !!pairSession || !!tgToken;
+    tgExpanded || tg.enabled || tg.botTokenConfigured || tg.chatIdConfigured || !!pairSession || !!tgToken;
   const tgPill = telegramStatusPill(tg);
   const tgShowTokenInput = !tg.botTokenConfigured || replacingTgToken;
 
@@ -660,16 +676,19 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       }
       return changed ? next : prev;
     });
+    const optimisticTelegram = {
+      ...patch,
+      ...(patch.triggers ? { triggers: { ...tg.triggers, ...patch.triggers } } : {}),
+      ...(patch.twoWay ? { twoWay: { ...tg.twoWay, ...patch.twoWay } } : {}),
+    };
+    if (Object.prototype.hasOwnProperty.call(optimisticTelegram, 'chatId')) {
+      optimisticTelegram.chatIdConfigured = Boolean(optimisticTelegram.chatId);
+      delete optimisticTelegram.chatId;
+    }
     return dispatchPatch(
       'notifications.configure',
       { channels: { telegram: patch } },
-      {
-        telegram: {
-          ...patch,
-          ...(patch.triggers ? { triggers: { ...tg.triggers, ...patch.triggers } } : {}),
-          ...(patch.twoWay ? { twoWay: { ...tg.twoWay, ...patch.twoWay } } : {}),
-        },
-      },
+      { telegram: optimisticTelegram },
       successMessage
     );
   };
@@ -681,14 +700,14 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     const authoritative = {
       botTokenConfigured: serverTg.botTokenConfigured,
       botUsername: serverTg.botUsername || cleanedTop,
-      chatId: serverTg.chatId,
+      chatIdConfigured: serverTg.chatIdConfigured,
       ownerLabel: serverTg.ownerLabel,
       enabled: serverTg.enabled,
       lastDelivery: serverTg.lastDelivery,
     };
     const current = serverTgRef.current;
     const next = {};
-    for (const key of ['botTokenConfigured', 'botUsername', 'chatId', 'ownerLabel', 'enabled']) {
+    for (const key of ['botTokenConfigured', 'botUsername', 'chatIdConfigured', 'ownerLabel', 'enabled']) {
       if (authoritative[key] !== current[key]) {
         next[key] = authoritative[key];
       }
@@ -920,7 +939,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
           );
           setTgLocal(prev => ({
             ...prev,
-            chatId: payload.chatId != null ? String(payload.chatId) : prev.chatId || 'paired',
+            chatIdConfigured: true,
             ownerLabel,
             ...(botUsername ? { botUsername } : {}),
             enabled: true,
@@ -973,7 +992,11 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     if (!trimmed) return;
     const includeEnable =
       tgLocal.enabled === true && !normalized.telegram.enabled && tg.botTokenConfigured;
-    const patch = includeEnable ? { chatId: trimmed, enabled: true } : { chatId: trimmed };
+    const patch = {
+      chatId: trimmed,
+      ownerLabel: '',
+      ...(includeEnable ? { enabled: true } : {}),
+    };
     const { ok, result } = await saveTelegramConfig(patch, 'Telegram Chat ID saved.');
     if (unmountedRef.current) return;
     if (!ok) {
@@ -988,10 +1011,15 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       null;
     setTgLocal(prev => {
       const next = { ...prev };
-      if (serverTgRef.current.chatId !== trimmed) {
-        next.chatId = trimmed;
+      if (!serverTgRef.current.chatIdConfigured) {
+        next.chatIdConfigured = true;
       } else {
-        delete next.chatId;
+        delete next.chatIdConfigured;
+      }
+      if (serverTgRef.current.ownerLabel) {
+        next.ownerLabel = '';
+      } else {
+        delete next.ownerLabel;
       }
       if (includeEnable) {
         if (
@@ -1005,6 +1033,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       }
       return next;
     });
+    setPairNotice('');
     setManualChatId('');
   };
 
@@ -1456,7 +1485,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
             onChange={e => {
               const nextEnabled = e.target.checked;
               if (nextEnabled) setTgExpanded(true);
-              if (tg.botTokenConfigured && tg.chatId) {
+              if (tg.botTokenConfigured && tg.chatIdConfigured) {
                 saveTelegramConfig({ enabled: nextEnabled });
               } else {
                 setTgLocal(prev => ({ ...prev, enabled: nextEnabled }));
@@ -1605,9 +1634,9 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
             <div className="a-notify-step">
               <div className="a-notify-step-head">
                 <h4>2. Connect your Telegram</h4>
-                {tg.chatId && !pairSession && (
+                {tg.chatIdConfigured && !pairSession && (
                   <span className="a-notify-pill" data-tone="ok">
-                    {tg.ownerLabel ? `Paired \u00b7 ${tg.ownerLabel}` : `Paired \u00b7 ${tg.chatId}`}
+                    {tg.ownerLabel ? `Paired \u00b7 ${tg.ownerLabel}` : 'Paired \u00b7 Saved privately'}
                   </span>
                 )}
               </div>
@@ -1623,7 +1652,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                   >
                     {pairBusy
                       ? 'Preparing link\u2026'
-                      : tg.chatId
+                      : tg.chatIdConfigured
                         ? 'Reconnect in Telegram'
                         : 'Connect in Telegram'}
                   </button>
@@ -1686,7 +1715,13 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                     <input
                       id="notify-telegram-chat-id"
                       type="text"
-                      placeholder={tg.chatId || 'e.g. 123456789 or -1001234567890'}
+                      autoComplete="off"
+                      data-private="true"
+                      placeholder={
+                        tg.chatIdConfigured
+                          ? 'Saved privately \u2014 enter a new Chat ID to replace'
+                          : 'e.g. 123456789 or -1001234567890'
+                      }
                       value={manualChatId}
                       disabled={busy}
                       onChange={e => setManualChatId(e.target.value)}
@@ -1791,7 +1826,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                   className="a-soft"
                   data-action="notifications.test"
                   data-channel="telegram"
-                  disabled={tgTesting || !tg.botTokenConfigured || !tg.chatId}
+                  disabled={tgTesting || !tg.botTokenConfigured || !tg.chatIdConfigured}
                   onClick={() => sendChannelTest('telegram')}
                 >
                   {tgTesting ? 'Sending test\u2026' : 'Send test'}
@@ -1849,6 +1884,11 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
                       <option value="pairing">Pairing code for new senders</option>
                     </select>
                   </div>
+                  <p className="a-caption" data-part="telegram-allowlist-count">
+                    {tg.twoWay.allowFromCount > 0
+                      ? `${tg.twoWay.allowFromCount} approved ${tg.twoWay.allowFromCount === 1 ? 'sender' : 'senders'} saved privately.`
+                      : 'No approved senders yet.'}
+                  </p>
 
                   {tg.twoWay.pendingPairings.length > 0 && (
                     <div data-part="telegram-pending-pairings">
