@@ -134,6 +134,7 @@ import {ModelChange} from './model-change';
 import {LiveActivity} from './live-activity';
 import {resizeComposer,composerPrimaryAction,composerExpanded,focusComposerFromSurface} from './composer';
 import {bindMobileViewport,createTouchSubmitController} from './mobile-viewport.js';
+import {peerFocusPending} from './peer-preview-focus.js';
 import {composerFocusAction,createComposerPositionStore,hasCollapsedSelection,isComposerEligible,isDesktopFocusPointer,shouldDefaultFocusComposer} from './composer-focus.js';
 import {ComposerOwnership} from './composer-ownership';
 import {retainedExecution} from './conversation-execution.js';
@@ -1640,7 +1641,8 @@ function App(){
   setReferenceFocus(null);
  });
  useLayoutEffect(()=>{
-  if(!composerVisible||composerDefaultBlocked)return;
+  // Closing a narrow preview or step reveals the composer; its opener keeps priority.
+  if(!composerVisible||composerDefaultBlocked||peerFocusPending(document))return;
   if(shouldDefaultFocusComposer({editor:composerRef.current,visible:composerVisible,tabWrapping:tabWrappingRef.current}))
    focusComposerEditor();
  },[composerVisible,composerDefaultBlocked,state?.selectedSessionId,browsing,focusComposerEditor]);

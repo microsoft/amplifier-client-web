@@ -9,6 +9,15 @@ export function peerReturnTarget(trigger,sessionId,messageId){
  if(thread?.dataset.sessionId!==sessionId||trigger.closest('[data-message-id]')?.dataset.messageId!==messageId)return null;
  return {thread,trigger,sessionId,messageId};
 }
+// Documents with a return-focus frame still due. A dismissal can reveal the
+// composer in the same commit; default composer focus must yield, or it takes
+// focus first and cancels the return.
+const returning=new WeakMap();
+export const peerFocusPending=doc=>returning.has(doc);
+const trackReturn=(doc,step)=>{
+ const count=(returning.get(doc)||0)+step;
+ if(count>0)returning.set(doc,count);else returning.delete(doc);
+};
 export function deferPeerFocus(origin,isCurrent){
  if(!origin)return ()=>{};
  const {thread,trigger,sessionId,messageId}=origin,doc=thread.ownerDocument,win=doc.defaultView;
@@ -16,7 +25,12 @@ export function deferPeerFocus(origin,isCurrent){
  const cancel=()=>{cancelled=true};
  const events=['pointerdown','keydown','beforeinput','input','focusin'];
  for(const event of events)doc.addEventListener(event,cancel,true);
- const cleanup=()=>{for(const event of events)doc.removeEventListener(event,cancel,true)};
+ let settled=false;
+ trackReturn(doc,1);
+ const cleanup=()=>{
+  for(const event of events)doc.removeEventListener(event,cancel,true);
+  if(!settled){settled=true;trackReturn(doc,-1)}
+ };
  const frame=win.requestAnimationFrame(()=>{
   cleanup();
   if(cancelled||!isCurrent()||!thread.isConnected||thread.dataset.sessionId!==sessionId||doc.hidden)return;

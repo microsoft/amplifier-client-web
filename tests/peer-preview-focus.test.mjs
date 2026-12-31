@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {deferPeerFocus,peerFocusScope,peerReturnTarget} from '../src/peer-preview-focus.js';
+import {readFile} from 'node:fs/promises';
+import {deferPeerFocus,peerFocusPending,peerFocusScope,peerReturnTarget} from '../src/peer-preview-focus.js';
 
 function fixture(){
  const listeners=new Map(),frames=new Map();let id=0;
@@ -53,4 +54,23 @@ test('origin binding rejects other messages/chats; scope changes reject navigati
  const f=fixture();assert.equal(peerReturnTarget(f.trigger,'other','original'),null);assert.equal(peerReturnTarget(f.trigger,'parent','other'),null);
  const state={selectedSessionId:'parent',selectedWorkspaceId:'workspace',view:{draft:'unsent',workSurface:'chat'},canvas:{id:'artifact',selectedVersion:1}};
  for(const changed of [{...state,selectedSessionId:'other'},{...state,navigationPending:true},{...state,view:{...state.view,draft:'new input'}},{...state,view:{...state.view,panel:'settings'}},{...state,canvas:{...state.canvas,selectedVersion:2}}])assert.notEqual(peerFocusScope(changed),peerFocusScope(state));
+});
+test('a due return is visible until its frame or cancellation, so composer default focus can yield',()=>{
+ const f=fixture();assert.equal(peerFocusPending(f.doc),false);
+ assert.equal(deferPeerFocus(null,()=>true)(),undefined);assert.equal(peerFocusPending(f.doc),false);
+ deferPeerFocus(f.origin,()=>true);assert.equal(peerFocusPending(f.doc),true);f.flush();
+ assert.equal(peerFocusPending(f.doc),false);assert.equal(f.doc.activeElement,f.trigger);
+ const stale=fixture();deferPeerFocus(stale.origin,()=>false);stale.flush();assert.equal(peerFocusPending(stale.doc),false);
+ const two=fixture(),first=deferPeerFocus(two.origin,()=>true),second=deferPeerFocus(two.origin,()=>true);
+ first();first();assert.equal(peerFocusPending(two.doc),true,'A repeated cancel releases only its own return');
+ second();assert.equal(peerFocusPending(two.doc),false);
+});
+test('the app registers the preview return before default composer focus, which yields to it',async()=>{
+ const main=await readFile(new URL('../src/main.jsx',import.meta.url),'utf8');
+ const effect=main.match(/useLayoutEffect\(\(\)=>\{(?:(?!useLayoutEffect)[\s\S])*?shouldDefaultFocusComposer\([\s\S]*?\},\[composerVisible,/)?.[0];
+ assert.ok(effect);assert.match(effect,/\|\|peerFocusPending\(document\)\)return;/);
+ // Layout effects run in hook order.
+ for(const hook of ['usePeerPreview(state,dispatch)','useStepInspector(state)']){
+  assert.ok(main.indexOf(hook)>0&&main.indexOf(hook)<main.indexOf(effect),hook);
+ }
 });
