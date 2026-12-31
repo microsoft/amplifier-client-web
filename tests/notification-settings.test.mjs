@@ -1921,7 +1921,7 @@ test('Telegram manual Chat ID fallback, trigger checkboxes, silent toggle, and l
     });
     assert.deepEqual(calls.at(-1), {
       action: 'notifications.configure',
-      args: { patch: { channels: { telegram: { chatId: '-10099887766' } } } },
+      args: { patch: { channels: { telegram: { chatId: '-10099887766', ownerLabel: '' } } } },
     });
     assert.equal(chatIdInput().props.value, '', 'Manual Chat ID input must clear on save (write-only)');
     assert.doesNotMatch(treeText(root), /-10099887766/, 'Saved manual Chat ID must never be echoed in the UI');
@@ -2046,6 +2046,7 @@ test('Host-faithful reducer: token saved -> toggle ON locally -> save manual Cha
           channels: {
             telegram: {
               chatId: '123456789',
+              ownerLabel: '',
               enabled: true,
             },
           },
@@ -2090,7 +2091,7 @@ test('Host-faithful reducer: token saved -> toggle ON locally -> save manual Cha
 test('Manual Chat ID save requires botTokenConfigured before sending enabled:true and preserves local enabled:true intent on save failure', async t => {
   stubBrowser(t);
 
-  // 1) Without botTokenConfigured: local toggle ON + Save Chat ID sends only { chatId } (not enabled:true)
+  // 1) Without botTokenConfigured: local toggle ON + Save Chat ID sends { chatId, ownerLabel: '' } (not enabled:true)
   {
     const calls = [];
     let root;
@@ -2140,7 +2141,7 @@ test('Manual Chat ID save requires botTokenConfigured before sending enabled:tru
 
       assert.deepEqual(calls[0], {
         action: 'notifications.configure',
-        args: { patch: { channels: { telegram: { chatId: '555666777' } } } },
+        args: { patch: { channels: { telegram: { chatId: '555666777', ownerLabel: '' } } } },
       });
       assert.equal(
         root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked,
@@ -2227,7 +2228,9 @@ test('Manual Chat ID save requires botTokenConfigured before sending enabled:tru
       });
       assert.deepEqual(calls[0], {
         action: 'notifications.configure',
-        args: { patch: { channels: { telegram: { chatId: '987654321', enabled: true } } } },
+        args: {
+          patch: { channels: { telegram: { chatId: '987654321', ownerLabel: '', enabled: true } } },
+        },
       });
       assert.equal(
         root.root.findByProps({ id: 'notify-telegram-enabled' }).props.checked,
@@ -2242,7 +2245,9 @@ test('Manual Chat ID save requires botTokenConfigured before sending enabled:tru
       await act(async () => root.update(render()));
       assert.deepEqual(calls[1], {
         action: 'notifications.configure',
-        args: { patch: { channels: { telegram: { chatId: '987654321', enabled: true } } } },
+        args: {
+          patch: { channels: { telegram: { chatId: '987654321', ownerLabel: '', enabled: true } } },
+        },
       });
       assert.equal(state.notificationSettings.channels.telegram.enabled, true);
       assert.equal(state.notificationSettings.channels.telegram.chatIdConfigured, true);
@@ -2250,6 +2255,171 @@ test('Manual Chat ID save requires botTokenConfigured before sending enabled:tru
     } finally {
       await act(async () => root.unmount());
     }
+  }
+});
+
+test('Replacing a named Telegram pairing (Paired · @alice) with a manual Chat ID clears ownerLabel and stale pairing notice immediately and across server refresh', async t => {
+  stubBrowser(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const calls = [];
+  let state = {
+    view: {},
+    notificationSettings: {
+      channels: {
+        telegram: {
+          enabled: false,
+          botTokenConfigured: true,
+          botUsername: 'amp_bot',
+          chatIdConfigured: false,
+          paired: false,
+          ownerLabel: '',
+        },
+      },
+    },
+  };
+  let root;
+
+  const actFn = async (action, args) => {
+    calls.push({ action, args });
+    if (action === 'notifications.telegram.pairStart') {
+      return {
+        accepted: true,
+        result: {
+          deepLink: 'https://t.me/amp_bot?start=pair-alice',
+          qrSvg: '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+          botUsername: 'amp_bot',
+        },
+      };
+    }
+    if (action === 'notifications.telegram.pairPoll') {
+      state = {
+        ...state,
+        notificationSettings: {
+          ...state.notificationSettings,
+          channels: {
+            telegram: {
+              ...state.notificationSettings.channels.telegram,
+              enabled: true,
+              chatIdConfigured: true,
+              paired: true,
+              ownerLabel: '@alice',
+            },
+          },
+        },
+      };
+      return {
+        accepted: true,
+        result: {
+          paired: true,
+          active: false,
+          expired: false,
+          chatIdConfigured: true,
+          ownerLabel: '@alice',
+          botUsername: 'amp_bot',
+        },
+      };
+    }
+    if (action === 'notifications.configure' && args?.patch?.channels?.telegram) {
+      const { chatId, ...restPatch } = args.patch.channels.telegram;
+      state = {
+        ...state,
+        notificationSettings: {
+          ...state.notificationSettings,
+          channels: {
+            telegram: {
+              ...state.notificationSettings.channels.telegram,
+              ...restPatch,
+              ...(chatId !== undefined
+                ? { chatIdConfigured: Boolean(chatId), paired: Boolean(chatId) }
+                : {}),
+            },
+          },
+        },
+      };
+      return syncConfigureReceipt(calls.length, state.notificationSettings);
+    }
+    return { accepted: true, result: {} };
+  };
+
+  const render = () =>
+    React.createElement(NotificationSettings, {
+      state,
+      act: actFn,
+      sendRequest: async () => ({ accepted: true }),
+    });
+
+  await act(async () => {
+    root = create(render());
+  });
+
+  try {
+    // 1) Complete named pairing -> Paired · @alice and pairing success notice appear
+    await act(async () => {
+      await findButton(root, 'Connect in Telegram').props.onClick();
+    });
+    await act(async () => {
+      t.mock.timers.tick(2000);
+      await Promise.resolve();
+    });
+    await act(async () => root.update(render()));
+
+    assert.match(treeText(root), /Paired · @alice/);
+    assert.match(treeText(root), /Connected to @alice in Telegram\./);
+
+    // 2) Verify manual Chat ID input privacy attributes before replacing
+    const chatIdInput = () => root.root.findByProps({ id: 'notify-telegram-chat-id' });
+    assert.equal(chatIdInput().props['data-private'], 'true');
+    assert.equal(chatIdInput().props.autoComplete, 'off');
+
+    // 3) Replace with manual Chat ID -> patch clears ownerLabel and UI immediately transitions before server refresh
+    await act(async () => {
+      chatIdInput().props.onChange({ target: { value: '-100777888999' } });
+    });
+    await act(async () => {
+      await findButton(root, 'Save Chat ID').props.onClick();
+    });
+
+    assert.deepEqual(calls.at(-1), {
+      action: 'notifications.configure',
+      args: { patch: { channels: { telegram: { chatId: '-100777888999', ownerLabel: '' } } } },
+    });
+
+    const immediateText = treeText(root);
+    assert.match(immediateText, /Paired · Saved privately/);
+    assert.doesNotMatch(immediateText, /Paired · @alice/);
+    assert.doesNotMatch(immediateText, /Connected to @alice/);
+    assert.doesNotMatch(immediateText, /-100777888999/);
+    assert.equal(chatIdInput().props.value, '');
+    assert.equal(
+      root.root.findByProps({ 'data-part': 'telegram-status-pill' }).children.join(''),
+      'Connected \u00b7 @amp_bot'
+    );
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-test' }).props.disabled, false);
+
+    // 4) Authoritative server refresh confirms Paired · Saved privately, Connected, Send test enabled, and private input
+    await act(async () => root.update(render()));
+
+    const refreshedText = treeText(root);
+    assert.match(refreshedText, /Paired · Saved privately/);
+    assert.doesNotMatch(refreshedText, /@alice/);
+    assert.doesNotMatch(refreshedText, /-100777888999/);
+    assert.equal(state.notificationSettings.channels.telegram.ownerLabel, '');
+    assert.equal(state.notificationSettings.channels.telegram.chatIdConfigured, true);
+    assert.equal('chatId' in state.notificationSettings.channels.telegram, false);
+    assert.equal(
+      root.root.findByProps({ 'data-part': 'telegram-status-pill' }).children.join(''),
+      'Connected \u00b7 @amp_bot'
+    );
+    assert.equal(root.root.findByProps({ id: 'notify-telegram-test' }).props.disabled, false);
+    assert.equal(chatIdInput().props['data-private'], 'true');
+    assert.equal(chatIdInput().props.autoComplete, 'off');
+    assert.equal(
+      chatIdInput().props.placeholder,
+      'Saved privately \u2014 enter a new Chat ID to replace'
+    );
+  } finally {
+    await act(async () => root.unmount());
   }
 });
 

@@ -992,7 +992,11 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
     if (!trimmed) return;
     const includeEnable =
       tgLocal.enabled === true && !normalized.telegram.enabled && tg.botTokenConfigured;
-    const patch = includeEnable ? { chatId: trimmed, enabled: true } : { chatId: trimmed };
+    const patch = {
+      chatId: trimmed,
+      ownerLabel: '',
+      ...(includeEnable ? { enabled: true } : {}),
+    };
     const { ok, result } = await saveTelegramConfig(patch, 'Telegram Chat ID saved.');
     if (unmountedRef.current) return;
     if (!ok) {
@@ -1012,6 +1016,11 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       } else {
         delete next.chatIdConfigured;
       }
+      if (serverTgRef.current.ownerLabel) {
+        next.ownerLabel = '';
+      } else {
+        delete next.ownerLabel;
+      }
       if (includeEnable) {
         if (
           typeof resultTg?.enabled === 'boolean' &&
@@ -1024,6 +1033,7 @@ export function NotificationSettings({ state, act, sendRequest = apiRequest }) {
       }
       return next;
     });
+    setPairNotice('');
     setManualChatId('');
   };
 
