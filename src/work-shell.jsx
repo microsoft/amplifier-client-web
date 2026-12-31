@@ -60,7 +60,7 @@ export function AppFooter({state,connected,open,act}){
   </ActionMenu></ShellSlot></div>
  </div>;
 }
-export function WorkHeader({state,session,act,open,narrow,presentation,fileDropHandlers,instanceAccent,panelOpen=!!state.view?.panel}){
+export function WorkHeader({state,session,act,open,narrow,presentation,fileDropHandlers,instanceAccent,panelOpen=!!state.view?.panel,onToggleCanvas}){
  const nav=useContext(WorkNavigationContext),surface=workSurface(state),browsing=surface!=='chat';
  const displayTitle=useChatTitle(session,{eager:!browsing}).title;
  const workspace=surface==='workspace'?state.workspaces?.find(row=>row.id===state.view.workWorkspaceId):null;
@@ -103,7 +103,7 @@ export function WorkHeader({state,session,act,open,narrow,presentation,fileDropH
   <ShellSlot name="conversation.header">{surface!=='home'&&<div className="a-work-heading"><strong ref={heading} title={title} aria-current="page" {...(surface==='chat'&&session?{role:'heading','aria-level':1,'data-part':'session-heading','data-session-id':session.id,tabIndex:headingOverflow?0:-1}:surface==='chat'?{role:'heading','aria-level':1,'data-part':'new-draft-heading',tabIndex:-1}:{})}>{title}</strong></div>}</ShellSlot>
   <div className="a-work-header-actions">
    <button type="button" className="a-icon" aria-label="Settings" title="Settings" onClick={()=>open('settings')}><Settings aria-hidden="true"/><AttentionBadge state={state} settings/></button>
-   {!browsing&&session&&<CanvasToggle state={state} act={act} layout={presentation.layout}/>}
+   {!browsing&&session&&<CanvasToggle state={state} act={act} layout={presentation.layout} onToggle={onToggleCanvas}/>}
   </div>
  </header>;
 }

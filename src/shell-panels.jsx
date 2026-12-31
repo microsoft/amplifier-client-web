@@ -30,12 +30,25 @@ import {PathField} from './settings-ui';
 import {ChatShortcutScope} from './chat-shortcuts';
 
 const patch=(act,value)=>act('view.update',{patch:value});
+export function hasDisposedPrimaryInline(state){
+ const canvas=state?.canvas;
+ if(!canvas?._presentationDisposed||!canvas.id)return false;
+ const presentations=state?.canvasWorkspace?.presentations||[];
+ if(presentations.some(row=>row.id===canvas.id&&row.presentation==='inline'))return true;
+ const views=state?.canvasWorkspace?.views||[];
+ return views.some(row=>row.resourceId===canvas.id&&typeof row.viewId==='string'&&row.viewId.startsWith('inline-'));
+}
+export function projectDisposedOverview(state,localOverview,{browsing=false}={}){
+ if(!localOverview||browsing||!state?.selectedSessionId||state.canvas?.open||!state.canvas?._presentationDisposed)return state;
+ if(state.selectedSessionId!==localOverview.sessionId||(state.canvas?.id??null)!==localOverview.canvasId)return state;
+ return {...state,canvas:{...state.canvas,open:true}};
+}
 export function reopenCanvas(state,act){
  return act('canvas.visibility',{open:true});
 }
-export function CanvasToggle({state,act,layout}){
+export function CanvasToggle({state,act,layout,onToggle}){
  const Icon=(layout||state.view?.layout)==='work'?PanelLeft:PanelRight,canvasOpen=!!state.selectedSessionId&&!!state.canvas?.open;
- return <button id="canvas-toggle" type="button" className="a-icon a-canvas-toggle" disabled={!state.selectedSessionId} title={!state.selectedSessionId?'Send a message to start a chat before opening Canvas':undefined} aria-label={canvasOpen?'Hide canvas':'Open canvas'} aria-expanded={canvasOpen} aria-pressed={canvasOpen} aria-controls="workspace-canvas" data-action="canvas.visibility" onClick={()=>act('canvas.visibility',{open:!state.canvas?.open})}><Icon/></button>;
+ return <button id="canvas-toggle" type="button" className="a-icon a-canvas-toggle" disabled={!state.selectedSessionId} title={!state.selectedSessionId?'Send a message to start a chat before opening Canvas':undefined} aria-label={canvasOpen?'Hide canvas':'Open canvas'} aria-expanded={canvasOpen} aria-pressed={canvasOpen} aria-controls="workspace-canvas" data-action="canvas.visibility" onClick={()=>onToggle?onToggle():act('canvas.visibility',{open:!state.canvas?.open})}><Icon/></button>;
 }
 export function WorkspaceRail({state,session,act,selectSession,newSession,shell,footer}){
  const layout=usePanelLayout(state,act);
@@ -108,7 +121,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  const [compactActions,setCompactActions]=useState(false);
  const [overviewDraft,setOverviewDraft]=useCanvasOverviewState(state),overviewState={...state,view:{...view,canvasDraft:overviewDraft}};
  const sectionChange=next=>setOverviewDraft({sections:next.sections});
- const artifacts=chatArtifacts(state),hasContent=!!state.canvasWorkspace?.views?.length&&!canvas.placeholder;
+ const artifacts=chatArtifacts(state),hasContent=!!state.canvasWorkspace?.views?.length&&!canvas.placeholder&&!canvas._presentationDisposed;
  const usageView=!settings&&!!draft.usageView&&!draft.library;
  const [usageReloadKey,setUsageReloadKey]=useState(0);
  const [addMenuOpen,setAddMenuOpen]=useState(false),[moreMenuOpen,setMoreMenuOpen]=useState(false);

@@ -20,7 +20,7 @@ export function fitPanels({available=1200,gap=12,rail=0,navPinned=false,canvasOp
 export function showingOverview(state){
  if(state.peerPreview||state.stepInspector)return false;
  if(state.view?.canvasDraft?.usageView&&!state.view?.canvasDraft?.library)return false;
- return !state.view?.settingsCanvas&&(!!state.view?.canvasDraft?.library||!state.canvasWorkspace?.views?.length||!!state.canvas?.placeholder);
+ return !state.view?.settingsCanvas&&(!!state.view?.canvasDraft?.library||!state.canvasWorkspace?.views?.length||!!state.canvas?.placeholder||!!state.canvas?._presentationDisposed);
 }
 const Layout=createContext(null);
 export function WorkspaceLayout({state,act,children,presentation={},appearanceCss='',appearanceScheme=''}){

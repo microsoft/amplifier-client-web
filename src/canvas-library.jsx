@@ -35,13 +35,14 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
  const active=rows.find(row=>row.id===selectedId),activeIdentity=active?identityById.get(active.id):null;
  const identitySignature=identities.map(item=>item.label+'\u0000'+item.qualifier).join('\u0001');
  const [edges,setEdges]=useState({left:false,right:false});
- const updateEdges=()=>{const node=strip.current;if(node)setEdges({left:node.scrollLeft>1,right:node.scrollLeft<node.scrollWidth-node.clientWidth-1})};
+ const showScrollArrows=!compact&&(edges.left||edges.right);
+ const updateEdges=()=>{const node=strip.current;if(!node||node.clientWidth===0||(typeof node.getClientRects==='function'&&!node.getClientRects().length))return;const left=node.scrollLeft>1,right=node.scrollLeft<node.scrollWidth-node.clientWidth-1;setEdges(prev=>prev.left===left&&prev.right===right?prev:{left,right})};
  const {style:popoverStyle,panelRef,renderPopover,ready:popoverReady}=useComposerPopover(open,pickerWrap,{preferBelow:true});
  useEffect(()=>{onInteraction?.(open||pending);return()=>onInteraction?.(false)},[open,pending]);
  useLayoutEffect(()=>{
   const node=strip.current;if(!node)return;
   updateEdges();const observer=new ResizeObserver(updateEdges);observer.observe(node);return()=>observer.disconnect();
- },[rows.length,compact,identitySignature]);
+ },[rows.length,compact,identitySignature,state.canvas?.open]);
  const scroll=direction=>{
   const node=strip.current;if(!node)return;
   const delta=direction*220;
@@ -72,7 +73,7 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
   return()=>{advance();document.removeEventListener('keydown',advance,true);document.removeEventListener('pointerdown',advance,true)};
  },[]);
  const current=useRef(state);current.current=state;
- useCanvasReading(strip,state.selectedSessionId,'tabs',!!state.canvas?.open);
+ useCanvasReading(strip,state.selectedSessionId,'tabs',!!state.canvas?.open,showScrollArrows);
  const reveal=id=>{const node=strip.current,tab=[...(node?.querySelectorAll('[role=tab]')||[])].find(el=>el.dataset.artifactId===id);if(!tab)return;const outer=node.getBoundingClientRect(),inner=(tab.closest?.('.a-canvas-document-entry')||tab).getBoundingClientRect();if(inner.left<outer.left)node.scrollLeft+=inner.left-outer.left;else if(inner.right>outer.right)node.scrollLeft+=Math.min(inner.left-outer.left,inner.right-outer.right)};
  const focusDocument=id=>{
   const target=compactRef.current?trigger.current:[...(strip.current?.querySelectorAll('[role=tab]')||[])].find(el=>el.dataset.artifactId===id);
@@ -177,7 +178,6 @@ export function CanvasTabs({state,act,dispatch=act,overview=false,activeViewTitl
   if(next===null)return;event.preventDefault();setFocusId(list[next].dataset.artifactId||'overview');list[next].focus({preventScroll:true});if(list[next].dataset.artifactId)reveal(list[next].dataset.artifactId);
  };
  const rowIcon=row=>row.kind==='browser'?<Globe aria-hidden="true"/>:row.kind==='settings'?<Settings aria-hidden="true"/>:row.kind==='context-inspector'?<Layers aria-hidden="true"/>:<FileText aria-hidden="true"/>;
- const showScrollArrows=!compact&&(edges.left||edges.right);
  return <div className="a-canvas-head-left" data-canvas-popover-open={open?'true':undefined}><div ref={tabs} className="a-canvas-navigation" role={compact?'group':'tablist'} aria-label="Canvas views" data-scrolled={scrolled} onKeyDown={keyboard}>
   <div className="a-canvas-overview-slot"><button type="button" className="a-chat-overview-trigger" role={compact?undefined:'tab'} aria-label="Chat overview" title="Chat overview" aria-selected={compact?undefined:overview} aria-pressed={compact?overview:undefined} tabIndex={compact||tabFocus==='overview'?0:-1} onClick={()=>{setError('');setOpen(false);onOverview?.()}}><Library aria-hidden="true"/><span>Overview</span></button></div>
   <div ref={strip} className="a-canvas-document-tabs" hidden={compact} onScroll={event=>{setScrolled(event.currentTarget.scrollLeft>4);updateEdges()}}>{rows.map((row,index)=>{const item=identities[index];return <div key={row.id} className="a-canvas-document-entry" role="presentation" data-selected={!overview&&!activeViewTitle&&row.id===state.canvas?.id}>

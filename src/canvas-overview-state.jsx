@@ -36,20 +36,27 @@ export function CanvasOverviewSection({id,title,summary,icon:Icon,draft,onChange
 
 // Reading offsets are client-local presentation, like landing-page reading position.
 // Keep them in this tab's existing session-storage scope, never send scroll events.
-export function useCanvasReading(ref,sessionId,name,visible){
- const saved=useRef(new Map());
+export function useCanvasReading(ref,sessionId,name,visible,layoutKey){
+ const saved=useRef(new Map()),clamped=useRef(null);
  useLayoutEffect(()=>{
   const node=ref.current;if(!node||!sessionId)return;
   const key='amplifier.canvas-reading.v1:'+sessionId+':'+name;
+  const prop=name==='tabs'?'scrollLeft':'scrollTop';
   let offset=saved.current.get(key);
   if(offset===undefined)try{offset=JSON.parse(viewStorage.getItem(key)||'null')}catch{}
-  if(visible)node[name==='tabs'?'scrollLeft':'scrollTop']=Number.isFinite(offset)&&offset>=0?offset:0;
+  if(visible){
+   const target=Number.isFinite(offset)&&offset>=0?offset:0;
+   node[prop]=target;
+   clamped.current=node[prop]<target-0.5?{key,target,actual:node[prop]}:null;
+  }else clamped.current=null;
   let timer;
   const persist=()=>{try{viewStorage.setItem(key,JSON.stringify(saved.current.get(key)))}catch{}};
   const unregister=registerViewStorageFlush(()=>{if(saved.current.has(key))persist()});
   const remember=()=>{
-   if(!visible||!node.getClientRects().length)return;
-   const value=node[name==='tabs'?'scrollLeft':'scrollTop'];
+   if(!visible||(typeof node.getClientRects==='function'&&!node.getClientRects().length))return;
+   const value=node[prop];
+   if(clamped.current?.key===key&&Math.abs(value-clamped.current.actual)<=1)return;
+   clamped.current=null;
    saved.current.set(key,value);
    if(saved.current.size>100)saved.current.delete(saved.current.keys().next().value);
    clearTimeout(timer);timer=setTimeout(persist,200);
@@ -58,4 +65,13 @@ export function useCanvasReading(ref,sessionId,name,visible){
   window.addEventListener('pagehide',persist);
   return()=>{unregister();clearTimeout(timer);if(saved.current.has(key))persist();node.removeEventListener('scroll',remember);window.removeEventListener('pagehide',persist)};
  },[ref,sessionId,name,visible]);
+ useLayoutEffect(()=>{
+  const node=ref.current,pending=clamped.current;
+  if(!visible||!node||!sessionId||!pending)return;
+  const key='amplifier.canvas-reading.v1:'+sessionId+':'+name;
+  const prop=name==='tabs'?'scrollLeft':'scrollTop';
+  if(pending.key!==key||Math.abs(node[prop]-pending.actual)>1)return;
+  node[prop]=pending.target;
+  clamped.current=node[prop]<pending.target-0.5?{key,target:pending.target,actual:node[prop]}:null;
+ },[ref,sessionId,name,visible,layoutKey]);
 }
