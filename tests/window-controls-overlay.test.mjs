@@ -146,8 +146,12 @@ test('focused Canvas header in canvas-experience.css excludes WCO so WCO chrome 
   );
   assert.ok(focusedBgRule,'canvas-experience.css must style the focused Canvas header');
   assert.ok(
-    focusedBgRule[1].includes('#amp-one.a-chat-shell:not([data-window-controls-overlay=true]) .a-canvas-panel[data-focused=true] .a-canvas-head'),
-    'canvas-experience.css must exclude [data-window-controls-overlay=true] on the focused Canvas header background rule',
+    focusedBgRule[1].includes('#amp-one.a-chat-shell:where(:not([data-window-controls-overlay=true])) .a-canvas-panel[data-focused=true] .a-canvas-head'),
+    'canvas-experience.css must wrap the WCO exclusion in :where() so focused touch header stays 48px at specificity (1,4,0)',
+  );
+  assert.ok(
+    !focusedBgRule[1].includes('#amp-one.a-chat-shell:not([data-window-controls-overlay=true])'),
+    'canvas-experience.css must not raise specificity above (1,4,0) and override @media(pointer:coarse) 48px focused header height',
   );
   assert.ok(
     !focusedBgRule[1].includes('#amp-one.a-chat-shell .a-canvas-panel[data-focused=true] .a-canvas-head'),
