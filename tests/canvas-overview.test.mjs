@@ -12,13 +12,15 @@ const oldId=resolve('src/canvas-library-focus-negative.jsx');
 const oldRemoveId=resolve('src/canvas-library-remove-negative.jsx');
 const originGate='if(!fromDialog||dialogGeneration.current!==generation||!openRef.current)return;';
 const intentGate='focusIntent.current!==intent||latest.selectedSessionId';
-assert.ok(source.includes(originGate)&&source.includes(intentGate),'Negative control must mutate the actual guards');
+const movedGate='if(focusMovedElsewhere(row.id))return;';
+assert.ok(source.includes(originGate)&&source.includes(intentGate)&&source.includes(movedGate),'Negative control must mutate the actual guards');
 const removeGate='if(!ownsInteraction())return;';
 assert.equal(source.split(removeGate).length-1,2,'Remove negative must disable both actual settlement and frame guards');
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},
  plugins:[{name:'canvas-focus-negative-control',resolveId(id){if(id===oldId||id===oldRemoveId)return id},
   load(id){if(id===oldRemoveId)return source.replaceAll(removeGate,'');if(id!==oldId)return;return source
    .replace(originGate,'')
+   .replace(movedGate,'')
    .replace(intentGate,'latest.selectedSessionId')}}]});
 test.after(()=>vite.close());
 const {overviewSectionOpen,overviewSectionPatch,CanvasOverviewSection}=await vite.ssrLoadModule('/src/canvas-overview-state.jsx');
@@ -94,7 +96,8 @@ async function controlledTabs(Component,run,{compact=false}={}){
  const dialog={get open(){return root?root.root.findAllByProps({role:'dialog','aria-label':'Documents in this chat'}).length>0:false}};
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;
  globalThis.window={innerWidth:1200,innerHeight:800,addEventListener(){},removeEventListener(){}};
- globalThis.document={get activeElement(){return focused},getElementById:()=>null,body:{querySelector:()=>null},addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,new Set());listeners.get(type).add(fn)},removeEventListener(type,fn){listeners.get(type)?.delete(fn)}};
+ // A browser drops focus to the body when the picker that held it is removed.
+ globalThis.document={get activeElement(){return focused===search&&!dialog.open?null:focused},getElementById:()=>null,body:{querySelector:()=>null},addEventListener(type,fn){if(!listeners.has(type))listeners.set(type,new Set());listeners.get(type).add(fn)},removeEventListener(type,fn){listeners.get(type)?.delete(fn)}};
  globalThis.requestAnimationFrame=fn=>{frames.push(fn);return frames.length};
  globalThis.ResizeObserver=class{observe(){}disconnect(){}};
  const dispatch=(action,args)=>{calls.push({action,args});return new Promise((resolve,reject)=>{pending={resolve,reject,args,action}})};
@@ -104,6 +107,7 @@ async function controlledTabs(Component,run,{compact=false}={}){
  const openList=async()=>{if(!dialog.open)await act(async()=>root.root.findByProps({'aria-haspopup':'dialog'}).props.onClick())};
  const choose=async(id,modal=false)=>{
   if(modal){await openList();emit('pointerdown',{composedPath:()=>[panel]});
+   focused=search; // a browser keeps focus inside the picker while a row is chosen
    await act(async()=>{root.root.findAllByType('li').find(n=>n.findAllByType('strong')[0].children.join('')==='Document '+id).findAllByType('button')[0].props.onClick()});
   }else{node(id).focus();emit('keydown',{key:'Enter',composedPath:()=>[]});await act(async()=>{findTab(id).props.onClick()})}
  };
@@ -131,6 +135,8 @@ async function controlledTabs(Component,run,{compact=false}={}){
  try{
   await act(async()=>{root=create(render(),{createNodeMock:element=>element.props.role==='dialog'?panel:element.props.type==='search'?search:element.props.className==='a-canvas-docs-anchor'?anchor:element.props.className==='a-canvas-document-tabs'?strip:element.props.className==='a-canvas-navigation'?tabs:element.props['aria-haspopup']==='dialog'?trigger:null})});
   await run({choose,remove,openList,key,settle,flush,frameBeforeClose,calls,events,dialog,node,findTab,
+   // Receipt accepted before the selected document has rendered.
+   async acknowledge(){await act(async()=>pending.resolve({accepted:true}))},
    // The removed picker leaves focus on the body; the mock has to say so.
    blur(){focused=null},
    async widen(){await act(async()=>{narrow=false;root.update(render())})},
@@ -211,6 +217,28 @@ test('the waiting tab focus yields to newer input, moved focus and a newer docum
  await chooseThenWiden(h=>h.supersede(),stayed);
  await chooseThenWiden(h=>h.node('overview').focus(),stayed);
  await chooseThenWiden(h=>h.show('a'),stayed);
+});
+test('the first focus frame yields to focus moved without input',async()=>{
+ for(const compact of [false,true])await controlledTabs(CanvasTabs,async h=>{
+  await h.openList();await h.flush();await h.choose('b',true);await h.settle();
+  h.node('overview').focus(); // programmatic: no keydown or pointerdown
+  await h.flush();assert.equal(h.focused,h.node('overview'),h.events.join());
+  if(compact){h.blur();await h.widen();assert.ok(!h.events.includes('focus:b'),'no restoration is left waiting')}
+ },{compact});
+});
+test('a newer document that replaces the choice before it renders cancels the focus move',async()=>{
+ // After the first frame, while the tab is still waiting for a wider header.
+ await controlledTabs(CanvasTabs,async h=>{
+  await h.openList();await h.flush();await h.choose('b',true);await h.acknowledge();await h.flush();
+  assert.equal(h.focused,h.trigger);
+  await h.show('c');await h.widen();assert.ok(!h.events.includes('focus:b'),h.events.join());
+ },{compact:true});
+ // Before the first frame.
+ for(const compact of [false,true])await controlledTabs(CanvasTabs,async h=>{
+  await h.openList();await h.flush();await h.choose('b',true);await h.acknowledge();await h.show('c');await h.flush();
+  if(compact)await h.widen();
+  assert.ok(!h.events.includes('focus:b')&&!h.events.includes('focus:trigger'),h.events.join());
+ },{compact});
 });
 const closeRetainsHome=Component=>controlledTabs(Component,async h=>{
  await h.remove('b');await h.key('Home');await h.settle();await h.flush();
