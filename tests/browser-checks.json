@@ -395,6 +395,11 @@
       ]
     },
     {
+      "id": "interim-spacing",
+      "command": ["node", "tests/interim-spacing-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/interim-spacing"}
+    },
+    {
       "id": "history-refresh",
       "command": [
         "node",

@@ -1,3 +1,4 @@
+import {isNearBottom} from './chat-scroll.js';
 import {isRunning} from './timeline-data.js';
 import {isVoiceWorkMessage} from './voice-work-message.js';
 
@@ -22,7 +23,7 @@ export function foldInterimRows(rows,data,enabled,{deferred=new Set(),revealId=n
  for(const row of rows){
   // Voice work is placed by exact input ownership before this optional fold.
   const response=row.kind==='message'&&!isVoiceWorkMessage(row.message)&&interimResponse(row.message);
-  if(response&&!deferred.has(response.generationId)){
+  if(response&&!deferred.has(row.message.id)){
    if(!group||group.generationId!==response.generationId){
     const previous=result.at(-1),work=previous?.kind==='work'&&!previous.interim&&!previous.voiceWork&&compatible(previous.items,response)?result.pop():null;
     group={kind:'work',interim:true,id:`interim:${response.generationId}:${row.id}`,
@@ -41,6 +42,43 @@ export function foldInterimRows(rows,data,enabled,{deferred=new Set(),revealId=n
   }
  }
  return result;
+}
+
+// An update shown here before its turn completed may be on screen right now.
+// One that first arrives already completed (load, chat switch, earlier page) is
+// history, even when its turn or final answer was seen earlier.
+export function observeInterim(rows,observed){
+ for(const row of rows){
+  const message=row.kind==='message'&&row.message;
+  if(message?.role==='assistant'&&message.response?.status!=='completed')observed.add(message.id);
+ }
+}
+
+// Which of these updates is the person using right now? Each contiguous group is
+// judged alone, even when one generation is split into several: focus or
+// selected text inside its own rows, or manual reading with them in view. Being
+// away from the end (send-scroll pinning) is not reading.
+export function heldInterim(pane,rows,data,ids,manual=false){
+ const held=new Set();
+ if(!pane||!ids.size)return held;
+ const doc=pane.ownerDocument,selection=doc.getSelection(),selected=selection&&!selection.isCollapsed?selection:null;
+ const view=manual&&!isNearBottom(pane)?pane.getBoundingClientRect():null;
+ const inView=element=>{const box=element.getBoundingClientRect();return box.height>0&&box.bottom>view.top&&box.top<view.bottom};
+ const children=Array.from(pane.children),nodes=Array.from(pane.querySelectorAll('[data-message-id],[data-group-id],[data-artifact-message]'));
+ for(const group of foldInterimRows(rows,data,true)){
+  if(!group.interim)continue;
+  const messages=new Set(group.items.map(item=>item.message?.id).filter(Boolean)),turns=new Set(group.items.map(item=>item.turnId).filter(Boolean));
+  const wanted=[...messages].filter(id=>ids.has(id));
+  if(!wanted.length)continue;
+  // An update's saved artifacts render as their own row after its message.
+  const at=nodes.filter(node=>messages.has(node.dataset.messageId)||turns.has(node.dataset.groupId)||messages.has(node.dataset.artifactMessage))
+   .map(node=>children.findIndex(child=>child.contains(node))).filter(index=>index>=0);
+  if(!at.length)continue;
+  // A group is contiguous, so everything between its ends belongs to it.
+  const rendered=children.slice(Math.min(...at),Math.max(...at)+1);
+  if(rendered.some(element=>element.contains(doc.activeElement)||selected?.containsNode(element,true)||view&&inView(element)))for(const id of wanted)held.add(id);
+ }
+ return held;
 }
 
 export function interimOpen(expanded,row){
