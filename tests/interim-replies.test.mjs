@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {foldInterimRows,interimResponse,interimOpen,groupForMessage,retainInterimIds,interimCompact} from '../src/interim-replies.js';
+import {foldInterimRows,interimResponse,interimOpen,groupForMessage,retainInterimIds,interimCompact,interimCandidateGroups,unfoldedInFlightAssistantIds} from '../src/interim-replies.js';
 import {conversationWorkRows,turnPlacements,combinedWork} from '../src/timeline-data.js';
 import {withArtifactRows} from '../src/artifact-placement.js';
 import {voiceWorkRows} from '../src/voice-work-rows.js';
@@ -115,4 +115,31 @@ test('explicit disclosure choices win; Everything is not a default-open override
  assert.equal(interimOpen(new Set([group.id]),group),true);
  assert.equal(interimOpen(new Set(['turn:input@progress']),group),true);
  assert.equal(interimOpen(new Set(['turn:input@progress','closed:'+group.id]),group),false);
+});
+test('interimCandidateGroups maps each foldable generation to its exact interim messages and folded work turns',()=>{
+ const {rows,data}=fixture();
+ const groups=interimCandidateGroups(rows,data);
+ assert.deepEqual([...groups.keys()],['g']);
+ assert.deepEqual([...groups.get('g').messageIds],['progress','update']);
+ assert.deepEqual([...groups.get('g').turnIds],['input@user','input@progress','input@update']);
+ // Voice work rows are never foldable interim candidates.
+ const voice={id:'voice-msg',role:'assistant',source:'amplifier',via:'call',inputId:'voice:call:1',generationId:'vg',
+  response:{version:1,generationId:'vg',status:'completed',phase:'interim',finalMessageIds:['vf'],inputIds:['voice:call:1']}};
+ assert.equal(interimCandidateGroups([{kind:'message',id:'voice-msg',message:voice}],{turns:[]}).size,0);
+});
+test('unfoldedInFlightAssistantIds tracks only uncompleted non-voice assistant messages',()=>{
+ const finalCompleted={version:1,generationId:'g',status:'completed',phase:'final',finalMessageIds:['final'],inputIds:['input']};
+ const rows=[
+  {kind:'message',id:'user',message:{id:'user',role:'user',text:'hi'}},
+  {kind:'message',id:'running',message:{id:'running',role:'assistant',generationId:'g2',text:'working...'}},
+  {kind:'message',id:'running-status',message:{id:'running-status',role:'assistant',generationId:'g2',response:{version:1,status:'running',phase:'interim',generationId:'g2'}}},
+  {kind:'message',id:'partial',message:{id:'partial',role:'assistant',generationId:'g2',partial:true,response}},
+  {kind:'message',id:'streaming',message:{id:'streaming',role:'assistant',generationId:'g2',streaming:true,response}},
+  {kind:'message',id:'completed-interim',message:message('progress',{response})},
+  {kind:'message',id:'completed-final',message:message('final',{response:finalCompleted})},
+  {kind:'message',id:'obs',message:{id:'obs',role:'assistant',observation:true,text:'obs'}},
+  {kind:'message',id:'voice',message:{id:'voice',role:'assistant',source:'amplifier',via:'call',inputId:'voice:call:1',text:'v'}},
+  {kind:'work',id:'work:1',items:[{turnId:'t1'}]},
+ ];
+ assert.deepEqual([...unfoldedInFlightAssistantIds(rows)],['running','running-status','partial','streaming']);
 });

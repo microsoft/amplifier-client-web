@@ -67,6 +67,38 @@ export function groupForMessage(rows,id){
  return rows.find(row=>(row.interim||row.voiceWork)&&row.items.some(item=>item.message&&(item.message.id===id||item.message.nativeMessageId===id)));
 }
 
+// Maps each foldable interim generationId to the exact message and turn IDs
+// that belong to its folded interim group(s).
+export function interimCandidateGroups(rows,data){
+ const groups=new Map();
+ for(const row of foldInterimRows(rows,data,true)){
+  if(!row.interim)continue;
+  let entry=groups.get(row.generationId);
+  if(!entry){
+   entry={messageIds:new Set(),turnIds:new Set()};
+   groups.set(row.generationId,entry);
+  }
+  for(const item of row.items){
+   if(item.message?.id)entry.messageIds.add(item.message.id);
+   if(item.turnId)entry.turnIds.add(item.turnId);
+  }
+ }
+ return groups;
+}
+
+// Assistant messages currently rendered unfolded while still in-flight.
+export function unfoldedInFlightAssistantIds(rows){
+ const ids=new Set();
+ for(const row of rows){
+  if(row.kind!=='message')continue;
+  const message=row.message;
+  if(!message?.id||message.role!=='assistant'||message.observation||isVoiceWorkMessage(message))continue;
+  if(interimResponse(message))continue;
+  if(message.partial||message.streaming||message.response?.status!=='completed')ids.add(message.id);
+ }
+ return ids;
+}
+
 // A collapsed interim group is a one-line receipt: its updates are hidden by
 // the user's preference, so their prose must not reserve layout height. Only a
 // fully settled group qualifies -- any streaming message, any referenced turn

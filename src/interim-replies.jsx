@@ -1,5 +1,5 @@
 import React,{useCallback,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {foldInterimRows,groupForMessage,interimResponse,interimOpen,retainInterimIds} from './interim-replies.js';
+import {foldInterimRows,groupForMessage,interimCandidateGroups,interimOpen,retainInterimIds,unfoldedInFlightAssistantIds} from './interim-replies.js';
 import {WorkTimeline} from './timeline';
 import {MessageEntry,StreamingMessage} from './message-actions';
 import {retainVoiceWorkIds} from './voice-work-rows.js';
@@ -7,47 +7,136 @@ import {detailOpen} from './interface-detail';
 import {useShellContext} from './shell/runtime';
 import {InlineMedia} from './inline-media';
 import {ArtifactLinks} from './inline-artifacts';
-import {isNearBottom} from './chat-scroll.js';
+import {isNearBottom,SCROLL_APPLIED_EVENT} from './chat-scroll.js';
 
-function reading(pane){
- if(!pane)return false;
- const doc=pane.ownerDocument,selection=doc.getSelection();
- return !isNearBottom(pane)||
-  pane.contains(doc.activeElement)||!!(selection&&!selection.isCollapsed&&pane.contains(selection.anchorNode));
+function interimGroupNodes(pane,group){
+ if(!pane||!group)return [];
+ const nodes=[];
+ if(group.messageIds?.size){
+  for(const node of pane.querySelectorAll?.('[data-message-id]')||[]){
+   if(group.messageIds.has(node.dataset?.messageId)&&!node.closest?.('[hidden]'))nodes.push(node);
+  }
+ }
+ if(group.turnIds?.size){
+  for(const node of pane.querySelectorAll?.('[data-group-id]')||[]){
+   if(group.turnIds.has(node.dataset?.groupId)&&!node.closest?.('[hidden]'))nodes.push(node);
+  }
+ }
+ return nodes;
 }
 
-// Only the transition is deferred. Scrolling through already folded history
-// must not unfold everything. No reading state is sent to the runtime.
-export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,paneKey){
+function nodeVisibleInPane(pane,node){
+ if(typeof pane.getBoundingClientRect!=='function'||typeof node.getBoundingClientRect!=='function')return true;
+ const paneRect=pane.getBoundingClientRect(),nodeRect=node.getBoundingClientRect();
+ if(!paneRect||!nodeRect||paneRect.height<=0||nodeRect.height<=0)return false;
+ return nodeRect.bottom>paneRect.top&&nodeRect.top<paneRect.bottom;
+}
+
+function selectionTouchesNodes(selection,nodes){
+ if(!selection||selection.isCollapsed)return false;
+ return nodes.some(node=>
+  (selection.anchorNode&&node.contains?.(selection.anchorNode))||
+  (selection.focusNode&&node.contains?.(selection.focusNode))||
+  (typeof selection.containsNode==='function'&&selection.containsNode(node,true))
+ );
+}
+
+function scrollMode(scroll){
+ const controller=typeof scroll==='function'?{getState:scroll}:scroll?.current??scroll;
+ const current=controller?.getState?.();
+ return typeof current?.kind==='string'?current.kind:null;
+}
+
+export function readingInterimGroup(pane,group,scroll){
+ if(!pane||!group)return false;
+ const nodes=interimGroupNodes(pane,group);
+ if(!nodes.length)return false;
+ const doc=pane.ownerDocument;
+ const active=doc?.activeElement;
+ if(active&&nodes.some(node=>node.contains?.(active)))return true;
+ if(selectionTouchesNodes(doc?.getSelection?.(),nodes))return true;
+ const mode=scrollMode(scroll);
+ const scrollable=!(pane.clientHeight>0&&pane.scrollHeight<=pane.clientHeight);
+ const manual=mode?mode==='manual-reading'&&scrollable:!isNearBottom(pane);
+ return manual&&nodes.some(node=>nodeVisibleInPane(pane,node));
+}
+
+function isLiveCandidate(state,group){
+ for(const id of group.messageIds)if(state.liveMessages.has(id))return true;
+ return false;
+}
+
+// Only live in-flight -> completed transitions can be deferred, and only while
+// the reader has focus/selection inside or is manually reading that specific
+// interim group. Already-completed historical turns (initial open, saved
+// mid-chat scroll position, earlier/around paging) fold immediately without
+// entering deferred state. No reading state is sent to the runtime.
+export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,paneKey,scroll){
  const saved=useRef(null),[revision,refresh]=useState(0);
- if(!saved.current||saved.current.sessionId!==sessionId)saved.current={sessionId,seen:new Set(),deferred:new Set(),rows:[]};
+ const scrollRef=useRef(scroll);
+ scrollRef.current=scroll;
+ if(!saved.current||saved.current.sessionId!==sessionId)
+  saved.current={sessionId,seen:new Set(),deferred:new Set(),liveMessages:new Set(),candidates:new Map(),rows:[]};
  const state=saved.current;
- const candidates=useMemo(()=>new Set(rows.flatMap(row=>{
-  const response=row.kind==='message'&&interimResponse(row.message);
-  return response?[response.generationId]:[];
- })),[rows]);
+ const candidates=useMemo(()=>enabled===true?interimCandidateGroups(rows,data):new Map(),[rows,data,enabled]);
+ state.candidates=candidates;
+ const livePending=new Set();
+ if(enabled===true){
+  for(const [id,group] of candidates)if(!state.seen.has(id)&&isLiveCandidate(state,group))livePending.add(id);
+ }
  useLayoutEffect(()=>{
   let changed=false;
-  if(!enabled){if(state.seen.size||state.deferred.size){state.seen.clear();state.deferred.clear();changed=true}}
-  else for(const id of candidates)if(!state.seen.has(id)){
-   state.seen.add(id);if(reading(pane.current))state.deferred.add(id);changed=true;
+  if(enabled!==true){
+   if(state.seen.size||state.deferred.size||state.liveMessages.size){
+    state.seen.clear();state.deferred.clear();state.liveMessages.clear();
+   }
+   return;
   }
+  for(const id of [...state.deferred])if(!candidates.has(id)){state.deferred.delete(id);changed=true}
+  for(const [id,group] of candidates)if(!state.seen.has(id)){
+   state.seen.add(id);
+   if(isLiveCandidate(state,group)){
+    if(readingInterimGroup(pane.current,group,scrollRef.current))state.deferred.add(id);
+    else changed=true;
+   }
+  }
+  state.liveMessages=unfoldedInFlightAssistantIds(rows);
   if(changed)refresh(value=>value+1);
- },[candidates,enabled,state,pane]);
+ },[rows,candidates,enabled,state,pane]);
  useLayoutEffect(()=>{
-  const element=pane.current;if(!element)return;
-  const release=()=>{if(state.deferred.size&&!reading(element)){state.deferred.clear();refresh(value=>value+1)}};
-  element.addEventListener('scroll',release);element.ownerDocument.addEventListener('selectionchange',release);
+  const element=pane.current;if(!element||enabled!==true)return;
+  const view=element.ownerDocument?.defaultView||globalThis;
+  const raf=fn=>view.requestAnimationFrame?view.requestAnimationFrame(fn):setTimeout(fn,0);
+  const caf=id=>view.cancelAnimationFrame?view.cancelAnimationFrame(id):clearTimeout(id);
+  const release=()=>{
+   if(!state.deferred.size)return;
+   let changed=false;
+   for(const id of [...state.deferred]){
+    const group=state.candidates.get(id);
+    if(!group||!readingInterimGroup(element,group,scrollRef.current)){state.deferred.delete(id);changed=true}
+   }
+   if(changed)refresh(value=>value+1);
+  };
+  element.addEventListener('scroll',release);
+  element.addEventListener(SCROLL_APPLIED_EVENT,release);
+  element.ownerDocument?.addEventListener('selectionchange',release);
   let frame;
-  const focusout=event=>{
-   if(element.contains(event.relatedTarget))return;
-   frame=requestAnimationFrame(release);
+  const focusout=()=>{
+   if(!state.deferred.size)return;
+   if(frame!==undefined)caf(frame);
+   frame=raf(()=>{frame=undefined;release()});
   };
   element.addEventListener('focusout',focusout);
-  return()=>{cancelAnimationFrame(frame);element.removeEventListener('scroll',release);element.ownerDocument.removeEventListener('selectionchange',release);element.removeEventListener('focusout',focusout)};
+  return()=>{
+   if(frame!==undefined)caf(frame);
+   element.removeEventListener('scroll',release);
+   element.removeEventListener(SCROLL_APPLIED_EVENT,release);
+   element.ownerDocument?.removeEventListener('selectionchange',release);
+   element.removeEventListener('focusout',focusout);
+  };
  },[state,pane,enabled,paneKey]);
- // Until the first layout effect has checked reading intent, retain live rows.
- const deferred=new Set([...state.deferred,...[...candidates].filter(id=>!state.seen.has(id))]);
+ // Retain live-transitioning rows only until the layout effect checks scoped reading intent.
+ const deferred=new Set([...state.deferred,...livePending]);
  const folded=useMemo(()=>retainInterimIds(retainVoiceWorkIds(foldInterimRows(rows,data,enabled,{deferred}),state.rows),state.rows),[rows,data,enabled,state,revision]);
  useLayoutEffect(()=>{state.rows=folded},[state,folded]);
  const ensureVisible=useCallback(async id=>{

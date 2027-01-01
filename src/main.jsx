@@ -1063,7 +1063,7 @@ function App(){
  const workPlacement=useMemo(()=>turnPlacements(messages,execution),[messages,execution]),newest=useMemo(()=>newestMessageIds(shownMessages),[shownMessages]);
  const voiceStream=useMemo(()=>voiceWorkStream(session),[session?.streaming,session?.streamingId,session?.streamingInputId]);
  const rawConversationRows=useMemo(()=>withModelChanges(withArtifactRows(voiceWorkRows(conversationWorkRows(messages,workPlacement),execution,voiceStream)),session?.execution?.turns),[messages,workPlacement,execution,voiceStream,session?.execution?.turns]);
- const interim=useInterimReplies(rawConversationRows,execution,shell.composition?.presentation?.collapseInterimReplies===true,session?.id,messagesPane,state?.view?.executionExpanded,act,messagesPaneNode);
+ const interim=useInterimReplies(rawConversationRows,execution,shell.composition?.presentation?.collapseInterimReplies===true,session?.id,messagesPane,state?.view?.executionExpanded,act,messagesPaneNode,chatScroll);
  const artifactBoundaries=useMemo(()=>new Set([
   ...chatArtifacts(state||{}).flatMap(row=>(row.publications||[{messageId:row.messageId}]).map(link=>link.messageId)),
   ...(session?.execution?.imageGeneration||[]).map(job=>job.messageId),
