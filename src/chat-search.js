@@ -384,7 +384,12 @@ export function sessionAgentParticipants(session, state = null) {
  }
  // Fallback when backend has not yet populated agentSummary.
  const list = [];
- if (session.externalAgent) {
+ if (Array.isArray(session.participants) && session.participants.length) {
+  for (const row of session.participants) {
+   const parsed = normalizeParticipantEntry(row, session.participants.length === 1 ? 'Primary' : '');
+   if (parsed) list.push(parsed);
+  }
+ } else if (session.externalAgent) {
   const ext = session.externalAgent;
   const rows = Array.isArray(ext.participants) && ext.participants.length ? ext.participants : [ext];
   for (const row of rows) {

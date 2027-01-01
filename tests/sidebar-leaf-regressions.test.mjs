@@ -12,6 +12,7 @@ import {workGroups} from '../src/work-status.js';
 import {sessionAgentSummaryLine} from '../src/chat-search.js';
 import {buildSessionUri} from '../src/session-link.js';
 import {writeClipboardText} from '../src/clipboard-copy.js';
+import {isExternalOnlyConversation} from '../src/external-participants.js';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 function between(source,start,end){
@@ -33,7 +34,7 @@ const compiled=transformSync([
 const opaque=()=>null;
 const dependencies={
  activityFor,relativeActivity,sessionIdentity,hasNavigationResource,statusGroupBadgeCount,workGroups,
- sessionAgentSummaryLine,buildSessionUri,writeClipboardText,
+ sessionAgentSummaryLine,buildSessionUri,writeClipboardText,isExternalOnlyConversation,
  ...Object.fromEntries([
   'MessageCircle','Check','RefreshCw','X','Pin','Pencil','ArrowUpRight','Trash2','ChevronRight','Share2','Copy','Link2','Folder',
   'NavigationStatus','CopyDetail','SessionLink','DependencyWaitingContent','ArchiveButton','ChatRow','NavigationResourceStatus',

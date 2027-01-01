@@ -11,6 +11,7 @@ import {blankFieldValues,hasOwn,initialFieldValues,parseQuestionFields,readQuest
 import './interaction-card.css';
 import './questions.css';
 import {DisclosureRail} from './disclosure-rail.jsx';
+import {isExternalOnlyConversation} from './external-participants';
 
 function ReviewArtifact({reference,question,state,dispatch,onExpandedChange}){
  return <DocumentOutput item={{row:reference,version:reference.version}} state={state} dispatch={dispatch}
@@ -235,7 +236,7 @@ export function Questions({session,state={},dispatch,history=false,reviewState,o
   ?previews[q.id].owner===owner
   :history?!active.includes(q):active.includes(q));
  if(!questions.length)return null;
- const textOnly=!!session.externalAgent;
+ const textOnly=isExternalOnlyConversation(session);
  const cards=questions.map(q=><QuestionCard key={JSON.stringify([questionComposeScope(state,session.id,q,clientResume(),authentication),textOnly])} question={q} sessionId={session.id} textOnly={textOnly} state={state} dispatch={dispatch} onPreviewChange={onPreviewChange} history={history} onAnswerStart={onAnswerStart}/>);
  return history?<details className="a-question-history"><summary>Answers and closed questions ({questions.length})</summary><div className="a-questions">{cards}</div></details>:<section tabIndex={-1} className="a-questions" data-part="questions" data-pending={onAnswerStart&&questions.some(q=>q.status==='pending')||undefined} aria-label={onAnswerStart&&questions.length===1?`Question: ${questionLabel(questions[0])}`:'Questions for you'}>{cards}</section>;
 }

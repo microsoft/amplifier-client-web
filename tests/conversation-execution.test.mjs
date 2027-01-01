@@ -29,3 +29,28 @@ test('old, completed or mismatched suspension records do not keep a response act
   assert.equal(retainedExecution(session),false,JSON.stringify(patch));
  }
 });
+
+test('Cancel remains available for paused native execution inside a mixed room even while an external peer is working',()=>{
+ const mixed={
+  ...retained('paused'),
+  status:'working',
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'exec-1',status:'paused'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'working'},
+  ],
+  externalAgent:{
+   label:'Amplifier, Soren',
+   participation:'shared',
+   capabilities:{text:true,stop:true,nativeControls:true},
+   participants:[{id:'soren',label:'Soren',status:'working'}],
+  },
+ };
+ assert.equal(retainedExecution(mixed),true);
+ // Pure external shared rooms still return false.
+ const pureExternal={
+  ...retained('paused'),
+  participants:[{id:'soren',kind:'external-acp',label:'Soren',status:'paused'}],
+  externalAgent:{label:'Soren',participation:'shared',participants:[{id:'soren',label:'Soren',status:'paused'}]},
+ };
+ assert.equal(retainedExecution(pureExternal),false);
+});

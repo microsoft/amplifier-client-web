@@ -103,7 +103,7 @@ import {WorkspaceLayout} from './panel-layout';
 import {AttachmentStrip,readAttachment} from './chat-controls';
 import {useChatFileDrop} from './chat-file-drop.js';
 import {ComposerOptions} from './composer-options';
-import {draftExternalAgentIds,externalParticipants,externalAgentLabel,isSharedExternalConversation,externalAttachmentAvailability,externalAttachmentError,externalMessageError} from './external-participants';
+import {draftExternalAgentIds,draftIncludeLocalAgent,externalParticipants,externalAgentLabel,isMixedConversation,isSharedExternalConversation,externalAttachmentAvailability,externalAttachmentError,externalMessageError} from './external-participants';
 import {CoordinationPanel,selectWorkspaceChat} from './coordination';
 import {ActivityPanel,useReadCompletion} from './attention';
 import {ChatDelete} from './chat-delete';
@@ -424,7 +424,9 @@ function App(){
   const deliveryTarget=meta.capturedDelivery?.target??(action==='conversation.send'&&meta.outboxScope?retainedDeliveryTarget(latest.current,meta.outboxScope):creatingConversation||['conversation.delivery','conversation.send'].includes(action)?readDeliveryTarget():null),deliveryAuthenticationAtStart=meta.capturedDelivery?.authentication??deliveryAuthentication.current;
   if(deliveryTarget&&!meta.capturedDelivery)meta={...meta,capturedDelivery:{target:deliveryTarget,authentication:deliveryAuthenticationAtStart}};
   const matchesFrame=frame=>creatingConversation?JSON.stringify(readDeliveryTarget(frame))===JSON.stringify(deliveryTarget):deliveryTargetMatches(frame,deliveryTarget,args.sessionId);
-  const externalDeliveryId=action==='conversation.delivery'&&latest.current?.sessions?.find(row=>row.id===args.sessionId)?.externalAgent?args.sessionId:null;
+  const deliverySession=action==='conversation.delivery'?latest.current?.sessions?.find(row=>row.id===args.sessionId):null;
+  const externalDeliveryId=deliverySession?.externalAgent?args.sessionId:null;
+  const mixedDeliverySession=deliverySession&&isMixedConversation(deliverySession)?deliverySession:null;
   const sameDeliveryTarget=()=>deliveryAuthenticationAtStart===deliveryAuthentication.current&&(!deliveryTarget||matchesFrame(latest.current));
   const validDeliveryState=frame=>!deliveryTarget||(sameDeliveryTarget()&&
    (!frame?.client?.hostInstanceId||frame.client.hostInstanceId===deliveryTarget.connection)&&
@@ -622,7 +624,7 @@ function App(){
      checkedDelivery(result,args.sessionId,args.inputId);
      // Compact replies still bind the source captured before the read: native
      // execution for native chats, the public conversation for external chats.
-     const receiptScope=deliverySourceScope(latest.current,result.result.source,externalDeliveryId);
+     const receiptScope=deliverySourceScope(latest.current,result.result.source,externalDeliveryId,mixedDeliverySession);
      if(!receiptScope||receiptScope!==deliveryTarget?.scope)
       throw Error('The delivery source could not be verified. Nothing was sent again.');
      outbox.acknowledge(args.sessionId,args.inputId,result.result,deliveryTarget?.scope);
@@ -1019,7 +1021,7 @@ function App(){
  const session=detail.session,view=state?.view||{},mode=view.mode||'chat',activity=sessionStatus(session),working=activity.busy;
  useEffect(()=>{setSuggestionComposing(false);setDictating(false)},[session?.id]);
  const externalConversation=!!(session?.externalAgent||(!session&&draftExternalAgentIds(view.newSessionDraft).length));
- const sharedConversation=isSharedExternalConversation(session)||!session&&draftExternalAgentIds(view.newSessionDraft).length>1;
+ const sharedConversation=isSharedExternalConversation(session)||!session&&(draftExternalAgentIds(view.newSessionDraft).length>1||draftIncludeLocalAgent(view.newSessionDraft));
  const outboxSource=deliveryScope(state,session);
  const rejectedWhileStopped=outbox.entries.some(row=>row.sessionId===session?.id&&outboxMatches(row,outboxSource)&&!row.closed&&row.status==='failed'&&(stoppedDelivery(row)||row.errorCode==='resume_failed'));
  const [pausedChat,refreshPausedChat]=usePausedChat(dispatch,session,(state?.runtimeControl?.[session?.id]?.['task.get']??session)?.task,outboxSource,state?.client?.hostInstanceId,rejectedWhileStopped);

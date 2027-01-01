@@ -142,3 +142,23 @@ test('removing a second participant returns to the ordinary single-agent draft',
   assert.deepEqual(calls[1][1].patch.newSessionDraft,{...base.view.newSessionDraft,externalAgentId:'remote'});
  }finally{await act(async()=>root?.unmount())}
 });
+
+test('Include Amplifier toggle creates a mixed room draft and clears when returning to standalone Amplifier',async()=>{
+ let root;const calls=[],state={...base,view:{newSessionDraft:{...base.view.newSessionDraft,externalAgentId:'remote'}}};
+ const dispatch=async(action,args)=>{calls.push([action,args]);return action==='externalAgents.list'?result([saved,{id:'second',label:'Second assistant'}]):{accepted:true}};
+ try{
+  await act(async()=>{root=create(React.createElement(ExternalAgentPicker,{state,act:dispatch}))});
+  const toggle=root.root.findByProps({type:'checkbox'});
+  assert.equal(toggle.props.checked,false);
+  await act(async()=>toggle.props.onChange({target:{checked:true}}));
+  assert.deepEqual(calls[1],['view.update',{patch:{newSessionDraft:{...base.view.newSessionDraft,externalAgentId:'remote',includeLocalAgent:true}}}]);
+  const mixedState={...state,view:{newSessionDraft:calls[1][1].patch.newSessionDraft}};
+  await act(async()=>root.update(React.createElement(ExternalAgentPicker,{state:mixedState,act:dispatch})));
+  assert.equal(root.root.findByProps({type:'checkbox'}).props.checked,true);
+  const captions=root.root.findAllByProps({className:'a-caption'}).map(node=>node.children.join('')).join(' ');
+  assert.match(captions,/shared chat/);
+  // Switching primary agent back to Amplifier clears both externalAgentId and includeLocalAgent.
+  await act(async()=>root.root.findByProps({'aria-label':'Agent for new chat'}).props.onChange({target:{value:''}}));
+  assert.deepEqual(calls[2][1].patch.newSessionDraft,base.view.newSessionDraft);
+ }finally{await act(async()=>root?.unmount())}
+});

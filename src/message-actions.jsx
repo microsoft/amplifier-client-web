@@ -15,7 +15,7 @@ import {PeerMessage,isPeerMessage} from './peer-message';
 import {VoiceWorkMessage} from './voice-work-message.jsx';
 import {isVoiceWorkMessage} from './voice-work-message.js';
 import {Markdown} from './markdown';
-import {externalAgentLabel,externalMessageAttribution,externalParticipants,isSharedExternalConversation} from './external-participants';
+import {externalAgentLabel,externalMessageAttribution,externalParticipants,hasNativeParticipant,isMixedConversation,isSharedExternalConversation,nativeParticipant,nativeParticipantStatus} from './external-participants';
 import {createTouchSubmitController} from './mobile-viewport.js';
 
 export function newestMessageIds(messages){
@@ -62,18 +62,34 @@ export function completedTurnEnds(session){
 }
 
 export function StreamingMessage({session,state,embedded=false}){
- if(isSharedExternalConversation(session))return <>{externalParticipants(session).map(agent=>{
-  const stream=session.externalStreams?.[agent.id];
-  const activity={connecting:'Connecting…',listening:'Considering…',starting:'Starting…',working:'Working…',running:'Working…',stopping:'Stopping…'}[agent.status];
-  const problem=agent.status==='unknown'?(agent.error||'Delivery could not be confirmed. Nothing was resent.'):agent.status==='error'?(agent.error||'Needs attention.'):null;
-  if(!stream?.text&&!activity&&!problem)return null;
-  return <article key={agent.id} className="a-message a-assistant" data-agent-id={agent.id} aria-label={`${externalAgentLabel(session,agent.id)} activity`}>
-   <p className="a-message-attribution">{externalAgentLabel(session,agent.id)}</p>
-   {stream?.text&&<div className="a-message-body"><Markdown text={stream.text} inlineMermaid/></div>}
-   {activity&&<p className="a-caption" role="status">{activity}</p>}
-   {problem&&<p className="a-caption" role="alert">{problem}</p>}
-  </article>;
- })}</>;
+ if(isSharedExternalConversation(session)){
+  const nativeCard=(()=>{
+   if(!isMixedConversation(session))return null;
+   const status=nativeParticipantStatus(session);
+   const label=nativeParticipant(session)?.label||'Amplifier';
+   const activity={connecting:'Connecting…',starting:'Starting…',working:'Working…',running:'Working…',stopping:'Stopping…',pausing:'Pausing…',resuming:'Resuming…'}[status];
+   const problem=status==='error'?(session.error||'Needs attention.'):null;
+   if(!session?.streaming&&!activity&&!problem)return null;
+   return <article key="local" className="a-message a-assistant" data-agent-id="local" aria-label={`${label} activity`}>
+    <p className="a-message-attribution">{label}</p>
+    {session?.streaming&&<div className="a-message-body"><Markdown text={session.streaming} inlineMermaid/></div>}
+    {activity&&<p className="a-caption" role="status">{activity}</p>}
+    {problem&&<p className="a-caption" role="alert">{problem}</p>}
+   </article>;
+  })();
+  return <>{nativeCard}{externalParticipants(session).map(agent=>{
+   const stream=session.externalStreams?.[agent.id];
+   const activity={connecting:'Connecting…',listening:'Considering…',starting:'Starting…',working:'Working…',running:'Working…',stopping:'Stopping…'}[agent.status];
+   const problem=agent.status==='unknown'?(agent.error||'Delivery could not be confirmed. Nothing was resent.'):agent.status==='error'?(agent.error||'Needs attention.'):null;
+   if(!stream?.text&&!activity&&!problem)return null;
+   return <article key={agent.id} className="a-message a-assistant" data-agent-id={agent.id} aria-label={`${externalAgentLabel(session,agent.id)} activity`}>
+    <p className="a-message-attribution">{externalAgentLabel(session,agent.id)}</p>
+    {stream?.text&&<div className="a-message-body"><Markdown text={stream.text} inlineMermaid/></div>}
+    {activity&&<p className="a-caption" role="status">{activity}</p>}
+    {problem&&<p className="a-caption" role="alert">{problem}</p>}
+   </article>;
+  })}</>;
+ }
  if(!session?.streaming)return null;
  const message={id:session.streamingId||'streaming',role:'assistant',source:session.externalAgent?'external':'amplifier',inputId:session.streamingInputId,streaming:true};
  const body=<div className="a-message-body"><Markdown text={session.streaming} inlineMermaid/></div>;
@@ -191,8 +207,8 @@ export function MessageEntry({message:m,session,state,connected=true,statusCurre
  if(isPeerMessage(m))return <PeerMessage message={m} session={session} state={state} act={act} dispatch={dispatch} date={date} label={label} attribution={attribution} newest={newest}/>;
  // Cards and media bound to this exact message ID.
  const linked=<>
-  {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!m.ephemeral&&!localDelivery&&!editing&&!!m.id&&<ChatReferences key={`${session.id}:${m.id}`} sessionId={session.id} messageId={m.id} revision={session.chatReferenceRevision||''} available={session.linkedChatReferencesAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
-  {m.role==='assistant'&&!session.externalAgent&&!m.displayOnly&&!editing&&!omitMedia&&<InlineMedia sessionId={session.id} messageId={m.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
+  {m.role==='assistant'&&hasNativeParticipant(session)&&m.source!=='external'&&!m.displayOnly&&!m.ephemeral&&!localDelivery&&!editing&&!!m.id&&<ChatReferences key={`${session.id}:${m.id}`} sessionId={session.id} messageId={m.id} revision={session.chatReferenceRevision||''} available={session.linkedChatReferencesAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
+  {m.role==='assistant'&&hasNativeParticipant(session)&&m.source!=='external'&&!m.displayOnly&&!editing&&!omitMedia&&<InlineMedia sessionId={session.id} messageId={m.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
  </>;
  // A quiet acknowledgment is its reaction, so only the text bubble goes.
  if(quietReply)return <div className="a-message a-assistant a-quiet-reply" data-message-id={m.id} data-input-id={m.inputId||m.commandId}>{linked}</div>;

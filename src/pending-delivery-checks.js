@@ -11,16 +11,26 @@ const publish=()=>listeners.forEach(listener=>listener());
 // does not. Neither is inferred from the currently selected chat after a wait.
 export function deliveryScope(state,session){
  const origin=state?.client?.historyScope||state?.client?.hostInstanceId;
- return origin?JSON.stringify([origin,session?.workspace||null,session?.runtimeSessionId||session?.nativeIdentity||session?.id||null]):null;
+ const identity=session?.externalAgent?session?.id:(session?.runtimeSessionId||session?.nativeIdentity||session?.id);
+ return origin?JSON.stringify([origin,session?.workspace||null,identity||null]):null;
 }
 
 // External conversations own their public input receipts. Their host ID is
 // never a native execution identity; native receipts retain their exact source.
-export function deliverySourceScope(state,source,externalSessionId=null){
+// Mixed rooms accept both public room receipts (sessionId) and native @local
+// receipts (nativeIdentity matching the room's decoupled execution session ID).
+export function deliverySourceScope(state,source,externalSessionId=null,mixedSession=null){
  if(!source||!(source.workspace===null||typeof source.workspace==='string'&&source.workspace.length>0))return null;
  if(externalSessionId!==null){
-  if(typeof externalSessionId!=='string'||!externalSessionId||source.sessionId!==externalSessionId||'nativeIdentity' in source)return null;
-  return deliveryScope(state,{workspace:source.workspace,id:externalSessionId});
+  if(typeof externalSessionId!=='string'||!externalSessionId)return null;
+  if(source.sessionId===externalSessionId&&!('nativeIdentity' in source)){
+   return deliveryScope(state,{workspace:source.workspace,id:externalSessionId});
+  }
+  const mixedExecId=mixedSession?.runtimeSessionId||mixedSession?.nativeIdentity||null;
+  if(mixedSession&&typeof source.nativeIdentity==='string'&&source.nativeIdentity&&source.nativeIdentity===mixedExecId&&!('sessionId' in source)){
+   return deliveryScope(state,{workspace:source.workspace,id:externalSessionId});
+  }
+  return null;
  }
  if(typeof source.nativeIdentity!=='string'||!source.nativeIdentity)return null;
  return deliveryScope(state,{workspace:source.workspace,nativeIdentity:source.nativeIdentity});
