@@ -78,10 +78,10 @@ export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,
 export function ConversationWork({row,data,state,act,dispatch,session,working,renderMessage}){
  const shell=useShellContext(),detail=shell?.composition?.presentation?.interfaceDetail||shell?.composition?.presentation?.executionDetail||'standard';
  const expanded=new Set(state.view?.executionExpanded||[]),open=row.interim?interimOpen(expanded,row):row.voiceWork&&detailOpen(expanded,row.summaryId,detail);
- // An empty wrapper would still take a transcript gap. Media exists only for a
- // chat the host marks as having linked media (there is no per-message flag).
+ // An empty wrapper would still take a transcript gap. Only messages the host
+ // marks as owning linked media (or that have saved artifacts) mount an owner.
  const outputs=message=>{
-  const media=session.linkedMediaAvailable===true;
+  const media=session.linkedMediaAvailable===true&&message.hasLinkedMedia===true;
   if(!media&&!hasArtifactLinks(state,message.id))return null;
   return <div data-interim-output={message.id}>
    {media&&<InlineMedia sessionId={session.id} messageId={message.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}

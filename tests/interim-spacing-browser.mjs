@@ -15,11 +15,11 @@ const LONG=('Synthetic progress note with enough words to wrap onto several line
 const user=(id,text=id)=>({id,inputId:id+'-input',role:'user',text,createdAt:1700000000});
 const reply=(id,text=id,extra={})=>({id,role:'assistant',text,createdAt:1700000001,...extra});
 // A settled turn: host-annotated interim updates plus the final answer.
-function settled(key,count,{text=index=>`${key} update ${index}. ${LONG}`,finalText=`${key} final answer.`,inputId}={}){
+function settled(key,count,{text=index=>`${key} update ${index}. ${LONG}`,finalText=`${key} final answer.`,inputId,mediaIndices=[]}={}){
  const generationId=key+'-generation',input=inputId||key+'-input',finalId=key+'-final';
  const response={version:1,generationId,status:'completed',phase:'interim',finalMessageIds:[finalId],inputIds:[input]};
  const request={...user(key+'-user',key+' request'),inputId:input};
- const updates=Array.from({length:count},(_,index)=>reply(`${key}-update-${index}`,text(index),{generationId,inputId:input,response}));
+ const updates=Array.from({length:count},(_,index)=>reply(`${key}-update-${index}`,text(index),{generationId,inputId:input,response,...(mediaIndices.includes(index)?{hasLinkedMedia:true}:{})}));
  const final=reply(finalId,finalText,{generationId,inputId:input,response:{...response,phase:'final'}});
  const turn={id:`${input}@${request.id}`,originalTurnId:input,anchorMessageId:request.id,phase:'completed',startedAt:10,endedAt:75};
  return {messages:[request,...updates,final],turn,request,updates,final};
@@ -157,27 +157,29 @@ try{
    {messages:turn.messages,turns:[turn.turn],extra:linked?{linkedMediaAvailable:true,mediaRevision:1}:{}},
    async({pane,mediaReads,page})=>{
     await expect(pane.locator('.a-work-group.a-interim-collapsed')).toHaveCount(1);
-    if(linked)await expect.poll(()=>new Set(mediaReads).size).toBe(17);
+    if(linked)await expect.poll(()=>new Set(mediaReads).size).toBe(1);
     await page.waitForTimeout(300);
     const measured=await receiptGap(pane,turn.final.id);
     report.measurements[linked?'linkedCollapsed':'textCollapsed']=measured;
     console.log('measured collapsed interim gap',JSON.stringify(measured));
     assert.ok(Math.abs(measured.gap-measured.standard)<1,`receipt-to-answer gap ${measured.gap}px, standard ${measured.standard}px`);
-    // Without linked media no update can have media, so nothing is mounted.
-    // With it, each lookup needs a mounted (zero-height) owner.
-    assert.equal(measured.outputs,linked?16:0);
-    if(!linked)assert.deepEqual(mediaReads,[]);
+    // Collapsed text-only updates mount no output wrappers or media lookups,
+    // even in a chat where linkedMediaAvailable is true.
+    assert.equal(measured.outputs,0);
+    assert.deepEqual([...new Set(mediaReads)],linked?[turn.final.id]:[]);
     assert.equal(measured.historyDisplay,'none');
    });
  }
 
  {
-  const turn=settled('retained',4);
+  const turn=settled('retained',4,{mediaIndices:[2]});
   await journey('3432-retained-media-stays-visible',{messages:turn.messages,turns:[turn.turn],media:[turn.updates[2].id],
-   extra:{linkedMediaAvailable:true,mediaRevision:1}},async({pane})=>{
+   extra:{linkedMediaAvailable:true,mediaRevision:1}},async({pane,mediaReads})=>{
    const retained=pane.locator(`[data-interim-output="${turn.updates[2].id}"]`);
    await expect(retained).toContainText('Only the first 20 media attachments are displayed.');
    await expect(retained).toBeVisible();
+   await expect(pane.locator('[data-interim-output]')).toHaveCount(1);
+   assert.deepEqual([...new Set(mediaReads.filter(id=>id!==turn.final.id))],[turn.updates[2].id]);
    assert.ok((await retained.boundingBox()).height>0);
    const measured=await pane.evaluate((element,ids)=>{
     const receipt=element.querySelector('.a-work-group.a-interim-collapsed'),output=element.querySelector(`[data-interim-output="${ids.output}"]`);

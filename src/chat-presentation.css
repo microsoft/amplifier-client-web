@@ -100,9 +100,6 @@
 /* Quick actions follow assistant prose as closely as they follow a user bubble. */
 #amp-one .a-assistant>.a-message-body{padding-bottom:0}
 
-/* A collapsed interim update keeps an owner for media still being looked up.
-   With nothing to show it takes no height and no transcript gap. */
-#amp-one .a-messages>[data-interim-output]:not(:has(.a-inline-media>*,.a-chat-artifacts)){height:0;margin-top:calc(-1 * var(--_a-message-gap,18px))}
 #amp-one .a-messages>.a-session-history:empty{display:none}
 
 /* Shared block-copy geometry serves message Markdown and Canvas readers. */

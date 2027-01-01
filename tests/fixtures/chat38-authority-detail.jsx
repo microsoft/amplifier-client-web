@@ -194,17 +194,20 @@ function Fixture(){
   else body=<WorkTimeline row={row} items={[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/>;
  }else if(kind==='outputs'||kind?.startsWith('outputs.')){
   // Real ConversationWork with the collapsed interim receipt, so the folded
-  // updates render exactly as production folds them: one data-interim-output
-  // wrapper per settled update, each with InlineMedia + ArtifactLinks.
+  // updates render exactly as production folds them: only updates marked with
+  // hasLinkedMedia (or saved artifacts) mount a data-interim-output wrapper;
+  // text-only updates (f-interim-2) mount none.
   const data={sessionId,detailsDeferred:false,turns:[{id:'f-turn',status:'completed',startedAt:1,endedAt:2}],nodes:[]};
   // Real interim responses: each settled update carries the host-qualified
   // response envelope, so folding, the compact receipt and the retained output
   // wrappers all follow the production path rather than a preset row.
-  const interimMessage=id=>({id,role:'assistant',source:'amplifier',generationId:'f-generation',
+  const interimMessage=(id,extra={})=>({id,role:'assistant',source:'amplifier',generationId:'f-generation',
    text:'Earlier synthetic interim '+id.slice(-1)+' Ω',
-   response:{version:1,status:'completed',phase:'interim',generationId:'f-generation',finalMessageIds:['f-final']}});
+   response:{version:1,status:'completed',phase:'interim',generationId:'f-generation',finalMessageIds:['f-final']},...extra});
   const row={id:'interim:f-generation',interim:true,items:[{turnId:'f-turn'},
-   ...['f-interim-0','f-interim-1'].map(id=>({message:interimMessage(id)}))]};
+   {message:interimMessage('f-interim-0',{hasLinkedMedia:true})},
+   {message:interimMessage('f-interim-1',{hasLinkedMedia:true})},
+   {message:interimMessage('f-interim-2')}]};
   body=<div className="a-messages">
    <ConversationWork row={row} data={data} state={state} act={dispatch} dispatch={dispatch}
     session={{id:sessionId,mediaRevision:1,linkedMediaAvailable:true}} working={false}/>

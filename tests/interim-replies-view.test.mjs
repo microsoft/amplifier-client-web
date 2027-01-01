@@ -177,13 +177,21 @@ test('turning the setting off and on again folds completed turns at once',async(
 
 const updates=Array.from({length:16},(_,index)=>message('update-'+index,{response}));
 const group={id:'interim:g',interim:true,items:updates.map(value=>({message:value}))};
-const collapsed=(session,state={})=>React.createElement(ConversationWork,{row:group,data:{turns:[],nodes:[]},
+const collapsed=(session,state={},row=group)=>React.createElement(ConversationWork,{row,data:{turns:[],nodes:[]},
  state:{view:{},sessions:[],...state},act:()=>{},dispatch:()=>{},session:{id:'chat',...session}});
 const wrappers=()=>root.root.findAll(node=>typeof node.type==='string'&&node.props['data-interim-output']).map(node=>node.props['data-interim-output']);
 
 test('collapsed text-only updates mount no output wrapper, observer or media lookup',async()=>{
+ const plain={...group,items:updates.map((value,index)=>({message:index===1?{...value,hasLinkedMedia:false}:value}))};
+ for(const linkedMediaAvailable of [undefined,false,null,true]){
+  await act(async()=>{root=create(collapsed({linkedMediaAvailable},{},plain),{createNodeMock:()=>({})})});
+  assert.deepEqual(wrappers(),[]);
+  await act(async()=>root.unmount());root=null;
+ }
+ // Per-message hasLinkedMedia alone cannot trigger discovery without chat-level coverage.
+ const flagged={...group,items:updates.map((value,index)=>({message:index===4?{...value,hasLinkedMedia:true}:value}))};
  for(const linkedMediaAvailable of [undefined,false,null]){
-  await act(async()=>{root=create(collapsed({linkedMediaAvailable}))});
+  await act(async()=>{root=create(collapsed({linkedMediaAvailable},{},flagged),{createNodeMock:()=>({})})});
   assert.deepEqual(wrappers(),[]);
   await act(async()=>root.unmount());root=null;
  }
@@ -191,11 +199,21 @@ test('collapsed text-only updates mount no output wrapper, observer or media loo
 });
 
 test('linked media or a saved artifact keeps its collapsed owner',async()=>{
- // The host marks media per chat, not per message, so every update may own some.
- await act(async()=>{root=create(collapsed({linkedMediaAvailable:true}),{createNodeMock:()=>({})})});
- assert.equal(wrappers().length,16);assert.equal(observers,16);
- await act(async()=>root.unmount());
+ const mixed={...group,items:updates.map((value,index)=>({message:index===5||index===11?{...value,hasLinkedMedia:true}:index===1?{...value,hasLinkedMedia:false}:value}))};
  const artifact={id:'doc',sessionId:'chat',messageId:'update-3',kind:'markdown',title:'Saved note',revision:1};
+ await act(async()=>{root=create(collapsed({linkedMediaAvailable:true},{selectedSessionId:'chat',canvasArtifacts:[artifact]},mixed),{createNodeMock:()=>({})})});
+ assert.deepEqual(wrappers(),['update-3','update-5','update-11']);
+ // Only hasLinkedMedia messages mount InlineMedia / IntersectionObserver; artifact-only and text-only updates do not.
+ assert.equal(observers,2);assert.equal(requests.length,0);
+ await act(async()=>root.unmount());root=null;
+ // Without IntersectionObserver, /api/outputs/media is requested only for hasLinkedMedia messages.
+ globalThis.IntersectionObserver=undefined;
+ await act(async()=>{root=create(collapsed({linkedMediaAvailable:true},{selectedSessionId:'chat',canvasArtifacts:[artifact]},mixed),{createNodeMock:()=>({})})});
+ assert.deepEqual(wrappers(),['update-3','update-5','update-11']);
+ assert.deepEqual(requests.map(url=>new URL(url,'http://local').searchParams.get('messageId')),['update-5','update-11']);
+ await act(async()=>root.unmount());root=null;
+ requests.length=0;
  await act(async()=>{root=create(collapsed({},{selectedSessionId:'chat',canvasArtifacts:[artifact]}),{createNodeMock:()=>({})})});
  assert.deepEqual(wrappers(),['update-3']);
+ assert.equal(requests.length,0);
 });

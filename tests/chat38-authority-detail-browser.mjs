@@ -292,7 +292,8 @@ add('outputs.folding',['collapsed','expanded'],async variant=>{
  // instead (ready with a decoder, documented unsupported error without).
  await expect.poll(async()=>(await evidence()).reads.some(row=>row.path==='/api/outputs/media'),4000).toBe(true);
  const reads=(await evidence()).reads.filter(row=>row.path==='/api/outputs/media').map(row=>row.query.messageId);
- assert.ok(reads.includes('f-interim-0')&&reads.includes('f-interim-1'),'Both folded updates report retained media: '+JSON.stringify(reads));
+ assert.ok(reads.includes('f-interim-0')&&reads.includes('f-interim-1'),'Both media-bearing folded updates report retained media: '+JSON.stringify(reads));
+ assert.ok(!reads.includes('f-interim-2'),'Text-only folded update must not fetch media metadata: '+JSON.stringify(reads));
  // Expand and collapse through the work group's persistent trigger button so
  // focus survives the toggle (same pattern as dependency.interim compact).
  const trigger=root().locator('.a-work-group').locator('button.a-execution-turn-line');
