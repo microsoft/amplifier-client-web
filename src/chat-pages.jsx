@@ -24,7 +24,7 @@ import {CapacityControls} from './capacity';
 import {SettingsPageContext} from './settings-ui';
 import {SubagentHistoryButton} from './subagent-history';
 import {openContextInspector} from './context-inspector';
-import {conversationParticipants,isExternalOnlyConversation,isMixedConversation} from './external-participants';
+import {conversationParticipants,externalParticipants,isExternalOnlyConversation,isMixedConversation} from './external-participants';
 import './chat-pages.css';
 
 export const chatPageTitles={
@@ -115,14 +115,21 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
  if(externalOnly&&page==='chat-rename')return <ConversationName session={session} act={dispatch} details={false}/>;
  if(externalOnly&&page==='chat-help')return <Help state={state} act={act} open={open}/>;
  if(externalOnly&&page==='chat-write-files')return <AccessMode key={'access-'+session.id} session={session} act={act}/>;
- if(externalOnly)return <div className="a-chat-info" data-external-agent-info>
-  <p><strong>{session.externalAgent.label||session.externalAgent.id}</strong> manages its model, tools and execution.</p>
-  <SessionLink session={session} state={state} label="Session link"/>
-  {session.externalAgent.sessionId&&<CopyDetail label="Agent session ID" value={session.externalAgent.sessionId}/>}
-  {session.workspace&&<CopyDetail label="Workspace" value={session.workspace}/>}
-  <p role="status">{session.error||session.externalAgent.error||session.status}</p>
-  <button type="button" className="a-link" onClick={()=>open('chat-write-files')}>Access &amp; approvals</button>
- </div>;
+ if(externalOnly){
+  const ext=session.externalAgent;
+  const extList=externalParticipants(session);
+  const label=ext?.label||ext?.id||extList.map(row=>row.label||row.id).filter(Boolean).join(', ')||'External agent';
+  const extSessionId=ext?.sessionId||(extList.length===1?extList[0]?.executionSessionId||extList[0]?.sessionId:null);
+  const extError=session.error||ext?.error||extList.find(row=>row?.error)?.error||session.status;
+  return <div className="a-chat-info" data-external-agent-info>
+   <p><strong>{label}</strong> manages its model, tools and execution.</p>
+   <SessionLink session={session} state={state} label="Session link"/>
+   {extSessionId&&<CopyDetail label="Agent session ID" value={extSessionId}/>}
+   {session.workspace&&<CopyDetail label="Workspace" value={session.workspace}/>}
+   <p role="status">{extError}</p>
+   <button type="button" className="a-link" onClick={()=>open('chat-write-files')}>Access &amp; approvals</button>
+  </div>;
+ }
  return <div className="a-chat-pages">
   {page==='chat-models'&&session.failure?.code==='transition_intent_required'&&<ModelControl state={state} session={session} act={dispatch} working={working} embedded/>}
   {page==='chat-context'&&session.failure?.code==='summary_work_paused'&&<RecoveryAllowance key={JSON.stringify([session.id,session.failure.recordedAt,session.failure.inputId,session.interruptionRevision,session.nextMessageRevision])} state={state} session={session} act={dispatch} onApprove={onRecoveryAllowance}/>}

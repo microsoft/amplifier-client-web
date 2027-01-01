@@ -183,3 +183,20 @@ test('mixed rooms expose native chat info with participant list and deep web che
   assert.equal(root.root.findAllByProps({'aria-label':'Deep web checks'}).length,1);
  }finally{await renderAct(async()=>root?.unmount())}
 });
+
+test('canonical external-only session without externalAgent renders chat info safely without throwing',async()=>{
+ const canonicalExt={
+  id:'canon-ext-1',
+  status:'idle',
+  workspace:'/ws',
+  participants:[{id:'soren',kind:'external-acp',label:'Soren',executionSessionId:'remote-s1',status:'idle'}],
+ };
+ let root;
+ try{
+  await renderAct(async()=>{root=create(React.createElement(ChatPages,{page:'session-details',state:{view:{}},session:canonicalExt,act:async()=>({accepted:true,result:{}}),open:()=>{}}))});
+  const text=JSON.stringify(root.toJSON());
+  assert.match(text,/Soren/);
+  assert.match(text,/manages its model, tools and execution/);
+  assert.match(text,/remote-s1/);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
