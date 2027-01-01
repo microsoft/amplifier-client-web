@@ -38,7 +38,8 @@
     "test:accent-contrast-browser": "node tests/accent-contrast-browser.mjs",
     "test:dot-diagram-browser": "node tests/dot-diagram-browser.mjs",
     "test:canvas-reload-browser": "node tests/canvas-reload-browser.mjs",
-    "test:mobile-keyboard-browser": "node tests/mobile-keyboard-input-browser.mjs"
+    "test:mobile-keyboard-browser": "node tests/mobile-keyboard-input-browser.mjs",
+    "test:message-spacing-browser": "node tests/message-spacing-browser.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.3.1",

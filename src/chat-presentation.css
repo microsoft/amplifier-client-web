@@ -10,11 +10,13 @@
 /* Message content owns the bubble; actions and channel metadata share one footer. */
 #amp-one .a-message.a-user,#amp-one.a-chat-shell .a-message.a-user{display:flex;flex-direction:column;align-items:flex-end;width:100%;max-width:880px;box-sizing:border-box;margin-left:auto;margin-right:auto;padding:0;border:0;background:none;border-radius:0}
 #amp-one .a-message-body{min-width:0;max-width:100%;padding:8px 14px}
+#amp-one .a-assistant>.a-message-body{padding-block:0}
 #amp-one .a-user>.a-message-body{box-sizing:border-box;max-width:min(80%,740px);padding:7px 14px;border-radius:18px 18px 4px 18px}
-#amp-one .a-message-body>p:first-child,#amp-one .a-user>.a-message-body>.a-detail-text>p:first-child{margin-top:0}
-#amp-one .a-message-body>p:last-child,#amp-one .a-user>.a-message-body>.a-detail-text>p:last-child{margin-bottom:0}
+#amp-one .a-message-body>p:first-child,#amp-one .a-message-body>.a-detail-text>p:first-child{margin-top:0}
+#amp-one .a-message-body>p:last-child,#amp-one .a-message-body>.a-detail-text>p:last-child{margin-bottom:0}
 #amp-one .a-user>.a-message-body:has(.a-message-editor){width:min(100%,740px);max-width:100%}
-#amp-one .a-message-actions{display:flex;align-items:center;gap:5px;min-height:28px;max-width:100%;min-width:0;margin-top:4px}
+#amp-one .a-message-actions{display:flex;align-items:center;gap:5px;min-height:28px;max-width:100%;min-width:0;margin-top:4px;box-sizing:border-box}
+#amp-one .a-assistant>.a-message-actions{padding-inline:6px}
 #amp-one .a-user>.a-message-actions{justify-content:flex-end}
 #amp-one .a-message-channel{font-size:12px;color:var(--a-muted);margin-inline:6px}
 #amp-one .a-message-attribution{display:block;box-sizing:border-box;min-width:0;max-width:100%;margin:4px 0 0;font-size:12px;line-height:1.5;color:var(--a-ink);white-space:normal;overflow-wrap:anywhere}
@@ -92,8 +94,8 @@
 #amp-one .a-markdown-composer .ProseMirror-selectednode{outline:2px solid var(--a-accent)}
 #amp-one .a-composer-image-reference{color:var(--a-muted);border:1px solid var(--a-line);border-radius:4px;padding:0 4px}
 
-#amp-one .a-user .a-markdown>:first-child{margin-top:0}
-#amp-one .a-user .a-markdown>:last-child{margin-bottom:0}
+#amp-one .a-message-body .a-markdown>:first-child{margin-top:0}
+#amp-one .a-message-body .a-markdown>:last-child,#amp-one .a-message-body .a-markdown>:last-child:is(ul,ol)>li:last-child>:last-child{margin-bottom:0}
 
 /* Shared block-copy geometry serves message Markdown and Canvas readers. */
 #amp-one .a-block-copy{min-width:0;max-width:100%;margin:14px 0}
