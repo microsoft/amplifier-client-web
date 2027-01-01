@@ -243,6 +243,73 @@ add('dependency.interim',['hidden-interim','earlier-updates','completed-update',
  await expect(root().getByText('Earlier synthetic interim Ω')).toHaveCount(0);await expect(summary).toHaveCount(1);
  await expect(node).toBeFocused();
 });
+add('outputs.empty-gaps',['text-only-many','text-only-many-media-enabled','mixed-many'],async variant=>{
+ const receipt=root().locator('.a-work-group.a-interim-collapsed button.a-execution-turn-line.a-interim-summary');
+ await expect(receipt).toHaveCount(1);
+ const historyDisplay=await root().locator('.a-session-history').evaluate(node=>getComputedStyle(node).display);
+ assert.equal(historyDisplay,'none','Empty .a-session-history must collapse via display:none');
+ if(variant==='mixed-many'){
+  // 12 folded updates with linkedMediaAvailable=true: 10 empty text-only
+  // updates, 1 retained GIF (f-interim-5), and 1 saved document (f-interim-9).
+  await expect(receipt).toContainText('12 updates');
+  const figure=root().locator('[data-interim-output="f-interim-5"] figure[data-media-id="f-media-f-interim-5"]');
+  await expect(figure).toBeVisible();
+  const decoderPresent=await page.evaluate(()=>typeof globalThis.ImageDecoder!=='undefined');
+  await expect(figure).toHaveAttribute('data-media-state',decoderPresent?'ready':'error',{timeout:4500});
+  await expect(root().locator('[data-interim-output="f-interim-9"] [data-artifact-id="f-artifact-doc"]')).toBeVisible();
+  const gaps=await receipt.evaluate(node=>{
+   const list=node.closest('.a-messages'),rowGap=parseFloat(getComputedStyle(list).rowGap)||0;
+   const group=node.closest('.a-work-group').getBoundingClientRect();
+   const media=list.querySelector('[data-interim-output="f-interim-5"]').getBoundingClientRect();
+   const doc=list.querySelector('[data-interim-output="f-interim-9"]').getBoundingClientRect();
+   const answer=list.querySelector('.a-final-answer').getBoundingClientRect();
+   return {rowGap,receiptToMedia:media.top-group.bottom,mediaToDoc:doc.top-media.bottom,docToAnswer:answer.top-doc.bottom};
+  });
+  for(const [label,value] of [['receiptToMedia',gaps.receiptToMedia],['mediaToDoc',gaps.mediaToDoc],['docToAnswer',gaps.docToAnswer]]){
+   assert.ok(value>=gaps.rowGap-1&&value<=gaps.rowGap+24,
+    `${label} is ${value}px (rowGap=${gaps.rowGap}px); expected single-gap spacing without empty-wrapper accumulation`);
+  }
+  return {status:'PASS',note:`Mixed 12 folded updates keep retained GIF + artifact visible with single-gap spacing (${JSON.stringify(gaps)}).`};
+ }
+ // Regression for microsoft/amplifier-unified#3432: N=30 text-only folded
+ // updates must not create ~25px * N flex gaps between the collapsed receipt
+ // and the final answer, and an empty .a-session-history collapses cleanly.
+ await expect(receipt).toContainText('30 updates');
+ const outputs=root().locator('[data-interim-output]');
+ if(variant==='text-only-many'){
+  await expect(outputs).toHaveCount(0);
+  assert.equal((await evidence()).reads.filter(row=>row.path==='/api/outputs/media').length,0,'No /api/outputs/media lookups when linkedMediaAvailable is false');
+ }else{
+  await expect(outputs).toHaveCount(30);
+  await expect.poll(async()=>(await evidence()).reads.filter(row=>row.path==='/api/outputs/media').length,4000).toBe(30);
+ }
+ const spacing=await receipt.evaluate(node=>{
+  const list=node.closest('.a-messages'),value=getComputedStyle(list);
+  const group=node.closest('.a-work-group'),answer=list.querySelector('.a-final-answer');
+  const answerMarginTop=parseFloat(getComputedStyle(answer).marginTop)||0;
+  return {display:value.display,flexDirection:value.flexDirection,rowGap:parseFloat(value.rowGap)||0,
+   gap:answer.getBoundingClientRect().top-answerMarginTop-group.getBoundingClientRect().bottom};
+ });
+ assert.equal(spacing.display,'flex',`.a-messages must be flex, got ${spacing.display}`);
+ assert.equal(spacing.flexDirection,'column',`.a-messages must stack vertically, got ${spacing.flexDirection}`);
+ assert.ok(spacing.rowGap>=18&&spacing.rowGap<=32,`.a-messages row gap is ${spacing.rowGap}px; expected 18-32px`);
+ assert.ok(Math.abs(spacing.gap-spacing.rowGap)<=1,
+  `Receipt-to-final-answer gap is ${spacing.gap}px (rowGap=${spacing.rowGap}px); expected exactly one flex gap, not ~25px * 30`);
+ // Expand and collapse keeps single-gap spacing on return.
+ const trigger=root().locator('.a-work-group').locator('button.a-execution-turn-line');
+ await native(trigger);
+ await expect(root()).toContainText('Earlier synthetic interim 29');
+ await native(trigger);
+ await expect(receipt).toHaveCount(1);
+ const afterGap=await receipt.evaluate(node=>{
+  const list=node.closest('.a-messages'),group=node.closest('.a-work-group'),answer=list.querySelector('.a-final-answer');
+  const answerMarginTop=parseFloat(getComputedStyle(answer).marginTop)||0;
+  return answer.getBoundingClientRect().top-answerMarginTop-group.getBoundingClientRect().bottom;
+ });
+ assert.ok(Math.abs(afterGap-spacing.rowGap)<=1,
+  `Post-toggle receipt-to-final-answer gap is ${afterGap}px (rowGap=${spacing.rowGap}px)`);
+ return {status:'PASS',note:`30 text-only folded updates (${variant}) keep single-gap receipt-to-answer spacing (${spacing.gap}px).`};
+});
 add('outputs.folding',['collapsed','expanded'],async variant=>{
  // Real ConversationWork (not a bare WorkTimeline): the collapsed receipt must
  // keep each folded update's data-interim-output wrapper alive as its own flex

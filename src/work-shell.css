@@ -308,6 +308,7 @@
  #amp-one .a-response-spine-cap,#amp-one .a-response-top-pill button{background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none}
 }
 #amp-one .a-messages .a-timeline-notices:empty{display:none}
+#amp-one .a-messages>.a-session-history:empty{display:none}
 #amp-one .a-messages .a-timeline-notices{min-width:0}
 #amp-one .a-messages :is(.a-approvals,.a-live-activity,.a-dependency-waiting,.a-chat-plan){position:static;max-height:none;overflow:visible;flex:none}
 #amp-one .a-messages .a-activity-pulse b{animation:none}

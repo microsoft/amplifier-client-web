@@ -6,7 +6,7 @@ import {retainVoiceWorkIds} from './voice-work-rows.js';
 import {detailOpen} from './interface-detail';
 import {useShellContext} from './shell/runtime';
 import {InlineMedia} from './inline-media';
-import {ArtifactLinks} from './inline-artifacts';
+import {ArtifactLinks,hasArtifactLinks} from './inline-artifacts';
 import {isNearBottom} from './chat-scroll.js';
 
 function reading(pane){
@@ -65,10 +65,16 @@ export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,
 export function ConversationWork({row,data,state,act,dispatch,session,working,renderMessage}){
  const shell=useShellContext(),detail=shell?.composition?.presentation?.interfaceDetail||shell?.composition?.presentation?.executionDetail||'standard';
  const expanded=new Set(state.view?.executionExpanded||[]),open=row.interim?interimOpen(expanded,row):row.voiceWork&&detailOpen(expanded,row.summaryId,detail);
- const outputs=message=><div data-interim-output={message.id}>
-  <InlineMedia sessionId={session.id} messageId={message.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>
-  <ArtifactLinks state={state} message={message} act={act} dispatch={dispatch}/>
- </div>;
+ const hasMedia=session.linkedMediaAvailable===true&&!session.externalAgent;
+ const outputs=message=>{
+  const showMedia=hasMedia&&!message.displayOnly;
+  const showArtifacts=hasArtifactLinks(state,message);
+  if(!showMedia&&!showArtifacts)return null;
+  return <div data-interim-output={message.id}>
+   {showMedia&&<InlineMedia sessionId={session.id} messageId={message.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
+   {showArtifacts&&<ArtifactLinks state={state} message={message} act={act} dispatch={dispatch}/>}
+  </div>;
+ };
  return <>
   <WorkTimeline row={row} items={row.items} data={data} state={state} act={act}
    renderMessage={message=>message.streaming?<StreamingMessage session={session} state={state} embedded/>:<>{renderMessage?renderMessage({id:message.id,message},{workEmbedded:!!row.voiceWork,omitMedia:true}):<MessageEntry message={message} session={session} state={state} act={act} dispatch={dispatch} working={working} workEmbedded={!!row.voiceWork} omitMedia/>}{outputs(message)}</>}/>

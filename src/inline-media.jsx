@@ -153,10 +153,11 @@ export function InlineMedia({sessionId,messageId,mediaRevision=0,linkedMediaAvai
  const current=linkedMediaAvailable===true&&owns(result)?result.value:null;
  const failure=!configurationBusy&&linkedMediaAvailable===true&&owns(error)?error.message:'';
  useEffect(()=>{
+  if(linkedMediaAvailable!==true){setVisible(false);return}
   if(!globalThis.IntersectionObserver){setVisible(true);return}
   const observer=new IntersectionObserver(rows=>setVisible(rows.some(row=>row.isIntersecting)),{rootMargin:'200px'});
   if(anchor.current)observer.observe(anchor.current);return ()=>observer.disconnect();
- },[]);
+ },[linkedMediaAvailable]);
  useEffect(()=>{
   if(linkedMediaAvailable===false){setResult(null);setError(null)}
   if(configurationBusy)setError(null);
@@ -172,6 +173,7 @@ export function InlineMedia({sessionId,messageId,mediaRevision=0,linkedMediaAvai
   }).catch(error=>{if(!disposed&&error.name!=='AbortError')setError({sessionId,messageId,message:error.message})});
   return ()=>{disposed=true;abort.abort()};
  },[sessionId,messageId,mediaRevision,linkedMediaAvailable,configurationBusy,visible,retry]);
+ if(linkedMediaAvailable!==true)return null;
  return <div ref={anchor} className="a-inline-media">
   {current?.items.map(item=><MediaFigure key={`${item.id}:${item.version}:${item.sha256}`} item={item} messageId={messageId} dispatch={dispatch} openInCanvas/>)}
   {failure&&<p role="alert">{failure} <button type="button" onClick={()=>setRetry(value=>value+1)}>Retry media metadata</button></p>}

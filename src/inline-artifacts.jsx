@@ -197,9 +197,19 @@ export function DocumentOutput({item,state,dispatch,messageId,questionBinding,on
  </section>;
 }
 
-export function ArtifactLinks({state,message,act,dispatch}){
+function messageArtifacts(state,message){
  const rows=chatArtifacts(state).flatMap(row=>(row.publications||[{messageId:row.messageId,version:row.app?.revision||row.revision||1}]).filter(link=>link.messageId===message.id).map(link=>({row,version:link.version})));
  const entries=imageGalleryEntries(state,message.id,rows.filter(item=>item.row.kind==='image'));
+ return {rows,entries};
+}
+
+export function hasArtifactLinks(state,message){
+ const {rows,entries}=messageArtifacts(state,message);
+ return rows.length>0||entries.length>0;
+}
+
+export function ArtifactLinks({state,message,act,dispatch}){
+ const {rows,entries}=messageArtifacts(state,message);
  if(!rows.length&&!entries.length)return null;
  const props={state,messageId:message.id,dispatch};
  return <div className="a-chat-artifacts" aria-label="Saved artifacts for this turn">

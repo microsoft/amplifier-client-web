@@ -20,11 +20,36 @@ test.afterEach(async()=>{await act(async()=>root?.unmount());root=null;globalThi
 test.after(()=>server.close());
 
 test('known-empty and uncovered selected messages issue no metadata requests',async()=>{
- await act(async()=>{root=create(render({linkedMediaAvailable:false}))});
+ let observers=0;
+ globalThis.IntersectionObserver=class{constructor(){observers++}observe(){}disconnect(){}};
+ await act(async()=>{root=create(render({linkedMediaAvailable:false}),{createNodeMock:()=>({})})});
+ assert.equal(root.toJSON(),null,'empty InlineMedia renders no DOM wrapper when linkedMediaAvailable is false');
  for(const props of [{mediaRevision:99,linkedMediaAvailable:false},{sessionId:'chat-b'},
-  {sessionId:'chat-b',linkedMediaAvailable:null},{sessionId:'chat-b',linkedMediaAvailable:'true'}])
+  {sessionId:'chat-b',linkedMediaAvailable:null},{sessionId:'chat-b',linkedMediaAvailable:'true'}]){
   await act(async()=>root.update(render(props)));
+  assert.equal(root.toJSON(),null,'uncovered InlineMedia renders no DOM wrapper');
+ }
+ assert.equal(observers,0,'no IntersectionObserver created when linkedMediaAvailable is not true');
  assert.equal(requests.length,0);assert.equal(root.root.findAllByProps({role:'alert'}).length,0);
+});
+
+test('toggling linkedMediaAvailable from false to true attaches IntersectionObserver and unmounts cleanly on false',async()=>{
+ let visible,observed=0,disconnected=0;
+ globalThis.IntersectionObserver=class{
+  constructor(callback){visible=callback}
+  observe(){observed++}
+  disconnect(){disconnected++}
+ };
+ await act(async()=>{root=create(render({linkedMediaAvailable:false}),{createNodeMock:()=>({})})});
+ assert.equal(root.toJSON(),null);assert.equal(observed,0);
+ await act(async()=>root.update(render({linkedMediaAvailable:true})));
+ assert.equal(observed,1,'observer attaches once linkedMediaAvailable becomes true');
+ assert.ok(root.toJSON()&&root.toJSON().props.className==='a-inline-media');
+ await act(async()=>visible([{isIntersecting:true}]));
+ assert.equal(requests.length,1);
+ await act(async()=>root.update(render({linkedMediaAvailable:false})));
+ assert.equal(disconnected,1,'observer disconnects when linkedMediaAvailable becomes false');
+ assert.equal(root.toJSON(),null,'wrapper unmounts when linkedMediaAvailable becomes false');
 });
 
 test('positive coverage requests once, false aborts and fences an unresolved response',async()=>{

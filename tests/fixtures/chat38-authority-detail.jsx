@@ -97,7 +97,8 @@ globalThis.fetch=async(input,options={})=>{
  // MediaFigure/GifPlayer path (terminal state asserted by the harness).
  if(kind?.startsWith('outputs')&&url.pathname==='/api/outputs/media'){
   const messageId=url.searchParams.get('messageId');
-  return Response.json({items:mediaItems(messageId),overflow:false,mediaRevision:1});
+  const items=variant==='text-only-many-media-enabled'?[]:variant==='mixed-many'?(messageId==='f-interim-5'?mediaItems(messageId):[]):mediaItems(messageId);
+  return Response.json({items,overflow:false,mediaRevision:1});
  }
  if(kind?.startsWith('outputs')&&/^\/api\/outputs\/f-media-/.test(url.pathname)){
   const bytes=new Uint8Array([71,73,70,56,55,97,2,0,2,0,129,0,0,255,255,255,0,0,0,0,0,0,0,0,0,44,0,0,0,0,2,0,2,0,0,8,6,0,1,8,4,16,16,0,59]);
@@ -194,20 +195,26 @@ function Fixture(){
   else body=<WorkTimeline row={row} items={[{turnId:'f-turn'},{message:{id:'f-interim',text:'Earlier synthetic interim Ω'}}]} data={data} state={state} act={dispatch} renderMessage={message=><p>{message.text}</p>}/>;
  }else if(kind==='outputs'||kind?.startsWith('outputs.')){
   // Real ConversationWork with the collapsed interim receipt, so the folded
-  // updates render exactly as production folds them: one data-interim-output
-  // wrapper per settled update, each with InlineMedia + ArtifactLinks.
+  // updates render exactly as production folds them: empty text-only updates
+  // must not create N flex gaps in .a-messages while retained media & artifacts
+  // continue to render when present.
   const data={sessionId,detailsDeferred:false,turns:[{id:'f-turn',status:'completed',startedAt:1,endedAt:2}],nodes:[]};
   // Real interim responses: each settled update carries the host-qualified
   // response envelope, so folding, the compact receipt and the retained output
   // wrappers all follow the production path rather than a preset row.
   const interimMessage=id=>({id,role:'assistant',source:'amplifier',generationId:'f-generation',
-   text:'Earlier synthetic interim '+id.slice(-1)+' Ω',
+   text:'Earlier synthetic interim '+id.replace('f-interim-','')+' Ω',
    response:{version:1,status:'completed',phase:'interim',generationId:'f-generation',finalMessageIds:['f-final']}});
-  const row={id:'interim:f-generation',interim:true,items:[{turnId:'f-turn'},
-   ...['f-interim-0','f-interim-1'].map(id=>({message:interimMessage(id)}))]};
+  const textOnly=variant==='text-only-many'||variant==='text-only-many-media-enabled';
+  const mixed=variant==='mixed-many';
+  const ids=textOnly?Array.from({length:30},(_,i)=>'f-interim-'+i):mixed?Array.from({length:12},(_,i)=>'f-interim-'+i):['f-interim-0','f-interim-1'];
+  const row={id:'interim:f-generation',interim:true,items:[{turnId:'f-turn'},...ids.map(id=>({message:interimMessage(id)}))]};
+  const outputState=textOnly?{...state,canvasArtifacts:[]}:mixed?{...state,canvasArtifacts:[{...artifactRows[0],messageId:'f-interim-9'}]}:state;
+  const linkedMediaAvailable=variant!=='text-only-many';
   body=<div className="a-messages">
-   <ConversationWork row={row} data={data} state={state} act={dispatch} dispatch={dispatch}
-    session={{id:sessionId,mediaRevision:1,linkedMediaAvailable:true}} working={false}/>
+   {(textOnly||mixed)&&<div className="a-session-history"/>}
+   <ConversationWork row={row} data={data} state={outputState} act={dispatch} dispatch={dispatch}
+    session={{id:sessionId,mediaRevision:1,linkedMediaAvailable}} working={false}/>
    <p className="a-final-answer">Final synthetic answer Ω</p>
   </div>;
  }else if(kind==='detail.payload'){
