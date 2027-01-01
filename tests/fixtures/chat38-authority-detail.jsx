@@ -67,7 +67,8 @@ const metrics={grossInputTokens:metric(1000),outputTokens:metric(100),grossTotal
 // interim updates. The host /api/outputs/media transport is blocked by the
 // harness route, so the fixture serves it in-page for the outputs case.
 const mediaSha='a9ea31c2a1c50a4615b79b8681a6134c624ebb61db548a328c834c0b06463e4d';
-const mediaItems=messageId=>[{id:'f-media-'+messageId,sessionId:'f-chat',messageId,version:1,sha256:mediaSha,title:'Synthetic retained GIF',filename:'synthetic.gif',media:{mimeType:'image/gif',loopCount:null}}];
+const linkedMediaIds=new Set(['f-interim-0','f-interim-1']);
+const mediaItems=messageId=>linkedMediaIds.has(messageId)?[{id:'f-media-'+messageId,sessionId:'f-chat',messageId,version:1,sha256:mediaSha,title:'Synthetic retained GIF',filename:'synthetic.gif',media:{mimeType:'image/gif',loopCount:null}}]:[];
 const artifactRows=[{id:'f-artifact-doc',sessionId:'f-chat',workspaceId:'f-workspace',messageId:'f-interim-0',kind:'markdown',title:'Synthetic decision document',revision:1}];
 const network=globalThis.fetch;
 globalThis.fetch=async(input,options={})=>{
@@ -199,15 +200,14 @@ function Fixture(){
   // text-only updates (f-interim-2) mount none.
   const data={sessionId,detailsDeferred:false,turns:[{id:'f-turn',status:'completed',startedAt:1,endedAt:2}],nodes:[]};
   // Real interim responses: each settled update carries the host-qualified
-  // response envelope, so folding, the compact receipt and the retained output
-  // wrappers all follow the production path rather than a preset row.
-  const interimMessage=(id,extra={})=>({id,role:'assistant',source:'amplifier',generationId:'f-generation',
+  // response envelope, and linkedMediaIds mirrors the paired Unified host
+  // projection (microsoft/amplifier-unified#3453) of hasLinkedMedia: true.
+  const interimMessage=id=>({id,role:'assistant',source:'amplifier',generationId:'f-generation',
    text:'Earlier synthetic interim '+id.slice(-1)+' Ω',
-   response:{version:1,status:'completed',phase:'interim',generationId:'f-generation',finalMessageIds:['f-final']},...extra});
+   response:{version:1,status:'completed',phase:'interim',generationId:'f-generation',finalMessageIds:['f-final']},
+   ...(linkedMediaIds.has(id)?{hasLinkedMedia:true}:{})});
   const row={id:'interim:f-generation',interim:true,items:[{turnId:'f-turn'},
-   {message:interimMessage('f-interim-0',{hasLinkedMedia:true})},
-   {message:interimMessage('f-interim-1',{hasLinkedMedia:true})},
-   {message:interimMessage('f-interim-2')}]};
+   ...['f-interim-0','f-interim-1','f-interim-2'].map(id=>({message:interimMessage(id)}))]};
   body=<div className="a-messages">
    <ConversationWork row={row} data={data} state={state} act={dispatch} dispatch={dispatch}
     session={{id:sessionId,mediaRevision:1,linkedMediaAvailable:true}} working={false}/>

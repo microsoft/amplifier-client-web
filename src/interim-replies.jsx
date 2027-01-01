@@ -78,8 +78,13 @@ export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,
 export function ConversationWork({row,data,state,act,dispatch,session,working,renderMessage}){
  const shell=useShellContext(),detail=shell?.composition?.presentation?.interfaceDetail||shell?.composition?.presentation?.executionDetail||'standard';
  const expanded=new Set(state.view?.executionExpanded||[]),open=row.interim?interimOpen(expanded,row):row.voiceWork&&detailOpen(expanded,row.summaryId,detail);
- // An empty wrapper would still take a transcript gap. Only messages the host
- // marks as owning linked media (or that have saved artifacts) mount an owner.
+ // An empty wrapper would still take a transcript gap. The paired Unified host
+ // (microsoft/amplifier-unified#3453) projects session.linkedMediaAvailable and
+ // per-message hasLinkedMedia: true on /api/state, SSE deltas,
+ // /api/conversation/detail?part=messages and /api/conversation/navigation?window=true
+ // (omitting it on text-only rows). Only flagged messages or messages with saved
+ // artifacts mount a collapsed owner; non-collapsed MessageEntry keeps its
+ // chat-level discovery path.
  const outputs=message=>{
   const media=session.linkedMediaAvailable===true&&message.hasLinkedMedia===true;
   if(!media&&!hasArtifactLinks(state,message.id))return null;

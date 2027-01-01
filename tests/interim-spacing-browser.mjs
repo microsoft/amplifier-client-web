@@ -15,20 +15,32 @@ const LONG=('Synthetic progress note with enough words to wrap onto several line
 const user=(id,text=id)=>({id,inputId:id+'-input',role:'user',text,createdAt:1700000000});
 const reply=(id,text=id,extra={})=>({id,role:'assistant',text,createdAt:1700000001,...extra});
 // A settled turn: host-annotated interim updates plus the final answer.
-function settled(key,count,{text=index=>`${key} update ${index}. ${LONG}`,finalText=`${key} final answer.`,inputId,mediaIndices=[]}={}){
+function settled(key,count,{text=index=>`${key} update ${index}. ${LONG}`,finalText=`${key} final answer.`,inputId}={}){
  const generationId=key+'-generation',input=inputId||key+'-input',finalId=key+'-final';
  const response={version:1,generationId,status:'completed',phase:'interim',finalMessageIds:[finalId],inputIds:[input]};
  const request={...user(key+'-user',key+' request'),inputId:input};
- const updates=Array.from({length:count},(_,index)=>reply(`${key}-update-${index}`,text(index),{generationId,inputId:input,response,...(mediaIndices.includes(index)?{hasLinkedMedia:true}:{})}));
+ const updates=Array.from({length:count},(_,index)=>reply(`${key}-update-${index}`,text(index),{generationId,inputId:input,response}));
  const final=reply(finalId,finalText,{generationId,inputId:input,response:{...response,phase:'final'}});
  const turn={id:`${input}@${request.id}`,originalTurnId:input,anchorMessageId:request.id,phase:'completed',startedAt:10,endedAt:75};
  return {messages:[request,...updates,final],turn,request,updates,final};
 }
 
-async function journey(name,{messages,turns=[],extra={},collapse=true,media,earlier,artifacts},run){
+// Mirror the paired Unified host projection (microsoft/amplifier-unified#3453):
+// /api/state, SSE updates, and /api/conversation/detail?part=messages annotate
+// assistant messages that own linked media with hasLinkedMedia: true and omit
+// the field on text-only messages.
+const annotateLinkedMedia=(rows,linkedIds)=>rows.map(row=>{
+ if(row.role==='assistant'&&!row.observation&&linkedIds.has(row.id))return {...row,hasLinkedMedia:true};
+ if(Object.hasOwn(row,'hasLinkedMedia')){const {hasLinkedMedia,...rest}=row;return rest}
+ return row;
+});
+
+async function journey(name,{messages,turns=[],extra={},collapse=true,media,flaggedMedia,holdMedia=false,earlier,artifacts},run){
  const entry={name,status:'running'};report.cases.push(entry);
+ let mediaIds=new Set(media||[]),flagIds=new Set(flaggedMedia??(media||[])),holdingMedia=holdMedia;
+ const heldMedia=[];
  const session={id:'spacing-chat',sessionKind:'root',title:'Spacing fixture',workspace:'/fixture',workspaceId:'project',
-  status:'idle',historyManaged:true,historyLoaded:true,messages,execution:{nodes:[],turns},workers:[],ownership:{status:'owned'},...extra};
+  status:'idle',historyManaged:true,historyLoaded:true,messages:annotateLinkedMedia(messages,flagIds),execution:{nodes:[],turns},workers:[],ownership:{status:'owned'},...extra};
  let state={revision:1,settings:{workspace:'/fixture'},runtime:{available:true},
   view:{setupJourney:'done',workSurface:'chat',navPinned:true},sessions:[session],
   workspaces:[{id:'project',name:'Fixture',path:'/fixture',available:true}],
@@ -48,10 +60,12 @@ async function journey(name,{messages,turns=[],extra={},collapse=true,media,earl
   if(path==='/api/outputs/media'){
    const messageId=url.searchParams.get('messageId');mediaReads.push(messageId);
    // `overflow` is the smallest non-empty retained-media projection.
-   return route.fulfill({json:{items:[],overflow:!!media?.includes(messageId),mediaRevision:1}});
+   const respond=()=>route.fulfill({json:{items:[],overflow:mediaIds.has(messageId),mediaRevision:session.mediaRevision||1}}).catch(()=>{});
+   if(holdingMedia)return new Promise(resolve=>heldMedia.push(()=>respond().finally(resolve)));
+   return respond();
   }
   if(path==='/api/conversation/detail'&&url.searchParams.get('part')==='messages'&&earlier)
-   return route.fulfill({json:{items:earlier.items,mode:'cursor',before:null,hasEarlier:false,windowKey:'earlier-page'}});
+   return route.fulfill({json:{items:annotateLinkedMedia(earlier.items,flagIds),mode:'cursor',before:null,hasEarlier:false,windowKey:'earlier-page'}});
   if(path==='/api/actions'&&route.request().method()==='GET')return route.fulfill({json:[]});
   if(path==='/api/actions'){
    const envelope=route.request().postDataJSON(),body=envelope.action==='shell.command'?(envelope.args.command||envelope.args):envelope;
@@ -67,8 +81,13 @@ async function journey(name,{messages,turns=[],extra={},collapse=true,media,earl
   return route.fulfill({json:{ok:true}});
  });
  const paint=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
+ const setMedia=(ids,{flagged=ids,hold=false}={})=>{
+  mediaIds=new Set(ids);flagIds=new Set(flagged);holdingMedia=hold;
+  session.messages=annotateLinkedMedia(session.messages,flagIds);
+ };
+ const releaseMedia=async()=>{holdingMedia=false;await Promise.all(heldMedia.splice(0).map(finish=>finish()));await paint()};
  const publish=async(patch,{preferences}={})=>{
-  Object.assign(session,patch);
+  Object.assign(session,patch.messages?{...patch,messages:annotateLinkedMedia(patch.messages,flagIds)}:patch);
   state={...state,revision:state.revision+1,...(preferences?{appearance:{...state.appearance,renderedPreferences:preferences}}:{})};
   await page.evaluate(value=>window.emitState(value),shell.state());await paint();
  };
@@ -78,13 +97,13 @@ async function journey(name,{messages,turns=[],extra={},collapse=true,media,earl
   await expect(page.getByRole('textbox',{name:'Message Amplifier'})).toBeVisible({timeout:25000});
   await expect(pane.locator('[data-message-id]').first()).toBeAttached();
   await paint();
-  await run({page,pane,row,paint,publish,session,mediaReads,sends,state:()=>state});
+  await run({page,pane,row,paint,publish,setMedia,releaseMedia,session,mediaReads,sends,state:()=>state});
   assert.deepEqual(errors,[]);
   entry.status='passed';
  }catch(error){
   entry.status='failed';entry.error=String(error.message).split('\n').slice(0,12).join('\n');
   await page.screenshot({path:`${output}/${name}.png`}).catch(()=>{});
- }finally{await context.close()}
+ }finally{holdingMedia=false;await Promise.all(heldMedia.splice(0).map(finish=>finish()));await context.close()}
  console.log(`${entry.status} ${name}${entry.error?': '+entry.error.split('\n')[0]:''}`);
 }
 
@@ -157,6 +176,8 @@ try{
    {messages:turn.messages,turns:[turn.turn],extra:linked?{linkedMediaAvailable:true,mediaRevision:1}:{}},
    async({pane,mediaReads,page})=>{
     await expect(pane.locator('.a-work-group.a-interim-collapsed')).toHaveCount(1);
+    // Non-collapsed MessageEntry keeps its chat-level linkedMediaAvailable
+    // lookup on turn.final; collapsed text-only updates trigger zero lookups.
     if(linked)await expect.poll(()=>new Set(mediaReads).size).toBe(1);
     await page.waitForTimeout(300);
     const measured=await receiptGap(pane,turn.final.id);
@@ -172,9 +193,9 @@ try{
  }
 
  {
-  const turn=settled('retained',4,{mediaIndices:[2]});
+  const turn=settled('retained',4);
   await journey('3432-retained-media-stays-visible',{messages:turn.messages,turns:[turn.turn],media:[turn.updates[2].id],
-   extra:{linkedMediaAvailable:true,mediaRevision:1}},async({pane,mediaReads})=>{
+   extra:{linkedMediaAvailable:true,mediaRevision:1}},async({pane,mediaReads,setMedia,publish})=>{
    const retained=pane.locator(`[data-interim-output="${turn.updates[2].id}"]`);
    await expect(retained).toContainText('Only the first 20 media attachments are displayed.');
    await expect(retained).toBeVisible();
@@ -193,6 +214,67 @@ try{
    // component keeps its own 1rem margin inside that wrapper).
    const minGap=Math.max(1,measured.standard-1),maxGap=measured.standard+17;
    assert.ok(measured.above>=minGap&&measured.above<=maxGap&&measured.below>=minGap&&measured.below<=maxGap,JSON.stringify(measured));
+   // Unlinking the media via host state update removes hasLinkedMedia and unmounts the wrapper.
+   setMedia([]);
+   await publish({linkedMediaAvailable:false,mediaRevision:2});
+   await expect(pane.locator('[data-interim-output]')).toHaveCount(0);
+   const afterUnlink=await receiptGap(pane,turn.final.id);
+   assert.ok(Math.abs(afterUnlink.gap-afterUnlink.standard)<1,`post-unlink gap ${afterUnlink.gap}px, standard ${afterUnlink.standard}px`);
+  });
+ }
+
+ {
+  // A flagged message mounts [data-interim-output] before /api/outputs/media
+  // resolves and also if the lookup returns empty (stale flag / unlinked media).
+  // The scoped CSS collapse rule keeps one standard gap in both states without
+  // breaking IntersectionObserver discovery when media arrives.
+  const turn=settled('pending',4);
+  await journey('3432-pending-and-empty-flagged-media-gap',{messages:turn.messages,turns:[turn.turn],
+   media:[],flaggedMedia:[turn.updates[2].id],holdMedia:true,
+   extra:{linkedMediaAvailable:true,mediaRevision:1}},async({pane,mediaReads,releaseMedia,setMedia,publish,paint})=>{
+   await expect(pane.locator('.a-work-group.a-interim-collapsed')).toHaveCount(1);
+   await expect(pane.locator('[data-interim-output]')).toHaveCount(1);
+   await expect.poll(()=>mediaReads.includes(turn.updates[2].id)).toBe(true);
+   const whilePending=await receiptGap(pane,turn.final.id);
+   report.measurements.pendingFlaggedMedia=whilePending;
+   assert.equal(whilePending.outputs,1);
+   assert.ok(Math.abs(whilePending.gap-whilePending.standard)<1,`pending flagged gap ${whilePending.gap}px, standard ${whilePending.standard}px`);
+   // Release with empty {items:[], overflow:false}: stale flag keeps the standard gap.
+   await releaseMedia();
+   const whenEmpty=await receiptGap(pane,turn.final.id);
+   report.measurements.emptyFlaggedMedia=whenEmpty;
+   assert.equal(whenEmpty.outputs,1);
+   assert.ok(Math.abs(whenEmpty.gap-whenEmpty.standard)<1,`empty flagged gap ${whenEmpty.gap}px, standard ${whenEmpty.standard}px`);
+   // When media arrives on the next revision, the same owner opens cleanly.
+   setMedia([turn.updates[2].id]);
+   await publish({linkedMediaAvailable:true,mediaRevision:2});
+   const retained=pane.locator(`[data-interim-output="${turn.updates[2].id}"]`);
+   await expect(retained).toContainText('Only the first 20 media attachments are displayed.');
+   await paint();
+   assert.ok((await retained.boundingBox()).height>0);
+  });
+ }
+
+ {
+  // Earlier pages loaded from /api/conversation/detail?part=messages carry
+  // host-annotated hasLinkedMedia: true (microsoft/amplifier-unified#3453).
+  const older=settled('paged-media',3);
+  const recent=settled('paged-recent',0,{finalText:Array(40).fill('A long recent answer line.').join('\n\n')});
+  await journey('3432-earlier-page-annotated-media',{messages:recent.messages,turns:[recent.turn],
+   media:[older.updates[1].id],
+   extra:{linkedMediaAvailable:true,mediaRevision:1,messageWindow:{mode:'cursor',hasEarlier:true,before:'cursor-media'}},
+   earlier:{items:older.messages}},async({page,pane,row,paint,mediaReads})=>{
+   await expect(pane.locator('[data-interim-output]')).toHaveCount(0);
+   await pane.hover();
+   await pane.evaluate(element=>{element.scrollTop=0});await paint();
+   await page.mouse.wheel(0,-200);
+   await expect(row('paged-media-user')).toBeAttached();await paint();
+   await pane.evaluate(element=>{element.scrollTop=0});await paint();
+   const retained=pane.locator(`[data-interim-output="${older.updates[1].id}"]`);
+   await expect(retained).toContainText('Only the first 20 media attachments are displayed.');
+   await expect(pane.locator('[data-interim-output]')).toHaveCount(1);
+   const foldedReads=[...new Set(mediaReads.filter(id=>id!==recent.final.id&&id!==older.final.id))];
+   assert.deepEqual(foldedReads,[older.updates[1].id]);
   });
  }
 

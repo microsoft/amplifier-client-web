@@ -217,3 +217,16 @@ test('linked media or a saved artifact keeps its collapsed owner',async()=>{
  assert.deepEqual(wrappers(),['update-3']);
  assert.equal(requests.length,0);
 });
+
+test('collapsed media owners track live host hasLinkedMedia attach and unlink updates',async()=>{
+ const withFlag=ids=>({...group,items:updates.map(value=>({message:ids.includes(value.id)?{...value,hasLinkedMedia:true}:value}))});
+ await act(async()=>{root=create(collapsed({linkedMediaAvailable:false},{},group),{createNodeMock:()=>({})})});
+ assert.deepEqual(wrappers(),[]);assert.equal(observers,0);
+ // Host attaches media to update-6: session.linkedMediaAvailable + message.hasLinkedMedia arrive together.
+ await act(async()=>root.update(collapsed({linkedMediaAvailable:true,mediaRevision:1},{},withFlag(['update-6']))));
+ assert.deepEqual(wrappers(),['update-6']);assert.equal(observers,1);
+ // Host unlinks media from update-6 while another message in the chat keeps linkedMediaAvailable true.
+ await act(async()=>root.update(collapsed({linkedMediaAvailable:true,mediaRevision:2},{},group)));
+ assert.deepEqual(wrappers(),[]);assert.equal(observers,1);
+ assert.equal(requests.length,0);
+});
