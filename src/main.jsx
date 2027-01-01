@@ -1477,7 +1477,7 @@ function App(){
   const asked=sideChat.ask({sessionId,text,source:'draft',revision:sideDraftRevision.current,epoch:sideEpoch});
   await Promise.all([openSideChat(document.querySelector('.a-send-timing>summary')),asked]);
  }
- const focusMainEnd=()=>composerControl.current?.focusEnd?.()||focusComposerEditor();
+ const focusMainEnd=options=>composerControl.current?.focusEnd?.(options)||focusComposerEditor();
  const settledFrames=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  // Close only what actually covers the chat; a side-by-side Canvas stays open.
  async function uncoverChat(){
@@ -1495,7 +1495,7 @@ function App(){
    const here=()=>latest.current?.selectedSessionId===args.sessionId;
    if(!moved&&here())await uncoverChat();
    await settledFrames();
-   if(!moved&&here())focusMainEnd();
+   if(!moved&&here())focusMainEnd({newLine:true});
    sideChat.announce('Added to main draft. Not sent.');
    return result;
   }finally{watch('removeEventListener')}

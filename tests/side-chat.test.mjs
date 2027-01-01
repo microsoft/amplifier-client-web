@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import React,{act} from 'react';
 import {create} from 'react-test-renderer';
 import {createServer} from 'vite';
+import * as wire from './side-chat-wire.mjs';
 
 const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const load=path=>vite.ssrLoadModule(path);
@@ -20,10 +21,14 @@ test.after(()=>vite.close());
 
 const textOf=node=>typeof node==='string'?node:Array.isArray(node)?node.map(textOf).join(''):node?.children?textOf(node.children):'';
 const memory=(values=new Map())=>({values,getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)});
-const refusal=(code,status=409)=>Object.assign(Error(code),{code,status,accepted:false});
+const refusal=(code,status=409,message=code)=>Object.assign(Error(message),{code,status,accepted:false});
+const hostRefusal=name=>refusal(wire.HOST_ERRORS[name].code,wire.HOST_ERRORS[name].status,wire.HOST_ERRORS[name].error);
+const accepted=(commandId,patch)=>wire.receipt(wire.askResult(commandId,patch));
 const lost=()=>Object.assign(Error('The connection to Amplifier was interrupted.'),{code:'transport_unavailable',unconfirmed:true});
 const deferred=()=>{let resolve,reject;const promise=new Promise((done,fail)=>{resolve=done;reject=fail});return {promise,resolve,reject}};
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+// The digest is asynchronous; it always beats a network reply, not a timer.
+const inputKnown=async controller=>{while(!controller.get('main').transfer?.inputId)await tick()};
 
 // A controller with a recording host peer and a fake main composer.
 function fixture({storage=memory(),ask,read,handlers={},draft={},ids=['cmd-1','cmd-2','cmd-3']}={}){
@@ -33,9 +38,9 @@ function fixture({storage=memory(),ask,read,handlers={},draft={},ids=['cmd-1','c
  controller.bind({
   dispatch:async(action,args,meta)=>{
    calls.push({action,args,id:meta?.id});
-   if(action==='sideChat.ask')return ask?ask(args,meta):{accepted:true,result:{created:true,inputId:'in-1'}};
-   if(action==='sideChat.read'){if(read)return read(args);throw refusal('side_chat_missing',404)}
-   return handlers[action]?handlers[action](args):{accepted:true,result:{}};
+   if(action==='sideChat.ask')return ask?ask(args,meta):accepted(meta.id);
+   if(action==='sideChat.read'){if(read)return read(args);throw hostRefusal('missing')}
+   return handlers[action]?handlers[action](args):wire.receipt({sessionId:args.sessionId});
   },
   readDraft:()=>({...main}),clearDraft:()=>{cleared++;main.text=''},
  });
@@ -67,8 +72,11 @@ test('capture facts: omission, moved on, usage and passage handling',()=>{
  assert.equal(model.mainMovedOn(session,{throughMessageId:'a',inProgressMessageIds:['b']}),false);
  assert.equal(model.mainMovedOn(session,{throughMessageId:'a',capturedAt:10}),true);
  assert.equal(model.mainMovedOn(session,{throughMessageId:'older',capturedAt:20}),false,'An unknown boundary is not a claim');
- assert.equal(model.usageText({inputTokens:900,outputTokens:100,totalTokens:1000,calls:1}),'1,000 tokens');
+ assert.equal(model.usageText(wire.usage(1000,0.0125)),'1,000 tokens \u00b7 $0.0125');
+ assert.equal(model.usageText(wire.usage()),'','Unobserved metrics are not claimed');
  assert.equal(model.usageText(null),'');
+ assert.equal(model.capturedInProgress(wire.capture()),false);assert.equal(model.capturedInProgress(wire.capture({inProgressMessageIds:['m2']})),true);
+ assert.equal(model.modelText(wire.MODEL),'model-a \u00b7 low effort');assert.equal(model.modelText({instance:'i',model:'m'}),'m');
 
  const first={messageId:'m',sourceDigest:'d',source:'abcdefghij',spans:[{start:0,end:3}],text:'abc'};
  const merged=model.addPassage({text:'question',quote:first},{...first,spans:[{start:2,end:5}],text:'cde'});
@@ -77,6 +85,16 @@ test('capture facts: omission, moved on, usage and passage handling',()=>{
  assert.equal(appended.quote,first,'The first passage is never replaced');
  assert.equal(appended.text,'question\n\n> two\n> lines\n\n');
  assert.deepEqual(model.wireQuote(first),{messageId:'m',sourceDigest:'d',spans:[{start:0,end:3}]});
+});
+
+test('the inputId is the host uuid5 of the command, and a live row follows the host busy rule',async()=>{
+ // Python: uuid.uuid5(uuid.NAMESPACE_URL,'side-chat:cmd-1')
+ assert.equal(await model.sideInputId('cmd-1'),'63aa6f63-d785-5258-a9dd-8e29bb356f9f');
+ assert.equal(wire.inputId('cmd-1'),'63aa6f63-d785-5258-a9dd-8e29bb356f9f');
+ for(const status of ['starting','working','running','stopping'])assert.equal(model.sideBusy({status}),true,status);
+ for(const status of ['idle','stopped','error'])assert.equal(model.sideBusy({status,messages:[wire.question('q','c','Why?')]}),false,status);
+ assert.equal(model.sideBusy({status:'idle',messages:[wire.question('q','c','Why?','sending')]}),true);
+ assert.equal(model.messageInterrupted(wire.interrupted('a','Partial')),true);
 });
 
 test('only a positive refusal is definite; transport and gateway failures are unknown',()=>{
@@ -93,9 +111,11 @@ test('the main draft is kept while pending and cleared once after acceptance',as
  const result=f.fromDraft();
  assert.equal(f.cleared(),0);assert.equal(f.controller.get('main').transfer.status,'sending');
  assert.deepEqual(f.asks()[0],{action:'sideChat.ask',args:{sessionId:'main',text:'Why SQLite?'},id:'cmd-1'});
- held.resolve({accepted:true,result:{created:true,inputId:'in-1'}});
+ await inputKnown(f.controller);assert.equal(f.controller.get('main').transfer.inputId,wire.inputId('cmd-1'),'Known before the reply');
+ held.resolve(accepted('cmd-1'));
  assert.equal((await result).status,'accepted');
  assert.equal(f.cleared(),1);assert.equal(f.controller.get('main').transfer,null);assert.equal(f.asks().length,1);
+ assert.deepEqual(f.controller.get('main').sent,{inputId:wire.inputId('cmd-1'),text:'Why SQLite?'});
  assert.equal(f.calls.some(row=>row.action==='conversation.send'),false);
 });
 
@@ -107,17 +127,17 @@ for(const [label,change] of [
 ])test('acceptance keeps the main draft after '+label,async()=>{
  const held=deferred(),f=fixture({ask:()=>held.promise});
  const result=f.fromDraft();change(f.main);
- held.resolve({accepted:true,result:{}});await result;
+ held.resolve(accepted('cmd-1'));await result;
  assert.equal(f.cleared(),0);assert.match(f.controller.get('main').notice.text,/draft was kept/i);
  assert.match(f.controller.announcement().text,/^Asked on the side/);
 });
 
 test('a refusal keeps the draft, explains why and allows a new question',async()=>{
  let count=0;
- const f=fixture({ask:()=>{if(!count++)throw refusal('read_only_unavailable');return {accepted:true,result:{}}}});
+ const f=fixture({ask:(args,meta)=>{if(!count++)throw hostRefusal('readOnly');return accepted(meta.id)}});
  assert.equal((await f.fromDraft()).status,'refused');
  assert.equal(f.cleared(),0);assert.equal(f.controller.get('main').transfer,null);
- assert.match(f.controller.get('main').notice.text,/tool-free/);
+ assert.equal(f.controller.get('main').notice.text,wire.HOST_ERRORS.readOnly.error);
  f.controller.clearNotice('main','composer');assert.ok(f.controller.get('main').notice);
  f.controller.clearNotice('main','draft');assert.equal(f.controller.get('main').notice,null,'A main draft edit retires its old result');
  await f.fromDraft();assert.deepEqual(f.asks().map(row=>row.id),['cmd-1','cmd-2']);
@@ -125,9 +145,9 @@ test('a refusal keeps the draft, explains why and allows a new question',async()
 
 test('a lost reply is never resent automatically; Check delivery reuses the command and text',async()=>{
  let fail=true;
- const f=fixture({ask:()=>{if(fail)throw lost();return {accepted:true,result:{}}}});
+ const f=fixture({ask:(args,meta)=>{if(fail)throw lost();return accepted(meta.id,{created:false})}});
  assert.equal((await f.fromDraft()).status,'unknown');
- await tick();
+ await inputKnown(f.controller);
  assert.equal(f.asks().length,1);assert.equal(f.cleared(),0);assert.equal(f.controller.get('main').transfer.status,'unknown');
  // A second question cannot start, from either composer.
  assert.equal((await f.fromDraft()).status,'blocked');
@@ -135,6 +155,7 @@ test('a lost reply is never resent automatically; Check delivery reuses the comm
  assert.equal(f.asks().length,1);
  // A further loss stays unknown with the same command.
  await f.controller.check('main');assert.equal(f.controller.get('main').transfer.commandId,'cmd-1');
+ assert.equal(f.controller.get('main').transfer.inputId,wire.inputId('cmd-1'));
  fail=false;await f.controller.check('main');
  assert.deepEqual(f.asks().map(row=>row.id),['cmd-1','cmd-1','cmd-1']);
  assert.deepEqual(f.asks().at(-1).args,f.asks()[0].args);
@@ -157,17 +178,24 @@ test('the side composer keeps newer text and its private draft survives reload',
  f.controller.setDraft('main',{text:'first'});
  const result=f.controller.ask({sessionId:'main',text:'first'});
  f.controller.setDraft('main',{text:'first and more'});
- held.resolve({accepted:true,result:{}});await result;
+ held.resolve(accepted('cmd-1'));await result;
  assert.equal(f.controller.get('main').draft.text,'first and more');assert.equal(f.cleared(),0);
  assert.equal(fixture({storage}).controller.get('main').draft.text,'first and more');
  assert.equal(fixture({storage}).controller.get('other').draft.text,'');
 });
 
+test('a recorded but undelivered question keeps the text',async()=>{
+ const f=fixture({ask:(args,meta)=>accepted(meta.id,{delivery:'failed'})});
+ assert.equal((await f.fromDraft()).status,'refused');
+ assert.equal(f.cleared(),0);assert.equal(f.controller.get('main').transfer,null);
+ assert.match(f.controller.get('main').notice.text,/saved in Side chat but was not delivered/);
+});
+
 test('add to main draft sends identity and optional selection, and reports conflicts without text',async()=>{
  let conflict=true;
- const f=fixture({handlers:{'sideChat.addToDraft':()=>{if(conflict)throw refusal('draft_changed');return {accepted:true,result:{sent:false}}}}});
+ const f=fixture({handlers:{'sideChat.addToDraft':args=>{if(conflict)throw hostRefusal('draft');return wire.receipt({sessionId:args.sessionId,messageId:args.messageId,clientId:args.clientId,added:true,sent:false,draftRevision:2})}}});
  const result=await f.controller.addToDraft({sessionId:'main',messageId:'a1'});
- assert.equal(result.ok,false);assert.deepEqual(f.controller.get('main').notice,{kind:'add-failed',text:'Your main draft changed. Nothing was added.',messageId:'a1'});
+ assert.equal(result.ok,false);assert.deepEqual(f.controller.get('main').notice,{kind:'add-failed',text:wire.HOST_ERRORS.draft.error,messageId:'a1'});
  conflict=false;
  const selection={spans:[{start:0,end:2}],sourceDigest:'d'};
  assert.deepEqual(await f.controller.addToDraft({sessionId:'main',messageId:'a1',selection}),{ok:true});
@@ -180,8 +208,8 @@ test('add to main draft sends identity and optional selection, and reports confl
 test('discard previews before deleting, and a failed delete is reviewed again, never replayed',async()=>{
  let fail=true;
  const f=fixture({handlers:{'sideChat.discard':args=>{
-  if(!args.confirmationToken)return {accepted:true,result:{confirmationToken:'token'}};
-  if(fail)throw lost();return {accepted:true,result:{}};
+  if(!args.confirmationToken)return wire.receipt(wire.discardPreview());
+  if(fail)throw lost();return wire.receipt({sessionId:'main',discarded:true});
  }}});
  await f.controller.requestDelete('main','new');
  assert.equal(f.controller.get('main').confirm.status,'ready');assert.deepEqual(f.calls[0].args,{sessionId:'main'});
@@ -198,12 +226,25 @@ test('discard previews before deleting, and a failed delete is reviewed again, n
  assert.equal(f.controller.get('main').read.missing,true);
 });
 
+test('read follows the host pages',async()=>{
+ const messages=Array.from({length:230},(_,index)=>wire.answer('a'+index,'Answer '+index));
+ const f=fixture({read:args=>wire.receipt(wire.readResult({messages,offset:args.offset||0,limit:args.limit}))});
+ await f.controller.read('main');
+ assert.deepEqual(f.calls.map(row=>row.args),[{sessionId:'main',limit:100},{sessionId:'main',limit:100,offset:100},{sessionId:'main',limit:100,offset:200}]);
+ assert.equal(f.controller.get('main').read.messages.length,230);
+});
+
+test('stop reports when nothing was answering',async()=>{
+ const f=fixture({handlers:{'sideChat.stop':()=>wire.receipt({sessionId:'main',stopped:false})}});
+ await f.controller.stop('main');assert.equal(f.controller.announcement().text,'Nothing was answering on the side.');
+});
+
 test('a missing side chat is an empty tab, and concurrent reads collapse',async()=>{
  const held=deferred();let reads=0;
  const f=fixture({read:()=>{reads++;return held.promise}});
  const one=f.controller.read('main'),two=f.controller.read('main');
  assert.equal(reads,1);
- held.resolve({accepted:true,result:{status:'idle',messages:[]}});await Promise.all([one,two]);
+ held.resolve(wire.receipt(wire.readResult()));await Promise.all([one,two]);
  assert.equal(reads,2,'A change during a read is read once more');
  const empty=fixture();await empty.controller.read('main');
  assert.equal(empty.controller.get('main').read.missing,true);assert.equal(empty.controller.get('main').readError,'');
@@ -211,10 +252,11 @@ test('a missing side chat is an empty tab, and concurrent reads collapse',async(
 
 // Rendered structure.
 const mainSession={id:'main',title:'Import fix',sessionKind:'root',status:'working',messages:[{id:'m1',role:'user',text:'Why?',createdAt:10},{id:'m2',role:'assistant',text:'Because.',createdAt:11},{id:'m3',role:'assistant',text:'Later.',createdAt:30}]};
-const capture={capturedAt:20,throughMessageId:'m2',inProgressMessageIds:['m2'],included:85,total:312};
-const sideRow=patch=>({id:'side-1',sessionKind:'internal',sessionPurpose:'side-chat',sideChat:{version:1,sourceSessionId:'main',capture},status:'idle',messages:[
- {id:'q1',role:'user',text:'Why SQLite?'},{id:'a1',role:'assistant',text:'No server.'},
- {id:'a2',role:'assistant',text:'Partial',interrupted:true},{id:'ref',role:'user',text:'Hidden copy',hidden:true}],...patch});
+const capture=wire.capture({capturedAt:20,inProgressMessageIds:['m2'],included:85,total:312});
+const sideRow=patch=>wire.sideRow({copy:capture,messages:[
+ wire.question('q1','c1','Why SQLite?'),wire.answer('a1','No server.'),
+ wire.interrupted('a2','Partial'),{id:'ref',role:'user',text:'Hidden copy',hidden:true}],...patch});
+const read=patch=>()=>wire.receipt(wire.readResult({copy:capture,...patch}));
 const stateWith=row=>({client:{hostInstanceId:'h'},selectedSessionId:'main',view:{},sessions:[mainSession,...(row?[row]:[])]});
 async function render(element){let root;await act(async()=>{root=create(element)});return root}
 const panel=(f,state,props={})=>React.createElement(SideChatPanel,{controller:f.controller,state,act:async()=>({accepted:true}),session:mainSession,onAddToDraft:async()=>({ok:true}),...props});
@@ -222,7 +264,7 @@ const labelled=(root,label)=>root.root.findAll(node=>typeof node.type==='string'
 const buttons=(root,text)=>root.root.findAll(node=>node.type==='button'&&textOf(node)===text);
 
 test('the panel is private, has no log region and shows an honest copy header',async()=>{
- const f=fixture({read:()=>({accepted:true,result:{status:'idle',capture,messages:[]}})});
+ const f=fixture({read:read()});
  const root=await render(panel(f,stateWith(sideRow())));
  try{
   const section=root.root.findByProps({'data-part':'side-chat'});
@@ -234,9 +276,10 @@ test('the panel is private, has no log region and shows an honest copy header',a
   const text=textOf(root.toJSON());
   assert.match(text,/Copied from main chat at /);assert.match(text,/Work was in progress/);assert.match(text,/No tools/);
   assert.match(text,/Includes the first message and the latest 84 of 312\./);assert.match(text,/Main chat moved on\./);
+  assert.match(text,/model-a \u00b7 low effort/);assert.equal(text.includes('was edited after this copy'),false);
   assert.equal(text.includes('Hidden copy'),false);
   assert.equal(buttons(root,'Add to main draft').length,1,'Only completed answers can be added');
-  assert.match(text,/Interrupted\. Nothing was sent again\./);
+  assert.match(text,/Interrupted\. Nothing was sent again\./);assert.match(text,/\[Interrupted response\]/);
   assert.equal(labelled(root,'Ask about this chat').length,1);assert.equal(labelled(root,'Ask on the side').length,1);
   assert.equal(labelled(root,'Stop side answer').length,0);
   assert.equal(f.asks().length,0,'Showing the tab starts no work');
@@ -244,7 +287,7 @@ test('the panel is private, has no log region and shows an honest copy header',a
 });
 
 test('while answering, Stop appears, a second question is refused and streaming is not announced',async()=>{
- const f=fixture({read:()=>({accepted:true,result:{status:'working',capture,messages:[]}})});
+ const f=fixture({read:read({status:'working',answering:true})});
  f.controller.setDraft('main',{text:'second question'});
  const row=sideRow({status:'working',streaming:'Token stream',streamingId:'s1'});
  const root=await render(React.createElement(React.Fragment,null,React.createElement(SideChatAnnouncer,{controller:f.controller}),panel(f,stateWith(row))));
@@ -258,29 +301,31 @@ test('while answering, Stop appears, a second question is refused and streaming 
   assert.equal(f.asks().length,0);assert.equal(status(),'Wait for this answer to finish. One question at a time.');
   await act(async()=>labelled(root,'Stop side answer')[0].props.onClick());
   assert.deepEqual(f.calls.filter(call=>call.action==='sideChat.stop').map(call=>call.args),[{sessionId:'main'}]);
+  assert.equal(status(),'Side answer stop requested.');
  }finally{await act(async()=>root.unmount())}
 });
 
 test('start and finish are announced once, without the answer text',async()=>{
- const f=fixture({read:()=>({accepted:true,result:{status:'idle',messages:[]}})});
+ const f=fixture({read:read()});
  const view=row=>React.createElement(React.Fragment,null,React.createElement(SideChatAnnouncer,{controller:f.controller}),panel(f,stateWith(row)));
  const status=root=>textOf(root.root.findByProps({'data-part':'side-chat-status'}));
- const root=await render(view(sideRow({messages:[{id:'q1',role:'user',text:'Why?'}]})));
+ const root=await render(view(sideRow({messages:[wire.question('q1','c1','Why?')]})));
  try{
-  await act(async()=>root.update(view(sideRow({status:'working',streaming:'Secret tokens',messages:[{id:'q1',role:'user',text:'Why?'}]}))));
+  await act(async()=>root.update(view(sideRow({status:'working',streaming:'Secret tokens',streamingId:'s1',messages:[wire.question('q1','c1','Why?')]}))));
   assert.equal(status(root),'Answering on the side.');
-  await act(async()=>root.update(view(sideRow({messages:[{id:'q1',role:'user',text:'Why?'},{id:'a1',role:'assistant',text:'Secret answer'}]}))));
+  await act(async()=>root.update(view(sideRow({messages:[wire.question('q1','c1','Why?'),wire.answer('a1','Secret answer')]}))));
   assert.equal(status(root),'The side answer finished.');
  }finally{await act(async()=>root.unmount())}
 });
 
 test('New side chat from the moved-on notice confirms before deleting, and Escape cancels only the question',async()=>{
- const f=fixture({read:()=>({accepted:true,result:{status:'idle',capture,messages:[]}}),handlers:{'sideChat.discard':args=>({accepted:true,result:args.confirmationToken?{}:{confirmationToken:'token'}})}});
+ const f=fixture({read:read(),handlers:{'sideChat.discard':args=>wire.receipt(args.confirmationToken?{sessionId:'main',discarded:true}:wire.discardPreview({token:'token'}))}});
  const root=await render(panel(f,stateWith(sideRow())));
  try{
   await act(async()=>buttons(root,'New side chat')[0].props.onClick());
   const dialog=()=>root.root.findAllByProps({role:'alertdialog'});
-  assert.equal(dialog().length,1);assert.match(textOf(dialog()[0]),/permanently deletes the current side chat.*main chat is not changed/);
+  assert.equal(dialog().length,1);assert.match(textOf(dialog()[0]),/Permanently delete this side chat and its history\. The main chat and all files remain\./);
+  assert.equal(textOf(dialog()[0]).includes('still answering'),false);
   await act(async()=>root.root.findByProps({'data-part':'side-chat'}).props.onKeyDown({key:'Escape',preventDefault(){},stopPropagation(){}}));
   assert.equal(dialog().length,0);assert.equal(f.calls.filter(call=>call.args.confirmationToken).length,0);
   await act(async()=>buttons(root,'New side chat')[0].props.onClick());
@@ -306,6 +351,54 @@ test('an unconfirmed question offers Check delivery beside the composer',async()
   await act(async()=>buttons(root,'Check delivery')[0].props.onClick());
   assert.deepEqual(f.asks().map(row=>row.id),['cmd-1','cmd-1']);
  }finally{await act(async()=>root.unmount())}
+});
+
+test('discarding while the side answers says so with the host description',async()=>{
+ const f=fixture({read:read({status:'working',answering:true}),handlers:{'sideChat.discard':()=>wire.receipt(wire.discardPreview({answering:true}))}});
+ const root=await render(panel(f,stateWith(sideRow({status:'working'}))));
+ try{
+  await act(async()=>f.controller.requestDelete('main','discard'));
+  const text=textOf(root.root.findByProps({role:'alertdialog'}));
+  assert.match(text,/The side chat is still answering\./);assert.match(text,/Its answer will stop\./);
+ }finally{await act(async()=>root.unmount())}
+});
+
+test('a pending question yields to the host copy, even before the reply, and never vanishes between them',async()=>{
+ const held=deferred(),f=fixture({ask:()=>held.promise,read:()=>new Promise(()=>{})});
+ const view=row=>panel(f,stateWith(row));
+ const root=await render(view(null));
+ const questions=()=>root.root.findAll(node=>node.type==='article'&&node.props['data-role']==='user').map(textOf);
+ try{
+  let result;await act(async()=>{result=f.controller.ask({sessionId:'main',text:'Why SQLite?'});await inputKnown(f.controller)});
+  assert.deepEqual(questions(),['You Sending\u2026Why SQLite?']);
+  // The host publishes the question (with its quoted passage) before replying.
+  const saved=wire.question('q1','cmd-1','Passage from the main chat, by me:\n> x\n\nWhy SQLite?','sending');
+  await act(async()=>root.update(view(sideRow({status:'working',messages:[saved]}))));
+  assert.equal(questions().length,1);assert.match(questions()[0],/Sending/);assert.match(questions()[0],/Passage from the main chat/);
+  await act(async()=>{held.resolve(accepted('cmd-1'));await result});
+  assert.equal(questions().length,1);
+  // An accepted question stays visible while no frame carries it yet.
+  await act(async()=>root.update(view(null)));
+  assert.deepEqual(questions(),['You Why SQLite?']);
+ }finally{await act(async()=>root.unmount())}
+});
+
+test('without a state row the read page supplies completion, delivery, edits and interruption',async()=>{
+ const messages=[wire.question('q1','c1','First?'),wire.answer('a1','Done.'),wire.question('q2','c2','Second?','failed')];
+ const f=fixture({read:read({messages,mainEdited:true,used:wire.usage(1000),error:null})});
+ const root=await render(panel(f,stateWith(null)));
+ try{
+  const text=textOf(root.toJSON());
+  assert.match(text,/The main chat was edited after this copy\./);assert.match(text,/The answer was interrupted\. Nothing was sent again\./);
+  assert.match(text,/You Not delivered/);assert.match(text,/model-a \u00b7 low effort/);
+  assert.equal(buttons(root,'Add to main draft').length,1);
+  await act(async()=>f.controller.read('main'));
+ }finally{await act(async()=>root.unmount())}
+ const busy=fixture({read:read({status:'working',answering:true,preparing:true,messages:[wire.question('q1','c1','Why?'),wire.answer('a1','Half')]})});
+ const answering=await render(panel(busy,stateWith(null)));
+ try{
+  assert.match(textOf(answering.toJSON()),/Preparing\u2026/);assert.equal(buttons(answering,'Add to main draft').length,0,'Incomplete per the host');
+ }finally{await act(async()=>answering.unmount())}
 });
 
 // Entry point: the Send menu.
@@ -334,6 +427,10 @@ test('the Send menu offers Ask on the side, explains why it is disabled and says
   assert.match(textOf(button()),/Continues side chat · copied /);
   await act(async()=>root.update(timing(row(stateWith(sideRow({status:'working'})),''))));
   assert.equal(button().props.disabled,true);assert.match(textOf(button()),/One question at a time/);
+  // A read from a closed tab may be old: it never blocks; the host decides.
+  await act(async()=>root.update(timing(row(stateWith(null),''))));
+  await act(async()=>{f.controller.bind({dispatch:async()=>wire.receipt(wire.readResult({status:'working',answering:true}))});await f.controller.read('main')});
+  assert.equal(button().props.disabled,false);assert.match(textOf(button()),/Continues side chat/);
  }finally{await act(async()=>root.unmount())}
 });
 
@@ -370,7 +467,8 @@ test('Canvas + is named Add to Canvas and offers Side Chat only when provided',(
 test('the Side Chat tab renders the injected surface without document controls',()=>withDocument(async()=>{
  const f=fixture();
  const sideChat={open(){},surface:React.createElement('p',{'data-part':'injected'},'Injected side chat'),
-  menu:close=>React.createElement(SideChatMenu,{controller:f.controller,state:stateWith(sideRow({usage:{totalTokens:1000,calls:1}})),sessionId:'main',close})};
+  menu:close=>React.createElement(SideChatMenu,{controller:f.controller,state:stateWith(sideRow()),sessionId:'main',close})};
+ f.controller.bind({dispatch:async()=>wire.receipt(wire.readResult({used:wire.usage(1000)}))});await f.controller.read('main');
  const root=await render(React.createElement(AgentCanvas,{state:sideCanvas,act:async()=>({accepted:true}),sideChat}));
  try{
   assert.equal(root.root.findAllByProps({'data-part':'injected'}).length,1);

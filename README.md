@@ -139,8 +139,10 @@ unconfirmed question keeps its command ID until **Check delivery** settles it;
 nothing is resent automatically. Older hosts show none of these controls.
 
 `node tests/side-chat-browser.mjs --build` runs the built client against a
-synthetic `sideChat.*` host. It is not installed-host, model or tool-policy
-qualification, which the paired Unified owner performs.
+synthetic `sideChat.*` host whose payload shapes live in
+`tests/side-chat-wire.mjs`; keep them in step with the Unified host. It is not
+installed-host, model or tool-policy qualification, which the paired Unified
+owner performs.
 
 ## Cancel a response
 

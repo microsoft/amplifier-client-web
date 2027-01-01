@@ -9,8 +9,8 @@ import {useInertWhile} from './responsive-navigation';
 import {sessionStatus} from './session-status.js';
 import {useComposerReturn} from './composer-return-preference.jsx';
 import {writeClipboardText,clipboardNotice} from './clipboard-copy.js';
-import {TEXT_LIMIT,TOOL_LIMIT,captureEdited,capturedInProgress,copyTime,estimateCopy,findSideSession,mainMovedOn,
- messageInterrupted,omissionNotice,sideAnswering,sideMessages,sourceDigest,usageText} from './side-chat-model.js';
+import {DELIVERY_LABELS,TEXT_LIMIT,TOOL_LIMIT,capturedInProgress,copyTime,deliveryStatus,estimateCopy,findSideSession,mainMovedOn,
+ messageInterrupted,modelText,omissionNotice,sideBusy,sideMessages,sourceDigest,usageText} from './side-chat-model.js';
 import './side-chat.css';
 
 export function useSideChatRecord(controller,sessionId){
@@ -18,18 +18,24 @@ export function useSideChatRecord(controller,sessionId){
  return useSyncExternalStore(controller.subscribe,snapshot,snapshot);
 }
 
-// What the host currently says about this chat's one side chat.
+// What the host currently says about this chat's one side chat. The live state
+// row is newer than the last sideChat.read; read alone serves when no row is sent.
 function sideView(record,state,sessionId,controller){
  const row=findSideSession(state?.sessions,sessionId,controller.discarded),read=record.read;
  const saved=read&&!read.missing?read:null,exists=!!row||!!saved;
+ const messages=sideMessages(saved,row);
+ const answering=exists&&(row?sideBusy(row):saved.answering);
  const status=row?.status??saved?.status??'idle';
- const streaming=(row?row.streaming:saved?.streaming)||'';
- return {row,read,exists,status,streaming,
-  streamingId:row?.streamingId??saved?.streamingId??null,
+ return {row,read,exists,status,answering,messages,
+  preparing:answering&&(row?row.preparation?.status==='preparing':saved.preparing),
+  streaming:(row?row.streaming:saved?.streaming)||'',
+  streamingId:row?.streamingId??null,
+  interrupted:!answering&&saved?.status==='interrupted'&&!['error','stopped'].includes(status)&&messages.at(-1)?.role==='user',
   capture:saved?.capture||row?.sideChat?.capture||null,
-  usage:usageText(saved?.usage||row?.usage),
-  messages:sideMessages(saved,row),
-  answering:exists&&(sideAnswering(status)||!!streaming)};
+  model:saved?.model||row?.selection||null,
+  mainEdited:saved?.mainEdited===true,
+  error:(row?row.error:saved?.error)||'',
+  usage:usageText(saved?.usage)};
 }
 
 // Breakpoints do not say whether Canvas covers the chat; its presentation does.
@@ -86,7 +92,8 @@ export function SideAskRow({controller,state,sessionId,blocked='',onAsk}){
  const record=useSideChatRecord(controller,sessionId),side=sideView(record,state,sessionId,controller),id=useId();
  const reason=blocked
   ||(record.transfer?'Check delivery for your earlier side question first.':'')
-  ||(side.answering?'The side chat is still answering. One question at a time.':'');
+  // Only a live row may block: the host refuses with its own reason otherwise.
+  ||(side.row&&side.answering?'The side chat is still answering. One question at a time.':'');
  const time=copyTime(side.capture?.capturedAt);
  return <button type="button" className="a-side-ask-row" aria-label="Ask on the side" aria-describedby={id} data-action="sideChat.ask" disabled={!!reason} onClick={onAsk}>
   <span>Ask on the side</span>
@@ -113,12 +120,13 @@ export function SideChatMenu({controller,state,sessionId,close}){
 
 function ConfirmDelete({controller,sessionId,confirm,side,onDone}){
  const cancel=useRef(null),title=useId(),detail=useId(),replacing=confirm.mode==='new';
+ const preview=confirm.preview;
  useLayoutEffect(()=>{cancel.current?.focus?.({preventScroll:true})},[]);
  const dismiss=()=>{controller.cancelDelete(sessionId);onDone()};
  return <div className="a-side-chat-confirm" role="alertdialog" aria-labelledby={title} aria-describedby={detail}>
   <h3 id={title}>{replacing?'Start a new side chat?':'Discard this side chat?'}</h3>
-  <p id={detail}>This permanently deletes the current side chat. {side.answering?'Its answer will stop. ':''}The main chat is not changed.</p>
-  {confirm.preview?.warning&&<p>{confirm.preview.warning}</p>}
+  {preview?.answering&&<p className="a-side-chat-warning"><strong>The side chat is still answering.</strong></p>}
+  <p id={detail}>{preview?.description||'Checking what will be deleted\u2026'}</p>
   {confirm.status==='error'&&<p role="alert">{confirm.error}</p>}
   <div className="a-side-chat-confirm-actions">
    <button type="button" ref={cancel} className="a-soft" disabled={confirm.status==='deleting'} onClick={dismiss}>Cancel</button>
@@ -141,6 +149,7 @@ function selectionIn(node){
 }
 
 function Answer({message,completed,adding,failure,onAdd}){
+ const delivery=message.role==='user'?DELIVERY_LABELS[deliveryStatus(message)]:undefined;
  const article=useRef(null),requested=useRef(undefined),[copied,setCopied]=useState(false),[copyError,setCopyError]=useState('');
  const user=message.role==='user',author=user?'You':'Amplifier';
  async function add(retry=false){
@@ -161,7 +170,7 @@ function Answer({message,completed,adding,failure,onAdd}){
   catch(error){setCopyError(clipboardNotice(error,'answer'))}
  }
  return <article ref={article} className="a-side-chat-message" data-role={message.role} data-side-message-id={message.id} aria-label={author}>
-  <p className="a-side-chat-author">{author}</p>
+  <p className="a-side-chat-author">{author}{delivery&&<> <span>{delivery}</span></>}</p>
   <div className="a-detail-text"><Markdown text={message.text||''} mapSource userContent={user}/></div>
   {messageInterrupted(message)&&<p className="a-caption">Interrupted. Nothing was sent again.</p>}
   {!user&&completed&&<div className="a-side-chat-actions">
@@ -181,7 +190,7 @@ function mainStatus(session){
 
 export function SideChatPanel({controller,state,act,session,available=true,onAddToDraft,onBackToMain,onEscape}){
  const sessionId=session.id,record=useSideChatRecord(controller,sessionId),side=sideView(record,state,sessionId,controller);
- const {row,read,capture,messages,streaming,answering}=side,{draft,transfer,confirm,notice}=record;
+ const {row,read,capture,messages,streaming,answering}=side,{draft,transfer,sent,confirm,notice}=record;
  const focusSequence=useSyncExternalStore(controller.subscribe,controller.focusSequence,controller.focusSequence);
  const layout=usePanelLayout(state,act),focused=!!state.view?.canvasFocused;
  const root=useRef(null),list=useRef(null),input=useRef(null),follow=useRef(true),heard=useRef(null);
@@ -211,11 +220,11 @@ export function SideChatPanel({controller,state,act,session,available=true,onAdd
   const finished=before.answering&&!answering;
   if(!finished&&(answering||!lastAnswer||before.answer===lastAnswer.id))return;
   controller.answered(sessionId);
-  controller.announce(['error','failed'].includes(side.status)?'The side answer failed.'
+  controller.announce(side.status==='error'?'The side answer failed.'
    :['stopped','interrupted'].includes(side.status)||messageInterrupted(lastAnswer)?'The side answer stopped.':'The side answer finished.');
  },[sessionId,!!read,answering,lastAnswer?.id]);
 
- useLayoutEffect(()=>{const node=list.current;if(node&&follow.current)node.scrollTop=node.scrollHeight},[messages.length,streaming,transfer?.commandId]);
+ useLayoutEffect(()=>{const node=list.current;if(node&&follow.current)node.scrollTop=node.scrollHeight},[messages.length,streaming,transfer?.commandId,sent?.inputId]);
  useLayoutEffect(()=>{
   const node=input.current;if(!node?.style)return;
   node.style.height='auto';node.style.height=Math.min(node.scrollHeight+2,200)+'px';
@@ -241,7 +250,8 @@ export function SideChatPanel({controller,state,act,session,available=true,onAdd
  };
  const lastQuestion=messages.findLastIndex(message=>message.role==='user');
  const time=copyTime(capture?.capturedAt),omitted=omissionNotice(capture),estimate=side.exists?null:estimateCopy(session);
- const showPending=transfer&&!messages.some(message=>message.inputId===transfer.commandId);
+ // The pending question yields to the host's copy, matched by its inputId.
+ const question=transfer||sent,showPending=!!question&&!messages.some(message=>message.inputId===question.inputId);
 
  return <section ref={root} className="a-side-chat" data-part="side-chat" data-private="true" data-covering={covering||undefined} aria-label={`Side chat for ${session.title||'this chat'}`} onKeyDown={event=>{
   if(event.key!=='Escape'||event.defaultPrevented||event.nativeEvent?.isComposing)return;
@@ -254,36 +264,38 @@ export function SideChatPanel({controller,state,act,session,available=true,onAdd
    <ul className="a-side-chat-chips" aria-label="About this copy">
     {time&&<li>Copied from main chat at {time}</li>}
     {capturedInProgress(capture)&&<li>Work was in progress</li>}
+    {side.exists&&modelText(side.model)&&<li>{modelText(side.model)}</li>}
     <li title={TOOL_LIMIT}>No tools</li>
    </ul>
    {omitted&&<p>{omitted}</p>}
-   {captureEdited(capture)&&<p>The main chat was edited after this copy.</p>}
+   {side.mainEdited&&<p data-part="side-chat-edited">The main chat was edited after this copy.</p>}
    {side.exists&&mainMovedOn(session,capture)&&<p data-part="side-chat-moved">Main chat moved on. <button type="button" className="a-link" data-action="sideChat.discard" onClick={()=>controller.requestDelete(sessionId,'new')}>New side chat</button></p>}
   </header>
   {confirm&&<ConfirmDelete key={confirm.mode} controller={controller} sessionId={sessionId} confirm={confirm} side={side} onDone={focusInput}/>}
   <div ref={list} className="a-side-chat-messages" role="region" aria-label="Side chat messages" aria-live="off" tabIndex={0} onScroll={event=>{const node=event.currentTarget;follow.current=node.scrollHeight-node.scrollTop-node.clientHeight<40}}>
    {available===false&&<p>Side Chat is not available on this host.</p>}
-   {!side.exists&&!transfer&&available!==false&&<div className="a-side-chat-empty">
+   {!side.exists&&!question&&available!==false&&<div className="a-side-chat-empty">
     <p><strong>Answers stay here. The main chat keeps going.</strong></p>
     {estimate.tokens>0&&<p>{estimate.partial?'More than':'About'} {estimate.tokens.toLocaleString()} tokens of this chat will be copied with your first question.</p>}
     <p className="a-caption">{TOOL_LIMIT}</p>
    </div>}
    <ol>
     {messages.map((message,index)=><li key={message.id}><Answer message={message}
-     completed={!message.streaming&&message.id!==side.streamingId&&!messageInterrupted(message)&&!(answering&&index>lastQuestion)}
+     completed={message.complete!==false&&message.id!==side.streamingId&&!messageInterrupted(message)&&!(answering&&index>lastQuestion)}
      adding={record.adding===message.id}
      failure={notice?.kind==='add-failed'&&notice.messageId===message.id?notice.text:''} onAdd={add}/></li>)}
     {showPending&&<li key="pending"><article className="a-side-chat-message" data-role="user" data-pending="true" aria-label="You">
-     <p className="a-side-chat-author">You <span>{transfer.status==='sending'?'Sending\u2026':'Not confirmed'}</span></p>
-     <div className="a-detail-text"><Markdown text={transfer.text} userContent/></div>
+     <p className="a-side-chat-author">You {transfer&&<span>{transfer.status==='sending'?'Sending\u2026':'Not confirmed'}</span>}</p>
+     <div className="a-detail-text"><Markdown text={question.text} userContent/></div>
     </article></li>}
     {streaming&&<li key="streaming"><article className="a-side-chat-message" data-role="assistant" data-streaming="true" aria-label="Amplifier">
      <p className="a-side-chat-author">Amplifier</p>
      <div className="a-detail-text"><Markdown text={streaming}/></div>
     </article></li>}
    </ol>
-   {answering&&!streaming&&<p className="a-caption">{['queued','waiting'].includes(side.status)?'Waiting to start':'Answering\u2026'}</p>}
-   {read?.error&&!answering&&<p className="a-caption">{read.error}</p>}
+   {answering&&!streaming&&<p className="a-caption">{side.preparing?'Preparing\u2026':'Answering\u2026'}</p>}
+   {side.interrupted&&<p className="a-caption">The answer was interrupted. Nothing was sent again.</p>}
+   {side.error&&!answering&&<p className="a-caption">{side.error}</p>}
    {record.readError&&<p className="a-caption">{record.readError} <button type="button" className="a-link" onClick={()=>controller.read(sessionId)}>Try again</button></p>}
   </div>
   <SideChatNotice controller={controller} sessionId={sessionId}/>

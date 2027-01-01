@@ -3,10 +3,10 @@
 // keeps one command ID until the host positively accepts or refuses it, and is
 // only sent again when the person selects Check delivery.
 import {viewStorage} from './view-storage.js';
-import {addPassage,definiteRefusal,errorText,normalizeRead,wireQuote} from './side-chat-model.js';
+import {addPassage,definiteRefusal,errorText,normalizeRead,sideInputId,wireQuote} from './side-chat-model.js';
 
 const emptyDraft=Object.freeze({text:'',quote:null});
-const empty=Object.freeze({read:null,readError:'',transfer:null,notice:null,draft:emptyDraft,confirm:null,adding:null,stopping:false,asked:false});
+const empty=Object.freeze({read:null,readError:'',transfer:null,sent:null,notice:null,draft:emptyDraft,confirm:null,adding:null,stopping:false,asked:false});
 const sameQuote=(a,b)=>JSON.stringify(wireQuote(a)??null)===JSON.stringify(wireQuote(b)??null);
 
 export function createSideChatController({storage=viewStorage,clientId,uuid=()=>crypto.randomUUID()}={}){
@@ -42,7 +42,7 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
  function announce(text){announcement={id:announcement.id+1,text};emit()}
 
  const owns=(record,at)=>at===generation&&get(record.sessionId).transfer?.commandId===record.commandId;
- function settleAccepted(record){
+ function settleAccepted(record,result){
   const sessionId=record.sessionId;
   let kept='';
   if(record.source==='draft'){
@@ -57,13 +57,15 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
    else kept='Asked on the side. Your newer text was kept.';
   }
   // `asked`: this browser already reported the start of the answer.
-  set(sessionId,{transfer:null,notice:kept?{kind:'kept',text:kept,source:record.source}:null,asked:true});
+  // `sent`: the accepted question stays visible until the host's copy arrives.
+  const {inputId}=result;
+  set(sessionId,{transfer:null,sent:inputId?{inputId,text:record.text}:null,notice:kept?{kind:'kept',text:kept,source:record.source}:null,asked:true});
   announce(kept||'Asked on the side.');
  }
  async function deliver(record){
   const at=generation,{sessionId}=record;
   const unknown=()=>{
-   set(sessionId,{transfer:{...record,status:'unknown'}});
+   set(sessionId,{transfer:{...get(sessionId).transfer,status:'unknown'}});
    announce('Delivery of your side question could not be confirmed. Your text was kept.');
    return {status:'unknown'};
   };
@@ -79,8 +81,13 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
     {id:record.commandId,feedback:false});
    if(!owns(record,at))return {status:'superseded'};
    if(receipt?.accepted===false)return refused(receipt);
-   if(receipt?.accepted!==true)return unknown();
-   settleAccepted(record);
+   if(receipt?.accepted!==true||!receipt.result)return unknown();
+   // The host can record a question it could not deliver. Keep the text then.
+   if(receipt.result.delivery==='failed'){
+    void read(sessionId);
+    return refused({message:'Your question was saved in Side chat but was not delivered. Your text was kept.'});
+   }
+   settleAccepted(record,receipt.result);
    void read(sessionId);
    return {status:'accepted',result:receipt.result};
   }catch(error){
@@ -96,7 +103,12 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
   }
   if(!sessionId||!text?.trim())return Promise.resolve({status:'blocked'});
   const record={commandId:uuid(),sessionId,text,quote,source,revision,epoch,status:'sending'};
-  set(sessionId,{transfer:record,notice:null});
+  set(sessionId,{transfer:record,sent:null,notice:null});
+  // Resolves before any host frame can carry this question.
+  void sideInputId(record.commandId).then(inputId=>{
+   const transfer=get(sessionId).transfer;
+   if(transfer?.commandId===record.commandId)set(sessionId,{transfer:{...transfer,inputId}});
+  });
   return deliver(record);
  }
  function check(sessionId){
@@ -105,6 +117,18 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
   const record={...transfer,status:'sending'};
   set(sessionId,{transfer:record,notice:null});
   return deliver(record);
+ }
+
+ // The host pages messages oldest first; follow every page.
+ async function readAll(sessionId){
+  const page=async offset=>(await port.dispatch('sideChat.read',{sessionId,limit:100,...(offset?{offset}:{})},{feedback:false}))?.result;
+  let result=await page(0),offset=0;
+  const messages=[...(result?.messages||[])];
+  while(Number.isInteger(result?.nextOffset)&&result.nextOffset>offset){
+   offset=result.nextOffset;result=await page(offset);
+   messages.push(...(result?.messages||[]));
+  }
+  return {...result,messages};
  }
 
  function read(sessionId){
@@ -116,12 +140,13 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
    do{
     entry.again=false;
     try{
-     const receipt=await port.dispatch('sideChat.read',{sessionId},{feedback:false});
+     const result=await readAll(sessionId);
      if(at!==generation)return null;
-     set(sessionId,{read:normalizeRead(receipt?.result),readError:''});
+     set(sessionId,{read:normalizeRead(result),readError:''});
     }catch(error){
      if(at!==generation)return null;
-     if(error.code==='side_chat_missing'||error.status===404)set(sessionId,{read:normalizeRead({missing:true}),readError:''});
+     // A queued re-read means this answer may predate an accepted question.
+     if(error.code==='side_chat_missing'||error.status===404)set(sessionId,{read:normalizeRead({missing:true}),readError:'',...(entry.again?{}:{sent:null})});
      else set(sessionId,{readError:errorText(error)});
     }
    }while(entry.again);
@@ -133,7 +158,10 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
  async function stop(sessionId){
   if(get(sessionId).stopping)return;
   set(sessionId,{stopping:true,notice:null});
-  try{await port.dispatch('sideChat.stop',{sessionId},{feedback:false});announce('Side answer stop requested.')}
+  try{
+   const receipt=await port.dispatch('sideChat.stop',{sessionId},{feedback:false});
+   announce(receipt?.result?.stopped===false?'Nothing was answering on the side.':'Side answer stop requested.');
+  }
   catch(error){const text=errorText(error);set(sessionId,{notice:{kind:'error',text}});announce(text)}
   finally{set(sessionId,{stopping:false});void read(sessionId)}
  }
@@ -142,7 +170,7 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
  // same permanent delete followed by an empty tab.
  const removed=(sessionId,mode,sideId)=>{
   if(sideId)discarded.add(sideId);
-  set(sessionId,{read:normalizeRead({missing:true}),readError:'',confirm:null,notice:null});
+  set(sessionId,{read:normalizeRead({missing:true}),readError:'',confirm:null,notice:null,sent:null});
   announce(mode==='new'?'Previous side chat deleted. Ask your first question.':'Side chat discarded.');
   return true;
  };
@@ -157,21 +185,22 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
    set(sessionId,{confirm:{mode,status:'ready',token,preview:receipt.result}});
   }catch(error){
    if(at!==generation||get(sessionId).confirm!==request)return;
-   if(error.code==='side_chat_missing')removed(sessionId,mode,get(sessionId).read?.id);
+   if(error.code==='side_chat_missing')removed(sessionId,mode);
    else set(sessionId,{confirm:{mode,status:'error',error:errorText(error)}});
   }
  }
  async function confirmDelete(sessionId,sideId){
   const confirm=get(sessionId).confirm;
   if(confirm?.status!=='ready')return false;
-  const id=sideId||get(sessionId).read?.id,at=generation;
+  const at=generation;
   set(sessionId,{confirm:{...confirm,status:'deleting'}});
   try{
-   await port.dispatch('sideChat.discard',{sessionId,confirmationToken:confirm.token},{feedback:false});
-   return at===generation&&removed(sessionId,confirm.mode,id);
+   const receipt=await port.dispatch('sideChat.discard',{sessionId,confirmationToken:confirm.token},{feedback:false});
+   if(receipt?.result?.discarded!==true)throw Error('Deletion was not confirmed.');
+   return at===generation&&removed(sessionId,confirm.mode,sideId);
   }catch(error){
    if(at!==generation)return false;
-   if(error.code==='side_chat_missing')return removed(sessionId,confirm.mode,id);
+   if(error.code==='side_chat_missing')return removed(sessionId,confirm.mode,sideId);
    // The delete is never replayed. A new review observes what actually happened.
    set(sessionId,{confirm:{mode:confirm.mode,status:'error',error:errorText(error)}});
    void read(sessionId);return false;

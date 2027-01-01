@@ -1,5 +1,6 @@
 // Compiled production client, real Chromium input, synthetic loopback-only host.
-// The sideChat.* peer is synthetic: this is not paired-host, model or policy proof.
+// The sideChat.* peer is synthetic, in the payload shapes of side-chat-wire.mjs:
+// this is not paired-host, model or policy proof.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
@@ -9,6 +10,7 @@ import {chromium,expect as baseExpect} from '@playwright/test';
 import {buildIdentity} from '../scripts/build-identity.mjs';
 import {startClientArtifactFixture} from './client-artifact-fixture.mjs';
 import {createShellHttpFixture,installFixtureEvents} from './shell-http-fixture.mjs';
+import * as wire from './side-chat-wire.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url)),dist=join(root,'dist');
 const out=process.env.AMPLIFIER_TEST_ARTIFACTS||'/tmp/side-chat-browser';
@@ -34,26 +36,37 @@ let state,shell,host;
 const json=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data))};
 const update=patch=>{state={...state,...patch,revision:state.revision+1}};
 const mainRow=()=>state.sessions.find(row=>row.id===sid);
-const sideRow=()=>state.sessions.find(row=>row.sideChat);
-const putSide=patch=>{
- const existing=sideRow()||{id:'side-1',title:'Side chat',sessionKind:'internal',sessionPurpose:'side-chat',parentId:null,workspaceId:wid,
-  sideChat:{version:1,sourceSessionId:sid,capture:host.capture},messages:[],status:'idle'};
- update({sessions:[mainRow(),{...existing,...patch}]});
-};
-const catalog=()=>(host.older?['conversation.send','canvas.show']:['conversation.send','canvas.show','sideChat.ask','sideChat.read','sideChat.stop','sideChat.discard','sideChat.addToDraft']).map(name=>({name}));
-
-function ask(args,id){
- if(host.receipts.has(id))return host.receipts.get(id);
- const row=sideRow(),created=!row,inputId='input-'+(host.receipts.size+1);
- host.capture||={capturedAt:now(),throughMessageId:'m2',inProgressMessageIds:[],included:85,total:312,characters:95200,sha256:'0'.repeat(64)};
- const question={id:'q'+host.receipts.size,inputId,role:'user',text:args.text,createdAt:now()};
- putSide({status:'working',streaming:'',streamingId:'a'+host.receipts.size,messages:[...(row?.messages||[]),question]});
- host.questions.push(args);
- const receipt={created,inputId,capture:host.capture};host.receipts.set(id,receipt);return receipt;
+const busy=()=>host.side?.status==='working';
+// The host sends the side row only while this client has its Side chat tab open.
+function frame(){
+ const open=state.canvas.kind==='side-chat'&&state.canvas.open&&state.canvas.sessionId===state.selectedSessionId;
+ if(!open||!host.side||host.hideRows)return state;
+ const {id,status,messages,streaming,streamingId}=host.side;
+ return {...state,sessions:[mainRow(),wire.sideRow({id,sourceSessionId:sid,workspaceId:wid,workspace:workspace.path,copy:host.capture,
+  status,messages,...(streaming?{streaming,streamingId}:{})})]};
 }
+const putSide=patch=>{host.side={...host.side,...patch};update({})};
+const catalog=()=>(host.older?['conversation.send','canvas.show']:['conversation.send','canvas.show','sideChat.ask','sideChat.read','sideChat.stop','sideChat.discard','sideChat.addToDraft'])
+ .map(name=>({name,description:name,inputSchema:{type:'object'}}));
+
+function ask(args,id,delivery='accepted'){
+ if(host.receipts.has(id))return {...host.receipts.get(id),duplicate:true};
+ const created=!host.side,count=host.receipts.size;
+ host.capture||=wire.capture({capturedAt:now(),included:85,total:312,characters:95200});
+ const passage=args.quote&&[...mainAnswer].slice(args.quote.spans[0].start,args.quote.spans[0].end).join('');
+ const text=passage?`Passage from the main chat, by Amplifier:\n> ${passage}\n\n${args.text}`:args.text;
+ // Every new side chat is a new session, never a reused ID.
+ putSide({id:host.side?.id||'side-'+(count+1),status:'working',streaming:'',streamingId:'stream-'+count,
+  messages:[...(host.side?.messages||[]),wire.question('q'+count,id,text,delivery)]});
+ host.questions.push(args);
+ const value=wire.receipt(wire.askResult(id,{sessionId:sid,created,copy:host.capture}),state.revision);
+ host.receipts.set(id,value);return value;
+}
+const delivered=()=>putSide({messages:host.side.messages.map(row=>row.delivery?{...row,delivery:{status:'accepted'}}:row)});
 function finishAnswer(text=answerText){
- const row=sideRow();
- putSide({status:'idle',streaming:'',messages:[...row.messages,{id:row.streamingId,role:'assistant',text,createdAt:now()}],streamingId:null});
+ const {messages}=host.side;
+ putSide({status:'idle',streaming:'',streamingId:null,
+  messages:[...messages,wire.answer('a'+messages.length,text,{inputId:messages.at(-1).inputId})]});
 }
 
 async function handle(req,res){
@@ -69,54 +82,54 @@ async function handle(req,res){
  if(path==='/api/view'){json(res,{accepted:true});return true}
  if(path==='/api/actions'){
   const {action,args,id}=body;
-  const reply=result=>json(res,{accepted:true,result,state:shell.state()});
-  const refuse=(status,code,error)=>json(res,{accepted:false,code,error},status);
-  if(host.hideRows&&action==='sideChat.read'){
-   const row=host.side;if(!row){refuse(404,'side_chat_missing','No side chat');return true}
-   reply({status:row.status,capture:host.capture,messages:row.messages});return true;
-  }
-  if(host.hideRows&&action==='sideChat.ask'){
-   host.side={status:'working',messages:[{id:'hq',inputId:'hi',role:'user',text:args.text,createdAt:now()}]};
-   reply({created:true,inputId:'hi'});return true;
-  }
+  const send=value=>json(res,{...value,state:shell.state()});
+  const reply=result=>send(wire.receipt(result,state.revision));
+  const refuse=({status,code,error})=>json(res,{accepted:false,code,error},status);
   host.actions.push({action,args,id});
   if(action==='view.update'){update({view:{...state.view,...args.patch}});reply({});return true}
   if(action==='canvas.visibility'){update({canvas:{...state.canvas,open:args.open}});reply({});return true}
   if(action==='canvas.show'){
    assert.equal(args.kind,'side-chat');assert.equal(args.sessionId,sid);
    for(const key of ['content','path','url','surface'])assert.equal(args[key],undefined,'Side chat accepts no '+key);
-   const row={id:'side-tab',kind:'side-chat',title:'Side chat',sessionId:sid,workspaceId:wid,revision:1};
-   update({canvas:{...row,open:true,view:{}},canvasArtifacts:[{...row,tabOpen:true}],
-    canvasWorkspace:{views:[{viewId:'primary',resourceId:row.id,resourceRevision:'1',generation:1,renderer:'builtin.canvas.side-chat',choices:[{id:'builtin.canvas.side-chat',label:'Side chat'}],available:true,versions:[],latestVersion:1,view:{}}]},
-    view:{...state.view,canvasDraft:{...state.view.canvasDraft,library:false,usageView:false}}});
-   reply({id:row.id,presentation:'canvas'});return true;
+   const tab=wire.canvasTab({sessionId:sid,workspaceId:wid});
+   update({canvas:tab.canvas,canvasArtifacts:[tab.artifact],canvasWorkspace:{views:[tab.view],presentations:[]},
+    view:{...state.view,panel:null,canvasDraft:{...state.view.canvasDraft,library:false,open:false,browser:false,overview:false}}});
+   reply(tab.result);return true;
   }
   if(action==='sideChat.read'){
-   const row=sideRow();
-   if(!row){refuse(404,'side_chat_missing','No side chat');return true}
-   reply({sideChatId:row.id,status:row.status,capture:host.capture,usage:{inputTokens:900,outputTokens:100,totalTokens:1000,calls:1},messages:row.messages});return true;
+   if(!host.side){refuse(wire.HOST_ERRORS.missing);return true}
+   json(res,wire.receipt(wire.readResult({sessionId:sid,status:host.side.status,answering:busy(),copy:host.capture,mainEdited:host.mainEdited,
+    used:wire.usage(1000),messages:host.side.messages,offset:args.offset,limit:args.limit,streaming:host.side.streaming||null}),state.revision));return true;
   }
   if(action==='sideChat.ask'){
-   if(host.askMode==='refuse'){refuse(409,'read_only_unavailable','Not tool free');return true}
-   if(host.askMode==='hold'){host.held=()=>reply(ask(args,id));return true}
+   if(host.askMode==='refuse'){refuse(wire.HOST_ERRORS.readOnly);return true}
+   if(host.askMode==='hold'){host.held=()=>send(ask(args,id));return true}
+   // The real order: the question is saved and published before the reply.
+   if(host.askMode==='publish-first'){const value=ask(args,id,'sending');host.held=()=>{delivered();send(value)};return true}
    // Accepted by the host, but the reply is replaced by a gateway page. (A dropped
    // socket would make Chromium itself repeat the POST with the same command ID.)
    if(host.askMode==='lose'){host.askMode='';ask(args,id);res.writeHead(502,{'Content-Type':'text/html'});res.end('<html>Bad gateway</html>');return true}
-   reply(ask(args,id));return true;
+   send(ask(args,id));return true;
   }
-  if(action==='sideChat.stop'){putSide({status:'stopped',streaming:'',streamingId:null});reply({stopped:true});return true}
+  if(action==='sideChat.stop'){
+   const stopped=busy();
+   if(stopped)putSide({status:'stopped',streaming:'',streamingId:null,
+    messages:[...host.side.messages,...(host.side.streaming?[wire.interrupted('stopped-1',host.side.streaming)]:[])]});
+   reply({sessionId:sid,stopped});return true;
+  }
   if(action==='sideChat.discard'){
-   if(!args.confirmationToken){reply({confirmationToken:'token-1'});return true}
-   assert.equal(args.confirmationToken,'token-1');host.capture=null;host.deletes++;
-   update({sessions:[mainRow()]});reply({deleted:true});return true;
+   if(!host.side){refuse(wire.HOST_ERRORS.missing);return true}
+   if(!args.confirmationToken){reply(wire.discardPreview({sessionId:sid,answering:busy(),messages:host.side.messages.length}));return true}
+   assert.equal(args.confirmationToken,'token-1');host.capture=null;host.side=null;host.deletes++;
+   update({});reply({sessionId:sid,discarded:true});return true;
   }
   if(action==='sideChat.addToDraft'){
    assert.equal(typeof args.expectedDraft,'string');assert.equal(typeof args.clientId,'string');
-   if(host.addMode==='conflict'||args.expectedDraft!==(state.view.draft||'')){refuse(409,'draft_changed','Draft changed');return true}
-   const message=sideRow().messages.find(row=>row.id===args.messageId);
-   const added='From a side chat:\n\n'+message.text.split('\n')[0].split('\n').map(line=>'> '+line).join('\n');
-   update({view:{...state.view,draft:[state.view.draft,added].filter(Boolean).join('\n\n')}});
-   reply({sent:false});return true;
+   assert.deepEqual(Object.keys(args).filter(key=>!['sessionId','messageId','clientId','expectedDraft','selection'].includes(key)),[]);
+   if(host.addMode==='conflict'||args.expectedDraft!==(state.view.draft||'')){refuse(wire.HOST_ERRORS.draft);return true}
+   const message=host.side.messages.find(row=>row.id===args.messageId);
+   update({view:{...state.view,draft:wire.draftWith(state.view.draft||'',message.text)}});
+   reply({sessionId:sid,messageId:message.id,clientId:args.clientId,added:true,sent:false,draftRevision:2});return true;
   }
   reply(action==='computers.list'?{sessionId:args?.sessionId||null,devices:[]}:{});return true;
  }
@@ -124,7 +137,6 @@ async function handle(req,res){
  json(res,{accepted:false,error:'Outside the synthetic fixture scope'},403);return true;
 }
 
-const hidden=()=>({...state,sessions:[mainRow()]});
 const emit=async page=>{await page.evaluate(snapshot=>window.emitState(snapshot),shell.state())};
 const focusInfo=page=>page.evaluate(()=>{const node=document.activeElement;return {label:node?.getAttribute('aria-label'),text:node?.textContent?.trim().slice(0,80),inSide:!!node?.closest('.a-side-chat'),inComposer:!!node?.closest('[data-part="composer"]'),inert:!!node?.closest('[inert]')}});
 const noOverflow=page=>page.evaluate(()=>{
@@ -135,8 +147,8 @@ const noOverflow=page=>page.evaluate(()=>{
 
 let fixture,browser;
 async function journey(name,viewport,run,{older=false,reducedMotion='no-preference',hasTouch=false}={}){
- state=seed();host={older,actions:[],receipts:new Map(),questions:[],capture:null,askMode:'',addMode:'',held:null,deletes:0};
- shell=createShellHttpFixture(()=>state);
+ state=seed();host={older,actions:[],receipts:new Map(),questions:[],capture:null,side:null,hideRows:false,mainEdited:false,askMode:'',addMode:'',held:null,deletes:0};
+ shell=createShellHttpFixture(frame);
  const record={name,viewport};report.cases.push(record);
  const context=await browser.newContext({viewport,hasTouch,reducedMotion,serviceWorkers:'block'});
  try{
@@ -191,15 +203,23 @@ try{
 
  await journey('send-menu-exactly-once',{width:1280,height:850},async ui=>{
   const {page,editor}=ui;
-  await ui.type('Why not Postgres?');host.askMode='hold';
+  await ui.type('Why not Postgres?');host.askMode='publish-first';
   await expect(page.locator('.a-send-timing>summary')).toHaveAttribute('aria-label','Send options');
   await ui.sendMenu();await ui.askRow().click();
   await expect(ui.side).toBeVisible();await expect(ui.input).toBeFocused();
   await expect(editor).toHaveText('Why not Postgres?');
   await expect(ui.side.getByText('Sending…')).toBeVisible();
   await expect.poll(()=>ui.asks().length).toBe(1);
-  await expect.poll(()=>!!host.held).toBe(true);host.held();host.held=null;host.askMode='';
+  await expect.poll(()=>!!host.held).toBe(true);
+  // The host's copy of the question arrives before its reply: still one bubble.
+  await emit(page);await expect(ui.side.locator('[data-side-message-id="q0"]')).toBeVisible();
+  await expect(ui.side.getByRole('article',{name:'You'})).toHaveCount(1);
+  await expect(ui.side.locator('[data-pending]')).toHaveCount(0);
+  await expect(editor).toHaveText('Why not Postgres?');
+  host.held();host.held=null;host.askMode='';
   await expect(editor).toBeEmpty();
+  await expect(ui.side.getByRole('article',{name:'You'})).toHaveCount(1);
+  await expect(ui.side.getByText('model-a \u00b7 low effort')).toBeVisible();
   await expect(ui.side.getByRole('button',{name:'Stop side answer'})).toBeVisible();
   await expect(ui.side.getByRole('button',{name:'Ask on the side',exact:true})).toBeDisabled();
   await ui.input.fill('second question');await ui.input.press('Enter');
@@ -221,7 +241,7 @@ try{
   await expect(ui.canvas.getByRole('tab',{name:'Side chat'})).toHaveAttribute('aria-selected','true');
   for(const label of ['Reload canvas preview','Copy canvas content','Download canvas source','View source'])await expect(ui.canvas.getByRole('button',{name:label})).toHaveCount(0);
   // The main chat moved on after the copy.
-  update({sessions:[{...mainRow(),messages:[...mainRow().messages,{id:'m3',role:'assistant',text:'Main work finished.',createdAt:now()}]},sideRow()]});await emit(page);
+  update({sessions:[{...mainRow(),messages:[...mainRow().messages,{id:'m3',role:'assistant',text:'Main work finished.',createdAt:now()}]}]});await emit(page);
   await expect(ui.side.getByText('Main chat moved on.')).toBeVisible();
   await page.screenshot({path:join(out,'wide.png')});
   assert.equal(ui.asks().length,1);assert.equal(host.actions.filter(row=>row.action==='conversation.send').length,0);
@@ -255,7 +275,7 @@ try{
   finishAnswer();await emit(page);
   // A positive refusal keeps the draft and says why.
   host.askMode='refuse';await ui.sendMenu();await ui.askRow().click();
-  await expect(ui.side.getByText(/could not keep Side Chat tool-free/)).toBeVisible();
+  await expect(ui.side.getByText(wire.HOST_ERRORS.readOnly.error)).toBeVisible();
   await expect(editor).toHaveText('Newer words');
  });
 
@@ -280,29 +300,41 @@ try{
   // A conflict keeps focus on the button, announces, and offers a retry.
   host.addMode='conflict';
   const add=ui.side.getByRole('button',{name:'Add to main draft'});await add.focus();await page.keyboard.press('Enter');
-  await expect(ui.side.getByText('Your main draft changed. Nothing was added.')).toBeVisible();
+  await expect(ui.side.getByText(wire.HOST_ERRORS.draft.error)).toBeVisible();
   await expect(add).toBeFocused();await expect(editor).toHaveText('Keep my draft');
   host.addMode='';await ui.side.getByRole('button',{name:'Try again'}).click();
   await ui.status('Added to main draft. Not sent.');
   await expect(editor).toContainText('Keep my draft');await expect(editor).toContainText('You chose SQLite');
   await expect.poll(async()=>(await focusInfo(page)).inComposer).toBe(true);
-  // The caret is at the end: typing continues after the added quotation.
-  await page.keyboard.type(' END');await expect.poll(()=>state.view.draft).toMatch(/END$/);
+  // The caret is at the end: typing continues after the added quotation, not in it.
+  await page.keyboard.type('END');await expect.poll(()=>state.view.draft).toMatch(/\|\n\nEND$/);
   assert.equal(host.actions.filter(row=>row.action==='conversation.send').length,0,'Never sent automatically');
   // Usage and permanent choices live in More.
   const more=ui.canvas.getByRole('button',{name:'More canvas options',exact:true});
   await more.click();await expect(page.getByText(/Side usage: 1,000 tokens/)).toBeVisible();
   await page.getByRole('menuitem',{name:/New side chat/}).click();
   const dialog=page.getByRole('alertdialog',{name:'Start a new side chat?'});
-  await expect(dialog).toBeVisible();await expect(dialog.getByRole('button',{name:'Cancel'})).toBeFocused();
+  await expect(dialog).toContainText('Permanently delete this side chat and its history. The main chat and all files remain.');await expect(dialog.getByRole('button',{name:'Cancel'})).toBeFocused();
   await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);assert.equal(host.deletes,0);
   await more.click();await page.getByRole('menuitem',{name:/New side chat/}).click();
   await dialog.getByRole('button',{name:'Delete and start new'}).click();
   await expect(ui.side.getByText('Answers stay here. The main chat keeps going.')).toBeVisible();
   assert.equal(host.deletes,1);await expect(ui.input).toBeFocused();
   await ui.answered('A fresh question');
+  // Stop keeps the partial answer as an interrupted one that cannot be added.
+  await ui.input.fill('Stop this one');await ui.input.press('Enter');
+  await expect(ui.side.getByRole('button',{name:'Stop side answer'})).toBeVisible();
+  putSide({streaming:'Half an answer'});await emit(page);
+  await ui.side.getByRole('button',{name:'Stop side answer'}).click();
+  await expect(ui.side.getByText('Interrupted. Nothing was sent again.')).toBeVisible();
+  await expect(ui.side.getByRole('button',{name:'Add to main draft'})).toHaveCount(1);
+  // Discarding while the side answers warns first.
+  await ui.input.fill('Still answering');await ui.input.press('Enter');
+  await expect(ui.side.getByRole('button',{name:'Stop side answer'})).toBeVisible();
   await more.click();await page.getByRole('menuitem',{name:'Discard side chat'}).click();
-  await page.getByRole('alertdialog',{name:'Discard this side chat?'}).getByRole('button',{name:'Discard'}).click();
+  const discard=page.getByRole('alertdialog',{name:'Discard this side chat?'});
+  await expect(discard).toContainText('The side chat is still answering.');await expect(discard).toContainText('Its answer will stop.');
+  await discard.getByRole('button',{name:'Discard'}).click();
   await expect(ui.side.getByText('Answers stay here. The main chat keeps going.')).toBeVisible();
   assert.equal(host.deletes,2);
  });
@@ -377,20 +409,22 @@ try{
   const {page,editor}=ui;
   host.hideRows=true;
   await ui.openFromPlus();await ui.input.fill('Without state rows');await ui.input.press('Enter');
-  await expect(ui.side.getByText('Answering…')).toBeVisible();
+  await expect(ui.side.getByText('Answering\u2026')).toBeVisible();
   // Focus returns to the main composer; polling, answers and updates leave it there.
   await editor.click();await page.keyboard.type('typing in main');
-  host.side={status:'idle',messages:[...host.side.messages,{id:'ha',role:'assistant',text:'Read-delivered answer',createdAt:now()}]};
+  host.side={status:'idle',messages:[...host.side.messages,wire.answer('ha','Read-delivered answer')]};
   await expect(ui.side.getByText('Read-delivered answer')).toBeVisible();
   await ui.status('The side answer finished.');
   update({});await emit(page);
   assert.equal((await focusInfo(page)).inComposer,true,'Background results stole focus');
   // A restored tab never takes focus, and opening reads nothing but the side chat.
+  host.mainEdited=true;
   await page.reload();await expect(ui.side.getByText('Read-delivered answer')).toBeVisible();
+  await expect(ui.side.getByText('The main chat was edited after this copy.')).toBeVisible();
   await page.waitForTimeout(500);
   assert.equal((await focusInfo(page)).inSide,false,'Restored Side chat tab took focus');
   // More than 12,000 characters is refused locally and never shortened.
-  host.side={status:'idle',messages:[{id:'long',role:'assistant',text:'y'.repeat(12001),createdAt:now()}]};
+  host.side={status:'idle',messages:[wire.answer('long','y'.repeat(12001))]};
   await page.reload();
   await ui.side.getByRole('button',{name:'Add to main draft'}).click();
   await expect(ui.side.getByText(/longer than 12,000 characters/)).toBeVisible();
