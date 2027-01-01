@@ -35,8 +35,9 @@ export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,
     // Classify a move made just before this commit, then decide while the
     // completed turn's rows are still rendered.
     scroll?.current?.classifyExternalMove();
-    for(const id of held(completed))state.deferred.add(id);
-    refresh(value=>value+1);
+    const heldIds=held(completed);
+    for(const id of heldIds)state.deferred.add(id);
+    if(heldIds.size<completed.size)refresh(value=>value+1);
    }
   }
   observeInterim(rows,state.observed);

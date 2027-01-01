@@ -185,9 +185,12 @@ try{
     return {above:output.getBoundingClientRect().top-receipt.getBoundingClientRect().bottom,
      below:answer.getBoundingClientRect().top-output.getBoundingClientRect().bottom,standard:parseFloat(getComputedStyle(element).rowGap)};
    },{output:turn.updates[2].id,answer:turn.final.id});
+   report.measurements.retainedMedia=measured;
+   console.log('measured retained media',JSON.stringify(measured));
    // One standard gap on each side of the only non-empty output (the media
    // component keeps its own 1rem margin inside that wrapper).
-   assert.ok(measured.above<=measured.standard+17&&measured.below<=measured.standard+17,JSON.stringify(measured));
+   const minGap=Math.max(1,measured.standard-1),maxGap=measured.standard+17;
+   assert.ok(measured.above>=minGap&&measured.above<=maxGap&&measured.below>=minGap&&measured.below<=maxGap,JSON.stringify(measured));
   });
  }
 

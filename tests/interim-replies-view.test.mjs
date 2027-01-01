@@ -32,15 +32,15 @@ const liveRows=rows([message('progress')]);
 // A transcript pane far from its end, as under send-scroll pinning.
 function fakePane(){
  const listeners=new Map(),add=(type,fn)=>listeners.set(type,fn),remove=type=>listeners.delete(type);
- const rendered={contains:node=>node===rendered,getBoundingClientRect:()=>({top:0,bottom:100,height:100})};
  const node={dataset:{messageId:'progress'}};
- rendered.contains=value=>value===node||value===rendered;
+ const rendered={contains:value=>value===node||value===rendered,getBoundingClientRect:()=>({top:0,bottom:100,height:100})};
  const pane={
   ownerDocument:{activeElement:null,getSelection:()=>null,addEventListener:add,removeEventListener:remove},
   addEventListener:add,removeEventListener:remove,children:[rendered],querySelectorAll:()=>[node],
   getBoundingClientRect:()=>({top:0,bottom:500,height:500}),
   scrollHeight:5000,clientHeight:500,scrollTop:100,
  };
+ node.parentElement=rendered;rendered.parentElement=pane;
  return {pane,rendered,listeners};
 }
 function harness(pane,{kind='pinned-anchor'}={}){
@@ -95,12 +95,16 @@ for(const [name,use,options] of [
  const {pane,rendered,listeners}=fakePane(),view=harness(pane,options);
  await act(async()=>{root=create(view.render({value:liveRows}))});
  use(pane,rendered);
- await act(async()=>root.update(view.render({value:completedRows})));
+ await act(async()=>{root.update(view.render({value:completedRows}))});
  assert.deepEqual(view.seen.at(-1),['progress','final']);
+ // Every newly completed update is held: zero rows fold, so neither refresh() nor settleLayout() runs.
+ assert.equal(view.seen.length,2);
+ assert.deepEqual(view.calls,['classify']);
  pane.ownerDocument.activeElement=null;pane.ownerDocument.getSelection=()=>null;
  pane.children[0].getBoundingClientRect=()=>({top:900,bottom:1000,height:100});
  listeners.get('scroll')();await flush();
  assert.deepEqual(view.seen.at(-1),['group','final']);
+ assert.deepEqual(view.calls,['classify','settle']);
 });
 
 // One generation split by a peer message into two independent groups.
@@ -111,7 +115,9 @@ function splitPane(){
  const {pane,listeners}=fakePane();
  const parts=Object.fromEntries(['first','peer','second'].map((id,index)=>{
   const node={dataset:{messageId:id}},box={top:index*1000,bottom:index*1000+100,height:100};
-  return [id,{node,box,child:{contains:value=>value===node,getBoundingClientRect:()=>box}}];
+  const child={parentElement:pane,contains:value=>value===node,getBoundingClientRect:()=>box};
+  node.parentElement=child;
+  return [id,{node,box,child}];
  }));
  pane.children=Object.values(parts).map(part=>part.child);
  pane.querySelectorAll=()=>Object.values(parts).map(part=>part.node);
@@ -131,10 +137,13 @@ for(const [name,use,options] of [
   use(pane,parts[used]);
   await act(async()=>root.update(view.render({value:splitDone})));
   assert.deepEqual(view.seen.at(-1),expected);
+  // The unheld sibling group folded immediately, so settleLayout() ran once.
+  assert.deepEqual(view.calls,['classify','settle']);
   pane.ownerDocument.activeElement=null;pane.ownerDocument.getSelection=()=>null;
   pane.getBoundingClientRect=()=>({top:5000,bottom:5500,height:500});
   listeners.get('scroll')();await flush();
   assert.deepEqual(view.seen.at(-1),['group','peer','group','final']);
+  assert.deepEqual(view.calls,['classify','settle','settle']);
  });
 
 test('two held groups of one generation release one at a time',async()=>{
@@ -143,12 +152,17 @@ test('two held groups of one generation release one at a time',async()=>{
  pane.ownerDocument.activeElement=parts.first.node;select(pane,parts.second.child);
  await act(async()=>root.update(view.render({value:splitDone})));
  assert.deepEqual(view.seen.at(-1),['first','peer','second','final']);
+ // Every newly completed group is held: skip refresh() and settleLayout() until one actually folds.
+ assert.equal(view.seen.length,2);
+ assert.deepEqual(view.calls,['classify']);
  pane.ownerDocument.getSelection=()=>null;
  listeners.get('selectionchange')();await flush();
  assert.deepEqual(view.seen.at(-1),['first','peer','group','final']);
+ assert.deepEqual(view.calls,['classify','settle']);
  pane.ownerDocument.activeElement=null;
  listeners.get('focusout')();await flush();
  assert.deepEqual(view.seen.at(-1),['group','peer','group','final']);
+ assert.deepEqual(view.calls,['classify','settle','settle']);
 });
 
 test('turning the setting off and on again folds completed turns at once',async()=>{
