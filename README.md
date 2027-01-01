@@ -127,6 +127,21 @@ still current and send only the changed surroundings. A changed page arrives
 normally. A fresh connection starts with a complete snapshot. This optimization
 stores no chat text in browser storage and does not change loading older messages.
 
+## Side Chat
+
+On a host whose action catalog offers `sideChat.ask`, **Ask on the side** asks
+about the current chat without changing it. It is offered in the Send menu while
+Amplifier is working (plain text only), under Canvas **+**, and on selected
+message text. The **Side chat** Canvas tab is private to the browser view: it
+shows what was copied, has no tools, and never sends to the main chat. **Add to
+main draft** appends a completed answer for the person to review and send. An
+unconfirmed question keeps its command ID until **Check delivery** settles it;
+nothing is resent automatically. Older hosts show none of these controls.
+
+`node tests/side-chat-browser.mjs --build` runs the built client against a
+synthetic `sideChat.*` host. It is not installed-host, model or tool-policy
+qualification, which the paired Unified owner performs.
+
 ## Cancel a response
 
 **Cancel response** ends current work, including a response retained in a paused

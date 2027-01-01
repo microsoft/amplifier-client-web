@@ -104,7 +104,7 @@ test('Single unified Canvas header preserves identical right-side icon-only orde
   });
   const sidebarButtons = rightOrder(root);
   assert.deepEqual(sidebarButtons, [
-   'Open file or website in Canvas',
+   'Add to Canvas',
    'Reload canvas preview',
    'View source',
    'Copy canvas content',
@@ -120,7 +120,7 @@ test('Single unified Canvas header preserves identical right-side icon-only orde
   });
   const focusButtons = rightOrder(root);
   assert.deepEqual(focusButtons, [
-   'Open file or website in Canvas',
+   'Add to Canvas',
    'Reload canvas preview',
    'View source',
    'Copy canvas content',
@@ -131,9 +131,9 @@ test('Single unified Canvas header preserves identical right-side icon-only orde
 
   // Plus dropdown offers Open workspace file and Open website URL
   await act(async () => {
-   root.root.findByProps({ 'aria-label': 'Open file or website in Canvas' }).props.onClick();
+   root.root.findByProps({ 'aria-label': 'Add to Canvas' }).props.onClick();
   });
-  const addMenu = root.root.findByProps({ role: 'menu', 'aria-label': 'Open in Canvas' });
+  const addMenu = root.root.findByProps({ role: 'menu', 'aria-label': 'Add to Canvas' });
   assert.match(textOf(addMenu), /Open workspace file/);
   assert.match(textOf(addMenu), /Open website URL/);
  } finally {
@@ -677,9 +677,9 @@ test('Opening inspector forms from + menu and More -> version moves focus to the
 
   // 1. + -> Open workspace file… focuses #canvas-file-path
   await act(async () => {
-   root.root.findByProps({ 'aria-label': 'Open file or website in Canvas' }).props.onClick();
+   root.root.findByProps({ 'aria-label': 'Add to Canvas' }).props.onClick();
   });
-  const fileMenuItem = root.root.findByProps({ role: 'menu', 'aria-label': 'Open in Canvas' }).findAllByProps({ role: 'menuitem' })[0];
+  const fileMenuItem = root.root.findByProps({ role: 'menu', 'aria-label': 'Add to Canvas' }).findAllByProps({ role: 'menuitem' })[0];
   await act(async () => { fileMenuItem.props.onClick(); });
   await act(async () => {
    root.update(React.createElement(AgentCanvas, { state, act: actFn, dispatch: actFn }));
@@ -688,9 +688,9 @@ test('Opening inspector forms from + menu and More -> version moves focus to the
 
   // 2. + -> Open website URL… focuses #canvas-browser-url
   await act(async () => {
-   root.root.findByProps({ 'aria-label': 'Open file or website in Canvas' }).props.onClick();
+   root.root.findByProps({ 'aria-label': 'Add to Canvas' }).props.onClick();
   });
-  const urlMenuItem = root.root.findByProps({ role: 'menu', 'aria-label': 'Open in Canvas' }).findAllByProps({ role: 'menuitem' })[1];
+  const urlMenuItem = root.root.findByProps({ role: 'menu', 'aria-label': 'Add to Canvas' }).findAllByProps({ role: 'menuitem' })[1];
   await act(async () => { urlMenuItem.props.onClick(); });
   await act(async () => {
    root.update(React.createElement(AgentCanvas, { state, act: actFn, dispatch: actFn }));

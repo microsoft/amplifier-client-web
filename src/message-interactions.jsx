@@ -1,5 +1,5 @@
 import {viewStorage} from './view-storage.js';
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Reply,Smile,X} from 'lucide-react';
 import {Markdown} from './markdown';
@@ -7,6 +7,8 @@ import {clientId,request} from './api';
 import {createReactionController,reactionControllers} from './message-reactions';
 import {selectedQuote} from './message-quote-selection.js';
 import {peerPassageQuoteAllowed} from './peer-groups.js';
+import {SideChatEntry} from './side-chat-entry.js';
+import {passageText,sourceDigest} from './side-chat-model.js';
 import './message-interactions.css';
 
 // Every reaction the host accepts, so each quiet acknowledgment has a chip.
@@ -43,6 +45,7 @@ export function ReplyPreview({quote,sessionId,dispatch}){
 export function MessageInteractions({message,sessionId,dispatch,allowPassageQuote=true}){
  const [open,setOpen]=useState(false),[below,setBelow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const passageQuoteEnabled=allowPassageQuote&&peerPassageQuoteAllowed(message);
+ const sideEntry=useContext(SideChatEntry),sideChat=sideEntry?.sessionId===sessionId?sideEntry:null;
  const owner=JSON.stringify([sessionId,message.id]),current=useRef(owner),controller=useRef(null),[,refresh]=useState(0);current.current=owner;
  const anchor=useRef(null),selectionTool=useRef(null),[selected,setSelected]=useState(null);
  const reactionTrigger=useRef(null);
@@ -71,13 +74,13 @@ export function MessageInteractions({message,sessionId,dispatch,allowPassageQuot
    if(dismissedSelection.current&&dismissedSelection.current.source===result.source){setSelected(null);return;}
    const rect=range.getBoundingClientRect(),pane=article.closest('.a-messages')?.getBoundingClientRect();
    if(pane&&(rect.bottom<pane.top||rect.top>pane.bottom)){setSelected(null);return;}
-   setSelected({...intent,left:Math.max(8,Math.min(rect.left,window.innerWidth-224)),top:Math.max(8,Math.min(rect.bottom+8,window.innerHeight-(result.error?104:56)))});
+   setSelected({...intent,left:Math.max(8,Math.min(rect.left,window.innerWidth-(sideChat?320:224))),top:Math.max(8,Math.min(rect.bottom+8,window.innerHeight-(result.error?104:56)))});
   };
   const dismiss=event=>{if(event.key==='Escape'){if(selectedRef.current)dismissedSelection.current=selectedRef.current;setSelected(null);}};
   const reselect=event=>{if(anchor.current?.closest('[data-message-id]')?.querySelector('.a-detail-text')?.contains(event.target)){activeSelection.current=null;dismissedSelection.current=null;}};
   document.addEventListener('selectionchange',update);document.addEventListener('keydown',dismiss);document.addEventListener('pointerdown',reselect,true);window.addEventListener('scroll',update,true);window.addEventListener('resize',update);
   return()=>{document.removeEventListener('selectionchange',update);document.removeEventListener('keydown',dismiss);document.removeEventListener('pointerdown',reselect,true);window.removeEventListener('scroll',update,true);window.removeEventListener('resize',update);};
- },[owner,message.text,passageQuoteEnabled]);
+ },[owner,message.text,passageQuoteEnabled,!!sideChat]);
  if(controller.current?.owner!==owner){
   const key='amplifier.reactions.v1:'+owner;
   let restored=[];try{restored=JSON.parse(viewStorage.getItem(key)||'[]').filter(row=>typeof row.id==='string'&&typeof row.clientId==='string'&&reactions.some(([emoji])=>emoji===row.emoji)&&typeof row.present==='boolean'&&typeof row.desired==='boolean').slice(0,reactions.length)}catch{}
@@ -109,14 +112,29 @@ export function MessageInteractions({message,sessionId,dispatch,allowPassageQuot
   catch(e){if(current.current===owner)setError(e.message)}finally{if(current.current===owner)setBusy(false)}
  }
  const addPassage=(source,selection)=>{if(!passageQuoteEnabled)return Promise.reject(Error('Passage quoting is unavailable for this message.'));if(current.current!==owner)return Promise.reject(Error('Conversation changed; select the passage again.'));return dispatch('message.reply',{sessionId,messageId:message.id,selection},{quoteSource:source});};
+ // The same exact-source check for both uses of a selection.
+ const exactSelection=captured=>{
+  if(!passageQuoteEnabled)throw Error('Passage quoting is unavailable for this message.');
+  if(captured.error)throw Error(captured.error+' Nothing was added.');
+  const range=captured.range,article=anchor.current?.closest('[data-message-id]');
+  const fresh=selectedQuote(article,{isCollapsed:range.collapsed,rangeCount:1,getRangeAt:()=>range});
+  if(!fresh||fresh.error||fresh.source!==captured.source||JSON.stringify(fresh.spans)!==JSON.stringify(captured.spans))throw Error('The source or selection changed. Select the passage again.');
+  return fresh;
+ };
+ // Attach the passage to the side composer. Nothing is sent until the person asks.
+ const askOnSide=async()=>{
+  const captured=selected;
+  try{
+   const fresh=exactSelection(captured),digest=await sourceDigest(fresh.source);
+   if(current.current!==owner)throw Error('Conversation changed; select the passage again.');
+   sideChat.ask({messageId:message.id,sourceDigest:digest,spans:fresh.spans,source:fresh.source,text:passageText(fresh.source,fresh.spans),speaker:message.role==='user'?'You':'Amplifier'});
+   dismissedSelection.current=captured;setSelected(null);
+  }catch(error){setError(error.message);}
+ };
  const quoteSelected=async()=>{
   const captured=selected;
   try{
-   if(!passageQuoteEnabled)throw Error('Passage quoting is unavailable for this message.');
-   if(captured.error)throw Error(captured.error+' Nothing was added.');
-   const range=captured.range,article=anchor.current?.closest('[data-message-id]');
-   const fresh=selectedQuote(article,{isCollapsed:range.collapsed,rangeCount:1,getRangeAt:()=>range});
-   if(!fresh||fresh.error||fresh.source!==captured.source||JSON.stringify(fresh.spans)!==JSON.stringify(captured.spans))throw Error('The source or selection changed. Select the passage again.');
+   const fresh=exactSelection(captured);
    await addPassage(fresh.source,{spans:fresh.spans});
    // Visibility is not selection ownership: the toolbar may be offscreen while
    // this intent is still current. A new gesture selecting identical text is B,
@@ -128,7 +146,7 @@ export function MessageInteractions({message,sessionId,dispatch,allowPassageQuot
  return <><button ref={anchor} type="button" className="a-icon" aria-label="Reply to message" title="Quote whole message" data-action="message.reply" disabled={busy} onMouseDown={event=>{if(event.button===0)event.preventDefault();}} onClick={()=>action('message.reply',{})}><Reply/></button>
  {passageQuoteEnabled&&selected&&createPortal(<div ref={selectionTool} className="a-quote-selection" style={{left:selected.left,top:selected.top}} onMouseDown={event=>event.preventDefault()}>
   {selected.error?<span className="a-quote-selection-error" role="status">{selected.error} Nothing was added.</span>:
-   <button type="button" disabled={busy} title="Add this exact passage without leaving your place" onClick={quoteSelected}>Quote selection</button>}
+   <><button type="button" disabled={busy} title="Add this exact passage without leaving your place" onClick={quoteSelected}>Quote selection</button>{sideChat&&<button type="button" title="Ask about this passage in Side chat" onClick={askOnSide}>Ask on the side</button>}</>}
  </div>,anchor.current?.closest('#amp-one')||document.body)}
  <div className="a-reaction-control" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}} onKeyDown={e=>{if(e.key==='Escape'){setOpen(false);e.currentTarget.querySelector('button')?.focus()}}}>
   <button ref={reactionTrigger} type="button" className="a-icon" aria-label="React to message" title="React to message" aria-expanded={open} onClick={e=>{const pane=e.currentTarget.closest('.a-messages')?.getBoundingClientRect();setBelow(e.currentTarget.getBoundingClientRect().top-(pane?.top||0)<160);setOpen(!open)}}><Smile/></button>

@@ -1,0 +1,48 @@
+/* Side Chat: one scrolling column with its composer kept at the bottom. */
+#amp-one.a-chat-shell .a-canvas-panel .a-side-chat-canvas{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}
+#amp-one .a-side-chat{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;gap:8px;padding:10px 12px max(10px,env(safe-area-inset-bottom));box-sizing:border-box;font-size:var(--a-text-sm,13px);line-height:1.5;overflow-wrap:anywhere}
+#amp-one .a-side-chat p{margin:4px 0}
+#amp-one .a-side-chat button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+#amp-one .a-side-chat button svg{width:16px;height:16px;flex:none}
+#amp-one .a-side-chat-head{flex:none;color:var(--a-muted)}
+#amp-one .a-side-chat-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+#amp-one .a-side-chat-chips li{padding:1px 8px;border:1px solid var(--a-line);border-radius:999px;background:var(--a-soft)}
+#amp-one .a-side-chat-back{margin-bottom:8px;max-width:100%;flex-wrap:wrap}
+#amp-one .a-side-chat-main-status{color:var(--a-muted)}
+#amp-one .a-side-chat-main-status::before{content:"\00b7  "}
+/* The list takes the remaining height; at 200% zoom the panel itself can scroll. */
+#amp-one .a-side-chat-messages{flex:1 1 120px;min-height:64px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scroll-behavior:auto}
+#amp-one .a-side-chat-messages>ol{display:flex;flex-direction:column;gap:12px;margin:0;padding:0;list-style:none}
+#amp-one .a-side-chat-message{min-width:0}
+#amp-one .a-side-chat-message[data-role=user]{padding:6px 10px;border-radius:10px;background:var(--a-soft)}
+#amp-one .a-side-chat-message[data-pending]{opacity:.75}
+#amp-one .a-side-chat-author{font-weight:600;color:var(--a-ink)}
+#amp-one .a-side-chat-author span{font-weight:400;color:var(--a-muted)}
+#amp-one .a-side-chat-message .a-detail-text{min-width:0;max-width:100%}
+#amp-one .a-side-chat-message :is(pre,table){display:block;max-width:100%;overflow:auto}
+#amp-one .a-side-chat-actions,#amp-one .a-side-chat-confirm-actions,#amp-one .a-side-chat-notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#amp-one .a-side-chat-actions{margin-top:6px}
+#amp-one .a-side-chat-notice{flex:none;padding:6px 10px;border:1px solid var(--a-line);border-radius:8px;background:var(--a-soft)}
+#amp-one .a-side-chat-notice>span{flex:1 1 180px;min-width:0}
+#amp-one .a-side-chat-confirm{flex:none;padding:10px 12px;border:1px solid var(--a-line);border-radius:10px;background:var(--a-surface)}
+#amp-one .a-side-chat-confirm h3{margin:0;font-size:inherit}
+#amp-one .a-side-chat-confirm-actions{justify-content:flex-end}
+#amp-one .a-side-chat-composer{flex:none;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--a-line);border-radius:12px;background:var(--a-surface)}
+#amp-one .a-side-chat-composer:focus-within{border-color:var(--a-accent)}
+#amp-one .a-side-chat-composer textarea{width:100%;box-sizing:border-box;min-height:44px;max-height:200px;resize:none;border:0;background:transparent;color:var(--a-ink);font:inherit;font-size:var(--a-text,14px);padding:4px}
+#amp-one .a-side-chat-composer textarea:focus-visible{outline:2px solid var(--a-accent);outline-offset:0;border-radius:6px}
+#amp-one .a-side-chat-composer-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+#amp-one .a-side-chat-composer-actions small{flex:1 1 120px;min-width:0;color:var(--a-muted)}
+#amp-one .a-side-chat-composer-actions .a-send{min-width:36px;min-height:36px}
+#amp-one .a-side-chat-quote{display:flex;align-items:flex-start;gap:6px}
+#amp-one .a-side-chat-quote blockquote{flex:1;min-width:0;max-height:88px;overflow:auto;margin:0;padding:2px 10px;border-left:3px solid var(--a-accent);white-space:pre-wrap;color:var(--a-muted)}
+/* Delivery notice beside the main composer while the panel is not on screen. */
+#amp-one .a-composer .a-side-chat-notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 6px;font-size:var(--a-text-sm,13px)}
+@media(max-width:900px),(pointer:coarse){
+ #amp-one .a-side-chat button,#amp-one .a-side-chat-notice button{min-height:44px;min-width:44px}
+ #amp-one .a-side-chat-composer textarea{font-size:16px}
+}
+@media(max-height:520px){
+ #amp-one .a-side-chat{overflow-y:auto}
+ #amp-one .a-side-chat-messages{flex-basis:96px;flex-shrink:0}
+}

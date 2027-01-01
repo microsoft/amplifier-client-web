@@ -63,14 +63,18 @@ export function QueuedMessages({session,state,dispatch,onEdit,onDraftFocus,disab
  </section>;
 }
 
-export function SendTiming({disabled,onSend,external=false,queueDisabled=disabled}){
+export function SendTiming({disabled,onSend,external=false,queueDisabled=disabled,sideAsk=null}){
  const details=useRef(null);
- const menuDisabled=disabled&&queueDisabled;
+ const menuDisabled=disabled&&queueDisabled&&!sideAsk;
+ // With Side Chat the menu chooses where as well as when.
+ const label=sideAsk?'Send options':'Choose when to send';
+ const close=()=>{if(details.current)details.current.open=false};
  return <details className="a-send-timing" ref={details} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();details.current.open=false;details.current.querySelector('summary')?.focus()}}}>
-  <summary aria-label="Choose when to send" title="Choose when to send" aria-disabled={menuDisabled||undefined} onClick={event=>{if(menuDisabled)event.preventDefault()}}><ChevronDown size={16}/></summary>
+  <summary aria-label={label} title={label} aria-disabled={menuDisabled||undefined} onClick={event=>{if(menuDisabled)event.preventDefault()}}><ChevronDown size={16}/></summary>
   <div className="a-send-timing-menu">
    <button type="button" disabled={disabled} onClick={event=>{details.current.open=false;onSend(event,'now')}}>Send now</button>
    <button type="button" disabled={queueDisabled} onClick={event=>{details.current.open=false;onSend(event,'after_turn')}}>{external?'Queue after this turn':'Send after this turn'}</button>
+   {sideAsk?.({close})}
   </div>
  </details>;
 }

@@ -366,7 +366,7 @@ try{
    assert.equal(headerReport.overflowX,false,`Canvas header must not overflow horizontally at ${width}px`);
    assert.deepEqual(
     headerReport.visibleButtons.map(b=>b.label),
-    ['Chat overview','Open documents, 1 open, HTML Preview','Open file or website in Canvas','More canvas options','Focus canvas'],
+    ['Chat overview','Open documents, 1 open, HTML Preview','Add to Canvas','More canvas options','Focus canvas'],
     `Expected exactly 5 touch controls at ${width}px, got ${JSON.stringify(headerReport.visibleButtons)}`,
    );
    for(let i=0;i<headerReport.visibleButtons.length;i++){
@@ -432,7 +432,7 @@ try{
     const right=head.querySelector('.a-canvas-head-right');
     const nav=head.querySelector('.a-canvas-navigation');
     const docs=head.querySelector('.a-open-documents');
-    const plus=head.querySelector('button[aria-label="Open file or website in Canvas"]');
+    const plus=head.querySelector('button[aria-label="Add to Canvas"]');
     const headRect=head.getBoundingClientRect();
     const leftRect=left.getBoundingClientRect();
     const rightRect=right.getBoundingClientRect();

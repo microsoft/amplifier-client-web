@@ -19,4 +19,13 @@
 #amp-one .a-send-timing-menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:10;min-width:185px;background:var(--a-surface);border:1px solid var(--a-line);border-radius:10px;padding:4px;box-shadow:0 6px 24px #0003}
 #amp-one .a-send-timing-menu>button{display:block;width:100%;background:none;border:0;text-align:left;padding:10px;font:inherit;color:var(--a-ink);cursor:pointer;border-radius:6px}
 #amp-one .a-send-timing-menu>button:hover{background:var(--a-soft)}
+/* The composer scrolls its own overflow, which would clip this upward menu.
+   A composer that must scroll keeps the menu in flow instead, so it stays reachable. */
+#amp-one .a-composer:has(.a-send-timing[open]):not([data-chrome-scroll=true]){overflow:visible}
+#amp-one .a-composer[data-chrome-scroll=true] .a-send-timing-menu{position:static}
+#amp-one .a-send-timing-menu>button:disabled{cursor:default}
+#amp-one .a-send-timing-menu:has(.a-side-ask-row){width:max-content;max-width:min(260px,calc(100vw - 32px))}
+#amp-one .a-send-timing-menu>.a-side-ask-row{min-height:44px;border-top:1px solid var(--a-line);border-radius:0}
+#amp-one .a-side-ask-row>span{display:block}
+#amp-one .a-side-ask-row>small{display:block;color:var(--a-muted);line-height:1.4;white-space:normal}
 @media(prefers-reduced-motion:reduce){#amp-one .a-queued-preview>svg{transition:none}}

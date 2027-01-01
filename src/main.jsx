@@ -36,6 +36,10 @@ import {ReadingSettleBoundary,TranscriptViewport} from './transcript-viewport.js
 import {noticeRowId,interleaveNotices,stableNoticeAnchor} from './transcript-notices.js';
 import {ComposerAdd} from './composer-add.jsx';
 import {QueuedMessages,SendTiming} from './queued-messages.jsx';
+import {createSideChatController} from './side-chat-controller.js';
+import {SideAskRow,SideChatAnnouncer,SideChatMenu,SideChatNotice,SideChatPanel,chatCovered} from './side-chat.jsx';
+import {SideChatEntry} from './side-chat-entry.js';
+import {SIDE_CHAT_KIND,TEXT_ONLY,sideChatEligible,sideChatSupported} from './side-chat-model.js';
 import {afterTurnMessageError} from './queued-messages-policy.js';
 import {ButtonTooltips} from './tooltips';
 import {ConversationRail} from './conversation-rail.jsx';
@@ -209,6 +213,8 @@ function App(){
  const [recipientChoices,setRecipientChoices]=useState({});
  const draftJournalEntries=useRef(new WeakMap()),[draftStorageError,setDraftStorageError]=useState(false);
  const referenceDraftLock=useRef(false),[referencingDraft,setReferencingDraft]=useState(false);
+ const [sideChat]=useState(()=>createSideChatController({clientId})),[sideEpoch]=useState(()=>crypto.randomUUID());
+ const sideDraftRevision=useRef(0),sideChatQueue=useRef(Promise.resolve()),sideEntryAsk=useRef(null);
  const quoteApi=useRef(null),addingQuote=useRef(false),[quoteNotice,setQuoteNotice]=useState(null),[quoteReturn,setQuoteReturn]=useState(null);
  const workerSubmission=useRef({busy:false,revision:0}),[workerSending,setWorkerSending]=useState(false);
  const conversationElement=useRef(null),layoutPreference=useLayoutPreference();
@@ -496,7 +502,7 @@ function App(){
     api.insert(result.result.quote,target);setQuoteNotice(makeQuoteNotice(sessionId,'Quote added. Earlier quotes, commentary and attachments kept.'));return result;
    }).catch(error=>{setQuoteNotice(makeQuoteNotice(sessionId,error.message));throw error}).finally(()=>{addingQuote.current=false;});
   }
-  const referenceAction=action==='canvas.reference'||action==='canvas.views.command'&&args.action==='canvas.reference';
+  const referenceAction=action==='canvas.reference'||action==='canvas.views.command'&&args.action==='canvas.reference'||action==='sideChat.addToDraft';
   if(referenceAction&&!meta.referencePrepared){
    if(referenceDraftLock.current)return Promise.reject(Error('A reference is already being added.'));
    const current=pendingView.current.apply(latest.current),sessionId=current?.selectedSessionId,expectedDraft=current?.view?.draft||'';
@@ -630,7 +636,7 @@ function App(){
      // Exact annotation, preview, delivery and handoff receipts settle locally,
      // even when newer than the stream. Ordinary creation and navigation still
      // wait for their authoritative state.
-    else if(!action.startsWith('session.suggestion.')&&!['providers.chatHelpers','providers.configureChatHelpers','message.reaction','peer.preview','context.inspect','conversation.delivery','session.handoff.read','session.handoff.confirm','session.handoff.cancel','client.preferences.report'].includes(action))await awaitState(result);
+    else if(!action.startsWith('session.suggestion.')&&!['providers.chatHelpers','providers.configureChatHelpers','message.reaction','peer.preview','context.inspect','conversation.delivery','session.handoff.read','session.handoff.confirm','session.handoff.cancel','client.preferences.report','sideChat.read','sideChat.ask','sideChat.stop'].includes(action))await awaitState(result);
     }catch(error){
      // An accepted reset is not a refusal when only its following read fails.
      // Keep the exact receipt; the Canvas owner offers a read, never a replay.
@@ -671,7 +677,7 @@ function App(){
   const after=permissionHistory?canvasVisibilityQueue.current:(catalogRead&&!choiceRead||appearanceRead)?commandQueue.current:null;
   // A read-only Canvas reveal must not hold a pending card's guarded read or
   // decision. Keep those individual calls ordered, independent of Canvas work.
-  const queue=capabilityCard?capabilityCardQueue:usesNavigationQueue(action,args)?navigationQueue:action==='call.mute'?voiceControlQueue:action==='conversation.delivery'||action==='client.preferences.report'||localVoiceControl||action.startsWith('coordination.')||meta.presentation||defaultsRead||choiceRead||planRead||feedbackReadiness||appearanceRead?{current:Promise.resolve()}:action==='canvas.visibility'?canvasVisibilityQueue:exactReview?reviewQueue:['conversation.send','message.edit','question.answer'].includes(action)?sendQueue:catalogRead?providerReadQueue:commandQueue;
+  const queue=capabilityCard?capabilityCardQueue:usesNavigationQueue(action,args)?navigationQueue:action==='call.mute'?voiceControlQueue:action==='conversation.delivery'||action==='client.preferences.report'||localVoiceControl||action.startsWith('coordination.')||meta.presentation||defaultsRead||choiceRead||planRead||feedbackReadiness||appearanceRead||action==='sideChat.read'||action==='sideChat.stop'?{current:Promise.resolve()}:action==='sideChat.ask'?sideChatQueue:action==='canvas.visibility'?canvasVisibilityQueue:exactReview?reviewQueue:['conversation.send','message.edit','question.answer'].includes(action)?sendQueue:catalogRead?providerReadQueue:commandQueue;
   const queuedAt=performance.now();
   const timedExecute=()=>{const startedAt=performance.now();return Promise.resolve().then(execute).finally(()=>recordActionTiming(action,queuedAt,startedAt))};
   const promise=enqueueSettings.current(queue,timedExecute,settingsDraftKey(action,args,meta),after).then(result=>{
@@ -973,7 +979,7 @@ function App(){
  useEffect(()=>{window.amplifier=Object.freeze({shellClientId:clientId,getShellState:()=>shell.data,getState:()=>{const applied=pendingView.current.apply(latest.current);const projected=projectDisposedOverview(applied,disposedOverviewRef.current,{browsing:workSurface(applied)!=='chat'});return {...projected,renderedView:visibleView(root.current,clientId)}},getActions:()=>catalog,dispatch,subscribe:fn=>{stateListeners.current.add(fn);return()=>stateListeners.current.delete(fn)}});return()=>{delete window.amplifier}},[catalog,dispatch,shell.data]);
  useEffect(()=>{const timer=setTimeout(publishView,300);return()=>clearTimeout(timer)},[state,draft,voice,publishView,shell.data]);
  useEffect(()=>{let timer;const schedule=()=>{clearTimeout(timer);timer=setTimeout(publishView,200)};document.addEventListener('visibilitychange',schedule);document.addEventListener('selectionchange',schedule);document.addEventListener('focusin',schedule);document.addEventListener('input',schedule);window.addEventListener('resize',schedule);return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',schedule);document.removeEventListener('selectionchange',schedule);document.removeEventListener('focusin',schedule);document.removeEventListener('input',schedule);window.removeEventListener('resize',schedule)}},[publishView]);
- useEffect(()=>{if(!state)return;const serverDraft=state.view?.draft||'';if(serverDraft!==lastDraft.current){setDraft(serverDraft);lastDraft.current=serverDraft}},[state?.view?.draft,state?.selectedSessionId]);
+ useEffect(()=>{if(!state)return;const serverDraft=state.view?.draft||'';if(serverDraft!==lastDraft.current){sideDraftRevision.current++;setDraft(serverDraft);lastDraft.current=serverDraft}},[state?.view?.draft,state?.selectedSessionId]);
  const activeDraft=state&&(state.view?.draft||'')!==lastDraft.current?(state.view?.draft||''):draft;
  useEffect(()=>{
   const appearance=state?.appearance;
@@ -1288,6 +1294,7 @@ function App(){
    setError('Quoted content was kept. Edit its commentary in the composer.');return;
   }
   documentValue??=null;
+  if(value!==lastDraft.current){sideDraftRevision.current++;sideChat.clearNotice(latest.current?.selectedSessionId,'draft')}
   const sessionId=latest.current?.selectedSessionId??null;preserveOtherDraft(sessionId);setDraft(value);lastDraft.current=value;pendingView.current.settle(stagedDraft.current);const patch={draft:value,draftDocument:documentValue},token=pendingView.current.add(patch,sessionId),payload={patch,sessionId};const journalEntry=draftJournal.stage(sessionId,value,documentValue);draftJournalEntries.current.set(payload,journalEntry);setDraftStorageError(!journalEntry.persisted);stagedDraft.current=token;stagedDraftPayload.current=payload;if(latest.current)setState(pendingView.current.apply(latest.current));clearTimeout(draftTimer.current);draftTimer.current=setTimeout(()=>{saveDraft(payload,token).catch(e=>reportError(e))},220)
  }
  async function newChat(workspace,event){
@@ -1430,6 +1437,77 @@ function App(){
    const current=session||await ensureSession(entry.creation);if(!outboxMatches(entry,deliveryScope(latest.current,session)))throw Error('The delivery target changed. The original submission remains saved.');entry=outbox.update(id,{sessionId:current.id,scope:deliveryScope(latest.current,current),...(entry.expectedSource===null?{expectedSource:nativeDeliverySource(current)}:{}),...(entry.expectedConfigurationRevision===null?{expectedConfigurationRevision:current.nextMessageRevision??0}:{})});
    await deliver(entry,deliveryMode==='after_turn'?null:pausedChat);
   }catch(error){outbox.update(id,{status:error.receipt?.delivery==='failed'||error.status>=400&&error.status<500&&error.status!==408?'failed':'unknown',error:actionErrorMessage(error)});}
+ }
+
+ // Side Chat. Only plain draft text moves; quotes and attachments stay put.
+ function mainDraftExtras(){
+  const current=latest.current,owner=current?.sessions?.find(row=>row.id===current.selectedSessionId);
+  const quoted=document=>document?.segments?.some(part=>part.type==='quote');
+  const files=(owner?.draftAttachments||current?.draftAttachments||[]).filter(file=>!outbox.current.current.some(row=>row.sessionId===owner?.id&&row.attachmentIds.includes(file.id)));
+  return !!(current?.view?.messageReply||quoted(current?.view?.draftDocument)||quoted(quoteApi.current?.document())||files.length||uploadCount.current||referenceDraftLock.current||current?.draftNavigationPending);
+ }
+ const readMainDraft=()=>({sessionId:latest.current?.selectedSessionId,text:lastDraft.current,revision:sideDraftRevision.current,epoch:sideEpoch,hasExtras:mainDraftExtras()});
+ function clearMainDraft(){
+  editDraft('');clearTimeout(draftTimer.current);
+  if(stagedDraft.current)saveDraft(stagedDraftPayload.current,stagedDraft.current).catch(reportError);
+ }
+ // Opening starts no work. Only this explicit path asks for the side composer.
+ async function openSideChat(from){
+  const sessionId=latest.current?.selectedSessionId;if(!sessionId)return;
+  sideChat.requestFocus(sessionId,from);
+  const supersede=event=>{
+   if(!event.target?.closest?.('.a-side-chat'))sideChat.cancelFocus();
+   for(const name of ['pointerdown','keydown'])document.removeEventListener(name,supersede,true);
+  };
+  for(const name of ['pointerdown','keydown'])document.addEventListener(name,supersede,true);
+  const current=pendingView.current.apply(latest.current);
+  if(current.canvas?.kind===SIDE_CHAT_KIND&&current.canvas.open&&!current.view?.canvasDraft?.library&&!current.view?.canvasDraft?.usageView)return;
+  const result=await act('canvas.show',{kind:SIDE_CHAT_KIND,sessionId});
+  if(result?.accepted!==true){sideChat.cancelFocus();return}
+  const canvasDraft=latest.current?.view?.canvasDraft;
+  if(canvasDraft?.library&&latest.current?.selectedSessionId===sessionId)await act('view.update',{patch:{canvasDraft:{...canvasDraft,library:false,open:false,browser:false}}});
+ }
+ async function askOnSide(){
+  const sessionId=latest.current?.selectedSessionId;if(!sessionId)return;
+  dictationControl.current?.cancel();
+  const flushed=composerControl.current?.flush?.({commitComposition:true});
+  if(mainDraftExtras()||flushed?.document?.segments?.some(part=>part.type==='quote')){sideChat.announce(TEXT_ONLY);return}
+  if(typeof flushed?.text==='string'&&flushed.text!==lastDraft.current)editDraft(flushed.text,flushed.document);
+  const text=lastDraft.current;if(!text.trim())return;
+  const asked=sideChat.ask({sessionId,text,source:'draft',revision:sideDraftRevision.current,epoch:sideEpoch});
+  await Promise.all([openSideChat(document.querySelector('.a-send-timing>summary')),asked]);
+ }
+ const focusMainEnd=()=>composerControl.current?.focusEnd?.()||focusComposerEditor();
+ const settledFrames=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ // Close only what actually covers the chat; a side-by-side Canvas stays open.
+ async function uncoverChat(){
+  if(pendingView.current.apply(latest.current)?.view?.canvasFocused){await act('view.update',{patch:{canvasFocused:false}});await settledFrames()}
+  if(chatCovered(document.querySelector('.a-side-chat')))await act('canvas.visibility',{open:false});
+ }
+ async function addSideAnswer(args){
+  // A newer click or key press owns focus; the draft result is still announced.
+  let moved=false;const mark=()=>{moved=true};
+  const watch=method=>{for(const name of ['pointerdown','keydown'])document[method](name,mark,true)};
+  watch('addEventListener');
+  try{
+   const result=await sideChat.addToDraft(args);
+   if(!result.ok)return result;
+   const here=()=>latest.current?.selectedSessionId===args.sessionId;
+   if(!moved&&here())await uncoverChat();
+   await settledFrames();
+   if(!moved&&here())focusMainEnd();
+   sideChat.announce('Added to main draft. Not sent.');
+   return result;
+  }finally{watch('removeEventListener')}
+ }
+ async function backToMain(){
+  await uncoverChat();await settledFrames();
+  if(isDesktopFocusPointer(window))focusMainEnd();
+ }
+ async function escapeSideChat(){
+  const opener=sideChat.opener();
+  await uncoverChat();await settledFrames();
+  if(opener?.isConnected&&opener!==document.body&&opener.getClientRects().length&&!opener.closest('[inert],[hidden]'))opener.focus({preventScroll:true});
  }
 
  async function editQueuedMessage(item,expectedQueueRevision){
@@ -1730,6 +1808,28 @@ function App(){
   setPresentation:patch=>updatePresentation(patch).catch(reportError)};
  const previewVisible=!!peerPreview.active&&!browsing,inspectorVisible=!!stepInspector.active&&!browsing;
  const canvasState=projectDisposedOverview(settingsState,disposedOverviewScope,{browsing});
+ // The action catalog is the only Side Chat signal: older hosts show nothing new.
+ const sideChatAvailable=hostCatalog?sideChatSupported(hostCatalog.rows):null;
+ const sideMain=sideChatEligible(selectedSession)?selectedSession:null,sideOffered=sideChatAvailable===true&&!!sideMain;
+ const sideCanvas=canvasState.canvas?.kind===SIDE_CHAT_KIND;
+ const sideChatShown=!!(sideCanvas&&canvasState.canvas.open&&!browsing&&!previewVisible&&!inspectorVisible&&!canvasSettingsVisible&&!view.canvasDraft?.library&&!view.canvasDraft?.usageView);
+ sideChat.bind({dispatch,readDraft:readMainDraft,clearDraft:clearMainDraft});
+ sideChat.setScope(state?.client?.historyScope);
+ sideEntryAsk.current=(sessionId,passage)=>{
+  if(latest.current?.selectedSessionId!==sessionId)return;
+  sideChat.attachPassage(sessionId,passage);void openSideChat(document.activeElement);
+ };
+ const sideEntryId=sideOffered?sideMain.id:null;
+ const sideEntry=useMemo(()=>sideEntryId?{sessionId:sideEntryId,ask:passage=>sideEntryAsk.current(sideEntryId,passage)}:null,[sideEntryId]);
+ const sideBlocked=availableAttachments.length||uploading||state?.view?.messageReply||state?.view?.draftDocument?.segments?.some(part=>part.type==='quote')?TEXT_ONLY
+  :historyPending||executionUnavailable||referencingDraft?'Wait until this chat is ready.':!activeDraft?.trim()?'Write your question in the message box first.':'';
+ const sideAsk=sideOffered?({close})=><SideAskRow controller={sideChat} state={state} sessionId={sideMain.id} blocked={sideBlocked} onAsk={()=>{close();void askOnSide()}}/>:null;
+ const sideChatCanvas=sideOffered||sideCanvas?{
+  open:sideOffered?from=>void openSideChat(from):null,
+  menu:sideOffered?close=><SideChatMenu controller={sideChat} state={state} sessionId={sideMain.id} close={close}/>:null,
+  surface:sideMain?<><SideChatAnnouncer controller={sideChat} active={sideChatShown}/><SideChatPanel key={sideMain.id} controller={sideChat} state={canvasState} act={act} session={sideMain} available={sideChatAvailable} onAddToDraft={addSideAnswer} onBackToMain={backToMain} onEscape={escapeSideChat}/></>
+   :<p className="a-caption">Side Chat is not available for this chat.</p>,
+ }:null;
  const toggleCanvas=()=>{
   const current=pendingView.current.apply(latest.current);
   if(!current?.selectedSessionId)return;
@@ -1790,7 +1890,7 @@ function App(){
  ]);
  if(!state||!shell.ready)return <AppReloadContext.Provider value={appReload}><WorkspaceEntry authenticationRequired={authenticationRequired} error={error||shell.error} retry={authenticationRequired?signIn:()=>{setBootAttempt(value=>value+1);shell.refresh()}}><AppReloadNotice/></WorkspaceEntry></AppReloadContext.Provider>;
  if(!hasAppearanceIdentity(state.appearance)||state.appearance.availability==='failed')return <div className="boot" role="alert"><h1>Appearance unavailable</h1><p>{state.appearance?.error||'Appearance preferences could not be loaded. Your saved data was not replaced.'}</p><button type="button" onClick={()=>setBootAttempt(value=>value+1)}>Retry connection</button></div>;
- return <SessionLinkContext.Provider value={{state,act,machine:sessionMachineName(state)}}><UpdateActionContext.Provider value={updateAction}><ComputersProvider state={state} session={session} act={dispatch} integrated={typeof window!=='undefined'&&!!nativeSettingsAdapter(window)} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={setRoot} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...accentTokens}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
+ return <SideChatEntry.Provider value={sideEntry}><SessionLinkContext.Provider value={{state,act,machine:sessionMachineName(state)}}><UpdateActionContext.Provider value={updateAction}><ComputersProvider state={state} session={session} act={dispatch} integrated={typeof window!=='undefined'&&!!nativeSettingsAdapter(window)} onShare={()=>computerClient.current.choose().catch(reportError)}><PeerPresentation.Provider value={peerPresentation}><ArchiveContext.Provider value={archiveValue}><WorkNavigationContext.Provider value={workNavigation}><ShellContext.Provider value={shell}><AppReloadContext.Provider value={appReload}><div id="amp-one" {...appAppearanceState(state,connected,streamClient!==null)} data-work-surface={workSurface(state)} ref={setRoot} data-appearance-composition={composedAppearance.id||undefined} data-layout={presentation.layout||'balanced'} data-interface-detail={presentation.interfaceDetail||'standard'} data-execution-detail={presentation.executionDetail||presentation.interfaceDetail||'standard'} data-density={presentation.density||'comfortable'} style={{colorScheme:scheme,...accentTokens}} data-theme-scheme={themeScheme} data-decorations={presentation.decorations===false?'off':'on'} data-part="app">
   {activeCss&&<style>{activeCss}</style>}<ButtonTooltips rootRef={root}/>
   <style>{responsiveNavigation}</style><style>{workShellCss}</style><style>{windowControlsOverlayCss}</style><style>{chatPresentationCss}</style><style>{mainRefreshCss}</style><style>{canvasExperienceCss}</style><style>{compactComposerCss}</style>
   <div className="a-window-chrome-blend" aria-hidden="true"/>
@@ -1834,6 +1934,7 @@ function App(){
     ready={!state.navigationPending&&!selectedSession.historyLoading&&!selectedSession.historyError&&selectedSession.historyLoaded!==false}/>}
    {!externalConversation&&!browsing&&<ComputerActivity/>}
    <form ref={composerForm} tabIndex={-1} aria-label="Message composer" className="a-composer a-compact-composer" data-part="composer" data-action="conversation.send" onSubmit={send}>
+    {sideMain&&!sideChatShown&&<SideChatNotice controller={sideChat} sessionId={sideMain.id}/>}
     {draftStorageError&&<p role="alert" className="a-upload-status">This browser could not keep a recovery copy of your draft. Keep this tab open until it is saved.</p>}
     {outbox.storageError&&outbox.entries.length>0&&<p role="alert" className="a-upload-status">This browser could not save the pending message. Keep this tab open until delivery is confirmed.</p>}
     <ComposerOwnership session={session} runtimeAvailable={state.runtime?.available!==false} dispatch={dispatch}>
@@ -1871,12 +1972,12 @@ function App(){
      {session&&responseActive&&!callActive&&primaryAction.action!=='conversation.stop'&&<button type="button" className="a-compose-stop" aria-label={session.status==='stopping'?'Cancelling response…':'Cancel response'} data-action="conversation.stop" disabled={session.status==='stopping'||executionUnavailable} onClick={()=>act('conversation.stop',{sessionId:session.id})}>{session.status==='stopping'?'Cancelling…':'Cancel'}</button>}
      <ShellSlot name="composer.actions">{!(panel==='chat-models'&&session?.failure?.code==='transition_intent_required')&&<ComposerOptions state={state} session={session} act={act} working={working} detail={presentation.interfaceDetail||presentation.executionDetail} recipientAgentId={recipientAgentId} onRecipientChange={id=>setRecipientChoices(current=>({...current,[recipientKey]:id}))} attachmentSupport={attachmentSupport}/>}</ShellSlot>
     </div>
-    <div className="a-compose-end"><SuggestionButton button={suggestion.button} onTrigger={suggestion.trigger} onFocusEditor={focusComposerEditor}/><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.suspend();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onPointerDown={sendTouchSubmit.current.onPointerDown} onMouseDown={sendTouchSubmit.current.onMouseDown} onClick={event=>{if(sendTouchSubmit.current.onClick(event))return;if(primaryAction.action==='call.start')startCall();else if(primaryAction.action==='call.end')act('call.end');else if(primaryAction.action==='conversation.stop')act('conversation.stop',{sessionId:session.id});}}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send}/>}</div>
+    <div className="a-compose-end"><SuggestionButton button={suggestion.button} onTrigger={suggestion.trigger} onFocusEditor={focusComposerEditor}/><DictationButton key={session?.id??'dictation-new'} draft={draft} onChange={value=>{if((latest.current?.selectedSessionId??null)===(session?.id??null))editDraft(value)}} controlRef={dictationControl} onListening={value=>{if(value)suggestionFence.current?.suspend();setDictating(value)}} disabled={executionUnavailable||historyPending||referencingDraft||sendingHere||browsing||callActive}/><button type={primaryAction.action==='conversation.send'?'submit':'button'} className={resumeSend?"a-primary":"a-send"} data-part="composer-primary-action" data-action={primaryAction.action} aria-label={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} title={primaryAction.action==='call.start'&&state.voiceConfiguration?.available===false?'Set up voice in Settings':resumeSend?'Resume and send':primaryAction.action==='conversation.send'&&responseActive?'Send now':primaryAction.label} disabled={primaryAction.disabled||(referencingDraft&&primaryAction.action==='conversation.send')} onPointerDown={sendTouchSubmit.current.onPointerDown} onMouseDown={sendTouchSubmit.current.onMouseDown} onClick={event=>{if(sendTouchSubmit.current.onClick(event))return;if(primaryAction.action==='call.start')startCall();else if(primaryAction.action==='call.end')act('call.end');else if(primaryAction.action==='conversation.stop')act('conversation.stop',{sessionId:session.id});}}>{resumeSend?'Resume and send':primaryAction.icon==='voice'?<AudioLines/>:primaryAction.icon==='cancel'?<X/>:<ArrowUp/>}</button>{session&&responseActive&&!granted&&primaryAction.action==='conversation.send'&&(!externalConversation||!sharedConversation)&&<SendTiming disabled={primaryAction.disabled||referencingDraft} queueDisabled={queueTimingDisabled} external={externalConversation} onSend={send} sideAsk={sideAsk}/>}</div>
     </div>
     <ComposerReturnHelp id={composerReturnHelpId}/>
     </ComposerOwnership>
    </form>
-  </section><McpAppThemeProvider scheme={requestedScheme}><AgentCanvas suppressed={browsing||previewVisible||inspectorVisible} state={canvasState} act={act} dispatch={dispatch} settingsSurface={settingsSurface} captureFileFocus={()=>{
+  </section><McpAppThemeProvider scheme={requestedScheme}><AgentCanvas suppressed={browsing||previewVisible||inspectorVisible} state={canvasState} act={act} dispatch={dispatch} settingsSurface={settingsSurface} sideChat={sideChatCanvas} captureFileFocus={()=>{
    const revision=canvasFileNavigation.current,interaction=focusInteraction.current,auth=authenticationBoundary().generation;
    return ()=>revision===canvasFileNavigation.current&&interaction===focusInteraction.current&&auth===authenticationBoundary().generation;
   }} permissionHistoryCurrent={key=>{
@@ -1886,6 +1987,7 @@ function App(){
   {inspectorVisible&&<StepInspector step={stepInspector.active} state={layoutState} session={session} act={act} dispatch={dispatch} onClose={stepInspector.close}/>}
   {previewVisible&&<PeerPreviewCanvas key={peerPreview.active.source.sourceId} active={peerPreview.active} onClose={peerPreview.close} state={layoutState} dispatch={dispatch}/>}</WorkspaceLayout>
   {creatingWorkspace&&<WorkspaceCreation state={state} act={act} onClose={()=>setCreatingWorkspace(false)}/>}
+  <SideChatAnnouncer controller={sideChat} active={!sideChatShown}/>
   <FeedbackNotice state={state} act={act}/>
   {panel&&<div className={`a-overlay ${panel==='session-details'?'a-chat-info-overlay':''} ${(panel==='settings'||panel==='appearance')?'a-settings-overlay a-settings-redesign-overlay':''}`} data-part="overlay" onPointerDown={e=>{outsidePointer.current=e.target===e.currentTarget}} onClick={e=>{if(outsidePointer.current&&e.target===e.currentTarget)closePanel()}}><section role="dialog" aria-modal="true" aria-labelledby="panel-title" className={`a-dialog ${panel==='appearance'||panel==='agent'||panel==='runtime'||panel==='coordination'||panel==='automation'||Object.hasOwn(chatPageTitles,panel)||panel==='settings'?'wide':''}`} data-part="dialog"><div className="a-dialog-head"><h2 id="panel-title">{{appearance:'Settings',agent:'What the agent sees',settings:'Settings',activity:'Ready for you',automation:'Automation',feedback:'Send feedback',worker:'Give it a worker lane','delete-session':'Delete chat?',runtime:'Advanced',...chatPageTitles,'subagent-history':'Subagent history',coordination:'Chat coordination review'}[panel]||panel}</h2>{(panel==='settings'||panel==='appearance')&&<div className="a-settings-header-assistance" data-settings-help/>}<button className="a-icon" data-action="view.update" aria-label="Close panel" disabled={panel==='delete-session'&&deleteBusy} onClick={closePanel}><X/></button></div>
    <ArchiveNotice value={archiveValue}/>
@@ -1915,6 +2017,6 @@ function App(){
    <button type="button" className="a-soft" data-action="state.export" onClick={()=>act('state.export')}><Download/>Export app state</button><p className="a-caption">Also available to integrations as window.amplifier.getState(), getActions(), and dispatch().</p></>}
    {panel==='delete-session'&&effectiveDeleteTarget&&<ChatDelete key={effectiveDeleteTarget.id} id={effectiveDeleteTarget.id} title={effectiveDeleteTarget.title} managed={effectiveDeleteTarget.managed} act={dispatch} cancel={close} onBusyChange={setDeleteBusy}/>}{(panel==='settings'||panel==='appearance')&&settingsSurface }
   </section></div>}
- </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider></UpdateActionContext.Provider></SessionLinkContext.Provider>;
+ </div></AppReloadContext.Provider></ShellContext.Provider></WorkNavigationContext.Provider></ArchiveContext.Provider></PeerPresentation.Provider></ComputersProvider></UpdateActionContext.Provider></SessionLinkContext.Provider></SideChatEntry.Provider>;
 }
 createRoot(document.getElementById('root')).render(<NativeViewEntry fallback={props=><WorkspaceEntry {...props}/>}><App/></NativeViewEntry>);

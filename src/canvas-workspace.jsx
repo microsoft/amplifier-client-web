@@ -24,7 +24,7 @@ const builtins=Object.fromEntries(['markdown','text','code','json','jsonl','imag
 builtins['builtin.canvas.gif']=GifCanvasViewer;
 // A native live view, not an HTML artifact or another prompt-body store.
 builtins['builtin.canvas.context-inspector']=({canvas,dispatch})=><ContextInspector key={canvas.view?.reload||0} session={{id:canvas.sessionId}} act={dispatch} open={panel=>dispatch('view.update',{patch:{panel}})}/>;
-Object.assign(builtins,{'builtin.canvas.settings':({canvas,dispatch})=><button type="button" className="a-soft" onClick={()=>dispatch('canvas.select',{id:canvas.id})}>Open Settings in Canvas</button>,'builtin.canvas.browser':BrowserPreview,'builtin.canvas.mcp-app':McpAppViewer,'builtin.canvas.a2ui':Surface,'builtin.canvas.setup-proxy':SetupProxyViewer});
+Object.assign(builtins,{'builtin.canvas.settings':({canvas,dispatch})=><button type="button" className="a-soft" onClick={()=>dispatch('canvas.select',{id:canvas.id})}>Open Settings in Canvas</button>,'builtin.canvas.side-chat':({canvas,dispatch})=><button type="button" className="a-soft" onClick={()=>dispatch('canvas.select',{id:canvas.id})}>Open Side chat in Canvas</button>,'builtin.canvas.browser':BrowserPreview,'builtin.canvas.mcp-app':McpAppViewer,'builtin.canvas.a2ui':Surface,'builtin.canvas.setup-proxy':SetupProxyViewer});
 const targetOf=view=>Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].map(key=>[key,view[key]]));
 const factoryCache=new Map();
 async function loadRenderer(url){
@@ -212,7 +212,8 @@ export function canvasResourceIdentity(state,view,recovery=false){
 export function CanvasWorkspace({state,dispatch,hidden=false}){
  const recovery=typeof location!=='undefined'&&new URLSearchParams(location.search).get('shell')==='recovery';
  const allViews=state.canvasWorkspace?.views||[];
- const view=state.canvas?.kind!=='settings'&&!state.canvas?._presentationDisposed&&allViews.find(view=>view.viewId==='primary');
+ // Settings and Side Chat are injected live views with their own session state.
+ const view=!['settings','side-chat'].includes(state.canvas?.kind)&&!state.canvas?._presentationDisposed&&allViews.find(view=>view.viewId==='primary');
  const identity=canvasResourceIdentity(state,view,recovery);
  const scopeKey=JSON.stringify([state.client?.hostInstanceId??null,state.client?.historyScope??null]);
  const snapshot=view?{

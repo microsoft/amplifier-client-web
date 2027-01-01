@@ -379,6 +379,7 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   view.dom.addEventListener('keydown',userInteract);
   if(controlRef)controlRef.current={
    focus:()=>{if(!alive||!editable())return false;view.focus();return true;},
+   focusEnd:()=>{if(!alive||!editable())return false;view.dispatch(view.state.tr.setSelection(Selection.atEnd(view.state.doc)).scrollIntoView());view.focus();return true;},
    armPlainPaste:(active=true)=>{if(!alive)return false;plainPasteUntil.current=active?Date.now()+1000:0;return true;},
    paste:(clipboardData,options)=>{if(!alive)return false;return applyPaste(view,clipboardData,options);},
    flush:({commitComposition=false}={})=>{
