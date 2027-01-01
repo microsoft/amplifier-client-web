@@ -41,6 +41,8 @@
 #amp-one .a-composer .a-side-chat-notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 6px;font-size:var(--a-text-sm,13px)}
 @media(max-width:900px),(pointer:coarse){
  #amp-one .a-side-chat button,#amp-one .a-side-chat-notice button{min-height:44px;min-width:44px}
+ /* Must be as specific as the 36px send rule above, or that one wins. */
+ #amp-one .a-side-chat-composer-actions .a-send{min-height:44px;min-width:44px}
  #amp-one .a-side-chat-composer textarea{font-size:16px}
 }
 @media(max-height:520px){

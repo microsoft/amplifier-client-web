@@ -49,7 +49,7 @@ const putSide=patch=>{host.side={...host.side,...patch};update({})};
 const catalog=()=>(host.older?['conversation.send','canvas.show']:['conversation.send','canvas.show','sideChat.ask','sideChat.read','sideChat.stop','sideChat.discard','sideChat.addToDraft'])
  .map(name=>({name,description:name,inputSchema:{type:'object'}}));
 
-function ask(args,id,delivery='accepted'){
+function ask(args,id,delivery='accepted',receiptDelivery='accepted'){
  if(host.receipts.has(id))return {...host.receipts.get(id),duplicate:true};
  const created=!host.side,count=host.receipts.size;
  host.capture||=wire.capture({capturedAt:now(),included:85,total:312,characters:95200});
@@ -59,9 +59,10 @@ function ask(args,id,delivery='accepted'){
  putSide({id:host.side?.id||'side-'+(count+1),status:'working',streaming:'',streamingId:'stream-'+count,
   messages:[...(host.side?.messages||[]),wire.question('q'+count,id,text,delivery)]});
  host.questions.push(args);
- const value=wire.receipt(wire.askResult(id,{sessionId:sid,created,copy:host.capture}),state.revision);
+ const value=wire.receipt(wire.askResult(id,{sessionId:sid,created,copy:host.capture,delivery:receiptDelivery}),state.revision);
  host.receipts.set(id,value);return value;
 }
+// Only the saved question changes; the host keeps replaying its first receipt.
 const delivered=()=>putSide({messages:host.side.messages.map(row=>row.delivery?{...row,delivery:{status:'accepted'}}:row)});
 function finishAnswer(text=answerText){
  const {messages}=host.side;
@@ -106,6 +107,8 @@ async function handle(req,res){
    if(host.askMode==='hold'){host.held=()=>send(ask(args,id));return true}
    // The real order: the question is saved and published before the reply.
    if(host.askMode==='publish-first'){const value=ask(args,id,'sending');host.held=()=>{delivered();send(value)};return true}
+   // Saved by the host, which cannot yet say whether it was delivered.
+   if(host.askMode==='unknown'){send(ask(args,id,'unknown','unknown'));return true}
    // Accepted by the host, but the reply is replaced by a gateway page. (A dropped
    // socket would make Chromium itself repeat the POST with the same command ID.)
    if(host.askMode==='lose'){host.askMode='';ask(args,id);res.writeHead(502,{'Content-Type':'text/html'});res.end('<html>Bad gateway</html>');return true}
@@ -172,7 +175,7 @@ async function journey(name,viewport,run,{older=false,reducedMotion='no-preferen
    asks:()=>host.actions.filter(row=>row.action==='sideChat.ask'),
    async openCanvas(){await page.locator('#canvas-toggle').click();await expect(this.canvas).toBeVisible()},
    async openFromPlus(){await this.openCanvas();await this.canvas.getByRole('button',{name:'Add to Canvas',exact:true}).click();await page.getByRole('menuitem',{name:'Ask on the side'}).click();await expect(this.side).toBeVisible()},
-   async answered(question){await this.input.fill(question);await this.side.getByRole('button',{name:'Ask on the side',exact:true}).click();await expect.poll(()=>host.questions.length).toBeGreaterThan(0);await expect(this.side.getByRole('article',{name:'You'}).last()).toContainText(question);await expect(this.input).toHaveValue('');finishAnswer();await emit(page);await expect(this.side.getByRole('button',{name:'Add to main draft'}).last()).toBeVisible()},
+   async answered(question){await this.input.fill(question);await this.side.getByRole('button',{name:'Send to side chat',exact:true}).click();await expect.poll(()=>host.questions.length).toBeGreaterThan(0);await expect(this.side.getByRole('article',{name:'You'}).last()).toContainText(question);await expect(this.input).toHaveValue('');finishAnswer();await emit(page);await expect(this.side.getByRole('button',{name:'Add to main draft'}).last()).toBeVisible()},
    async status(text){await expect(page.locator('[data-part="side-chat-status"]').filter({hasText:text})).toHaveCount(1)},
   };
   await run(ui);
@@ -221,7 +224,7 @@ try{
   await expect(ui.side.getByRole('article',{name:'You'})).toHaveCount(1);
   await expect(ui.side.getByText('model-a \u00b7 low effort')).toBeVisible();
   await expect(ui.side.getByRole('button',{name:'Stop side answer'})).toBeVisible();
-  await expect(ui.side.getByRole('button',{name:'Ask on the side',exact:true})).toBeDisabled();
+  await expect(ui.side.getByRole('button',{name:'Send to side chat',exact:true})).toBeDisabled();
   await ui.input.fill('second question');await ui.input.press('Enter');
   await ui.status('One question at a time.');assert.equal(ui.asks().length,1);
   await ui.input.fill('');
@@ -277,6 +280,60 @@ try{
   host.askMode='refuse';await ui.sendMenu();await ui.askRow().click();
   await expect(ui.side.getByText(wire.HOST_ERRORS.readOnly.error)).toBeVisible();
   await expect(editor).toHaveText('Newer words');
+ });
+
+ await journey('unknown-delivery-keeps-draft',{width:1280,height:850},async ui=>{
+  const {page,editor}=ui;
+  await ui.type('Unsure question');host.askMode='unknown';
+  await ui.sendMenu();await ui.askRow().click();
+  const notice=ui.side.getByText('Your side question could not be confirmed. Your text was kept.');
+  await expect(notice).toBeVisible();await expect(editor).toHaveText('Unsure question');
+  await page.waitForTimeout(800);assert.equal(ui.asks().length,1,'No automatic resend');
+  // Checking replays the first receipt; the saved question is still unconfirmed.
+  await page.getByRole('button',{name:'Check delivery'}).click();
+  await expect.poll(()=>ui.asks().length).toBe(2);
+  await expect(notice).toBeVisible();await expect(editor).toHaveText('Unsure question');
+  await page.reload();await expect(editor).toHaveText('Unsure question');
+  await expect(page.getByRole('button',{name:'Check delivery'})).toBeVisible();
+  delivered();await emit(page);await page.waitForTimeout(500);
+  await expect(editor).toHaveText('Unsure question');assert.equal(ui.asks().length,2);
+  await page.getByRole('button',{name:'Check delivery'}).click();
+  await expect(editor).toBeEmpty();await expect(notice).toHaveCount(0);
+  assert.equal(new Set(ui.asks().map(row=>row.id)).size,1);assert.equal(host.questions.length,1);
+ });
+
+ await journey('partial-and-unmappable-answers',{width:1280,height:850},async ui=>{
+  const {page,editor}=ui;
+  const adds=()=>host.actions.filter(row=>row.action==='sideChat.addToDraft');
+  await ui.openFromPlus();await ui.answered('A question about a table');
+  const add=ui.side.getByRole('button',{name:'Add to main draft'});
+  // A selection in a table has no exact source mapping.
+  await ui.side.locator('[data-role=assistant] td').first().evaluate(node=>{
+   const range=document.createRange();range.selectNodeContents(node);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+  });
+  await add.click();
+  await expect(ui.side.getByText(/clear the selection and choose Add to main draft for the whole answer\. Nothing was added\./)).toBeVisible();
+  await expect(ui.side.getByRole('button',{name:'Try again'})).toHaveCount(0);
+  await page.waitForTimeout(300);assert.equal(adds().length,0);await expect(editor).toBeEmpty();
+  // A mapped passage the host refuses is tried again as that same passage.
+  await page.evaluate(()=>getSelection().removeAllRanges());
+  await ui.side.locator('[data-role=assistant]').getByText('You chose SQLite because it needs no server.').evaluate(node=>{
+   const text=document.createTreeWalker(node,NodeFilter.SHOW_TEXT).nextNode(),range=document.createRange();
+   range.setStart(text,0);range.setEnd(text,16);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+  });
+  host.addMode='conflict';await add.click();
+  await expect(ui.side.getByText(wire.HOST_ERRORS.draft.error)).toBeVisible();
+  await page.evaluate(()=>getSelection().removeAllRanges());
+  host.addMode='';await ui.side.getByRole('button',{name:'Try again'}).click();
+  await ui.status('Added to main draft. Not sent.');
+  assert.equal(adds().length,2);assert.deepEqual(adds()[1].args.selection,adds()[0].args.selection);
+  assert.deepEqual(adds()[0].args.selection.spans,[{start:0,end:16}]);
+  // A partial answer with no other interruption mark cannot be added.
+  host.side={...host.side,status:'idle',messages:[wire.answer('partial-1','Only half of it',{partial:true})]};
+  await page.reload();
+  await expect(ui.side.getByText('Only half of it')).toBeVisible();
+  await expect(ui.side.getByText('Interrupted. Nothing was sent again.')).toBeVisible();
+  await expect(add).toHaveCount(0);
  });
 
  await journey('quotes-and-attachments-stay',{width:1280,height:850},async ui=>{
@@ -385,6 +442,8 @@ try{
    await page.locator('.a-send-timing>summary').click();await editor.click();await editor.press('ControlOrMeta+A');await editor.press('Backspace');
    await ui.openFromPlus();await expect(ui.input).toBeFocused();
    await ui.answered('A narrow question');
+   const send=await ui.side.getByRole('button',{name:'Send to side chat',exact:true}).boundingBox();
+   assert.ok(send.width>=44&&send.height>=44,'Send target is '+send.width+'x'+send.height);
    const back=ui.side.getByRole('button',{name:/Back to main chat/});
    await expect(back).toContainText('Working');
    assert.equal((await noOverflow(page)).page,true);assert.equal((await noOverflow(page)).side,true,'No horizontal panel scroll');assert.equal((await noOverflow(page)).inside,true);
@@ -404,6 +463,14 @@ try{
    assert.equal(host.actions.filter(row=>row.action==='conversation.send').length,0);
   },options);
  }
+
+ // A wide touch screen matches only the coarse-pointer rule, not the width rule.
+ for(const [name,hasTouch,size] of [['send-target-mouse',false,36],['send-target-touch',true,44]])await journey(name,{width:1280,height:850},async ui=>{
+  await ui.openFromPlus();
+  assert.equal(await ui.page.evaluate(()=>matchMedia('(pointer: coarse)').matches),hasTouch);
+  const box=await ui.side.getByRole('button',{name:'Send to side chat',exact:true}).boundingBox();
+  assert.deepEqual([box.width,box.height],[size,size]);
+ },{hasTouch});
 
  await journey('read-only-host-and-focus-ownership',{width:1280,height:850},async ui=>{
   const {page,editor}=ui;

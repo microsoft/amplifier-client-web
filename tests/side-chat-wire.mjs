@@ -1,6 +1,7 @@
 // Synthetic sideChat.* payloads in the exact shapes of amplifier-unified
-// 483c28ed9 (amplifier_web/side_chat.py and side_chat_capture.py), also observed
-// from that host with a scripted runtime. Values are made up; keys are not.
+// 783b038b7 (amplifier_web/side_chat.py and side_chat_capture.py); most shapes
+// were also observed from 483c28ed9 with a scripted runtime. Values are made up;
+// keys are not.
 import {createHash} from 'node:crypto';
 
 export const HOST_ERRORS={
@@ -8,6 +9,7 @@ export const HOST_ERRORS={
  busy:{status:409,code:'side_chat_busy',error:'The side chat is still answering. Wait or stop it, then ask again.'},
  readOnly:{status:409,code:'read_only_unavailable',error:'This runtime cannot enforce a tool-free side chat. Nothing was sent. Your question was kept.'},
  draft:{status:409,code:'draft_changed',error:'The draft changed. Nothing was added; try again.'},
+ incomplete:{status:409,code:'side_chat_incomplete',error:'This answer is incomplete. Choose a completed side chat answer.'},
 };
 
 // input_id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'side-chat:' + command_id))
@@ -29,8 +31,10 @@ export const usage=(total=null,cost=null)=>({calls:total===null?0:1,metrics:{inp
  cacheReadTokens:metric(null),cacheWriteTokens:metric(null),costUsd:{...metric(cost,'USD'),estimatedValue:0,estimatedCalls:0}}});
 
 // One read row: delivery is a bare string here and {status} on state rows.
+const isPartial=message=>!!(message.partial||message.source==='interrupted-stream');
 const readMessage=(message,index,turn,answering)=>({id:message.id,role:message.role,text:message.text,createdAt:message.createdAt??null,
- complete:!(answering&&message.role==='assistant'&&index>turn),
+ complete:message.role!=='assistant'||!(isPartial(message)||answering&&index>turn),
+ partial:message.role==='assistant'&&isPartial(message),
  ...(message.inputId?{inputId:message.inputId}:{}),...(message.delivery?{delivery:message.delivery.status}:{})});
 
 export function readResult({sessionId='main',status='idle',answering=false,preparing=false,copy=capture(),mainEdited=false,

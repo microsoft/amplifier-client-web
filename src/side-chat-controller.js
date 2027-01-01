@@ -1,7 +1,7 @@
 // One browser owner for Side Chat requests and private unsent side text.
 // The host owns the side chat; nothing here is a second transcript. A question
-// keeps one command ID until the host positively accepts or refuses it, and is
-// only sent again when the person selects Check delivery.
+// keeps one command ID until the host positively accepts it or it is refused,
+// and is only sent again when the person selects Check delivery.
 import {viewStorage} from './view-storage.js';
 import {addPassage,definiteRefusal,errorText,normalizeRead,sideInputId,wireQuote} from './side-chat-model.js';
 
@@ -62,7 +62,7 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
   set(sessionId,{transfer:null,sent:inputId?{inputId,text:record.text}:null,notice:kept?{kind:'kept',text:kept,source:record.source}:null,asked:true});
   announce(kept||'Asked on the side.');
  }
- async function deliver(record){
+ async function deliver(record,checking=false){
   const at=generation,{sessionId}=record;
   const unknown=()=>{
    set(sessionId,{transfer:{...get(sessionId).transfer,status:'unknown'}});
@@ -82,14 +82,25 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
    if(!owns(record,at))return {status:'superseded'};
    if(receipt?.accepted===false)return refused(receipt);
    if(receipt?.accepted!==true||!receipt.result)return unknown();
+   let {delivery}=receipt.result;
+   // The host replays its first receipt for this command. Only the saved
+   // question shows whether delivery has happened since.
+   if(checking&&delivery!=='accepted'&&delivery!=='failed'){
+    const saved=await read(sessionId);
+    if(!owns(record,at))return {status:'superseded'};
+    delivery=saved?.messages.find(message=>message.inputId===receipt.result.inputId)?.delivery??delivery;
+   }
    // The host can record a question it could not deliver. Keep the text then.
-   if(receipt.result.delivery==='failed'){
+   if(delivery==='failed'){
     void read(sessionId);
     return refused({message:'Your question was saved in Side chat but was not delivered. Your text was kept.'});
    }
-   settleAccepted(record,receipt.result);
    void read(sessionId);
-   return {status:'accepted',result:receipt.result};
+   // Only a positive acceptance moves the text.
+   if(delivery!=='accepted')return unknown();
+   const result={...receipt.result,delivery};
+   settleAccepted(record,result);
+   return {status:'accepted',result};
   }catch(error){
    if(!owns(record,at))return {status:'superseded'};
    return definiteRefusal(error)?refused(error):unknown();
@@ -116,7 +127,7 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
   if(transfer?.status!=='unknown')return Promise.resolve({status:'blocked'});
   const record={...transfer,status:'sending'};
   set(sessionId,{transfer:record,notice:null});
-  return deliver(record);
+  return deliver(record,true);
  }
 
  // The host pages messages oldest first; follow every page.
@@ -170,7 +181,9 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
  // same permanent delete followed by an empty tab.
  const removed=(sessionId,mode,sideId)=>{
   if(sideId)discarded.add(sideId);
-  set(sessionId,{read:normalizeRead({missing:true}),readError:'',confirm:null,notice:null,sent:null});
+  // An unconfirmed question went with the deleted history; its text stays put.
+  const unconfirmed=get(sessionId).transfer?.status==='unknown';
+  set(sessionId,{read:normalizeRead({missing:true}),readError:'',confirm:null,notice:null,sent:null,...(unconfirmed?{transfer:null}:{})});
   announce(mode==='new'?'Previous side chat deleted. Ask your first question.':'Side chat discarded.');
   return true;
  };
@@ -208,8 +221,9 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
  }
  const cancelDelete=sessionId=>{if(get(sessionId).confirm?.status!=='deleting')set(sessionId,{confirm:null})};
 
- // A local refusal (nothing was sent) shown beside the answer it concerns.
- function fail(sessionId,messageId,text){set(sessionId,{notice:{kind:'add-failed',text,messageId}});announce(text)}
+ // A refusal shown beside the answer it concerns. A local one (nothing was sent)
+ // has no request to repeat.
+ function fail(sessionId,messageId,text,retry){set(sessionId,{notice:{kind:'add-failed',text,messageId,...(retry?{retry}:{})}});announce(text)}
 
  async function addToDraft({sessionId,messageId,selection}){
   if(get(sessionId).adding)return {ok:false,pending:true};
@@ -219,7 +233,8 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
    if(receipt?.accepted!==true)throw Object.assign(Error(receipt?.error||'Adding to the main draft was not confirmed.'),{code:receipt?.code});
    return {ok:true};
   }catch(error){
-   const text=errorText(error);fail(sessionId,messageId,text);
+   // Only a request already made to the host can be tried again, exactly as made.
+   const text=errorText(error);fail(sessionId,messageId,text,{messageId,selection});
    return {ok:false,error:text};
   }finally{set(sessionId,{adding:null})}
  }

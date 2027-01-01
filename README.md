@@ -135,8 +135,9 @@ Amplifier is working (plain text only), under Canvas **+**, and on selected
 message text. The **Side chat** Canvas tab is private to the browser view: it
 shows what was copied, has no tools, and never sends to the main chat. **Add to
 main draft** appends a completed answer for the person to review and send. An
-unconfirmed question keeps its command ID until **Check delivery** settles it;
-nothing is resent automatically. Older hosts show none of these controls.
+unconfirmed question keeps its text and command ID until **Check delivery** sees
+it accepted or refused, or the side chat is discarded; nothing is resent
+automatically. Older hosts show none of these controls.
 
 `node tests/side-chat-browser.mjs --build` runs the built client against a
 synthetic `sideChat.*` host whose payload shapes live in

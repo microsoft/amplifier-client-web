@@ -10,7 +10,7 @@ import {sessionStatus} from './session-status.js';
 import {useComposerReturn} from './composer-return-preference.jsx';
 import {writeClipboardText,clipboardNotice} from './clipboard-copy.js';
 import {DELIVERY_LABELS,TEXT_LIMIT,TOOL_LIMIT,capturedInProgress,copyTime,deliveryStatus,estimateCopy,findSideSession,mainMovedOn,
- messageInterrupted,modelText,omissionNotice,sideBusy,sideMessages,sourceDigest,usageText} from './side-chat-model.js';
+ messageAddable,messageInterrupted,modelText,omissionNotice,sideBusy,sideMessages,sourceDigest,usageText} from './side-chat-model.js';
 import './side-chat.css';
 
 export function useSideChatRecord(controller,sessionId){
@@ -150,19 +150,16 @@ function selectionIn(node){
 
 function Answer({message,completed,adding,failure,onAdd}){
  const delivery=message.role==='user'?DELIVERY_LABELS[deliveryStatus(message)]:undefined;
- const article=useRef(null),requested=useRef(undefined),[copied,setCopied]=useState(false),[copyError,setCopyError]=useState('');
+ const article=useRef(null),[copied,setCopied]=useState(false),[copyError,setCopyError]=useState('');
  const user=message.role==='user',author=user?'You':'Amplifier';
- async function add(retry=false){
+ async function add(){
   if(adding)return;
-  let selection=requested.current,problem='';
-  if(!retry){
-   const quoted=selectionIn(article.current);
-   if(quoted?.error)problem=quoted.error+' Clear the selection to add the whole answer. Nothing was added.';
-   selection=quoted&&!quoted.error?{spans:quoted.spans,sourceDigest:await sourceDigest(quoted.source)}:undefined;
-  }
-  requested.current=selection;
-  if(!problem&&!selection&&[...String(message.text||'')].length>TEXT_LIMIT)problem='This answer is longer than 12,000 characters. Select a shorter passage first. Nothing was added.';
-  onAdd({messageId:message.id,selection},problem);
+  const quoted=selectionIn(article.current);
+  // A selection that cannot be mapped never becomes the whole answer.
+  if(quoted?.error){onAdd({messageId:message.id},quoted.error+' Select the passage again, or clear the selection and choose Add to main draft for the whole answer. Nothing was added.');return}
+  const selection=quoted?{spans:quoted.spans,sourceDigest:await sourceDigest(quoted.source)}:undefined;
+  const tooLong=!selection&&[...String(message.text||'')].length>TEXT_LIMIT;
+  onAdd({messageId:message.id,selection},tooLong?'This answer is longer than 12,000 characters. Select a shorter passage first. Nothing was added.':'');
  }
  async function copy(){
   setCopyError('');
@@ -177,7 +174,7 @@ function Answer({message,completed,adding,failure,onAdd}){
    <button type="button" className="a-soft" data-action="sideChat.addToDraft" aria-disabled={adding||undefined} onMouseDown={event=>event.preventDefault()} onClick={()=>add()}><FilePlus2 aria-hidden="true"/>Add to main draft</button>
    <button type="button" className="a-link" onClick={copy}>{copied?<Check aria-hidden="true"/>:<Copy aria-hidden="true"/>}{copied?'Copied':'Copy'}</button>
   </div>}
-  {failure&&<div className="a-side-chat-notice"><span>{failure}</span><button type="button" className="a-link" onClick={()=>add(true)}>Try again</button></div>}
+  {failure&&<div className="a-side-chat-notice"><span>{failure.text}</span>{failure.retry&&<button type="button" className="a-link" onClick={()=>{if(!adding)onAdd(failure.retry,'')}}>Try again</button>}</div>}
   {copyError&&<p className="a-caption" role="status">{copyError}</p>}
  </article>;
 }
@@ -281,9 +278,9 @@ export function SideChatPanel({controller,state,act,session,available=true,onAdd
    </div>}
    <ol>
     {messages.map((message,index)=><li key={message.id}><Answer message={message}
-     completed={message.complete!==false&&message.id!==side.streamingId&&!messageInterrupted(message)&&!(answering&&index>lastQuestion)}
+     completed={messageAddable(message)&&message.id!==side.streamingId&&!(answering&&index>lastQuestion)}
      adding={record.adding===message.id}
-     failure={notice?.kind==='add-failed'&&notice.messageId===message.id?notice.text:''} onAdd={add}/></li>)}
+     failure={notice?.kind==='add-failed'&&notice.messageId===message.id?notice:null} onAdd={add}/></li>)}
     {showPending&&<li key="pending"><article className="a-side-chat-message" data-role="user" data-pending="true" aria-label="You">
      <p className="a-side-chat-author">You {transfer&&<span>{transfer.status==='sending'?'Sending\u2026':'Not confirmed'}</span>}</p>
      <div className="a-detail-text"><Markdown text={question.text} userContent/></div>
@@ -313,7 +310,7 @@ export function SideChatPanel({controller,state,act,session,available=true,onAdd
    <div className="a-side-chat-composer-actions">
     <small id={hint}>{answering?'One question at a time':draft.quote&&!draft.text.trim()?'Type a question about this passage':'Not sent to the main chat'}</small>
     {answering&&<button type="button" className="a-soft" aria-label="Stop side answer" data-action="sideChat.stop" disabled={record.stopping} onClick={()=>controller.stop(sessionId)}><Square aria-hidden="true"/>Stop</button>}
-    <button type="submit" className="a-send" aria-label="Ask on the side" title="Ask on the side" data-action="sideChat.ask" disabled={!canAsk}><ArrowUp aria-hidden="true"/></button>
+    <button type="submit" className="a-send" aria-label="Send to side chat" title="Send to side chat" data-action="sideChat.ask" disabled={!canAsk}><ArrowUp aria-hidden="true"/></button>
    </div>
   </form>
  </section>;

@@ -55,15 +55,20 @@ export function sideMessages(read,row){
  const rows=new Map();
  for(const message of read?.messages||[])if(message?.id)rows.set(message.id,message);
  for(const message of row?.messages||[])if(message?.id){
-  // A live message's completion follows the live row, not an older read.
+  // A live message's completion follows the live row, not a read taken while
+  // answering. A partial answer stays partial.
   const {complete,...saved}=rows.get(message.id)||{};
-  rows.set(message.id,{...saved,...message});
+  rows.set(message.id,{...saved,...(complete===false&&!read?.answering?{complete}:{}),...message,
+   ...(saved.partial===true?{partial:true}:{})});
  }
  return [...rows.values()].filter(visibleMessage);
 }
 
 // The host saves a stopped partial answer with these facts.
 export const messageInterrupted=message=>message?.partial===true||message?.source==='interrupted-stream';
+
+// The host refuses to add an interrupted or unfinished answer.
+export const messageAddable=message=>message?.complete!==false&&!messageInterrupted(message);
 
 export const capturedInProgress=capture=>!!capture?.inProgressMessageIds?.length;
 

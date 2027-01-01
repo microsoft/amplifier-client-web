@@ -191,11 +191,142 @@ test('a recorded but undelivered question keeps the text',async()=>{
  assert.match(f.controller.get('main').notice.text,/saved in Side chat but was not delivered/);
 });
 
+// A question row as the host's read page carries it after `delivery`.
+const savedQuestion=delivery=>()=>wire.receipt(wire.readResult({messages:[wire.question('q1','cmd-1','Why SQLite?',delivery)]}));
+
+for(const delivery of ['unknown','sending','queued_for_update','held',null])test('an accepted receipt with delivery '+delivery+' keeps the main draft and its recovery record',async()=>{
+ const storage=memory(),f=fixture({storage,ask:(args,meta)=>accepted(meta.id,{delivery:delivery??''})});
+ assert.equal((await f.fromDraft()).status,'unknown');
+ await inputKnown(f.controller);
+ assert.equal(f.cleared(),0);assert.equal(f.main.text,'Why SQLite?');
+ const {transfer,sent,notice}=f.controller.get('main');
+ assert.equal(transfer.status,'unknown');assert.equal(transfer.commandId,'cmd-1');assert.equal(transfer.text,'Why SQLite?');
+ assert.equal(sent,null);assert.equal(notice,null);
+ assert.match(f.controller.announcement().text,/could not be confirmed/);
+ assert.equal(fixture({storage}).controller.get('main').transfer.commandId,'cmd-1','Kept across a reload');
+ assert.equal((await f.fromDraft()).status,'blocked');
+ await tick();assert.equal(f.asks().length,1,'Never resent automatically');
+});
+
+test('Check delivery settles from the saved question, not the replayed first receipt',async()=>{
+ let saved='unknown';
+ const f=fixture({ask:(args,meta)=>accepted(meta.id,{delivery:'unknown'}),read:()=>savedQuestion(saved)()});
+ await f.fromDraft();
+ assert.equal((await f.controller.check('main')).status,'unknown');
+ assert.equal(f.cleared(),0);assert.equal(f.controller.get('main').transfer.commandId,'cmd-1');
+ saved='accepted';
+ // A read alone never moves the text: only the person's check does.
+ await f.controller.read('main');assert.equal(f.cleared(),0);assert.equal(f.controller.get('main').transfer.status,'unknown');
+ assert.equal((await f.controller.check('main')).status,'accepted');
+ assert.equal(f.cleared(),1);assert.equal(f.controller.get('main').transfer,null);
+ assert.deepEqual(f.asks().map(row=>row.id),['cmd-1','cmd-1','cmd-1'],'Only the same command, only when asked');
+});
+
+test('Check delivery reports a saved question that failed, and keeps the side text',async()=>{
+ const f=fixture({ask:(args,meta)=>accepted(meta.id,{delivery:'unknown'}),read:savedQuestion('failed')});
+ f.controller.setDraft('main',{text:'Why SQLite?'});
+ await f.controller.ask({sessionId:'main',text:'Why SQLite?'});
+ assert.equal(f.controller.get('main').draft.text,'Why SQLite?');
+ assert.equal((await f.controller.check('main')).status,'refused');
+ assert.equal(f.controller.get('main').draft.text,'Why SQLite?');assert.equal(f.controller.get('main').transfer,null);
+ assert.match(f.controller.get('main').notice.text,/was not delivered/);
+});
+
+test('discarding the side chat ends an unconfirmed question and keeps its text',async()=>{
+ const storage=memory(),f=fixture({storage,ask:(args,meta)=>accepted(meta.id,{delivery:'unknown'}),
+  handlers:{'sideChat.discard':args=>wire.receipt(args.confirmationToken?{sessionId:'main',discarded:true}:wire.discardPreview())}});
+ f.controller.setDraft('main',{text:'Why SQLite?'});
+ await f.controller.ask({sessionId:'main',text:'Why SQLite?'});
+ await f.controller.requestDelete('main','discard');
+ assert.equal(f.controller.get('main').transfer.status,'unknown','A preview deletes nothing');
+ assert.equal(await f.controller.confirmDelete('main','side-1'),true);
+ assert.equal(f.controller.get('main').transfer,null);
+ assert.equal(fixture({storage}).controller.get('main').draft.text,'Why SQLite?');
+});
+
+test('a partial or incomplete row is never addable, with or without a live row',()=>{
+ for(const message of [{partial:true},{partial:true,complete:true},{complete:false},{source:'interrupted-stream'}])
+  assert.equal(model.messageAddable(message),false,JSON.stringify(message));
+ assert.equal(model.messageAddable({partial:false,complete:true}),true);
+ assert.equal(model.messageAddable({}),true);
+ const saved=(patch,answering=false)=>({answering,messages:[{id:'a1',role:'assistant',text:'Half',...patch}]});
+ const live={messages:[{id:'a1',role:'assistant',text:'Half'}]};
+ const merged=(read,row=live)=>model.messageAddable(model.sideMessages(read,row)[0]);
+ assert.equal(merged(saved({partial:true,complete:false}),null),false);
+ assert.equal(merged(saved({partial:true,complete:false})),false);
+ assert.equal(merged(saved({partial:true},true)),false);
+ assert.equal(merged(saved({partial:true}),{messages:[{...live.messages[0],partial:false}]}),false);
+ assert.equal(merged(saved({complete:false})),false,'Incomplete in a settled read');
+ assert.equal(merged(saved({complete:false},true)),true,'A read taken while answering is superseded by the live row');
+});
+
+test('the panel offers no Add to main draft for a partial read row',async()=>{
+ const messages=[wire.question('q1','c1','Why?'),wire.answer('p1','Half an answer',{partial:true})];
+ assert.deepEqual(wire.readResult({messages}).messages.map(row=>[row.partial,row.complete]),[[false,true],[true,false]]);
+ for(const row of [null,sideRow({messages:[wire.question('q1','c1','Why?'),wire.answer('p1','Half an answer')]})]){
+  const f=fixture({read:read({messages})});
+  const root=await render(panel(f,stateWith(row)));
+  try{
+   assert.match(textOf(root.toJSON()),/Half an answer/);
+   assert.equal(buttons(root,'Add to main draft').length,0);
+  }finally{await act(async()=>root.unmount())}
+ }
+});
+
+// A panel whose answer has a selection that cannot be mapped to its source.
+async function answerPanel(text,props){
+ const f=fixture({read:read({messages:[wire.question('q1','c1','Why?'),wire.answer('a1',text)]})});
+ const added=[];
+ const element=()=>panel(f,stateWith(null),{onAddToDraft:async args=>{added.push(args);return f.controller.addToDraft(args)},...props});
+ let root;await act(async()=>{root=create(element(),{createNodeMock:node=>node.type==='article'?{contains:()=>true,querySelectorAll:()=>[]}:null})});
+ return {f,root,added,element,add:()=>act(async()=>{await buttons(root,'Add to main draft')[0].props.onClick()})};
+}
+const calledAdd=f=>f.calls.filter(call=>call.action==='sideChat.addToDraft');
+
+test('an unmappable selection adds nothing and is never retried as the whole answer',async()=>{
+ const view=await answerPanel('A whole answer.');
+ const range={startContainer:{},endContainer:{}};
+ window.getSelection=()=>({isCollapsed:false,rangeCount:1,getRangeAt:()=>range});
+ try{
+  await view.add();
+  const text=textOf(view.root.toJSON());
+  assert.match(text,/Select text within one message\. Select the passage again, or clear the selection and choose Add to main draft for the whole answer\. Nothing was added\./);
+  assert.equal(buttons(view.root,'Try again').length,0);
+  assert.equal(view.added.length,0);assert.equal(calledAdd(view.f).length,0);
+  // Only an explicit new choice adds the whole answer.
+  delete window.getSelection;
+  await view.add();
+  assert.deepEqual(calledAdd(view.f).map(call=>call.args),[{sessionId:'main',messageId:'a1',clientId:'browser-1'}]);
+ }finally{delete window.getSelection;await act(async()=>view.root.unmount())}
+});
+
+test('an over-long answer is refused locally without Try again',async()=>{
+ const view=await answerPanel('y'.repeat(12001));
+ try{
+  await view.add();
+  assert.match(textOf(view.root.toJSON()),/longer than 12,000 characters/);
+  assert.equal(buttons(view.root,'Try again').length,0);assert.equal(calledAdd(view.f).length,0);
+ }finally{await act(async()=>view.root.unmount())}
+});
+
+test('Try again repeats exactly the request the host refused, even after the panel remounts',async()=>{
+ const f=fixture({read:read({messages:[wire.question('q1','c1','Why?'),wire.answer('a1','A whole answer.')]}),
+  handlers:{'sideChat.addToDraft':()=>{throw hostRefusal('draft')}}});
+ const selection={spans:[{start:0,end:1}],sourceDigest:'d'};
+ await f.controller.addToDraft({sessionId:'main',messageId:'a1',selection});
+ const added=[];
+ const root=await render(panel(f,stateWith(null),{onAddToDraft:async args=>{added.push(args);return {ok:true}}}));
+ try{
+  await act(async()=>buttons(root,'Try again')[0].props.onClick());
+  assert.deepEqual(added,[{sessionId:'main',messageId:'a1',selection}]);
+ }finally{await act(async()=>root.unmount())}
+});
+
 test('add to main draft sends identity and optional selection, and reports conflicts without text',async()=>{
  let conflict=true;
  const f=fixture({handlers:{'sideChat.addToDraft':args=>{if(conflict)throw hostRefusal('draft');return wire.receipt({sessionId:args.sessionId,messageId:args.messageId,clientId:args.clientId,added:true,sent:false,draftRevision:2})}}});
  const result=await f.controller.addToDraft({sessionId:'main',messageId:'a1'});
- assert.equal(result.ok,false);assert.deepEqual(f.controller.get('main').notice,{kind:'add-failed',text:wire.HOST_ERRORS.draft.error,messageId:'a1'});
+ assert.equal(result.ok,false);assert.deepEqual(f.controller.get('main').notice,{kind:'add-failed',text:wire.HOST_ERRORS.draft.error,messageId:'a1',retry:{messageId:'a1',selection:undefined}});
  conflict=false;
  const selection={spans:[{start:0,end:2}],sourceDigest:'d'};
  assert.deepEqual(await f.controller.addToDraft({sessionId:'main',messageId:'a1',selection}),{ok:true});
@@ -280,7 +411,8 @@ test('the panel is private, has no log region and shows an honest copy header',a
   assert.equal(text.includes('Hidden copy'),false);
   assert.equal(buttons(root,'Add to main draft').length,1,'Only completed answers can be added');
   assert.match(text,/Interrupted\. Nothing was sent again\./);assert.match(text,/\[Interrupted response\]/);
-  assert.equal(labelled(root,'Ask about this chat').length,1);assert.equal(labelled(root,'Ask on the side').length,1);
+  assert.equal(labelled(root,'Ask about this chat').length,1);assert.equal(labelled(root,'Send to side chat').length,1);
+  assert.equal(labelled(root,'Ask on the side').length,0);
   assert.equal(labelled(root,'Stop side answer').length,0);
   assert.equal(f.asks().length,0,'Showing the tab starts no work');
  }finally{await act(async()=>root.unmount())}
@@ -293,7 +425,7 @@ test('while answering, Stop appears, a second question is refused and streaming 
  const root=await render(React.createElement(React.Fragment,null,React.createElement(SideChatAnnouncer,{controller:f.controller}),panel(f,stateWith(row))));
  try{
   assert.match(textOf(root.toJSON()),/Token stream/);
-  assert.equal(labelled(root,'Ask on the side')[0].props.disabled,true);
+  assert.equal(labelled(root,'Send to side chat')[0].props.disabled,true);
   assert.equal(labelled(root,'Stop side answer').length,1);
   const status=()=>textOf(root.root.findByProps({'data-part':'side-chat-status'}));
   assert.equal(status(),'');
@@ -339,7 +471,7 @@ test('an unsupported host says so and reads nothing',async()=>{
  const f=fixture(),root=await render(panel(f,stateWith(null),{available:false}));
  try{
   assert.match(textOf(root.toJSON()),/Side Chat is not available on this host\./);
-  assert.equal(labelled(root,'Ask on the side')[0].props.disabled,true);assert.equal(f.calls.length,0);
+  assert.equal(labelled(root,'Send to side chat')[0].props.disabled,true);assert.equal(f.calls.length,0);
  }finally{await act(async()=>root.unmount())}
 });
 
