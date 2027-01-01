@@ -492,6 +492,11 @@
       "id": "chat-overview-agents",
       "command": ["node", "tests/chat-overview-agents-browser.mjs"],
       "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/chat-overview-agents"}
+    },
+    {
+      "id": "side-chat",
+      "command": ["node", "tests/side-chat-browser.mjs"],
+      "env": {"AMPLIFIER_TEST_ARTIFACTS": "{root}/output/browser-checks/side-chat"}
     }
   ]
 }
