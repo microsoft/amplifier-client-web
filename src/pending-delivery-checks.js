@@ -1,5 +1,5 @@
 import {useLayoutEffect,useState,useSyncExternalStore} from 'react';
-import {draftExternalAgentIds} from './external-participants.js';
+import {draftExternalAgentIds,nativeParticipant} from './external-participants.js';
 
 // Only in-flight passive reads. Navigation may unmount a row, not its operation.
 // Nothing is persisted; reload must not manufacture pending work.
@@ -26,7 +26,7 @@ export function deliverySourceScope(state,source,externalSessionId=null,mixedSes
   if(source.sessionId===externalSessionId&&!('nativeIdentity' in source)){
    return deliveryScope(state,{workspace:source.workspace,id:externalSessionId});
   }
-  const mixedExecId=mixedSession?.runtimeSessionId||mixedSession?.nativeIdentity||null;
+  const mixedExecId=nativeParticipant(mixedSession)?.executionSessionId||mixedSession?.runtimeSessionId||mixedSession?.nativeIdentity||null;
   if(mixedSession&&typeof source.nativeIdentity==='string'&&source.nativeIdentity&&source.nativeIdentity===mixedExecId&&!('sessionId' in source)){
    return deliveryScope(state,{workspace:source.workspace,id:externalSessionId});
   }

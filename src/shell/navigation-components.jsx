@@ -23,7 +23,6 @@ import {ChatDelete} from '../chat-delete';
 import {readItems,unreadChatItems} from '../attention';
 import {useNavigation} from '../../.build-inputs/packages/shell-sdk/index.js';
 import {waitForSnapshot} from './wait-for-snapshot';
-import {isExternalOnlyConversation} from '../external-participants';
 import {hasNavigationResource,statusGroupBadgeCount} from './navigation-demand';
 import {NavigationResourceStatus} from './navigation-resource-status';
 import {usePinOrderSettlement,pinOrderPending,pinOrderScope} from './pin-order-settlement';
@@ -438,7 +437,7 @@ export function ChatDetails({chat,model,now,close}){
    <button type="button" className="a-link" data-action="session.select" onClick={()=>{close();choose(chat.id)}}><ArrowUpRight/>Open chat</button>
    {errorItem&&<button type="button" className="a-link" data-action="attention.read" disabled={reviewing} onClick={review}>{reviewing?'Marking reviewed…':'Mark error reviewed'}</button>}
    {reviewError&&<span role="alert">{reviewError}</span>}
-   {!isExternalOnlyConversation(chat)&&<button type="button" onClick={shareOrSave}><Share2/>Share or save</button>}
+   {!chat.externalAgent&&<button type="button" onClick={shareOrSave}><Share2/>Share or save</button>}
    <details className="a-chat-copy-group">
     <summary><Copy aria-hidden="true"/>Copy</summary>
     <div className="a-chat-copy-items">

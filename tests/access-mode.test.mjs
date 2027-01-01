@@ -79,3 +79,25 @@ test('external access explains current-request approval separately from remember
   assert.deepEqual(calls,[['access.get',{sessionId:'external'}]],'Rendering does not enable Full access or remembered policy');
  }finally{await renderAct(async()=>root.unmount())}
 });
+
+test('mixed room access mode discloses both native Amplifier file access and external agent approval rules',async()=>{
+ let root;const calls=[];
+ const act=async(action,args)=>{calls.push([action,args]);return {accepted:true,result:report('mixed')}};;
+ const mixedSession={
+  id:'mixed',
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'exec-1',status:'idle'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+  ],
+  externalAgent:{label:'Amplifier, Soren',participation:'shared',capabilities:{nativeControls:true},participants:[{id:'soren',label:'Soren'}]},
+ };
+ await renderAct(async()=>{root=create(React.createElement(AccessMode,{session:mixedSession,act}))});
+ try{
+  const text=JSON.stringify(root.toJSON());
+  assert.match(text,/Supported file tools can use files outside the workspace/);
+  assert.match(text,/overriding configured allowed and blocked folder restrictions/);
+  assert.match(text,/Ask when needed shows the agent’s offered approval choices/);
+  assert.match(text,/Full access uses Allow once when offered/);
+  assert.deepEqual(calls,[['access.get',{sessionId:'mixed'}]]);
+ }finally{await renderAct(async()=>root.unmount())}
+});

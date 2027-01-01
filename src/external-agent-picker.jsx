@@ -60,7 +60,7 @@ export function ExternalAgentPicker({state,act,refreshKey,disabled=false}){
    {current.agents.map(agent=><option key={agent.id} value={agent.id} disabled={selected.some((other,i)=>i!==index&&other===agent.id)}>{agent.label}</option>)}
   </select></label>)}
   {selected.length>0&&!adding&&<button type="button" className="a-link" disabled={disabled||saving||current.loading} onClick={()=>{if(!disabled&&!saving)setAdding(true)}}>Add agent</button>}
-  {selected.length>0&&<label className="a-check"><input type="checkbox" checked={includeLocal} disabled={disabled||saving||current.loading} onChange={event=>toggleLocal(event.target.checked)}/> Include Amplifier</label>}
+  {selected.length>0&&<label className="a-inline-checkbox"><input type="checkbox" checked={includeLocal} disabled={disabled||saving||current.loading} onChange={event=>toggleLocal(event.target.checked)}/> Include Amplifier</label>}
   {(selected.length>1||includeLocal)&&<span className="a-caption">Start a shared chat. Everyone can reply; address an agent by name when useful.</span>}
   <button type="button" className="a-link" disabled={disabled||saving} onClick={()=>perform('view.update',{patch:settingsPatch('external-agents')})}>Configure external agents</button>
   {current.loading&&<span className="a-caption" role="status">Loading agents…</span>}

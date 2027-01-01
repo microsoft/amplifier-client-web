@@ -384,10 +384,29 @@ export function sessionAgentParticipants(session, state = null) {
  }
  // Fallback when backend has not yet populated agentSummary.
  const list = [];
- if (Array.isArray(session.participants) && session.participants.length) {
+ const hasExternalInParticipants = Array.isArray(session.participants)
+  && session.participants.some(row => row && typeof row === 'object' && row.kind === 'external-acp');
+ if (hasExternalInParticipants) {
+  const workers = Array.isArray(session.workers) ? session.workers : [];
+  const subMap = new Map();
+  for (const worker of workers) {
+   const wName = cleanText(worker?.agent || worker?.name);
+   if (!wName) continue;
+   const key = wName.toLowerCase();
+   const existing = subMap.get(key) || { id: wName, name: wName, runs: 0 };
+   existing.runs += 1;
+   subMap.set(key, existing);
+  }
+  const subagents = [...subMap.values()];
   for (const row of session.participants) {
    const parsed = normalizeParticipantEntry(row, session.participants.length === 1 ? 'Primary' : '');
-   if (parsed) list.push(parsed);
+   if (parsed) {
+    if (row?.kind === 'native-amplifier' && subagents.length) {
+     list.push({ ...parsed, subagents });
+    } else {
+     list.push(parsed);
+    }
+   }
   }
  } else if (session.externalAgent) {
   const ext = session.externalAgent;

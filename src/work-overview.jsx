@@ -268,7 +268,7 @@ function OverviewChatActions({ session, state, act }) {
      >
       <Pin aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>{pinned ? 'Unpin' : 'Pin'}</strong></span>
      </button>
-     {!isExternalOnlyConversation(session) && (
+     {!session.externalAgent && (
       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-share')}>
        <Share2 aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Share or save</strong></span>
       </button>

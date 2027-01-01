@@ -905,3 +905,37 @@ test('real useConversationDetail frozen earlier window reconciles chronological 
   assert.equal(button(root,'Send again'),undefined,'frozen earlier slice must hide Send again once newer user message arrives live');
  }finally{await act(async()=>root?.unmount());globalThis.fetch=originalFetch}
 });
+
+test('saved failed and uncertain messages in mixed rooms never offer unsupported conversation.retry',async()=>{
+ const calls=[];
+ const savedMsg={id:'m-mixed',role:'user',inputId:'inp-mixed',text:'Hello room',delivery:{status:'failed',error:'Native leg failed'}};
+ const mixedSession={
+  id:'mixed-room',
+  status:'idle',
+  messages:[savedMsg],
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'exec-1',status:'idle'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+  ],
+  externalAgent:{label:'Amplifier, Soren',participation:'shared',capabilities:{nativeControls:true},participants:[{id:'soren',label:'Soren'}]},
+ };
+ const dispatch=async(action,args)=>{
+  calls.push({action,args});
+  if(action==='conversation.delivery')return {accepted:true,result:{sessionId:args.sessionId,inputId:args.inputId,delivery:'unknown',message:'Local Amplifier delivery unconfirmed.'}};
+  throw Error('conversation.retry must never be called in shared/mixed rooms');
+ };
+ let root;
+ try{
+  await act(async()=>{root=create(React.createElement(MessageDelivery,{message:savedMsg,session:mixedSession,delivery:savedMsg.delivery,dispatch}))});
+  assert.match(text(root.toJSON()),/Local Amplifier delivery failed/);
+  assert.doesNotMatch(text(root.toJSON()),/Not sent/);
+  assert.equal(button(root,'Retry'),undefined);
+  assert.equal(button(root,'Send again'),undefined);
+  assert.ok(button(root,'Check delivery'));
+  await act(async()=>button(root,'Check delivery').props.onClick());
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].action,'conversation.delivery');
+  assert.equal(button(root,'Send again'),undefined);
+  assert.equal(button(root,'Retry'),undefined);
+ }finally{await act(async()=>root?.unmount())}
+});

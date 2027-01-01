@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react
 import {stoppedDelivery} from './paused-chat';
 import {AlertCircle,RotateCcw,LoaderCircle} from 'lucide-react';
 import {checkedDelivery,usePendingDeliveryCheck} from './pending-delivery-checks';
+import {isMixedConversation,isSharedExternalConversation} from './external-participants';
 
 export function MessageDelivery(props){
  const inputId=props.message.inputId||props.localDelivery?.commandId;
@@ -117,7 +118,8 @@ const blocked=session.configurationBusy||session.ownership?.status==='blocked'||
  const closeable=!!localDelivery&&!active&&warningEscape;
  const dismissible=!localDelivery&&!!storageKey&&!active&&warningEscape;
  const heldSource=[delivery,localDelivery,message.delivery].some(row=>row?.status==='held');
- const retryAvailable=!pending&&!blocked&&!oneTimeAllowance&&!active&&!steering&&!heldSource&&!localDelivery?.closed;
+ const sharedNoSavedRetry=saved&&isSharedExternalConversation(session);
+ const retryAvailable=!pending&&!blocked&&!oneTimeAllowance&&!active&&!steering&&!heldSource&&!localDelivery?.closed&&!sharedNoSavedRetry;
  const canConfirm=retryAvailable&&!working&&report&&['unknown','failed','not_saved'].includes(report.delivery)&&
   (originalSubmission||saved&&report.delivery!=='not_saved')&&(report.delivery==='failed'||!supersededByLaterSaved);
  const knownFailure=retryAvailable&&delivery?.status==='failed'&&(!report||report.delivery==='failed');
@@ -175,6 +177,7 @@ const blocked=session.configurationBusy||session.ownership?.status==='blocked'||
   try{
    const saved=session.messages?.some(m=>isUserInputMessage(m)&&m.inputId===inputId);
    if(saved){
+    if(isSharedExternalConversation(session))return;
     const startEpoch=sourceEpoch.current,startSession=session;
     const result=await dispatch('conversation.retry',{sessionId:session.id,inputId,confirmUncertain:true},{feedback:false});
     if(mounted.current){
@@ -220,8 +223,8 @@ const blocked=session.configurationBusy||session.ownership?.status==='blocked'||
   {steering.disposition==='unknown'&&<button type="button" className="a-link" {...checkButton}>{pending?'Checking…':'Check delivery'}</button>}
  </span>;
  const content=<div className="a-dialog-actions a-delivery-content">
-  {steeringContent||<span className="a-message-delivery" role="status"><AlertCircle/>{resume?'Work is paused':held?'Not sent.':(report?.delivery||delivery.status)==='failed'?(message.questionId?'Answer saved · delivery failed':'Not sent'):'Delivery not confirmed'}
-   {held?<span className="a-delivery-detail"> {delivery.reason||'Message retained without sending.'}</span>:delivery.status==='failed'&&!oneTimeAllowance?<button type="button" className="a-link" data-action="conversation.send" disabled={!knownFailure} onClick={()=>resend()}><RotateCcw/>{resume?'Resume and send':'Retry'}</button>:<button key="check-delivery" type="button" className="a-link" data-action="conversation.delivery" {...checkButton}><RotateCcw/>{pending?'Checking…':'Check delivery'}</button>}
+  {steeringContent||<span className="a-message-delivery" role="status"><AlertCircle/>{resume?'Work is paused':held?'Not sent.':(report?.delivery||delivery.status)==='failed'?(message.questionId?'Answer saved · delivery failed':sharedNoSavedRetry?(isMixedConversation(session)?'Local Amplifier delivery failed':'Delivery failed'):'Not sent'):'Delivery not confirmed'}
+   {held?<span className="a-delivery-detail"> {delivery.reason||'Message retained without sending.'}</span>:delivery.status==='failed'&&!oneTimeAllowance&&!sharedNoSavedRetry?<button type="button" className="a-link" data-action="conversation.send" disabled={!knownFailure} onClick={()=>resend()}><RotateCcw/>{resume?'Resume and send':'Retry'}</button>:<button key="check-delivery" type="button" className="a-link" data-action="conversation.delivery" {...checkButton}><RotateCcw/>{pending?'Checking…':'Check delivery'}</button>}
   </span>}
   {supersededByLaterSaved&&report?.delivery==='unknown'&&!active&&!steering&&<p role="status" className="a-delivery-detail">Only the latest unconfirmed message can be sent again. Review later messages first.</p>}
   {!stoppedDelivery(localDelivery)&&(!steering||steeringWarning)&&delivery?.error&&<p role="alert" className="a-delivery-detail">{delivery.error}</p>}

@@ -32,12 +32,16 @@ export function isMixedConversation(session){
  return session?.externalAgent?.participation==='shared'&&session?.externalAgent?.capabilities?.nativeControls===true;
 }
 
+function hasExternalParticipant(session){
+ return !!session?.externalAgent||(Array.isArray(session?.participants)&&session.participants.some(row=>row&&typeof row==='object'&&row.kind==='external-acp'));
+}
+
 export function hasNativeParticipant(session){
- return !session?.externalAgent||isMixedConversation(session);
+ return !hasExternalParticipant(session)||isMixedConversation(session);
 }
 
 export function isExternalOnlyConversation(session){
- return !!session?.externalAgent&&!isMixedConversation(session);
+ return hasExternalParticipant(session)&&!isMixedConversation(session);
 }
 
 export function nativeParticipantStatus(session){
@@ -116,7 +120,7 @@ export function externalAgentLabel(session,id,savedLabel){
 export function externalMessageAttribution(message,session){
  if(message.role==='user')return message.recipientAgentId?`To ${externalAgentLabel(session,message.recipientAgentId,message.recipientAgentLabel)}`:'';
  if(message.role!=='assistant'||(!session?.externalAgent&&!isMixedConversation(session)))return '';
- if(isMixedConversation(session)&&(message.agentId==='local'||(!message.agentId&&message.source==='amplifier'))){
+ if(isMixedConversation(session)&&(message.agentId==='local'||(!message.agentId&&message.source!=='external'))){
   return externalAgentLabel(session,'local',message.agentLabel);
  }
  const id=message.agentId||(!session?.externalAgent?.participants?session?.externalAgent?.id:null);
