@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {foldInterimRows,interimResponse,interimOpen,groupForMessage,retainInterimIds,interimCompact} from '../src/interim-replies.js';
+import {foldInterimRows,interimResponse,interimOpen,groupForMessage,retainInterimIds,interimCompact,observeInterim,heldInterim} from '../src/interim-replies.js';
 import {conversationWorkRows,turnPlacements,combinedWork} from '../src/timeline-data.js';
 import {withArtifactRows} from '../src/artifact-placement.js';
 import {voiceWorkRows} from '../src/voice-work-rows.js';
@@ -115,4 +115,32 @@ test('explicit disclosure choices win; Everything is not a default-open override
  assert.equal(interimOpen(new Set([group.id]),group),true);
  assert.equal(interimOpen(new Set(['turn:input@progress']),group),true);
  assert.equal(interimOpen(new Set(['turn:input@progress','closed:'+group.id]),group),false);
+});
+test('only updates shown before completion are observed; completed history never is',()=>{
+ const observed=new Set(),{rows}=fixture();
+ observeInterim(rows.filter(row=>row.message?.response),observed);
+ assert.deepEqual([...observed],[]);
+ // A final answer without an annotation does not mark its updates as live.
+ observeInterim(rows,observed);
+ assert.deepEqual([...observed],['final','final-2']);
+ observeInterim([{kind:'message',message:message('progress')},{kind:'message',message:{id:'user',role:'user'}}],observed);
+ assert.equal(observed.has('progress'),true);assert.equal(observed.has('user'),false);
+});
+test('only the completing group being used is held; unrelated focus is not',()=>{
+ const {rows,data}=fixture(),box=(top,bottom)=>({getBoundingClientRect:()=>({top,bottom,height:bottom-top})});
+ const child=(name,node,top)=>({...box(top,top+100),name,contains:value=>!!value&&(value===node||value===name)});
+ const progress={dataset:{messageId:'progress'}},update={dataset:{messageId:'update'}},prompt={dataset:{messageId:'user'}};
+ const children=[child('prompt',prompt,0),child('progress',progress,600),child('between',null,700),child('update',update,800)];
+ const doc={activeElement:null,getSelection:()=>null};
+ const pane={...box(0,500),ownerDocument:doc,children,querySelectorAll:()=>[prompt,progress,update],scrollHeight:5000,clientHeight:500,scrollTop:0};
+ const held=(manual)=>[...heldInterim(pane,rows,data,new Set(['g']),manual)];
+ assert.deepEqual(held(false),[],'far from the end is not reading');
+ doc.activeElement='prompt';assert.deepEqual(held(false),[]);
+ for(const inside of ['progress','between','update']){doc.activeElement=inside;assert.deepEqual(held(false),['g'],inside)}
+ doc.activeElement=null;
+ doc.getSelection=()=>({isCollapsed:false,containsNode:element=>element.name==='update'});assert.deepEqual(held(false),['g']);
+ doc.getSelection=()=>({isCollapsed:true,containsNode:()=>true});assert.deepEqual(held(false),[]);
+ assert.deepEqual(held(true),[],'manual reading elsewhere does not hold an offscreen group');
+ pane.getBoundingClientRect=()=>({top:550,bottom:1050});assert.deepEqual(held(true),['g']);
+ pane.scrollTop=4500;assert.deepEqual(held(true),[],'the end of the transcript is not manual reading');
 });

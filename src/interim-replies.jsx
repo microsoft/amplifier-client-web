@@ -1,53 +1,65 @@
 import React,{useCallback,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {foldInterimRows,groupForMessage,interimResponse,interimOpen,retainInterimIds} from './interim-replies.js';
+import {foldInterimRows,groupForMessage,heldInterim,interimResponse,interimOpen,observeInterim,retainInterimIds} from './interim-replies.js';
 import {WorkTimeline} from './timeline';
 import {MessageEntry,StreamingMessage} from './message-actions';
 import {retainVoiceWorkIds} from './voice-work-rows.js';
 import {detailOpen} from './interface-detail';
 import {useShellContext} from './shell/runtime';
 import {InlineMedia} from './inline-media';
-import {ArtifactLinks} from './inline-artifacts';
-import {isNearBottom} from './chat-scroll.js';
+import {ArtifactLinks,hasArtifactLinks} from './inline-artifacts';
 
-function reading(pane){
- if(!pane)return false;
- const doc=pane.ownerDocument,selection=doc.getSelection();
- return !isNearBottom(pane)||
-  pane.contains(doc.activeElement)||!!(selection&&!selection.isCollapsed&&pane.contains(selection.anchorNode));
-}
-
-// Only the transition is deferred. Scrolling through already folded history
-// must not unfold everything. No reading state is sent to the runtime.
-export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,paneKey){
+// Only a live turn's fold can be deferred; history folds as it arrives. No
+// reading state is sent to the runtime.
+export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,paneKey,scroll){
  const saved=useRef(null),[revision,refresh]=useState(0);
- if(!saved.current||saved.current.sessionId!==sessionId)saved.current={sessionId,seen:new Set(),deferred:new Set(),rows:[]};
+ if(!saved.current||saved.current.sessionId!==sessionId)saved.current={sessionId,seen:new Set(),deferred:new Set(),
+  observed:new Set(),rows:[],source:null};
  const state=saved.current;
- const candidates=useMemo(()=>new Set(rows.flatMap(row=>{
+ const candidates=useMemo(()=>rows.flatMap(row=>{
   const response=row.kind==='message'&&interimResponse(row.message);
-  return response?[response.generationId]:[];
- })),[rows]);
+  return response?[{generationId:response.generationId,messageId:row.message.id}]:[];
+ }),[rows]);
+ const held=useCallback(ids=>heldInterim(pane.current,state.source.rows,state.source.data,ids,
+  scroll?.current?.getState().kind==='manual-reading'),[state,pane,scroll]);
+ const live=()=>candidates.filter(item=>!state.seen.has(item.generationId)&&state.observed.has(item.messageId))
+  .map(item=>item.generationId);
  useLayoutEffect(()=>{
-  let changed=false;
-  if(!enabled){if(state.seen.size||state.deferred.size){state.seen.clear();state.deferred.clear();changed=true}}
-  else for(const id of candidates)if(!state.seen.has(id)){
-   state.seen.add(id);if(reading(pane.current))state.deferred.add(id);changed=true;
+  state.source={rows,data};
+  if(!enabled){
+   if(state.seen.size||state.deferred.size){state.seen.clear();state.deferred.clear();refresh(value=>value+1)}
+   state.observed.clear();
+  }else{
+   const completed=new Set(live());
+   for(const item of candidates)state.seen.add(item.generationId);
+   if(completed.size){
+    // Classify a move made just before this commit, then decide while the
+    // completed turn's rows are still rendered.
+    scroll?.current?.classifyExternalMove();
+    for(const id of held(completed))state.deferred.add(id);
+    refresh(value=>value+1);
+   }
   }
-  if(changed)refresh(value=>value+1);
- },[candidates,enabled,state,pane]);
+  observeInterim(rows,state.observed);
+ },[rows,data,candidates,enabled,state,held,scroll]);
  useLayoutEffect(()=>{
   const element=pane.current;if(!element)return;
-  const release=()=>{if(state.deferred.size&&!reading(element)){state.deferred.clear();refresh(value=>value+1)}};
-  element.addEventListener('scroll',release);element.ownerDocument.addEventListener('selectionchange',release);
-  let frame;
-  const focusout=event=>{
-   if(element.contains(event.relatedTarget))return;
-   frame=requestAnimationFrame(release);
+  let frame=0;
+  const release=()=>{
+   frame=0;if(!state.deferred.size)return;
+   const still=held(state.deferred);
+   if(still.size<state.deferred.size){state.deferred=still;refresh(value=>value+1)}
   };
-  element.addEventListener('focusout',focusout);
-  return()=>{cancelAnimationFrame(frame);element.removeEventListener('scroll',release);element.ownerDocument.removeEventListener('selectionchange',release);element.removeEventListener('focusout',focusout)};
- },[state,pane,enabled,paneKey]);
- // Until the first layout effect has checked reading intent, retain live rows.
- const deferred=new Set([...state.deferred,...[...candidates].filter(id=>!state.seen.has(id))]);
+  // Next frame: focus has settled and the scroll controller has seen the move.
+  const check=()=>{if(state.deferred.size&&!frame)frame=requestAnimationFrame(release)};
+  element.addEventListener('scroll',check);element.addEventListener('focusout',check);
+  element.ownerDocument.addEventListener('selectionchange',check);
+  return()=>{cancelAnimationFrame(frame);element.removeEventListener('scroll',check);element.removeEventListener('focusout',check);element.ownerDocument.removeEventListener('selectionchange',check)};
+ },[state,pane,held,enabled,paneKey]);
+ // Folding removes rows. Restore the reading position in the same commit, before
+ // a clamped scroll offset can be mistaken for a move by the reader.
+ useLayoutEffect(()=>{if(revision)scroll?.current?.settleLayout()},[revision,scroll]);
+ // Until the layout effect has checked a live completion, retain its rows.
+ const deferred=new Set([...state.deferred,...(enabled?live():[])]);
  const folded=useMemo(()=>retainInterimIds(retainVoiceWorkIds(foldInterimRows(rows,data,enabled,{deferred}),state.rows),state.rows),[rows,data,enabled,state,revision]);
  useLayoutEffect(()=>{state.rows=folded},[state,folded]);
  const ensureVisible=useCallback(async id=>{
@@ -65,10 +77,16 @@ export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,
 export function ConversationWork({row,data,state,act,dispatch,session,working,renderMessage}){
  const shell=useShellContext(),detail=shell?.composition?.presentation?.interfaceDetail||shell?.composition?.presentation?.executionDetail||'standard';
  const expanded=new Set(state.view?.executionExpanded||[]),open=row.interim?interimOpen(expanded,row):row.voiceWork&&detailOpen(expanded,row.summaryId,detail);
- const outputs=message=><div data-interim-output={message.id}>
-  <InlineMedia sessionId={session.id} messageId={message.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>
-  <ArtifactLinks state={state} message={message} act={act} dispatch={dispatch}/>
- </div>;
+ // An empty wrapper would still take a transcript gap. Media exists only for a
+ // chat the host marks as having linked media (there is no per-message flag).
+ const outputs=message=>{
+  const media=session.linkedMediaAvailable===true;
+  if(!media&&!hasArtifactLinks(state,message.id))return null;
+  return <div data-interim-output={message.id}>
+   {media&&<InlineMedia sessionId={session.id} messageId={message.id} mediaRevision={session.mediaRevision||0} linkedMediaAvailable={session.linkedMediaAvailable} configurationBusy={!!session.configurationBusy} dispatch={dispatch}/>}
+   <ArtifactLinks state={state} message={message} act={act} dispatch={dispatch}/>
+  </div>;
+ };
  return <>
   <WorkTimeline row={row} items={row.items} data={data} state={state} act={act}
    renderMessage={message=>message.streaming?<StreamingMessage session={session} state={state} embedded/>:<>{renderMessage?renderMessage({id:message.id,message},{workEmbedded:!!row.voiceWork,omitMedia:true}):<MessageEntry message={message} session={session} state={state} act={act} dispatch={dispatch} working={working} workEmbedded={!!row.voiceWork} omitMedia/>}{outputs(message)}</>}/>

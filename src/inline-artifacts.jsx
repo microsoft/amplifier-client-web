@@ -197,12 +197,20 @@ export function DocumentOutput({item,state,dispatch,messageId,questionBinding,on
  </section>;
 }
 
+function messageArtifacts(state,messageId){
+ const rows=chatArtifacts(state).flatMap(row=>(row.publications||[{messageId:row.messageId,version:row.app?.revision||row.revision||1}]).filter(link=>link.messageId===messageId).map(link=>({row,version:link.version})));
+ return {rows,entries:imageGalleryEntries(state,messageId,rows.filter(item=>item.row.kind==='image'))};
+}
+export function hasArtifactLinks(state,messageId){
+ const {rows,entries}=messageArtifacts(state,messageId);
+ return rows.length>0||entries.length>0;
+}
+
 export function ArtifactLinks({state,message,act,dispatch}){
- const rows=chatArtifacts(state).flatMap(row=>(row.publications||[{messageId:row.messageId,version:row.app?.revision||row.revision||1}]).filter(link=>link.messageId===message.id).map(link=>({row,version:link.version})));
- const entries=imageGalleryEntries(state,message.id,rows.filter(item=>item.row.kind==='image'));
+ const {rows,entries}=messageArtifacts(state,message.id);
  if(!rows.length&&!entries.length)return null;
  const props={state,messageId:message.id,dispatch};
- return <div className="a-chat-artifacts" aria-label="Saved artifacts for this turn">
+ return <div className="a-chat-artifacts" data-artifact-message={message.id} aria-label="Saved artifacts for this turn">
   {entries.length>0&&<ImageGallery entries={entries} {...props}/>}
   {rows.filter(item=>item.row.kind!=='image').map(item=><DocumentOutput key={item.row.id+':'+item.version} item={item} {...props}/>)}
  </div>;

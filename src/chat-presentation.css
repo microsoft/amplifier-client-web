@@ -92,8 +92,18 @@
 #amp-one .a-markdown-composer .ProseMirror-selectednode{outline:2px solid var(--a-accent)}
 #amp-one .a-composer-image-reference{color:var(--a-muted);border:1px solid var(--a-line);border-radius:4px;padding:0 4px}
 
-#amp-one .a-user .a-markdown>:first-child{margin-top:0}
-#amp-one .a-user .a-markdown>:last-child{margin-bottom:0}
+/* Message prose has no outer margins; the body padding and transcript gap own
+   that space. A trailing list, quote or code block nests its own last margin. */
+#amp-one .a-message-body .a-markdown>:first-child{margin-top:0}
+#amp-one .a-message-body .a-markdown>:last-child,
+#amp-one .a-message-body .a-markdown :is(p,ul,ol,li,blockquote,pre):last-child:not(.a-markdown :not(:last-child) *){margin-bottom:0}
+/* Quick actions follow assistant prose as closely as they follow a user bubble. */
+#amp-one .a-assistant>.a-message-body{padding-bottom:0}
+
+/* A collapsed interim update keeps an owner for media still being looked up.
+   With nothing to show it takes no height and no transcript gap. */
+#amp-one .a-messages>[data-interim-output]:not(:has(.a-inline-media>*,.a-chat-artifacts)){height:0;margin-top:calc(-1 * var(--_a-message-gap,18px))}
+#amp-one .a-messages>.a-session-history:empty{display:none}
 
 /* Shared block-copy geometry serves message Markdown and Canvas readers. */
 #amp-one .a-block-copy{min-width:0;max-width:100%;margin:14px 0}
