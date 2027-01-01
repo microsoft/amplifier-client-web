@@ -379,6 +379,13 @@ export function MarkdownComposer({value,document:documentValue,onChange,onSend,o
   view.dom.addEventListener('keydown',userInteract);
   if(controlRef)controlRef.current={
    focus:()=>{if(!alive||!editable())return false;view.focus();return true;},
+   focusEnd:({newLine=false}={})=>{
+    if(!alive||!editable())return false;
+    let transaction=view.state.tr;
+    // Typing after an added quotation must not continue inside it.
+    if(newLine&&transaction.doc.lastChild?.type.name!=='paragraph')transaction=transaction.insert(transaction.doc.content.size,view.state.schema.nodes.paragraph.create());
+    view.dispatch(transaction.setSelection(Selection.atEnd(transaction.doc)).scrollIntoView());view.focus();return true;
+   },
    armPlainPaste:(active=true)=>{if(!alive)return false;plainPasteUntil.current=active?Date.now()+1000:0;return true;},
    paste:(clipboardData,options)=>{if(!alive)return false;return applyPaste(view,clipboardData,options);},
    flush:({commitComposition=false}={})=>{

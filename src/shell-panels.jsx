@@ -22,7 +22,7 @@ import {clientUrl} from './api';
 import {canvasReloadAriaKeyShortcut,canvasReloadTooltip,dispatchCanvasReload,isCanvasReloadBlocked} from './canvas-reload.js';
 import React,{useCallback,useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {WorkNavigationContext} from './work-navigation';
-import {Info,MoreHorizontal,FolderOpen,MessageSquarePlus,Plus,PanelLeft,PanelRight,Search,Activity,X,Check,FileText,ChevronRight,Globe,Maximize2,Minimize2,ArrowLeft,LoaderCircle,AlertCircle,RotateCw,Eye,Code,Copy,Download,ExternalLink,History} from 'lucide-react';
+import {Info,MoreHorizontal,FolderOpen,MessageSquarePlus,Plus,PanelLeft,PanelRight,Search,Activity,X,Check,FileText,ChevronRight,Globe,Maximize2,Minimize2,ArrowLeft,LoaderCircle,AlertCircle,RotateCw,Eye,Code,Copy,Download,ExternalLink,History,MessagesSquare} from 'lucide-react';
 import {PaneResizer,usePanelLayout,showingOverview} from './panel-layout';
 import {visibleWorkspaces} from './chat-navigation';
 import {AttentionBadge} from './attention';
@@ -135,7 +135,7 @@ function CanvasUsageView({session,act,reloadKey,onBack}){
 }
 
 export {A2UISurface} from './a2ui';
-export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSurface,captureFileFocus,permissionHistoryCurrent=()=>false}){
+export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSurface,sideChat=null,captureFileFocus,permissionHistoryCurrent=()=>false}){
  const settings=!!state.view?.settingsCanvas;
  const canvas=state.canvas||{},view=state.view||{},draft=view.canvasDraft||{},layout=usePanelLayout(state,act),panel=useRef(null),actRef=useRef(act);
  actRef.current=act;
@@ -197,12 +197,14 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  },[state.selectedSessionId,activeCanvasId,usageView]);
  const changeDraft=value=>patch(act,{canvasDraft:{...draft,...value},...((value.open||value.browser)?{canvasControlsExpanded:true}:{})});
  const overview=showingOverview(state);
+ // Side Chat is an injected live view; document and file controls do not apply.
+ const sideChatView=canvas.kind==='side-chat'&&!!sideChat&&!overview&&!settings&&!usageView;
  const workspacePath=(state.workspaces||[]).find(row=>row.id===state.selectedWorkspaceId)?.path||'';
  const activeFilePath=activeCanvasFilePath(state);
  const openTabs=artifacts.filter(row=>row.tabOpen);
  const activeTabIndex=openTabs.findIndex(row=>row.id===canvas.id);
  const activeTabIdentity=activeTabIndex>=0?canvasDocumentIdentities(openTabs,{workspacePath,activeId:canvas.id,activePath:activeFilePath})[activeTabIndex]:null;
- const activeFile=hasContent&&!overview&&!settings&&!usageView&&canvas.kind!=='context-inspector'?canvasFileIdentity(activeFilePath,workspacePath,activeTabIdentity?.qualifier||''):null;
+ const activeFile=hasContent&&!overview&&!settings&&!usageView&&!['context-inspector','side-chat'].includes(canvas.kind)?canvasFileIdentity(activeFilePath,workspacePath,activeTabIdentity?.qualifier||''):null;
  const visible=!suppressed&&!!state.selectedSessionId&&!!canvas.open,covered=visible&&controls&&detailsOverlay;
  const navigation=useCanvasNavigation(panel,visible);
  const {selectedSessionId,selectedWorkspaceId}=state;
@@ -347,7 +349,7 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
  },[visible,overview,state.selectedSessionId,draft.delivery,draft.permissionHistoryKey]);
  if(!mounted.current)return null;
 
- const activeDocument=!overview&&!settings&&!usageView&&hasContent;
+ const activeDocument=!overview&&!settings&&!usageView&&hasContent&&canvas.kind!=='side-chat';
  const canReload=usageView||(activeDocument&&RELOADABLE_KINDS.has(canvas.kind));
  const canToggleSource=activeDocument&&!canvas.app&&RICH_SOURCE_KINDS.has(canvas.kind);
  const sourceMode=!!(resourceView?.view?.source??canvas.view?.source);
@@ -501,9 +503,9 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
      <div ref={setActionsHost} className="a-canvas-primary-actions"/>
      {/* 3. Plus (+) dropdown: Open workspace file / Open website URL */}
      <div className="a-canvas-popover-anchor" ref={addWrap}>
-      <button type="button" className="a-icon" aria-label="Open file or website in Canvas" title="Open file or website in Canvas" aria-haspopup="menu" aria-expanded={addMenuOpen} onClick={()=>{setMoreMenuOpen(false);setAddMenuOpen(v=>!v)}}><Plus aria-hidden="true"/></button>
-      {addMenuOpen&&renderAddPopover(<div ref={addPanelRef} className="a-canvas-popover a-canvas-menu-popover" style={addStyle} role="menu" aria-label="Open in Canvas" onKeyDown={event=>handleCanvasMenuKeyDown(event,addPanelRef.current,closeAddMenu)}>
-       <div className="a-canvas-popover-group">Open in Canvas</div>
+      <button type="button" className="a-icon" aria-label="Add to Canvas" title="Add to Canvas" aria-haspopup="menu" aria-expanded={addMenuOpen} onClick={()=>{setMoreMenuOpen(false);setAddMenuOpen(v=>!v)}}><Plus aria-hidden="true"/></button>
+      {addMenuOpen&&renderAddPopover(<div ref={addPanelRef} className="a-canvas-popover a-canvas-menu-popover" style={addStyle} role="menu" aria-label="Add to Canvas" onKeyDown={event=>handleCanvasMenuKeyDown(event,addPanelRef.current,closeAddMenu)}>
+       <div className="a-canvas-popover-group">Add to Canvas</div>
        <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setAddMenuOpen(false);openInspectorForm('file',{open:true,browser:false},addWrap.current?.querySelector('button'))}}>
         <FolderOpen aria-hidden="true"/>
         <span className="a-canvas-popover-row-main"><strong>Open workspace file…</strong><small>Preview any file from this workspace</small></span>
@@ -512,6 +514,10 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
         <Globe aria-hidden="true"/>
         <span className="a-canvas-popover-row-main"><strong>Open website URL…</strong><small>Load a local dev preview or web page</small></span>
        </button>
+       {sideChat?.open&&<button type="button" className="a-canvas-popover-row" role="menuitem" aria-label="Ask on the side" onClick={()=>{setAddMenuOpen(false);sideChat.open(addWrap.current?.querySelector('button'))}}>
+        <MessagesSquare aria-hidden="true"/>
+        <span className="a-canvas-popover-row-main"><strong>Ask on the side</strong><small>Ask about this chat without interrupting it</small></span>
+       </button>}
       </div>)}
      </div>
      {/* 4. Reload */}
@@ -572,11 +578,12 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
         <ExternalLink aria-hidden="true"/>
         <span className="a-canvas-popover-row-main"><strong>Open external</strong><small>{canvas.url}</small></span>
        </a>}
-       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setMoreMenuOpen(false);controls?closeControls():openControls('close',moreWrap.current?.querySelector('button'))}}>
+       {sideChatView&&sideChat.menu?.(closeMoreMenu)}
+       {!sideChatView&&<><button type="button" className="a-canvas-popover-row" role="menuitem" onClick={()=>{setMoreMenuOpen(false);controls?closeControls():openControls('close',moreWrap.current?.querySelector('button'))}}>
         <Info aria-hidden="true"/>
         <span className="a-canvas-popover-row-main"><strong>Document details &amp; metadata</strong></span>
        </button>
-       <div className="a-canvas-popover-hr"/>
+       <div className="a-canvas-popover-hr"/></>}
        <div className="a-canvas-popover-group">Header tab mode</div>
        <div className="a-canvas-popover-seg" role="radiogroup" aria-label="Canvas navigation">
         {[['auto','Auto'],['tabs','Tabs'],['compact','Compact']].map(([val,lbl])=>(
@@ -599,7 +606,8 @@ export function AgentCanvas({state,act,dispatch=act,suppressed=false,settingsSur
    {activeDocument&&resourceView?.versions?.length>0&&!canvas.app&&!['settings','context-inspector','browser','mcp-app'].includes(canvas.kind)&&<CanvasDocumentRefresh key={state.selectedSessionId+':'+resourceView.resourceId+':'+(resourceView.selectedVersion??'latest')} view={resourceView} dispatch={dispatch}/>}
   <div className="a-canvas-body">
    {settings&&<div className="a-settings-canvas">{settingsSurface}</div>}
-   <div hidden={settings} className="a-canvas-session-body">
+   {sideChatView&&visible&&<div className="a-side-chat-canvas">{sideChat.surface}</div>}
+   <div hidden={settings||sideChatView} className="a-canvas-session-body">
    <McpAppVisibilityProvider visible={!suppressed&&!!canvas.open&&!overview&&!settings&&!usageView}><CanvasWorkspace state={state} dispatch={dispatch} hidden={overview||usageView}/></McpAppVisibilityProvider>
    {usageView&&<CanvasUsageView session={session} act={act} reloadKey={usageReloadKey} onBack={openOverview}/>}
    <div key={state.selectedSessionId??'draft'} ref={overviewRef} className="a-canvas-overview-page" role="region" aria-label="Chat overview" tabIndex={0} hidden={!overview} inert={!overview}>

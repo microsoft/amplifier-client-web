@@ -134,7 +134,7 @@ async function journey(name,width,scheme='light',hasTouch=false){
   const canvas=page.locator('#workspace-canvas'),toggle=page.getByRole('button',{name:'Open canvas',exact:true});
   await tabTo(page,toggle);await page.keyboard.press('Enter');
   // Open a workspace file via the unified Canvas header + menu.
-  const opener=canvas.getByRole('button',{name:'Open file or website in Canvas',exact:true});
+  const opener=canvas.getByRole('button',{name:'Add to Canvas',exact:true});
   await tabTo(page,opener);await page.keyboard.press('Enter');
   const openWorkspaceFileItem=page.getByRole('menuitem',{name:/Open workspace file/});
   await expect(openWorkspaceFileItem).toBeFocused();
