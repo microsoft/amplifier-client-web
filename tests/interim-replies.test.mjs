@@ -117,10 +117,11 @@ test('one generation split into two groups defers and holds each group alone',()
  assert.deepEqual(grouped(foldInterimRows(rows,data,true)),[['progress'],['update']]);
  assert.deepEqual(grouped(foldInterimRows(rows,data,true,{deferred:new Set(['progress'])})),[['update']]);
  assert.deepEqual(grouped(foldInterimRows(rows,data,true,{deferred:new Set(['update'])})),[['progress']]);
- const nodes=['progress','steer','update'].map(messageId=>({dataset:{messageId}}));
- const children=nodes.map(node=>({contains:value=>value===node}));
  const doc={activeElement:null,getSelection:()=>null};
- const pane={ownerDocument:doc,children,querySelectorAll:()=>nodes};
+ const pane={ownerDocument:doc,children:[],querySelectorAll:()=>nodes};
+ const nodes=['progress','steer','update'].map(messageId=>({dataset:{messageId}}));
+ const children=nodes.map(node=>{const child={parentElement:pane,contains:value=>value===node};node.parentElement=child;return child});
+ pane.children=children;
  const held=()=>[...heldInterim(pane,rows,data,new Set(['progress','update']))];
  for(const [index,expected] of [[0,['progress']],[1,[]],[2,['update']]]){doc.activeElement=nodes[index];assert.deepEqual(held(),expected)}
 });
@@ -143,11 +144,11 @@ test('only updates shown before completion are observed; completed history never
 });
 test('only the completing group being used is held; unrelated focus is not',()=>{
  const {rows,data}=fixture(),box=(top,bottom)=>({getBoundingClientRect:()=>({top,bottom,height:bottom-top})});
- const child=(name,node,top)=>({...box(top,top+100),name,contains:value=>!!value&&(value===node||value===name)});
- const progress={dataset:{messageId:'progress'}},update={dataset:{messageId:'update'}},prompt={dataset:{messageId:'user'}};
- const children=[child('prompt',prompt,0),child('progress',progress,600),child('between',null,700),child('update',update,800)];
  const doc={activeElement:null,getSelection:()=>null};
- const pane={...box(0,500),ownerDocument:doc,children,querySelectorAll:()=>[prompt,progress,update],scrollHeight:5000,clientHeight:500,scrollTop:0};
+ const progress={dataset:{messageId:'progress'}},update={dataset:{messageId:'update'}},prompt={dataset:{messageId:'user'}};
+ const pane={...box(0,500),ownerDocument:doc,children:[],querySelectorAll:()=>[prompt,progress,update],scrollHeight:5000,clientHeight:500,scrollTop:0};
+ const child=(name,node,top)=>{const element={...box(top,top+100),name,parentElement:pane,contains:value=>!!value&&(value===node||value===name)};if(node)node.parentElement=element;return element};
+ pane.children=[child('prompt',prompt,0),child('progress',progress,600),child('between',null,700),child('update',update,800)];
  const held=(manual)=>[...heldInterim(pane,rows,data,new Set(['progress','update']),manual)];
  assert.deepEqual(held(false),[],'far from the end is not reading');
  doc.activeElement='prompt';assert.deepEqual(held(false),[]);
@@ -158,4 +159,43 @@ test('only the completing group being used is held; unrelated focus is not',()=>
  assert.deepEqual(held(true),[],'manual reading elsewhere does not hold an offscreen group');
  pane.getBoundingClientRect=()=>({top:550,bottom:1050});assert.deepEqual(held(true),['progress','update']);
  pane.scrollTop=4500;assert.deepEqual(held(true),[],'the end of the transcript is not manual reading');
+});
+test('heldInterim resolves direct and nested nodes via parentElement walk without quadratic contains() scan',()=>{
+ const {rows,data}=fixture(),box=(top,bottom)=>({getBoundingClientRect:()=>({top,bottom,height:bottom-top})});
+ const doc={activeElement:null,getSelection:()=>null};
+ let unrelatedContains=0;
+ const pane={...box(0,500),ownerDocument:doc,children:[],querySelectorAll:()=>nodes,scrollHeight:80000,clientHeight:500,scrollTop:0};
+ // 500 unrelated earlier transcript rows whose contains() must never be scanned.
+ const earlier=Array.from({length:500},(_,index)=>{
+  const row={...box(index*100,index*100+80),dataset:{messageId:`old-${index}`},parentElement:pane,
+   contains:()=>{unrelatedContains++;return false}};
+  return row;
+ });
+ // Direct .a-messages child (node === child, parentElement === pane).
+ const directProgress={...box(50100,50200),dataset:{messageId:'progress'},parentElement:pane,
+  contains:value=>{assert.notEqual(value,directProgress);return value==='progress-focus'}};
+ const between={...box(50200,50300),parentElement:pane,contains:value=>value==='between-focus'};
+ // Deeply nested artifact node (node -> inner -> outer -> child -> pane).
+ const artifactChild={...box(50300,50400),parentElement:pane,
+  contains:value=>{assert.notEqual(value,artifactNode);return value==='artifact-focus'}};
+ const outer={parentElement:artifactChild},inner={parentElement:outer};
+ const artifactNode={dataset:{artifactMessage:'update'},parentElement:inner};
+ // Detached node whose parentElement chain never reaches pane.
+ const detached={dataset:{messageId:'update'},parentElement:{parentElement:null}};
+ const nodes=[...earlier,directProgress,artifactNode,detached];
+ pane.children=[...earlier,directProgress,between,artifactChild];
+ const held=(manual)=>[...heldInterim(pane,rows,data,new Set(['progress','update']),manual)];
+ // Focus inside direct child, between row, and nested artifact row all hold the group.
+ for(const focus of ['progress-focus','between-focus','artifact-focus']){
+  doc.activeElement=focus;
+  assert.deepEqual(held(false),['progress','update'],focus);
+ }
+ // Manual reading with only the deeply nested artifact child in view holds the group.
+ doc.activeElement=null;
+ pane.getBoundingClientRect=()=>({top:50310,bottom:50810});
+ assert.deepEqual(held(true),['progress','update']);
+ // Detached node alone never holds.
+ pane.children=[...earlier];
+ assert.deepEqual(held(true),[]);
+ assert.equal(unrelatedContains,0,'unrelated transcript children are never scanned with contains()');
 });

@@ -64,7 +64,13 @@ export function heldInterim(pane,rows,data,ids,manual=false){
  const doc=pane.ownerDocument,selection=doc.getSelection(),selected=selection&&!selection.isCollapsed?selection:null;
  const view=manual&&!isNearBottom(pane)?pane.getBoundingClientRect():null;
  const inView=element=>{const box=element.getBoundingClientRect();return box.height>0&&box.bottom>view.top&&box.top<view.bottom};
- const children=Array.from(pane.children),nodes=Array.from(pane.querySelectorAll('[data-message-id],[data-group-id],[data-artifact-message]'));
+ const children=Array.from(pane.children),childIndex=new Map(children.map((child,index)=>[child,index]));
+ const childIndexOf=node=>{
+  let current=node;
+  while(current&&current.parentElement!==pane)current=current.parentElement;
+  return current?(childIndex.get(current)??-1):-1;
+ };
+ const nodes=Array.from(pane.querySelectorAll('[data-message-id],[data-group-id],[data-artifact-message]'));
  for(const group of foldInterimRows(rows,data,true)){
   if(!group.interim)continue;
   const messages=new Set(group.items.map(item=>item.message?.id).filter(Boolean)),turns=new Set(group.items.map(item=>item.turnId).filter(Boolean));
@@ -72,7 +78,7 @@ export function heldInterim(pane,rows,data,ids,manual=false){
   if(!wanted.length)continue;
   // An update's saved artifacts render as their own row after its message.
   const at=nodes.filter(node=>messages.has(node.dataset.messageId)||turns.has(node.dataset.groupId)||messages.has(node.dataset.artifactMessage))
-   .map(node=>children.findIndex(child=>child.contains(node))).filter(index=>index>=0);
+   .map(childIndexOf).filter(index=>index>=0);
   if(!at.length)continue;
   // A group is contiguous, so everything between its ends belongs to it.
   const rendered=children.slice(Math.min(...at),Math.max(...at)+1);
