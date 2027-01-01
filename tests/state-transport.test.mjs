@@ -59,3 +59,33 @@ test('missing, inconsistent or evicted references use the existing fresh-baselin
  assert.throws(()=>reconnected.advance(select(2,withoutMessages(a),reference(a,1))),/fresh message page/);
  assert.deepEqual(reconnected.baseline(frame(3,a)),frame(3,a));
 });
+
+test('stream deltas propagate per-message hasLinkedMedia attach, unlink, and warm-page reuse',()=>{
+ const reader=createStreamStateReader();
+ const a={id:'a',linkedMediaAvailable:false,messageWindow:{revision:'w-1',windowKey:'latest-20'},
+  messages:[{id:'m-1',role:'assistant',text:'Update'},{id:'m-2',role:'assistant',text:'Text only'}]};
+ const b=chat('b','other');
+ reader.baseline(frame(1,a));
+ // Host attaches linked media to m-1 (microsoft/amplifier-unified#3453).
+ const attached=reader.advance({baseRevision:1,revision:2,changes:[
+  {path:['revision'],value:2},
+  {path:['sessions',0,'linkedMediaAvailable'],value:true},
+  {path:['sessions',0,'messages',0,'hasLinkedMedia'],value:true},
+ ]});
+ assert.equal(attached.sessions[0].linkedMediaAvailable,true);
+ assert.equal(attached.sessions[0].messages[0].hasLinkedMedia,true);
+ assert.equal(Object.hasOwn(attached.sessions[0].messages[1],'hasLinkedMedia'),false);
+ // Warm switch away and back preserves the annotated page by reference.
+ reader.advance(select(2,b));
+ const returned=reader.advance(select(3,withoutMessages(attached.sessions[0]),reference(attached.sessions[0],2)));
+ assert.equal(returned.sessions[0].messages[0].hasLinkedMedia,true);
+ assert.equal(Object.hasOwn(returned.sessions[0].messages[1],'hasLinkedMedia'),false);
+ // Host unlinks m-1 media: delta removes hasLinkedMedia cleanly.
+ const unlinked=reader.advance({baseRevision:4,revision:5,changes:[
+  {path:['revision'],value:5},
+  {path:['sessions',0,'linkedMediaAvailable'],value:false},
+  {path:['sessions',0,'messages',0,'hasLinkedMedia'],remove:true},
+ ]});
+ assert.equal(unlinked.sessions[0].linkedMediaAvailable,false);
+ assert.equal(Object.hasOwn(unlinked.sessions[0].messages[0],'hasLinkedMedia'),false);
+});

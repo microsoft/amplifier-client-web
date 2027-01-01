@@ -100,8 +100,10 @@
 /* Quick actions follow assistant prose as closely as they follow a user bubble. */
 #amp-one .a-assistant>.a-message-body{padding-bottom:0}
 
-/* A collapsed interim update keeps an owner for media still being looked up.
-   With nothing to show it takes no height and no transcript gap. */
+/* Text-only collapsed updates mount no [data-interim-output] wrapper. Keep this
+   collapse rule strictly for a flagged media owner while /api/outputs/media is
+   pending, deferred during configurationBusy, or returns empty (stale flag /
+   unlinked media), so IntersectionObserver stays active without adding a gap. */
 #amp-one .a-messages>[data-interim-output]:not(:has(.a-inline-media>*,.a-chat-artifacts)){height:0;margin-top:calc(-1 * var(--_a-message-gap,18px))}
 #amp-one .a-messages>.a-session-history:empty{display:none}
 
