@@ -249,6 +249,7 @@ function App(){
   return isComposerEligible(editor,{visible:composerFocusContext.current.visible})?editor:null;
  },[]);
  const [referenceFocus,setReferenceFocus]=useState(null);
+ const pendingReferenceFocus=useRef(null);
  useEffect(()=>{
   // If native Tab wraps off the end/start of the document to document.body,
   // let the next Tab continue into the opposite end instead of trapping in the composer.
@@ -536,6 +537,8 @@ function App(){
   // the transition; rejection must not destroy the control that shows it.
   const navigationToken=openingDraft?conversationNavigation.current.beginDraft():selectedId&&!meta.workspaceLink&&!chatReference&&!handoffNavigation&&!canvasDirtyBarrier.current?conversationNavigation.current.begin(pendingView.current.apply(latest.current),selectedId,meta.navigationSession):null;
   const referenceInteraction=chatReference?focusInteraction.current:null;
+  const referenceToken=chatReference?{}:null;
+  if(referenceToken)pendingReferenceFocus.current=referenceToken;
   const desktopFocus=()=>automaticReturnMode(window)==='desktop-send'&&!focusInteraction.current.touch;
   const draftFocus=openingDraft
    ?(meta.draftFocus?.interaction===focusInteraction.current
@@ -702,7 +705,7 @@ function App(){
    if(!handledActionResults.current.has(result)){handledActionResults.current.add(result);handleEffects(result.effects)}
    layoutStarts.current.manual(layoutIntent,serverState.current,result.accepted===true);
    return result;
-  }).catch(error=>{conversationNavigation.current.settleFocus(focusToken,false);if(stop&&!stopPostStarted)capabilityStopFence.current.settleStop(stop,'not-applied');if(navigationToken){conversationNavigation.current.settle(navigationToken);if(serverState.current){latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));setState(pendingView.current.apply(latest.current))}}if(error.state&&validDeliveryState(error.state))acceptState(error.state);if(pending){pendingView.current.settle(pending);if(latest.current)setState(pendingView.current.apply(latest.current))}if(chatReference&&meta.chatReferenceIntent!==archiveRevision.current)error.navigationSuperseded=true;throw error}).finally(()=>{settleTracking();settleFeedback()});
+  }).catch(error=>{conversationNavigation.current.settleFocus(focusToken,false);if(stop&&!stopPostStarted)capabilityStopFence.current.settleStop(stop,'not-applied');if(navigationToken){conversationNavigation.current.settle(navigationToken);if(serverState.current){latest.current=providerEditorRevisions.current.project(conversationNavigation.current.apply(serverState.current));setState(pendingView.current.apply(latest.current))}}if(error.state&&validDeliveryState(error.state))acceptState(error.state);if(pending){pendingView.current.settle(pending);if(latest.current)setState(pendingView.current.apply(latest.current))}if(chatReference&&meta.chatReferenceIntent!==archiveRevision.current)error.navigationSuperseded=true;throw error}).finally(()=>{if(referenceToken&&pendingReferenceFocus.current===referenceToken)pendingReferenceFocus.current=null;settleTracking();settleFeedback()});
   queue.current=promise.catch(()=>{});
   if(permissionHistory)canvasVisibilityQueue.current=queue.current;
   if(action==='canvas.views.dirty'){
@@ -757,36 +760,68 @@ function App(){
   return appearance;
  },[]);
  const readAppearancePreferences=useCallback(async()=>observeAppearanceSnapshot(await readAppearanceSnapshot()),[observeAppearanceSnapshot,readAppearanceSnapshot]);
- const updateAppearancePatch=useCallback(async(patch,options={})=>{
-  let current=await readAppearancePreferences();
-  const scope=options.scope||current.activeScope||'shared';
-  if(!['shared','client'].includes(scope))throw Error('Choose Global or This browser for this appearance.');
-  if(scope==='client'){
-   await appearancePreferenceClient.current.waitUntilReady();
-   current=await readAppearancePreferences();
-   if(current.local?.values===null)throw Error('Choose This browser before editing its appearance profile.');
-  }
-  const namespace=options.namespace??current.namespace,generation=options.generation??current.generation;
-  if(namespace!==current.namespace||generation!==current.generation)throw Error('The appearance document changed. Read the selected profile again.');
-  const revision=scope==='shared'?current.shared?.revision:current.local?.revision;
-  if(!Number.isSafeInteger(revision))throw Error('Appearance preferences changed. Read them again before editing.');
-  const expectedRevision=options.retry?revision:Number.isSafeInteger(options.expectedRevision)?options.expectedRevision:revision;
-  const args={scope,generation,expectedRevision,patch};
-  if(scope==='client'){
-   const expectedStorageVersion=options.retry?current.local.storageVersion:options.expectedStorageVersion??current.local.storageVersion;
-   if(typeof expectedStorageVersion!=='string')throw Error('Browser appearance storage is not ready. Read the selected profile again.');
-   args.expectedStorageVersion=expectedStorageVersion;
-  }
-  const receipt=await dispatch('appearance.preferences.update',args);
-  if(receipt?.accepted!==true||!receipt.result)throw Error(receipt?.error||'Could not save appearance preferences.');
-  const result=receipt.result;
-  if(scope==='client'&&result.status==='awaiting-storage'){
-   const latest=await readAppearancePreferences();
-   await observeAppearanceSnapshot(latest);
-   const stored=await appearancePreferenceClient.current.waitForCommand(result.commandId);
-   return {...stored,namespace,generation,revision:expectedRevision+1};
-  }
-  return {...result,namespace,generation};
+ const updateAppearancePatch=useCallback((patch,options={})=>{
+  const writeState=appearancePreferenceClient.current._writeState||(appearancePreferenceClient.current._writeState={queue:Promise.resolve(),revisions:new Map()});
+  const run=async()=>{
+   let current=await readAppearancePreferences();
+   const scope=options.scope||current.activeScope||'shared';
+   if(!['shared','client'].includes(scope))throw Error('Choose Global or This browser for this appearance.');
+   if(scope==='client'){
+    await appearancePreferenceClient.current.waitUntilReady();
+    current=await readAppearancePreferences();
+    if(current.local?.values===null)throw Error('Choose This browser before editing its appearance profile.');
+   }
+   const namespace=options.namespace??current.namespace,generation=options.generation??current.generation;
+   if(namespace!==current.namespace||generation!==current.generation)throw Error('The appearance document changed. Read the selected profile again.');
+   const revision=scope==='shared'?current.shared?.revision:current.local?.revision;
+   if(!Number.isSafeInteger(revision))throw Error('Appearance preferences changed. Read them again before editing.');
+   let expectedRevision=options.retry?revision:Number.isSafeInteger(options.expectedRevision)?options.expectedRevision:revision;
+   let expectedStorageVersion=scope==='client'?(options.retry?current.local.storageVersion:options.expectedStorageVersion??current.local.storageVersion):undefined;
+   // Advance only through transitions committed by this browser's own queued
+   // writes; external edits remain unmapped and still fail optimistic CAS.
+   if(!options.retry&&Number.isSafeInteger(options.expectedRevision)){
+    for(let step=0;step<32&&expectedRevision<revision;step++){
+     const transition=writeState.revisions.get(JSON.stringify([namespace,generation,scope,expectedRevision]));
+     if(!transition)break;
+     if(scope==='client'&&transition.fromStorageVersion!==expectedStorageVersion)break;
+     expectedRevision=transition.revision;
+     if(scope==='client')expectedStorageVersion=transition.storageVersion;
+    }
+   }
+   const args={scope,generation,expectedRevision,patch};
+   if(scope==='client'){
+    if(typeof expectedStorageVersion!=='string')throw Error('Browser appearance storage is not ready. Read the selected profile again.');
+    args.expectedStorageVersion=expectedStorageVersion;
+   }
+   const receipt=await dispatch('appearance.preferences.update',args);
+   if(receipt?.accepted!==true||!receipt.result)throw Error(receipt?.error||'Could not save appearance preferences.');
+   const result=receipt.result;
+   const rememberOwnTransition=(nextRevision,nextStorageVersion)=>{
+    if(!Number.isSafeInteger(nextRevision)||nextRevision<=expectedRevision)return;
+    if(scope==='client'&&typeof nextStorageVersion!=='string')return;
+    const key=JSON.stringify([namespace,generation,scope,expectedRevision]);
+    writeState.revisions.set(key,{revision:nextRevision,fromStorageVersion:args.expectedStorageVersion,storageVersion:nextStorageVersion});
+    while(writeState.revisions.size>32){
+     const oldest=writeState.revisions.keys().next().value;
+     writeState.revisions.delete(oldest);
+    }
+   };
+   if(scope==='client'&&result.status==='awaiting-storage'){
+    const latest=await readAppearancePreferences();
+    await observeAppearanceSnapshot(latest);
+    const stored=await appearancePreferenceClient.current.waitForCommand(result.commandId);
+    const nextRevision=expectedRevision+1;
+    const nextStorageVersion=stored?.storageVersion??appearancePreferenceClient.current.getSnapshot().acknowledged?.storageVersion;
+    rememberOwnTransition(nextRevision,nextStorageVersion);
+    return {...stored,namespace,generation,revision:nextRevision};
+   }
+   const nextRevision=result.revision??(scope==='shared'?result.shared?.revision:result.local?.revision)??expectedRevision+1;
+   rememberOwnTransition(nextRevision,result.storageVersion??result.local?.storageVersion);
+   return {...result,namespace,generation};
+  };
+  const next=writeState.queue.then(run,run);
+  writeState.queue=next.then(()=>{},()=>{});
+  return next;
  },[dispatch,observeAppearanceSnapshot,readAppearancePreferences]);
  const updateAppearancePreference=useCallback((field,value,options={})=>
   updateAppearancePatch({[field]:value},options),[updateAppearancePatch]);
@@ -1687,7 +1722,7 @@ function App(){
   canvasOverlay:messagesPane.current?.closest('.a-layout')?.dataset.canvasOverlay==='true',
   peerPreview:!!peerPreview.active,stepInspector:!!stepInspector.active,
  });
- const composerDefaultBlocked=!!(historyPending||executionUnavailable||referencingDraft||dictating||callActive||voiceStarting||detail.focused);
+ const composerDefaultBlocked=!!(historyPending||executionUnavailable||referencingDraft||dictating||callActive||voiceStarting||detail.focused||referenceFocus||pendingReferenceFocus.current);
  composerFocusContext.current={
   visible:composerVisible,
   pasteDisabled:historyPending,
@@ -1732,7 +1767,7 @@ function App(){
  });
  useLayoutEffect(()=>{
   // Closing a narrow preview or step reveals the composer; its opener keeps priority.
-  if(!composerVisible||composerDefaultBlocked||peerFocusPending(document))return;
+  if(!composerVisible||composerDefaultBlocked||referenceFocus||pendingReferenceFocus.current||peerFocusPending(document))return;
   if(shouldDefaultFocusComposer({editor:composerRef.current,visible:composerVisible,tabWrapping:tabWrappingRef.current}))
    focusComposerEditor();
  },[composerVisible,composerDefaultBlocked,state?.selectedSessionId,browsing,focusComposerEditor]);

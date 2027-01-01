@@ -1393,3 +1393,37 @@ for(const scope of ['shared','client'])test(`a failed accent overlay cannot surv
  const reset={accent:{...entry,value:null,status:'stored',confirmation:{namespace,generation}}};
  assert.deepEqual(reconcileAppearancePreferenceValues(reset,appearance),{},'An absent authoritative accent confirms a null reset even without a revision.');
 });
+
+test('main serializes rapid same-profile edits through own committed revisions while rejecting external edits',async()=>{
+ const h=makeHarness();await connect(h);
+ const calls=[];
+ let shared={...copy(h.server.shared)},releaseFirst;
+ const startRev=shared.revision;
+ const firstHeld=new Promise(resolve=>{releaseFirst=resolve});
+ const dispatch=async(action,args)=>{
+  calls.push({action,args:copy(args)});
+  if(action==='appearance.preferences.read'){
+   const receipt=await h.dispatch(action,args);
+   return {...receipt,result:{...receipt.result,shared:copy(shared)}};
+  }
+  if(action==='appearance.preferences.update'){
+   if(calls.filter(row=>row.action==='appearance.preferences.update').length===1)await firstHeld;
+   if(args.expectedRevision!==shared.revision)return {accepted:false,error:'Appearance preferences changed elsewhere.'};
+   shared={...shared,revision:shared.revision+1,values:{...shared.values,...args.patch}};
+   return {accepted:true,result:{status:'stored',revision:shared.revision,shared:copy(shared)}};
+  }
+  return h.dispatch(action,args);
+ };
+ const prefs=mainPreferences(h,dispatch);
+ const base={scope:'shared',namespace,generation,expectedRevision:startRev};
+ const first=prefs.updateAppearancePreference('conversationStatus',true,base);
+ const second=prefs.updateAppearancePreference('executionMetrics',['calls'],base);
+ releaseFirst();
+ const [r1,r2]=await Promise.all([first,second]);
+ assert.equal(r1.revision,startRev+1);
+ assert.equal(r2.revision,startRev+2);
+ assert.deepEqual(calls.filter(row=>row.action==='appearance.preferences.update').map(row=>row.args.expectedRevision),[startRev,startRev+1]);
+ // An external edit (not produced by this browser's own write queue) must still fail CAS.
+ shared={...shared,revision:startRev+3,values:{...shared.values,density:'compact'}};
+ await assert.rejects(()=>prefs.updateAppearancePreference('decorations',false,{...base,expectedRevision:startRev+2}),/changed elsewhere/);
+});
