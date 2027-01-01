@@ -55,11 +55,10 @@ export function sideMessages(read,row){
  const rows=new Map();
  for(const message of read?.messages||[])if(message?.id)rows.set(message.id,message);
  for(const message of row?.messages||[])if(message?.id){
-  // A live message's completion follows the live row, not a read taken while
-  // answering. A partial answer stays partial.
-  const {complete,...saved}=rows.get(message.id)||{};
-  rows.set(message.id,{...saved,...(complete===false&&!read?.answering?{complete}:{}),...message,
-   ...(saved.partial===true?{partial:true}:{})});
+  // The read's incomplete or partial answer stays so, even while a later turn is
+  // answering. Only a live row stating completion, or a newer read, ends that.
+  const saved=rows.get(message.id);
+  rows.set(message.id,{...saved,...message,...(saved?.partial===true?{partial:true}:{})});
  }
  return [...rows.values()].filter(visibleMessage);
 }

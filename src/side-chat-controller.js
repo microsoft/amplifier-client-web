@@ -8,6 +8,12 @@ import {addPassage,definiteRefusal,errorText,normalizeRead,sideInputId,wireQuote
 const emptyDraft=Object.freeze({text:'',quote:null});
 const empty=Object.freeze({read:null,readError:'',transfer:null,sent:null,notice:null,draft:emptyDraft,confirm:null,adding:null,stopping:false,asked:false});
 const sameQuote=(a,b)=>JSON.stringify(wireQuote(a)??null)===JSON.stringify(wireQuote(b)??null);
+// The host refused this add itself. Nothing sent, a 5xx, a lost reply or a failed
+// request around it (draft save, state read) is not a refusal of the add.
+// `request` names only all-lowercase actions, so the add itself is usually unnamed.
+const hostRefusedAdd=error=>!error.beforePost&&!(error.status>=500)&&definiteRefusal(error)
+ &&(!error.requestPath||error.requestPath==='/api/actions')
+ &&(!error.requestAction||error.requestAction==='sideChat.addToDraft');
 
 export function createSideChatController({storage=viewStorage,clientId,uuid=()=>crypto.randomUUID()}={}){
  let scope='',generation=0,port=null,announcement={id:0,text:''},focusRequest=null,focusCount=0,opener=null;
@@ -221,8 +227,7 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
  }
  const cancelDelete=sessionId=>{if(get(sessionId).confirm?.status!=='deleting')set(sessionId,{confirm:null})};
 
- // A refusal shown beside the answer it concerns. A local one (nothing was sent)
- // has no request to repeat.
+ // A failure shown beside the answer it concerns. Without `retry`, no Try again.
  function fail(sessionId,messageId,text,retry){set(sessionId,{notice:{kind:'add-failed',text,messageId,...(retry?{retry}:{})}});announce(text)}
 
  async function addToDraft({sessionId,messageId,selection}){
@@ -233,8 +238,8 @@ export function createSideChatController({storage=viewStorage,clientId,uuid=()=>
    if(receipt?.accepted!==true)throw Object.assign(Error(receipt?.error||'Adding to the main draft was not confirmed.'),{code:receipt?.code});
    return {ok:true};
   }catch(error){
-   // Only a request already made to the host can be tried again, exactly as made.
-   const text=errorText(error);fail(sessionId,messageId,text,{messageId,selection});
+   // Only a request the host refused can be tried again, exactly as made.
+   const text=errorText(error);fail(sessionId,messageId,text,hostRefusedAdd(error)?{messageId,selection}:undefined);
    return {ok:false,error:text};
   }finally{set(sessionId,{adding:null})}
  }

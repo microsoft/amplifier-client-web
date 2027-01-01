@@ -257,7 +257,22 @@ test('a partial or incomplete row is never addable, with or without a live row',
  assert.equal(merged(saved({partial:true},true)),false);
  assert.equal(merged(saved({partial:true}),{messages:[{...live.messages[0],partial:false}]}),false);
  assert.equal(merged(saved({complete:false})),false,'Incomplete in a settled read');
- assert.equal(merged(saved({complete:false},true)),true,'A read taken while answering is superseded by the live row');
+ assert.equal(merged(saved({complete:false},true)),false,'A bare live row is not completion evidence');
+ assert.equal(merged(saved({complete:false},true),{messages:[{...live.messages[0],complete:true}]}),true,'The live row states completion');
+ assert.equal(merged(saved({complete:true})),true,'A newer read states completion');
+});
+
+test('an earlier incomplete answer stays ineligible while a later question is answering with a live row',async()=>{
+ const rows=[wire.question('q1','c1','First?'),wire.answer('a1','Cut off'),wire.question('q2','c2','Second?')];
+ const page=wire.readResult({status:'working',answering:true,messages:rows});
+ page.messages[1].complete=false;
+ const f=fixture({read:()=>wire.receipt(page)});
+ const root=await render(panel(f,stateWith(sideRow({status:'working',messages:rows}))));
+ try{
+  assert.match(textOf(root.toJSON()),/Cut off/);
+  assert.equal(labelled(root,'Stop side answer').length,1,'The later question is answering');
+  assert.equal(buttons(root,'Add to main draft').length,0);
+ }finally{await act(async()=>root.unmount())}
 });
 
 test('the panel offers no Add to main draft for a partial read row',async()=>{
@@ -320,6 +335,36 @@ test('Try again repeats exactly the request the host refused, even after the pan
   await act(async()=>buttons(root,'Try again')[0].props.onClick());
   assert.deepEqual(added,[{sessionId:'main',messageId:'a1',selection}]);
  }finally{await act(async()=>root.unmount())}
+});
+
+test('Try again follows only a host refusal of the add, never an unconfirmed or unsent one',async()=>{
+ // Errors come from the real request(), so they carry exactly what the app sees.
+ const {request}=await load('/src/api.js'),fetch=globalThis.fetch;
+ const reply=(status,body)=>async()=>new Response(typeof body==='string'?body:JSON.stringify(body),{status});
+ const post=(answer,action='sideChat.addToDraft')=>()=>{globalThis.fetch=answer;return request('/api/actions',{method:'POST',body:{action,args:{}}})};
+ const refused={accepted:false,code:wire.HOST_ERRORS.draft.code,error:wire.HOST_ERRORS.draft.error};
+ let add;
+ const f=fixture({read:read({messages:[wire.question('q1','c1','Why?'),wire.answer('a1','A whole answer.')]}),
+  handlers:{'sideChat.addToDraft':()=>add()}});
+ const root=await render(panel(f,stateWith(null),{onAddToDraft:args=>f.controller.addToDraft(args)}));
+ const attempt=async run=>{
+  add=run;let result;
+  await act(async()=>{result=await f.controller.addToDraft({sessionId:'main',messageId:'a1'})});
+  assert.equal(result.ok,false);assert.ok(textOf(root.toJSON()).includes(result.error),result.error);
+  return buttons(root,'Try again').length;
+ };
+ try{
+  for(const [label,run] of [
+   ['transport',post(async()=>{throw TypeError('fetch failed')})],
+   ['5xx refusal',post(reply(500,{accepted:false,error:'Server error.'}))],
+   ['gateway page',post(reply(502,'<html>Bad gateway</html>'))],
+   ['local, before any request',()=>{throw Error('A reference is already being added.')}],
+   ['local, marked before POST',()=>{throw Object.assign(Error('Nothing was sent.'),{accepted:false,beforePost:true})}],
+   ['refused draft save, add never posted',post(reply(409,refused),'view.update')],
+   ['state read after the add',()=>{globalThis.fetch=reply(403,{error:'State refused.'});return request('/api/state')}],
+  ])assert.equal(await attempt(run),0,label);
+  assert.equal(await attempt(post(reply(409,refused))),1,'draft_changed');
+ }finally{globalThis.fetch=fetch;await act(async()=>root.unmount())}
 });
 
 test('add to main draft sends identity and optional selection, and reports conflicts without text',async()=>{
