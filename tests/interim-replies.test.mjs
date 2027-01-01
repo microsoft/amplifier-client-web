@@ -105,9 +105,24 @@ test('message-only turns and final off-page use host annotation, not loaded suff
  assert.equal(groupForMessage(folded,'progress'),folded[0]);
  assert.equal(groupForMessage(folded,'final'),undefined);
 });
-test('deferred generations remain unchanged while other completed history can fold',()=>{
+test('deferred updates remain unchanged while other completed history can fold',()=>{
  const {rows,data}=fixture();
- assert.deepEqual(foldInterimRows(rows,data,true,{deferred:new Set(['g'])}),rows);
+ assert.deepEqual(foldInterimRows(rows,data,true,{deferred:new Set(['progress','update'])}),rows);
+});
+test('one generation split into two groups defers and holds each group alone',()=>{
+ const {rows,data}=fixture();
+ rows.splice(rows.findIndex(row=>row.message?.id==='update'),0,
+  {kind:'message',id:'steer',message:{id:'steer',role:'user',inputOrigin:'peer'}});
+ const grouped=folded=>folded.filter(row=>row.interim).map(row=>row.items.flatMap(item=>item.message?[item.message.id]:[]));
+ assert.deepEqual(grouped(foldInterimRows(rows,data,true)),[['progress'],['update']]);
+ assert.deepEqual(grouped(foldInterimRows(rows,data,true,{deferred:new Set(['progress'])})),[['update']]);
+ assert.deepEqual(grouped(foldInterimRows(rows,data,true,{deferred:new Set(['update'])})),[['progress']]);
+ const nodes=['progress','steer','update'].map(messageId=>({dataset:{messageId}}));
+ const children=nodes.map(node=>({contains:value=>value===node}));
+ const doc={activeElement:null,getSelection:()=>null};
+ const pane={ownerDocument:doc,children,querySelectorAll:()=>nodes};
+ const held=()=>[...heldInterim(pane,rows,data,new Set(['progress','update']))];
+ for(const [index,expected] of [[0,['progress']],[1,[]],[2,['update']]]){doc.activeElement=nodes[index];assert.deepEqual(held(),expected)}
 });
 test('explicit disclosure choices win; Everything is not a default-open override',()=>{
  const {rows,data}=fixture(),group=foldInterimRows(rows,data,true).find(row=>row.interim);
@@ -133,14 +148,14 @@ test('only the completing group being used is held; unrelated focus is not',()=>
  const children=[child('prompt',prompt,0),child('progress',progress,600),child('between',null,700),child('update',update,800)];
  const doc={activeElement:null,getSelection:()=>null};
  const pane={...box(0,500),ownerDocument:doc,children,querySelectorAll:()=>[prompt,progress,update],scrollHeight:5000,clientHeight:500,scrollTop:0};
- const held=(manual)=>[...heldInterim(pane,rows,data,new Set(['g']),manual)];
+ const held=(manual)=>[...heldInterim(pane,rows,data,new Set(['progress','update']),manual)];
  assert.deepEqual(held(false),[],'far from the end is not reading');
  doc.activeElement='prompt';assert.deepEqual(held(false),[]);
- for(const inside of ['progress','between','update']){doc.activeElement=inside;assert.deepEqual(held(false),['g'],inside)}
+ for(const inside of ['progress','between','update']){doc.activeElement=inside;assert.deepEqual(held(false),['progress','update'],inside)}
  doc.activeElement=null;
- doc.getSelection=()=>({isCollapsed:false,containsNode:element=>element.name==='update'});assert.deepEqual(held(false),['g']);
+ doc.getSelection=()=>({isCollapsed:false,containsNode:element=>element.name==='update'});assert.deepEqual(held(false),['progress','update']);
  doc.getSelection=()=>({isCollapsed:true,containsNode:()=>true});assert.deepEqual(held(false),[]);
  assert.deepEqual(held(true),[],'manual reading elsewhere does not hold an offscreen group');
- pane.getBoundingClientRect=()=>({top:550,bottom:1050});assert.deepEqual(held(true),['g']);
+ pane.getBoundingClientRect=()=>({top:550,bottom:1050});assert.deepEqual(held(true),['progress','update']);
  pane.scrollTop=4500;assert.deepEqual(held(true),[],'the end of the transcript is not manual reading');
 });

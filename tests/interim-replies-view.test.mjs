@@ -103,6 +103,54 @@ for(const [name,use,options] of [
  assert.deepEqual(view.seen.at(-1),['group','final']);
 });
 
+// One generation split by a peer message into two independent groups.
+const peer={id:'peer',role:'user',inputOrigin:'peer',text:'peer'};
+const splitLive=rows([message('first'),peer,message('second')]);
+const splitDone=rows([message('first',{response}),peer,message('second',{response}),message('final')]);
+function splitPane(){
+ const {pane,listeners}=fakePane();
+ const parts=Object.fromEntries(['first','peer','second'].map((id,index)=>{
+  const node={dataset:{messageId:id}},box={top:index*1000,bottom:index*1000+100,height:100};
+  return [id,{node,box,child:{contains:value=>value===node,getBoundingClientRect:()=>box}}];
+ }));
+ pane.children=Object.values(parts).map(part=>part.child);
+ pane.querySelectorAll=()=>Object.values(parts).map(part=>part.node);
+ // Nothing is in view until a test moves a row there.
+ pane.getBoundingClientRect=()=>({top:5000,bottom:5500,height:500});
+ return {pane,listeners,parts};
+}
+const select=(pane,child)=>{pane.ownerDocument.getSelection=()=>({isCollapsed:false,containsNode:element=>element===child})};
+for(const [name,use,options] of [
+ ['focus',(pane,part)=>{pane.ownerDocument.activeElement=part.node},{}],
+ ['selected text',(pane,part)=>select(pane,part.child),{}],
+ ['manual reading',(pane,part)=>{pane.getBoundingClientRect=()=>({top:part.box.top,bottom:part.box.top+500,height:500})},{kind:'manual-reading'}],
+])for(const [used,expected] of [['first',['first','peer','group','final']],['second',['group','peer','second','final']]])
+ test(`${name} in the ${used} group of a split generation holds only that group`,async()=>{
+  const {pane,listeners,parts}=splitPane(),view=harness(pane,options);
+  await act(async()=>{root=create(view.render({value:splitLive}))});
+  use(pane,parts[used]);
+  await act(async()=>root.update(view.render({value:splitDone})));
+  assert.deepEqual(view.seen.at(-1),expected);
+  pane.ownerDocument.activeElement=null;pane.ownerDocument.getSelection=()=>null;
+  pane.getBoundingClientRect=()=>({top:5000,bottom:5500,height:500});
+  listeners.get('scroll')();await flush();
+  assert.deepEqual(view.seen.at(-1),['group','peer','group','final']);
+ });
+
+test('two held groups of one generation release one at a time',async()=>{
+ const {pane,listeners,parts}=splitPane(),view=harness(pane);
+ await act(async()=>{root=create(view.render({value:splitLive}))});
+ pane.ownerDocument.activeElement=parts.first.node;select(pane,parts.second.child);
+ await act(async()=>root.update(view.render({value:splitDone})));
+ assert.deepEqual(view.seen.at(-1),['first','peer','second','final']);
+ pane.ownerDocument.getSelection=()=>null;
+ listeners.get('selectionchange')();await flush();
+ assert.deepEqual(view.seen.at(-1),['first','peer','group','final']);
+ pane.ownerDocument.activeElement=null;
+ listeners.get('focusout')();await flush();
+ assert.deepEqual(view.seen.at(-1),['group','peer','group','final']);
+});
+
 test('turning the setting off and on again folds completed turns at once',async()=>{
  const {pane,rendered}=fakePane(),view=harness(pane);
  await act(async()=>{root=create(view.render({value:liveRows}))});

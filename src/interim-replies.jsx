@@ -8,7 +8,8 @@ import {useShellContext} from './shell/runtime';
 import {InlineMedia} from './inline-media';
 import {ArtifactLinks,hasArtifactLinks} from './inline-artifacts';
 
-// Only a live turn's fold can be deferred; history folds as it arrives. No
+// Only a live turn's fold can be deferred; history folds as it arrives. Seen and
+// deferred updates are tracked by message, so one group never holds another. No
 // reading state is sent to the runtime.
 export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,paneKey,scroll){
  const saved=useRef(null),[revision,refresh]=useState(0);
@@ -17,12 +18,11 @@ export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,
  const state=saved.current;
  const candidates=useMemo(()=>rows.flatMap(row=>{
   const response=row.kind==='message'&&interimResponse(row.message);
-  return response?[{generationId:response.generationId,messageId:row.message.id}]:[];
+  return response?[row.message.id]:[];
  }),[rows]);
  const held=useCallback(ids=>heldInterim(pane.current,state.source.rows,state.source.data,ids,
   scroll?.current?.getState().kind==='manual-reading'),[state,pane,scroll]);
- const live=()=>candidates.filter(item=>!state.seen.has(item.generationId)&&state.observed.has(item.messageId))
-  .map(item=>item.generationId);
+ const live=()=>candidates.filter(id=>!state.seen.has(id)&&state.observed.has(id));
  useLayoutEffect(()=>{
   state.source={rows,data};
   if(!enabled){
@@ -30,7 +30,7 @@ export function useInterimReplies(rows,data,enabled,sessionId,pane,expanded,act,
    state.observed.clear();
   }else{
    const completed=new Set(live());
-   for(const item of candidates)state.seen.add(item.generationId);
+   for(const id of candidates)state.seen.add(id);
    if(completed.size){
     // Classify a move made just before this commit, then decide while the
     // completed turn's rows are still rendered.
