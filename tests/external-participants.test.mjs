@@ -174,3 +174,146 @@ test('composer participant settings retain the selected agent through roster reo
   assert.equal(calls.length,1,'Roster changes neither send a message nor replay configuration');
  }finally{await act(async()=>root?.unmount())}
 });
+
+test('newChatSetup preserves includeLocalAgent and native bundle/selection for mixed drafts',async()=>{
+ const {draftIncludeLocalAgent}=await server.ssrLoadModule('/src/external-participants.js');
+ const mixedDraft={workspace:'/ws',title:'Mixed',externalAgentId:'soren',includeLocalAgent:true,bundle:'work',selection:{model:'claude'}};
+ assert.equal(draftIncludeLocalAgent(mixedDraft),true);
+ assert.deepEqual(newChatSetup({view:{newSessionDraft:mixedDraft}}),{
+  title:'Mixed',workspace:'/ws',externalAgentId:'soren',includeLocalAgent:true,bundle:'work',selection:{model:'claude'},location:{kind:'workspace'},
+ });
+ const multiMixedDraft={...mixedDraft,externalAgentId:'',externalAgentIds:['soren','alpha']};
+ assert.deepEqual(newChatSetup({view:{newSessionDraft:multiMixedDraft}}),{
+  title:'Mixed',workspace:'/ws',externalAgentIds:['soren','alpha'],includeLocalAgent:true,bundle:'work',selection:{model:'claude'},location:{kind:'workspace'},
+ });
+ assert.equal(draftIncludeLocalAgent({includeLocalAgent:true}),false);
+ const plainFromDraft=newChatSetup({view:{newSessionDraft:{workspace:'/ws',includeLocalAgent:true}}});
+ assert.equal('includeLocalAgent' in plainFromDraft,false);
+});
+
+test('mixed room predicates and attribution cover interrupted-stream, native, canonical external-only, and nativeControls shapes',async()=>{
+ const {
+  conversationParticipants,
+  externalMessageAttribution,
+  externalParticipants,
+  hasNativeParticipant,
+  isExternalOnlyConversation,
+  isMixedConversation,
+  nativeParticipantStatus,
+ }=await server.ssrLoadModule('/src/external-participants.js');
+ const mixedSession={
+  id:'mixed-1',
+  runtimeSessionId:'exec-local-1',
+  status:'working',
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'exec-local-1',status:'paused'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'working'},
+  ],
+  externalAgent:{
+   label:'Amplifier, Soren',
+   participation:'shared',
+   capabilities:{text:true,stop:true,nativeControls:true},
+   participants:[{id:'soren',label:'Soren',status:'working'}],
+  },
+ };
+ assert.equal(isMixedConversation(mixedSession),true);
+ assert.equal(isSharedExternalConversation(mixedSession),true);
+ assert.equal(hasNativeParticipant(mixedSession),true);
+ assert.equal(isExternalOnlyConversation(mixedSession),false);
+ assert.equal(nativeParticipantStatus(mixedSession),'paused');
+ assert.deepEqual(conversationParticipants(mixedSession).map(p=>p.id),['local','soren']);
+ assert.equal(externalMessageAttribution({role:'user',recipientAgentId:'local'},mixedSession),'To Amplifier');
+ assert.equal(externalMessageAttribution({role:'assistant',source:'amplifier',agentId:'local'},mixedSession),'Amplifier');
+ assert.equal(externalMessageAttribution({role:'assistant',source:'amplifier'},mixedSession),'Amplifier');
+ assert.equal(externalMessageAttribution({role:'assistant',source:'interrupted-stream'},mixedSession),'Amplifier');
+ assert.equal(externalMessageAttribution({role:'assistant',source:'native'},mixedSession),'Amplifier');
+ assert.equal(externalMessageAttribution({role:'assistant',source:'external',agentId:'soren'},mixedSession),'Soren');
+ // nativeControls-only mixed shape without explicit participants array.
+ const nativeControlsOnly={id:'m2',externalAgent:{label:'Amplifier, Soren',participation:'shared',capabilities:{nativeControls:true},participants:[{id:'soren',label:'Soren'}]}};
+ assert.equal(isMixedConversation(nativeControlsOnly),true);
+ // Canonical external-only participants array without externalAgent compatibility object.
+ const canonicalExternalOnly={id:'ext-canon',participants:[{id:'soren',kind:'external-acp',label:'Soren'}]};
+ assert.equal(isMixedConversation(canonicalExternalOnly),false);
+ assert.equal(isExternalOnlyConversation(canonicalExternalOnly),true);
+ assert.equal(hasNativeParticipant(canonicalExternalOnly),false);
+ assert.deepEqual(externalParticipants(canonicalExternalOnly).map(p=>p.id),['soren']);
+});
+
+test('mixed rooms render dual streaming cards and both native model/bundle and external participant controls',async()=>{
+ const option={id:'effort',name:'Effort',category:'thought_level',currentValue:'low',options:[{value:'low',name:'Low'}]};
+ const mixedSession={
+  id:'mixed-1',
+  workspace:'/ws',
+  status:'working',
+  streaming:'Local draft',
+  externalStreams:{soren:{id:'s1',text:'Soren draft'}},
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'exec-local-1',status:'working'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'working'},
+  ],
+  externalAgent:{
+   label:'Amplifier, Soren',
+   participation:'shared',
+   capabilities:{text:true,stop:true,nativeControls:true},
+   participants:[{id:'soren',label:'Soren',status:'working',configOptions:[option]}],
+  },
+ };
+ const streamHtml=renderToStaticMarkup(React.createElement(StreamingMessage,{session:mixedSession,state}));
+ assert.match(streamHtml,/data-agent-id="local"/);
+ assert.match(streamHtml,/Local draft/);
+ assert.match(streamHtml,/data-agent-id="soren"/);
+ assert.match(streamHtml,/Soren draft/);
+
+ const composerHtml=renderToStaticMarkup(React.createElement(ComposerOptions,{state:{view:{},workspaces:[]},session:mixedSession,act:()=>{},working:false}));
+ assert.match(composerHtml,/Agent settings/);
+ assert.match(composerHtml,/Model|a-model-trigger/);
+ assert.doesNotMatch(composerHtml,/Model and tools are managed by the external agents/);
+ const mixedDraft={workspace:'/ws',externalAgentId:'soren',includeLocalAgent:true};
+ const mixedDraftHtml=renderToStaticMarkup(React.createElement(ComposerOptions,{state:{view:{newSessionDraft:mixedDraft},workspaces:[]},session:null,act:()=>{},working:false}));
+ assert.match(mixedDraftHtml,/Model|a-model-trigger/);
+ assert.doesNotMatch(mixedDraftHtml,/Model and tools are managed by the external agents/);
+});
+
+test('mixed room delivery scopes match both room and @local execution receipts while rejecting mismatched shapes',async()=>{
+ const {deliveryScope,deliverySourceScope}=await server.ssrLoadModule('/src/pending-delivery-checks.js');
+ const mixedSession={
+  id:'mixed-1',
+  workspace:'/ws',
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'exec-from-participant',status:'idle'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+  ],
+  externalAgent:{label:'Amplifier, Soren',participation:'shared',capabilities:{nativeControls:true},participants:[{id:'soren',label:'Soren'}]},
+ };
+ const clientState={client:{hostInstanceId:'h1',historyScope:'scope-1'}};
+ const scope=deliveryScope(clientState,mixedSession);
+ assert.equal(scope,JSON.stringify(['scope-1','/ws','mixed-1']));
+ assert.equal(deliverySourceScope(clientState,{workspace:'/ws',sessionId:'mixed-1'},'mixed-1',mixedSession),scope);
+ assert.equal(deliverySourceScope(clientState,{workspace:'/ws',nativeIdentity:'exec-from-participant'},'mixed-1',mixedSession),scope);
+ assert.equal(deliverySourceScope(clientState,{workspace:'/ws',nativeIdentity:'wrong-exec'},'mixed-1',mixedSession),null);
+ assert.equal(deliverySourceScope(clientState,{workspace:'/ws',sessionId:'mixed-1',nativeIdentity:'exec-from-participant'},'mixed-1',mixedSession),null);
+ // Pure external rooms never accept nativeIdentity receipts.
+ assert.equal(deliverySourceScope(clientState,{workspace:'/ws',nativeIdentity:'exec-from-participant'},'mixed-1',null),null);
+});
+
+test('chat-search preserves native worker aggregation even when canonical participants[] is populated',async()=>{
+ const {sessionAgentSummaryLine}=await server.ssrLoadModule('/src/chat-search.js');
+ const nativeWithCanonical={
+  id:'n1',
+  bundle:'work',
+  workers:[{agent:'reviewer'}],
+  participants:[{id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'n1',status:'idle'}],
+ };
+ assert.equal(sessionAgentSummaryLine(nativeWithCanonical),'work · +1 subagent');
+ const mixedWithWorker={
+  id:'m1',
+  bundle:'work',
+  workers:[{agent:'reviewer'}],
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'exec-1',status:'idle'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+  ],
+  externalAgent:{label:'Amplifier, Soren',participation:'shared',participants:[{id:'soren',label:'Soren'}]},
+ };
+ assert.equal(sessionAgentSummaryLine(mixedWithWorker),'Amplifier, Soren · +1 subagent');
+});

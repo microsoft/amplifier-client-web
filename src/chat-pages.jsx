@@ -24,6 +24,7 @@ import {CapacityControls} from './capacity';
 import {SettingsPageContext} from './settings-ui';
 import {SubagentHistoryButton} from './subagent-history';
 import {openContextInspector} from './context-inspector';
+import {conversationParticipants,externalParticipants,isExternalOnlyConversation,isMixedConversation} from './external-participants';
 import './chat-pages.css';
 
 export const chatPageTitles={
@@ -46,9 +47,10 @@ function Info({session,state,act,open,questionReviewState}){
   setReport(response?.result||null);
  }).catch(error=>{if(alive)setError(error.message)}).finally(()=>{if(alive)setReading(false)});return()=>{alive=false}},[session.id]);
  const identity=sessionIdentity(session);
+ const mixedParticipants=isMixedConversation(session)?conversationParticipants(session):[];
  return <div className="a-chat-info">
   {(session.failure||session.error||session.moduleFailures?.length>0)&&<ConversationFailure session={session}/>}
-  <dl className="a-chat-facts"><div><dt>Status</dt><dd>{session.status}</dd></div>{session.createdAt&&<div><dt>Created</dt><dd>{new Date(session.createdAt*1000).toLocaleString()}</dd></div>}</dl>
+  <dl className="a-chat-facts"><div><dt>Status</dt><dd>{session.status}</dd></div>{mixedParticipants.length>0&&<div><dt>Participants</dt><dd>{mixedParticipants.map(row=>row.label||row.id).join(', ')}</dd></div>}{session.createdAt&&<div><dt>Created</dt><dd>{new Date(session.createdAt*1000).toLocaleString()}</dd></div>}</dl>
   {session.workspace&&<CopyDetail label="Workspace / saved settings home" value={session.workspace}/>}
   <details><summary>Call receipts &amp; provider quota</summary><CapacityControls session={session} act={act} readOnly/></details>
   <details aria-busy={reading||undefined}><summary>Locations &amp; identifiers</summary>
@@ -109,17 +111,25 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
  const show=key=>visited.current.has(key);
  const back=<button type="button" className="a-link a-chat-back" onClick={()=>open('chat-advanced')}><ArrowLeft/>Back to Advanced</button>;
  if(!session)return <p>Select a chat to see its information and options.</p>;
- if(session.externalAgent&&page==='chat-rename')return <ConversationName session={session} act={dispatch} details={false}/>;
- if(session.externalAgent&&page==='chat-help')return <Help state={state} act={act} open={open}/>;
- if(session.externalAgent&&page==='chat-write-files')return <AccessMode key={'access-'+session.id} session={session} act={act}/>;
- if(session.externalAgent)return <div className="a-chat-info" data-external-agent-info>
-  <p><strong>{session.externalAgent.label||session.externalAgent.id}</strong> manages its model, tools and execution.</p>
-  <SessionLink session={session} state={state} label="Session link"/>
-  {session.externalAgent.sessionId&&<CopyDetail label="Agent session ID" value={session.externalAgent.sessionId}/>}
-  {session.workspace&&<CopyDetail label="Workspace" value={session.workspace}/>}
-  <p role="status">{session.error||session.externalAgent.error||session.status}</p>
-  <button type="button" className="a-link" onClick={()=>open('chat-write-files')}>Access &amp; approvals</button>
- </div>;
+ const externalOnly=isExternalOnlyConversation(session);
+ if(externalOnly&&page==='chat-rename')return <ConversationName session={session} act={dispatch} details={false}/>;
+ if(externalOnly&&page==='chat-help')return <Help state={state} act={act} open={open}/>;
+ if(externalOnly&&page==='chat-write-files')return <AccessMode key={'access-'+session.id} session={session} act={act}/>;
+ if(externalOnly){
+  const ext=session.externalAgent;
+  const extList=externalParticipants(session);
+  const label=ext?.label||ext?.id||extList.map(row=>row.label||row.id).filter(Boolean).join(', ')||'External agent';
+  const extSessionId=ext?.sessionId||(extList.length===1?extList[0]?.executionSessionId||extList[0]?.sessionId:null);
+  const extError=session.error||ext?.error||extList.find(row=>row?.error)?.error||session.status;
+  return <div className="a-chat-info" data-external-agent-info>
+   <p><strong>{label}</strong> manages its model, tools and execution.</p>
+   <SessionLink session={session} state={state} label="Session link"/>
+   {extSessionId&&<CopyDetail label="Agent session ID" value={extSessionId}/>}
+   {session.workspace&&<CopyDetail label="Workspace" value={session.workspace}/>}
+   <p role="status">{extError}</p>
+   <button type="button" className="a-link" onClick={()=>open('chat-write-files')}>Access &amp; approvals</button>
+  </div>;
+ }
  return <div className="a-chat-pages">
   {page==='chat-models'&&session.failure?.code==='transition_intent_required'&&<ModelControl state={state} session={session} act={dispatch} working={working} embedded/>}
   {page==='chat-context'&&session.failure?.code==='summary_work_paused'&&<RecoveryAllowance key={JSON.stringify([session.id,session.failure.recordedAt,session.failure.inputId,session.interruptionRevision,session.nextMessageRevision])} state={state} session={session} act={dispatch} onApprove={onRecoveryAllowance}/>}
@@ -129,7 +139,7 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
   {show('chat-share')&&<div hidden={page!=='chat-share'}><details open><summary>Save to a file</summary><ConversationExport session={session} state={state} act={act}/></details><details><summary>Share a copy</summary><ConversationSharing session={session} state={state} act={act}/></details></div>}
   {show('chat-help')&&<div hidden={page!=='chat-help'}><Help state={state} act={act} open={open}/></div>}
   {show('chat-memory')&&<div hidden={page!=='chat-memory'}><RecallSettings session={session} act={act}/></div>}
-  {show('chat-write-files')&&<div hidden={page!=='chat-write-files'}><AccessMode key={'access-'+session.id} session={session} act={act}/>{session?.id&&!session?.externalAgent&&session?.draft!==true&&<DeepWebChecks key={'deep-checks-'+session.id} session={session} act={act}/>}<details><summary>File restrictions when asking for permission</summary><ChatFileAccess key={session.id} state={state} session={session} act={act}/></details></div>}
+  {show('chat-write-files')&&<div hidden={page!=='chat-write-files'}><AccessMode key={'access-'+session.id} session={session} act={act}/>{session?.id&&!externalOnly&&session?.draft!==true&&<DeepWebChecks key={'deep-checks-'+session.id} session={session} act={act}/>}<details><summary>File restrictions when asking for permission</summary><ChatFileAccess key={session.id} state={state} session={session} act={act}/></details></div>}
   {show('chat-files')&&<div hidden={page!=='chat-files'}><p>Shared by chats in this workspace. To change only this chat, use <button type="button" className="a-link" onClick={()=>open('chat-write-files')}>Access &amp; approvals</button>.</p><SettingsPageContext.Provider value="permissions"><MaintenanceSettings state={state} act={act} projectOnly/></SettingsPageContext.Provider></div>}
   {page==='chat-advanced'&&<nav className="a-chat-destinations" aria-label="Advanced chat options"><button type="button" onClick={()=>open('chat-memory')}>Memory &amp; past work<ChevronRight/></button><button type="button" onClick={()=>open('chat-write-files')}>Access &amp; approvals<ChevronRight/></button><button type="button" onClick={()=>open('chat-files')}>Project file access<ChevronRight/></button>{groups.map(([id,title,description])=><button type="button" key={id} onClick={()=>open(id)}><span><strong>{title}</strong><small>{description}</small></span><ChevronRight/></button>)}</nav>}
   {groups.filter(row=>runtimeSeen.current.has(row[0])).map(activeGroup=><div key={activeGroup[0]} hidden={group?.[0]!==activeGroup[0]}>{back}{page==='runtime'&&<h3>{activeGroup[1]}</h3>}<ScheduleVisibilityContext.Provider value={group?.[0]===activeGroup[0]}><RuntimeSettings state={state} session={session} act={act} scheduleAct={dispatch} group={activeGroup[3]} computerControls={computerControls} extras={<>

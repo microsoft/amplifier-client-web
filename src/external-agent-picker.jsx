@@ -1,9 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {settingsPatch} from './settings-navigation';
-import {draftExternalAgentIds} from './external-participants';
+import {draftExternalAgentIds,draftIncludeLocalAgent} from './external-participants';
 
 export function ExternalAgentPicker({state,act,refreshKey,disabled=false}){
  const selected=draftExternalAgentIds(state.view?.newSessionDraft);
+ const includeLocal=draftIncludeLocalAgent(state.view?.newSessionDraft);
  const source=state.client?.hostInstanceId;
  const [catalog,setCatalog]=useState({}),[retry,setRetry]=useState(0),[saving,setSaving]=useState(false),[error,setError]=useState(''),[adding,setAdding]=useState(false);
  const latest=useRef(),pending=useRef(false),visit=useRef();
@@ -19,6 +20,15 @@ export function ExternalAgentPicker({state,act,refreshKey,disabled=false}){
   return()=>{live=false;if(visit.current===current)visit.current=null};
  },[key]);
  const current=catalog.key===key?catalog:{loading:true,agents:[]};
+ function updateDraft(ids,withLocal){
+  const draft=latest.current.state.view?.newSessionDraft;
+  const {externalAgentId,externalAgentIds,includeLocalAgent,...rest}=draft||{};
+  return perform('view.update',{patch:{newSessionDraft:{
+   ...rest,
+   ...(ids.length===1?{externalAgentId:ids[0]}:ids.length?{externalAgentIds:ids}:{}),
+   ...(ids.length&&withLocal?{includeLocalAgent:true}:{}),
+  }}});
+ }
  function choose(index,value){
   const draft=latest.current.state.view?.newSessionDraft,ids=[...draftExternalAgentIds(draft)];
   if(value&&ids.some((id,i)=>i!==index&&id===value))return;
@@ -26,8 +36,12 @@ export function ExternalAgentPicker({state,act,refreshKey,disabled=false}){
   else if(value)ids[index]=value;
   else ids.splice(index,1);
   setAdding(false);
-  const {externalAgentId,externalAgentIds,...rest}=draft||{};
-  return perform('view.update',{patch:{newSessionDraft:{...rest,...(ids.length===1?{externalAgentId:ids[0]}:ids.length?{externalAgentIds:ids}:{})}}});
+  return updateDraft(ids,ids.length>0&&draftIncludeLocalAgent(draft));
+ }
+ function toggleLocal(checked){
+  const draft=latest.current.state.view?.newSessionDraft,ids=[...draftExternalAgentIds(draft)];
+  if(!ids.length)return;
+  return updateDraft(ids,!!checked);
  }
  async function perform(action,args){
   if(disabled||pending.current)return;
@@ -46,7 +60,8 @@ export function ExternalAgentPicker({state,act,refreshKey,disabled=false}){
    {current.agents.map(agent=><option key={agent.id} value={agent.id} disabled={selected.some((other,i)=>i!==index&&other===agent.id)}>{agent.label}</option>)}
   </select></label>)}
   {selected.length>0&&!adding&&<button type="button" className="a-link" disabled={disabled||saving||current.loading} onClick={()=>{if(!disabled&&!saving)setAdding(true)}}>Add agent</button>}
-  {selected.length>1&&<span className="a-caption">Start a shared chat. Everyone can reply; address an agent by name when useful.</span>}
+  {selected.length>0&&<label className="a-inline-checkbox"><input type="checkbox" checked={includeLocal} disabled={disabled||saving||current.loading} onChange={event=>toggleLocal(event.target.checked)}/> Include Amplifier</label>}
+  {(selected.length>1||includeLocal)&&<span className="a-caption">Start a shared chat. Everyone can reply; address an agent by name when useful.</span>}
   <button type="button" className="a-link" disabled={disabled||saving} onClick={()=>perform('view.update',{patch:settingsPatch('external-agents')})}>Configure external agents</button>
   {current.loading&&<span className="a-caption" role="status">Loading agents…</span>}
   {(error||current.error)&&<div role="alert">{error||current.error}{current.error&&<button type="button" className="a-link" disabled={disabled||saving} onClick={()=>setRetry(value=>value+1)}>Retry</button>}</div>}

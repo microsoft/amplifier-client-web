@@ -21,6 +21,7 @@ import {
  Trash2,
 } from 'lucide-react';
 import { ChatPlan } from './chat-plan';
+import { isExternalOnlyConversation } from './external-participants';
 import { sessionStatus } from './session-status';
 import { activityFor, sessionIdentity } from './navigation-presentation';
 import { SavedArtifacts, chatArtifacts } from './canvas-library';
@@ -275,7 +276,7 @@ function OverviewChatActions({ session, state, act }) {
      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('session-details')}>
       <Info aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Chat info</strong></span>
      </button>
-     {session.externalAgent && (
+     {isExternalOnlyConversation(session) && (
       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-write-files')}>
        <Settings aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Access &amp; approvals</strong></span>
       </button>
@@ -283,7 +284,7 @@ function OverviewChatActions({ session, state, act }) {
      <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-help')}>
       <Bug aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Help &amp; diagnostics</strong></span>
      </button>
-     {!session.externalAgent && (
+     {!isExternalOnlyConversation(session) && (
       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-advanced')}>
        <Settings aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Advanced</strong></span><ChevronRight aria-hidden="true" />
       </button>

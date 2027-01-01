@@ -152,3 +152,51 @@ test('deep web checks toggle is hidden on draft and external-agent chats',async(
   }finally{await renderAct(async()=>root?.unmount())}
  }
 });
+
+test('mixed rooms expose native chat info with participant list and deep web checks',async()=>{
+ const act=async(name)=>name==='access.get'
+  ?{accepted:true,result:{revision:'r1',mode:'ask',source:'default',overrides:{session:{mode:'inherit'},workspace:{mode:'inherit'},app:{mode:'inherit'}}}}
+  :{accepted:true,result:{}};
+ const mixedSession={
+  id:'mixed-chat',
+  status:'idle',
+  deepVerificationAuthorized:false,
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',executionSessionId:'exec-1',status:'idle'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+  ],
+  externalAgent:{
+   label:'Amplifier, Soren',
+   participation:'shared',
+   capabilities:{text:true,stop:true,nativeControls:true},
+   participants:[{id:'soren',label:'Soren',status:'idle'}],
+  },
+ };
+ let root;
+ try{
+  await renderAct(async()=>{root=create(React.createElement(ChatPages,{page:'session-details',state:{view:{}},session:mixedSession,act,open:()=>{}}))});
+  const infoText=JSON.stringify(root.toJSON());
+  assert.match(infoText,/Participants/);
+  assert.match(infoText,/Amplifier, Soren/);
+  assert.doesNotMatch(infoText,/manages its model, tools and execution/);
+  await renderAct(async()=>{root.update(React.createElement(ChatPages,{page:'chat-write-files',state:{view:{}},session:mixedSession,act,open:()=>{}}))});
+  assert.equal(root.root.findAllByProps({'aria-label':'Deep web checks'}).length,1);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('canonical external-only session without externalAgent renders chat info safely without throwing',async()=>{
+ const canonicalExt={
+  id:'canon-ext-1',
+  status:'idle',
+  workspace:'/ws',
+  participants:[{id:'soren',kind:'external-acp',label:'Soren',executionSessionId:'remote-s1',status:'idle'}],
+ };
+ let root;
+ try{
+  await renderAct(async()=>{root=create(React.createElement(ChatPages,{page:'session-details',state:{view:{}},session:canonicalExt,act:async()=>({accepted:true,result:{}}),open:()=>{}}))});
+  const text=JSON.stringify(root.toJSON());
+  assert.match(text,/Soren/);
+  assert.match(text,/manages its model, tools and execution/);
+  assert.match(text,/remote-s1/);
+ }finally{await renderAct(async()=>root?.unmount())}
+});

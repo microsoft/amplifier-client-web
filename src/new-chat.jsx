@@ -1,6 +1,6 @@
 import React from 'react';
 import './new-chat.css';
-import {draftExternalAgentIds} from './external-participants';
+import {draftExternalAgentIds,draftIncludeLocalAgent} from './external-participants';
 
 export function newChatSetup(state){
  const surface=state?.view?.workSurface||'chat';
@@ -9,8 +9,21 @@ export function newChatSetup(state){
  const draft=state?.view?.newSessionDraft;
  const path=draft?.workspace??workspace;
  const agents=draftExternalAgentIds(draft);
- if(agents.length)return {title:draft.title||'',workspace:path,...(agents.length===1?{externalAgentId:agents[0]}:{externalAgentIds:agents}),location:{kind:'workspace'}};
- const {externalAgentId,externalAgentIds,...nativeDraft}=draft||{};
+ if(agents.length){
+  const includeLocal=draftIncludeLocalAgent(draft);
+  return {
+   title:draft.title||'',
+   workspace:path,
+   ...(agents.length===1?{externalAgentId:agents[0]}:{externalAgentIds:agents}),
+   ...(includeLocal?{
+    includeLocalAgent:true,
+    ...(draft.bundle?{bundle:draft.bundle}:{}),
+    ...(draft.selection&&Object.keys(draft.selection).length?{selection:draft.selection}:{}),
+   }:{}),
+   location:{kind:'workspace'},
+  };
+ }
+ const {externalAgentId,externalAgentIds,includeLocalAgent,...nativeDraft}=draft||{};
  return {title:'',workspace,bundle:'',selection:{},...nativeDraft,location:draft?.location||{kind:path?'workspace':'managed'}};
 }
 
