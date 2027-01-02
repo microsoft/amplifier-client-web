@@ -18,6 +18,8 @@ import {useNativeWindowState} from './native-window.jsx';
 import {SessionLink} from './session-link.jsx';
 const INTEGRITY_REASONS=new Set(['bundle-unlisted-file','bundle-missing-file','bundle-file-modified','bundle-manifest-mismatch','launcher-mismatch']);
 const UPDATE_STEPS=[['check','Check'],['download','Download'],['verify','Verify'],['restart','Restart']];
+const CHECK_INTERVAL_OPTIONS=[[1,'Every hour'],[4,'Every 4 hours'],[8,'Every 8 hours'],[24,'Every 24 hours']];
+const DEFAULT_CHECK_INTERVAL_HOURS=4;
 const NATIVE_CHECKING_RE=/\b(?:checking\s+(?:app|amplifier|desktop(?:\s+app)?|the\s+service['\u2019]s\s+current)\s+updates?|reading\s+this\s+installation['\u2019]s\s+update\s+channel)\b/i;
 function isNativeCheckingSummary(summary){
  return String(summary||'').split(/\r?\n/).some(line=>NATIVE_CHECKING_RE.test(line.trim()));
@@ -329,6 +331,16 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
  const checkDisabled=!!updates.applicationCheckPending||localAction!==''||nativeChecking||(!canRefreshQueued&&!canRefreshRunner&&(controlsBusy||!!pending));
  const change=patch=>act('settings.update',{patch:{updates:patch}});
  const keepUpToDate=options.autoCheck!==false&&options.autoInstall!==false;
+ const autoCheckEnabled=options.autoCheck!==false;
+ const rawInterval=options.intervalHours;
+ const intervalHours=Number.isInteger(rawInterval)&&rawInterval>0?rawInterval:DEFAULT_CHECK_INTERVAL_HOURS;
+ const hasCustomInterval=!CHECK_INTERVAL_OPTIONS.some(([hours])=>hours===intervalHours);
+ function changeFrequency(rawValue){
+  const next=Number(rawValue);
+  if(CHECK_INTERVAL_OPTIONS.some(([hours])=>hours===next)){
+   void change({intervalHours:next});
+  }
+ }
  function toggleKeepUpToDate(enabled){
   void change(enabled?{autoCheck:true,autoInstall:true}:{autoInstall:false});
   if(native&&typeof nativeUpdates?.automatic==='boolean'&&nativeUpdates.automatic!==enabled&&!native.pending){
@@ -402,6 +414,14 @@ export function UpdateSettings({state,act,native=null,nativeSettings=false,navig
    {channelDetail&&<p className="a-caption" data-part="update-channel-status">{channelDetail}</p>}
   </div>
   <div className="a-update-simple-options"><label><input type="checkbox" data-action="settings.update" checked={keepUpToDate} onChange={e=>toggleKeepUpToDate(e.target.checked)}/>Keep Amplifier up to date</label><p className="a-caption">Checks automatically. Restarts wait until your work is finished.</p></div>
+  <div className="a-update-simple-options">
+   <label htmlFor="update-frequency">Check frequency</label>
+   <select id="update-frequency" data-action="settings.update" value={String(intervalHours)} disabled={!autoCheckEnabled} aria-describedby="update-frequency-description" onChange={e=>changeFrequency(e.target.value)}>
+    {hasCustomInterval&&<option value={String(intervalHours)} disabled>Every {intervalHours} hours (saved)</option>}
+    {CHECK_INTERVAL_OPTIONS.map(([hours,label])=><option key={hours} value={String(hours)}>{label}</option>)}
+   </select>
+   <p id="update-frequency-description" className="a-caption">{autoCheckEnabled?'How often Amplifier checks for new releases in the background.':'Automatic checks are off. Turn on Keep Amplifier up to date to resume.'}</p>
+  </div>
   {!nativeState?.localService?.canRepair&&<p className="a-caption"><a href="https://github.com/microsoft/amplifier-unified/blob/main/docs/RESET.md" target="_blank" rel="noopener noreferrer">Repair Amplifier</a> with the installer if updates aren’t working.</p>}
   </div>
   {hasImportantNotices&&<details className="a-update-disclosure" data-part="important-release-changes"><summary>Important changes</summary><div className="a-update-disclosure-body"><AttentionReview state={state} act={act} page="updates" items={releaseUnread}/><ReleaseNotices application={application} state={state} act={act}/></div></details>}

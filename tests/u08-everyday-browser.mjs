@@ -235,21 +235,23 @@ try{
   await show('updates',{updates:{application:await page.evaluate(()=>window.fixtureApplication),items:[],currentStatus:{status,title:'Fixture '+status,detail:'Authoritative inert status',actionRequired:status==='action-required',action:'sources'}}});
   await expect(page.locator('.a-update-overall h4')).toHaveText('Fixture '+status);await expect(page.locator('#update-action-status')).toHaveText('Authoritative inert status');
  });
- await check('U08-U-intervals','Legacy interval retained without schedule UI; channel and Keep Amplifier up to date send exact patches',async()=>{
+ await check('U08-U-intervals','Legacy interval preserved cleanly; channel, Check frequency, and Keep Amplifier up to date send exact patches',async()=>{
   await show('updates',{settings:{updates:{intervalHours:6}},view:{maintenanceDraft:{updatesExpanded:true}}});
-  await expect(page.locator('#update-frequency')).toHaveCount(0);
-  await expect(page.locator('#update-frequency-saved')).toHaveCount(0);
+  await expect(page.locator('#update-frequency')).toHaveValue('6');
+  assert.deepEqual(await page.locator('#update-frequency option').evaluateAll(ns=>ns.map(n=>n.value)),['6','1','4','8','24']);
   await expect(page.getByRole('checkbox')).toHaveCount(1);
   assert.equal((await callNames()).includes('settings.update'),false);
   assert.deepEqual(await page.locator('#update-channel option').evaluateAll(ns=>ns.map(n=>n.value)),['recommended','preview','experimental']);
   for(const value of ['preview','experimental','recommended'])await page.locator('#update-channel').selectOption(value);
+  await page.locator('#update-frequency').selectOption('1');
   await page.getByRole('checkbox',{name:'Keep Amplifier up to date',exact:true}).click();
-  await page.evaluate(()=>window.snapshot({settings:{updates:{intervalHours:6,autoInstall:false}}}));
+  await page.evaluate(()=>window.snapshot({settings:{updates:{intervalHours:1,autoInstall:false}}}));
   await page.getByRole('checkbox',{name:'Keep Amplifier up to date',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>window.calls.filter(c=>c.name==='settings.update').map(c=>c.args)),[
    {patch:{updates:{channel:'preview'}}},
    {patch:{updates:{channel:'experimental'}}},
    {patch:{updates:{channel:'recommended'}}},
+   {patch:{updates:{intervalHours:1}}},
    {patch:{updates:{autoInstall:false}}},
    {patch:{updates:{autoCheck:true,autoInstall:true}}},
   ]);

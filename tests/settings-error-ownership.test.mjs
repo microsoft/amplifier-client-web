@@ -28,7 +28,9 @@ test('Updates keeps its queued work and preferences without unrelated runtime er
  assert.match(html,/Waiting for work to finish/);
  assert.match(html,/<summary>View work delaying the update<\/summary>/);
  assert.equal((html.match(/Conversation work is running or finishing/g)||[]).length,3);
- assert.doesNotMatch(html,/update-frequency|Update preferences/);
+ assert.doesNotMatch(html,/Update preferences/);
+ assert.match(html,/id="update-frequency"[^>]*data-action="settings.update"/);
+ assert.match(html,/<option value="8" selected="">Every 8 hours<\/option>/);
  assert.match(html,/type="checkbox" data-action="settings.update"\/>/);
  assert.match(html,/Keep Amplifier up to date/);
 });
