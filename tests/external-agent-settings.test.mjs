@@ -23,7 +23,13 @@ test('create saves private launch fields only through the connection action',asy
  const root=await mount(act);await click(root,'Add external agent');
  await edit(root,'external-agent-name','Constellation');await edit(root,'external-agent-command','/agents/instance');
  await edit(root,'external-agent-arguments','acp\n--token-file\n/private/file with spaces');
- assert.equal(root.root.findAllByProps({type:'checkbox'}).length,3,'Only the three backend-supported scoped permissions are checkboxes');
+ assert.equal(root.root.findAllByProps({type:'checkbox'}).length,4,'Only the four backend-supported scoped capabilities are checkboxes');
+ assert.equal(root.root.findByProps({id:'external-agent-canvas'}).props.checked,true);
+ for(const id of ['external-agent-outputs','external-agent-questions','external-agent-returns']){
+  const box=root.root.findByProps({id});
+  assert.equal(box.props.checked,false);assert.equal(box.props.disabled,false);
+ }
+ assert.doesNotMatch(JSON.stringify(root.toJSON()),/Owner Outbox|outbox poller|cannot currently be enabled or disabled/i);
  assert.equal(root.root.findAllByProps({id:'external-agent-include-chat-workspace'}).length,0);
  await edit(root,'external-agent-session-cwd','/remote/project');
  const sharing=root.root.findByProps({id:'external-agent-include-chat-workspace'});
@@ -42,7 +48,7 @@ test('create saves private launch fields only through the connection action',asy
  await renderAct(async()=>root.unmount());
 });
 
-test('Instance discovery shows identity and blockers, then saves an opted-in scoped outbox connection',async()=>{
+test('Instance discovery shows identity and blockers, then saves opted-in scoped capabilities without retired outbox fields',async()=>{
  const calls=[];let discoveries=0;
  const instance={instanceId:'soren-instance',name:'Soren',url:'https://spark-1.tail8f3c4e.ts.net:18480'};
  const entry={id:'soren-instance',instanceId:'soren-instance',label:'Soren',command:'/usr/bin/agent-instance',args:['acp','--url',instance.url,'--token-file','/private/acp-token']};
@@ -51,7 +57,7 @@ test('Instance discovery shows identity and blockers, then saves an opted-in sco
   if(name==='externalAgents.list')return ok({agents:[]});
   if(name==='externalAgents.discoverInstance'){
    discoveries++;
-   return ok({instance,entry,attachmentVerified:false,blockers:discoveries===1?['Install the native agent-instance ACP bridge on this Unified host.']:[],saved:false});
+   return ok({instance,entry,attachmentVerified:false,blockers:discoveries===1?['Install the native agent-instance ACP bridge on this Amplifier host.']:[],saved:false});
   }
   return ok({agents:[{id:'soren-instance',label:'Soren'}],savedId:'soren-instance'});
  });
@@ -62,29 +68,131 @@ test('Instance discovery shows identity and blockers, then saves an opted-in sco
   assert.match(JSON.stringify(root.toJSON()),/Soren/);assert.match(JSON.stringify(root.toJSON()),/soren-instance/);
   assert.match(JSON.stringify(root.toJSON()),/Install the native agent-instance ACP bridge/);
   assert.equal(button(root,'Save verified connection').props.disabled,true,'Missing prerequisites block enrollment');
-  assert.match(JSON.stringify(root.toJSON()),/Canvas.*cannot currently be enabled or disabled/);
+  assert.doesNotMatch(JSON.stringify(root.toJSON()),/Owner Outbox|outbox poller|cannot currently be enabled or disabled/i);
 
   await edit(root,'external-agent-discovery-token-file','/private/acp-token');
   await click(root,'Discover instance');
   assert.equal(button(root,'Save verified connection').props.disabled,false);
-  for(const [id,key]of [['instance-discovery-outputs','outputs'],['instance-discovery-questions','questions'],['instance-discovery-owner-outbox','ownerOutbox']]){
+  assert.equal(root.root.findByProps({id:'instance-discovery-canvas'}).props.checked,true);
+  await renderAct(async()=>root.root.findByProps({id:'instance-discovery-outputs'}).props.onChange({target:{checked:true}}));
+  await renderAct(async()=>root.root.findByProps({id:'instance-discovery-canvas'}).props.onChange({target:{checked:false}}));
+  for(const id of ['instance-discovery-outputs','instance-discovery-questions','instance-discovery-returns']){
+   assert.equal(root.root.findByProps({id}).props.checked,false);
+   assert.equal(root.root.findByProps({id}).props.disabled,true);
+  }
+  await renderAct(async()=>root.root.findByProps({id:'instance-discovery-canvas'}).props.onChange({target:{checked:true}}));
+  for(const id of ['instance-discovery-outputs','instance-discovery-questions','instance-discovery-returns']){
+   assert.equal(root.root.findByProps({id}).props.disabled,false);
    await renderAct(async()=>root.root.findByProps({id}).props.onChange({target:{checked:true}}));
   }
-  await renderAct(async()=>root.root.findByProps({id:'instance-discovery-outbox-enabled'}).props.onChange({target:{checked:true}}));
-  await edit(root,'instance-discovery-outbox-url','http://127.0.0.1:47911');
-  await edit(root,'instance-discovery-outbox-token-file','/private/outbox-token');
-  await edit(root,'instance-discovery-outbox-poll-interval','30');
-  assert.equal(root.root.findByProps({id:'instance-discovery-outbox-poll-interval'}).props.value,'30');
   await click(root,'Save verified connection');
   assert.deepEqual(calls.map(row=>row.name),['externalAgents.list','externalAgents.discoverInstance','externalAgents.discoverInstance','externalAgents.save']);
   assert.deepEqual(calls[1].args,{url:instance.url,tokenFile:'/private/acp-token'});
   assert.deepEqual(calls[3].args.agent,{
    id:'soren-instance',label:'Soren',command:'/usr/bin/agent-instance',args:entry.args,instanceId:'soren-instance',
-   externalOutputs:true,externalQuestions:true,externalOutbox:true,
-   outbox:{enabled:true,url:'http://127.0.0.1:47911',tokenFile:'/private/outbox-token',pollIntervalSeconds:30},
+   externalOutputs:true,externalQuestions:true,externalReturns:true,
   });
+  assert.equal('externalOutbox' in calls[3].args.agent,false);
+  assert.equal('outbox' in calls[3].args.agent,false);
   assert.ok(calls[3].meta.id);assert.doesNotMatch(JSON.stringify(calls[3]),/token-value|secret-value/);
   assert.match(JSON.stringify(root.toJSON()),/Connection saved/);
+ }finally{await renderAct(async()=>root.unmount())}
+});
+
+test('disabling externalCanvas clears and disables dependent capabilities and persists externalCanvas: false',async()=>{
+ const calls=[];
+ const root=await mount(async(name,args)=>{
+  calls.push({name,args});
+  if(name==='externalAgents.list')return ok({agents:[]});
+  return ok({savedId:'ssh-peer',agents:[{id:'ssh-peer',label:'SSH peer',revision:'r1'}]});
+ });
+ try{
+  await click(root,'Add external agent');
+  await edit(root,'external-agent-name','SSH peer');
+  await edit(root,'external-agent-command','/usr/bin/ssh');
+  for(const id of ['external-agent-outputs','external-agent-questions','external-agent-returns']){
+   await renderAct(async()=>root.root.findByProps({id}).props.onChange({target:{checked:true}}));
+   assert.equal(root.root.findByProps({id}).props.checked,true);
+  }
+  await renderAct(async()=>root.root.findByProps({id:'external-agent-canvas'}).props.onChange({target:{checked:false}}));
+  assert.equal(root.root.findByProps({id:'external-agent-canvas'}).props.checked,false);
+  for(const id of ['external-agent-outputs','external-agent-questions','external-agent-returns']){
+   const box=root.root.findByProps({id});
+   assert.equal(box.props.checked,false);
+   assert.equal(box.props.disabled,true);
+   await renderAct(async()=>box.props.onChange({target:{checked:true}}));
+   assert.equal(root.root.findByProps({id}).props.checked,false,'Dependent capabilities cannot be enabled while Canvas is off');
+  }
+  await click(root,'Save connection');
+  assert.deepEqual(calls.at(-1),{
+   name:'externalAgents.save',
+   args:{agent:{label:'SSH peer',command:'/usr/bin/ssh',args:[],externalCanvas:false}},
+  });
+ }finally{await renderAct(async()=>root.unmount())}
+});
+
+test('editing externalCanvas: false preserves it on rename and explicitly sends externalCanvas: true when re-enabled with externalReturns',async()=>{
+ let current={id:'ssh-peer',label:'SSH peer',command:'/usr/bin/ssh',args:['host','acp'],externalCanvas:false};
+ const saves=[];
+ const root=await mount(async(name,args)=>{
+  if(name==='externalAgents.list')return ok({agents:[{id:current.id,label:current.label,revision:'rev-1'}]});
+  if(name==='externalAgents.get')return ok({agent:current,revision:'rev-1'});
+  saves.push(args);
+  current={...args.agent};
+  return ok({agents:[{id:current.id,label:current.label,revision:'rev-2'}],savedId:current.id});
+ });
+ try{
+  await click(root,'Edit');
+  assert.equal(root.root.findByProps({id:'external-agent-canvas'}).props.checked,false);
+  for(const id of ['external-agent-outputs','external-agent-questions','external-agent-returns']){
+   assert.equal(root.root.findByProps({id}).props.disabled,true);
+   assert.equal(root.root.findByProps({id}).props.checked,false);
+  }
+  await edit(root,'external-agent-name','SSH peer renamed');
+  await click(root,'Save connection');
+  assert.deepEqual(saves[0],{
+   agent:{id:'ssh-peer',label:'SSH peer renamed',command:'/usr/bin/ssh',args:['host','acp'],externalCanvas:false},
+   expectedRevision:'rev-1',
+  });
+
+  await click(root,'Edit');
+  await renderAct(async()=>root.root.findByProps({id:'external-agent-canvas'}).props.onChange({target:{checked:true}}));
+  assert.equal(root.root.findByProps({id:'external-agent-returns'}).props.disabled,false);
+  await renderAct(async()=>root.root.findByProps({id:'external-agent-returns'}).props.onChange({target:{checked:true}}));
+  await click(root,'Save connection');
+  assert.deepEqual(saves[1],{
+   agent:{id:'ssh-peer',label:'SSH peer renamed',command:'/usr/bin/ssh',args:['host','acp'],externalCanvas:true,externalReturns:true},
+   expectedRevision:'rev-1',
+  });
+ }finally{await renderAct(async()=>root.unmount())}
+});
+
+test('editing an existing agent round-trips externalReturns and never emits retired externalOutbox or outbox fields',async()=>{
+ const legacy={
+  id:'legacy',label:'Legacy peer',command:'/agents/connect',args:['acp'],
+  externalReturns:true,externalOutbox:true,outbox:{enabled:true,url:'http://127.0.0.1:47911',tokenFile:'/private/tok',pollIntervalSeconds:15},
+ };
+ const saves=[];
+ const root=await mount(async(name,args)=>{
+  if(name==='externalAgents.list')return ok({agents:[{id:legacy.id,label:legacy.label,revision:'rev-legacy'}]});
+  if(name==='externalAgents.get')return ok({agent:legacy,revision:'rev-legacy'});
+  saves.push(args);
+  return ok({agents:[{id:legacy.id,label:legacy.label,revision:'rev-next'}],savedId:legacy.id});
+ });
+ try{
+  await click(root,'Edit');
+  assert.equal(root.root.findByProps({id:'external-agent-canvas'}).props.checked,true);
+  assert.equal(root.root.findByProps({id:'external-agent-returns'}).props.checked,true);
+  assert.doesNotMatch(JSON.stringify(root.toJSON()),/Owner Outbox|outbox poller/i);
+  await renderAct(async()=>root.root.findByProps({id:'external-agent-returns'}).props.onChange({target:{checked:false}}));
+  await click(root,'Save connection');
+  assert.deepEqual(saves[0],{
+   agent:{id:'legacy',label:'Legacy peer',command:'/agents/connect',args:['acp']},
+   expectedRevision:'rev-legacy',
+  });
+  assert.equal('externalOutbox' in saves[0].agent,false);
+  assert.equal('outbox' in saves[0].agent,false);
+  assert.equal('externalReturns' in saves[0].agent,false);
  }finally{await renderAct(async()=>root.unmount())}
 });
 

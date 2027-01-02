@@ -137,9 +137,9 @@ export const settingsCatalog={
    page('external-agents','External agents','External agent connections on this Amplifier',{
     parent:'advanced',readActions:['externalAgents.list','externalAgents.get','externalAgents.discoverInstance'],
     writeActions:['externalAgents.save','externalAgents.remove'],
-    keywords:['ACP','Constellation','Instance URL','Instance discovery','agent connection','external assistant','Canvas','Outputs','Decision Cards','Owner Outbox','poller'],
+    keywords:['ACP','Constellation','Instance URL','Instance discovery','agent connection','external assistant','Canvas','Outputs','Decision Cards','Requested Returns'],
     sections:[section('External agents',[
-     control('Connect Constellation Instance (URL)',['discover Instance identity','token file','private assistant outbox'],['externalAgents.discoverInstance'],['externalAgents.save']),
+     control('Connect Constellation Instance (URL)',['discover Instance identity','token file','scoped capabilities'],['externalAgents.discoverInstance'],['externalAgents.save']),
      control('Add external agent',['ACP agent','agent command'],['externalAgents.list'],['externalAgents.save']),
      control('Remove connection',['disconnect agent'],['externalAgents.list','externalAgents.get'],['externalAgents.remove']),
     ])],
