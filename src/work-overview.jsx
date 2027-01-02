@@ -419,10 +419,12 @@ function mergeOverviewParticipants(participants, roster, hasNative) {
    return { ...participant, removeId: extMatch.id, removeLabel: extMatch.label || participant.name || extMatch.id };
   }
   const isPrimaryEntry = (participant.role || participant.meta || '').toLowerCase() === 'primary';
-  if (hasNative && nativeRow && !nativeAssigned && isPrimaryEntry) {
+  const isNativeRosterEntry = Boolean(nativeRow)
+   && String(participant.id || '').toLowerCase() === String(nativeRow.id).toLowerCase();
+  if (hasNative && nativeRow && !nativeAssigned && (isPrimaryEntry || isNativeRosterEntry)) {
    nativeAssigned = true;
    matchedIds.add('local');
-   return { ...participant, removeId: 'local', removeLabel: participant.name || nativeRow.label || 'Amplifier' };
+   return { ...participant, removeId: 'local', removeLabel: nativeRow.label || participant.name || 'Amplifier' };
   }
   return { ...participant, removeId: null, removeLabel: '' };
  });

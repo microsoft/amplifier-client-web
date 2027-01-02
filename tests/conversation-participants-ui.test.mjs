@@ -351,5 +351,23 @@ test('ChatOverview surfaces inline Participants Add/Remove without duplicates on
   const removeAmp=nullPart.findByProps({'aria-label':'Remove Amplifier'});
   await renderAct(async()=>{await removeAmp.props.onClick()});
   assert.deepEqual(calls[0],{name:'conversation.participants.remove',args:{sessionId:'mix-null-1',participantId:'local'}});
+
+  // 6. Mixed chat falling back directly to session.participants (empty agentSummary): exact 2 rows (no duplicate Amplifier) and 2 Remove buttons.
+  calls.length=0;
+  const mixedFallback={
+   id:'mix-fallback-1',title:'Mixed Fallback',status:'idle',sessionKind:'root',workspace:'/work/soren',
+   participants:[
+    {id:'local',kind:'native-amplifier',label:'Amplifier',status:'idle'},
+    {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+   ],
+   agentSummary:{primary:null,participants:[],participantsKnown:true},
+  };
+  await renderAct(async()=>{root.update(React.createElement(ChatOverview,{state:stateFor(mixedFallback),act,changeDraft:()=>{}}))});
+  const fbPart=root.root.findByProps({'data-overview-section':'participants'});
+  assert.match(text(fbPart),/2 in conversation/);
+  assert.equal(fbPart.findAllByProps({'data-action':'view.update'}).length,2);
+  assert.equal(fbPart.findAllByProps({'data-action':'conversation.participants.remove'}).length,2);
+  await renderAct(async()=>{await fbPart.findByProps({'aria-label':'Remove Amplifier'}).props.onClick()});
+  assert.deepEqual(calls[0],{name:'conversation.participants.remove',args:{sessionId:'mix-fallback-1',participantId:'local'}});
  }finally{await renderAct(async()=>root?.unmount())}
 });
