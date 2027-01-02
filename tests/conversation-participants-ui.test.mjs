@@ -7,6 +7,7 @@ import {createServer} from 'vite';
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ConversationParticipants}=await server.ssrLoadModule('/src/conversation-participants.jsx');
 const {ChatPages}=await server.ssrLoadModule('/src/chat-pages.jsx');
+const {ChatOverview}=await server.ssrLoadModule('/src/work-overview.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>server.close());
 
@@ -199,5 +200,85 @@ test('catalog errors retry cleanly, mutation errors display inline, single-fligh
   const addBtn2=root.root.findByProps({'data-action':'conversation.participants.add'});
   await renderAct(async()=>{await addBtn2.props.onClick()});
   assert.match(text(root.root.findByProps({role:'alert'})),/Resolve pending approvals first\./);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('ChatOverview surfaces inline Participants Add/Remove, quick chat actions, Access & approvals, and Chat settings',async()=>{
+ const calls=[];
+ const extSession={
+  id:'soren-1',title:'Soren Chat',status:'idle',sessionKind:'root',workspace:'/work/soren',
+  externalAgent:{id:'soren',label:'Soren'},
+  agentSummary:{primary:{id:'soren',label:'Soren'},participants:[],participantsKnown:true},
+ };
+ const mixedSession={
+  id:'mix-ov-1',title:'Mixed Chat',status:'idle',sessionKind:'root',workspace:'/work/soren',bundle:'work-amp-dev',
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',status:'idle'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+  ],
+  externalAgent:{label:'Amplifier, Soren',participation:'shared',participants:[{id:'soren',label:'Soren',status:'idle'}],capabilities:{nativeControls:true}},
+  // Simulate newly-added Soren before its first turn (not yet in agentSummary.participants).
+  agentSummary:{primary:{id:'work-amp-dev',label:'Work · Amplifier development'},participants:[],participantsKnown:true},
+  error:'Tool execution failed',
+ };
+ const act=async(name,args)=>{
+  calls.push({name,args});
+  if(name==='externalAgents.list')return {accepted:true,result:{agents:[{id:'soren',label:'Soren'},{id:'nova',label:'Nova'}]}};
+  return {accepted:true,result:{}};
+ };
+ const stateFor=session=>({
+  selectedSessionId:session.id,
+  selectedWorkspaceId:'ws-1',
+  pinnedSessionIds:[],
+  sessions:[session],
+  workspaces:[{id:'ws-1',name:'Soren',path:'/work/soren'}],
+  view:{canvasDraft:{library:true}},
+  client:{hostInstanceId:'h1'},
+ });
+ let root;
+ try{
+  // 1. External-only chat in Chat overview: + Add shows Add Amplifier + external picker lazily, no Remove on last participant.
+  await renderAct(async()=>{root=create(React.createElement(ChatOverview,{state:stateFor(extSession),act,changeDraft:()=>{}}))});
+  assert.deepEqual(calls,[]);
+  assert.equal(root.root.findAllByProps({'data-action':'conversation.participants.remove'}).length,0);
+  // External-only omits Share and Chat settings, keeps Rename, Pin, Chat info, Access & approvals.
+  assert.equal(root.root.findAllByProps({'data-overview-action':'share'}).length,0);
+  assert.equal(root.root.findAllByProps({'data-overview-action':'chat-settings'}).length,0);
+  assert.equal(root.root.findAllByProps({'data-overview-action':'access-approvals'}).length,1);
+
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'participants-add-toggle'}).props.onClick()});
+  assert.deepEqual(calls,[{name:'externalAgents.list',args:{}}]);
+  const panel=root.root.findByProps({'data-overview-participants-panel':true});
+  const addAmp=panel.findAllByType('button').find(b=>text(b)==='Add Amplifier');
+  assert.ok(addAmp);
+  await renderAct(async()=>{await addAmp.props.onClick()});
+  assert.deepEqual(calls[1],{name:'conversation.participants.add',args:{sessionId:'soren-1',includeLocalAgent:true}});
+
+  // Quick actions + Access & approvals dispatch exact panels/actions.
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'rename'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-rename'}}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'pin'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'session.pin',args:{id:'soren-1',pinned:true}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'info'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'session-details'}}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'access-approvals'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-write-files'}}});
+
+  // 2. Mixed chat shows newly-added Soren immediately beside native primary, both with non-nested Remove buttons, plus Share, Chat settings, and Error details.
+  calls.length=0;
+  await renderAct(async()=>{root.update(React.createElement(ChatOverview,{state:stateFor(mixedSession),act,changeDraft:()=>{}}))});
+  const partSection=root.root.findByProps({'data-overview-section':'participants'});
+  assert.match(text(partSection),/2 in conversation/);
+  assert.match(text(partSection),/Soren/);
+  assert.equal(root.root.findAllByProps({'data-action':'conversation.participants.remove'}).length,2);
+  const removeSoren=partSection.findByProps({'aria-label':'Remove Soren'});
+  await renderAct(async()=>{await removeSoren.props.onClick()});
+  assert.deepEqual(calls[0],{name:'conversation.participants.remove',args:{sessionId:'mix-ov-1',participantId:'soren'}});
+  assert.match(text(partSection),/Removed Soren\./);
+  // Native/mixed has Chat settings and Error details.
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'chat-settings'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-advanced'}}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'error-details'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-error'}}});
  }finally{await renderAct(async()=>root?.unmount())}
 });
