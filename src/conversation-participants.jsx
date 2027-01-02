@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {conversationParticipants,hasNativeParticipant,nativeParticipantStatus} from './external-participants';
+import {ownershipState} from './ownership';
 
 const BUSY_STATUSES=new Set(['working','starting','stopping','pausing','resuming','paused']);
 
@@ -12,10 +13,12 @@ function currentRoster(session){
  return [];
 }
 
-function isEditableRoot(session){
+function isEditableRoot(session,state){
  if(!session?.id)return false;
  if(session.sessionKind&&session.sessionKind!=='root')return false;
- if(session.archived||session.historyReadOnlyReason)return false;
+ const archived=Boolean(session.archived||state?.conversationOrganization?.archived?.[session.id]);
+ if(archived||session.historyReadOnlyReason)return false;
+ if(ownershipState(session).blocked)return false;
  return true;
 }
 
@@ -38,8 +41,8 @@ function ParticipantRow({row,canRemove,disabled,onRemove}){
  </li>;
 }
 
-function AddExternalControls({catalog,availableExternal,selectedId,disabled,mutating,hasNative,onSelect,onAdd,onRetry}){
- if(catalog.loading)return <div className="a-chat-participants-add"><p className="a-caption" role="status">Loading external agents…</p></div>;
+function AddExternalControls({catalog,catalogReady,availableExternal,selectedId,disabled,mutating,hasNative,onSelect,onAdd,onRetry}){
+ if(!catalogReady||catalog.loading)return <div className="a-chat-participants-add"><p className="a-caption" role="status">Loading external agents…</p></div>;
  if(catalog.error){
   return <div className="a-chat-participants-add">
    <p role="alert">{catalog.error} <button type="button" className="a-link" disabled={mutating} onClick={onRetry}>Retry</button></p>
@@ -56,7 +59,6 @@ function AddExternalControls({catalog,availableExternal,selectedId,disabled,muta
   <label>
    Add external agent
    <select
-    aria-label="External agent to add"
     value={selectedId}
     disabled={disabled}
     onChange={event=>onSelect(event.target.value)}
@@ -79,9 +81,11 @@ export function ConversationParticipants({session,state,act}){
  const roster=currentRoster(session);
  const hasNative=hasNativeParticipant(session);
  const hasReservedLocalExternal=roster.some(row=>row.kind!=='native-amplifier'&&row.id==='local');
- const editable=isEditableRoot(session);
+ const editable=isEditableRoot(session,state);
  const isManaged=session?.location?.kind==='managed';
- const busySession=BUSY_STATUSES.has(session?.status)||Boolean(session?.configurationBusy);
+ const hasWorkspace=typeof session?.workspace==='string'&&session.workspace.trim().length>0;
+ const canAddExternal=editable&&!isManaged&&hasWorkspace;
+ const busySession=BUSY_STATUSES.has(session?.status)||Boolean(session?.configurationBusy)||Boolean(session?.pendingConfiguration);
  const hostKey=state?.client?.hostInstanceId||'';
 
  const [open,setOpen]=useState(false);
@@ -109,7 +113,7 @@ export function ConversationParticipants({session,state,act}){
 
  const catalogKey=JSON.stringify([hostKey,retry]);
  useEffect(()=>{
-  if(!open||!editable||isManaged)return;
+  if(!open||!canAddExternal)return;
   if(catalog.key===catalogKey&&!catalog.loading&&!catalog.error)return;
   let active=true;
   setCatalog({key:catalogKey,loading:true,agents:[],error:''});
@@ -125,7 +129,7 @@ export function ConversationParticipants({session,state,act}){
    }
   });
   return()=>{active=false};
- },[open,editable,isManaged,catalogKey]);
+ },[open,canAddExternal,catalogKey]);
 
  if(!session?.id||!roster.length)return null;
 
@@ -178,8 +182,10 @@ export function ConversationParticipants({session,state,act}){
    >Add Amplifier</button>
   </div>}
   {editable&&isManaged&&<p className="a-caption">Promote this chat to a workspace to add external agents.</p>}
-  {editable&&!isManaged&&<AddExternalControls
+  {editable&&!isManaged&&!hasWorkspace&&<p className="a-caption">Choose a workspace to add external agents.</p>}
+  {canAddExternal&&<AddExternalControls
    catalog={catalog}
+   catalogReady={catalog.key===catalogKey}
    availableExternal={availableExternal}
    selectedId={effectiveSelected}
    disabled={controlsDisabled}

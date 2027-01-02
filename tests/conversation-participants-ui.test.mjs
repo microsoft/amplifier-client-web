@@ -25,7 +25,6 @@ test('native workspace chat opens Participants disclosure, loads catalog lazily,
  let root;
  try{
   await renderAct(async()=>{root=create(React.createElement(ConversationParticipants,{session,state:{client:{hostInstanceId:'h1'}},act}))});
-  // Stays closed by default and makes zero requests until opened.
   assert.deepEqual(calls,[]);
   const details=root.root.findByType('details');
   assert.equal(details.props.open,false);
@@ -33,7 +32,6 @@ test('native workspace chat opens Participants disclosure, loads catalog lazily,
 
   await renderAct(async()=>{details.props.onToggle({currentTarget:{open:true}})});
   assert.deepEqual(calls,[{name:'externalAgents.list',args:{}}]);
-  // Reserved 'local' external ID is filtered out of the add dropdown.
   const options=root.root.findByType('select').findAllByType('option').map(o=>o.props.value);
   assert.deepEqual(options,['soren','nova']);
 
@@ -45,7 +43,7 @@ test('native workspace chat opens Participants disclosure, loads catalog lazily,
  }finally{await renderAct(async()=>root?.unmount())}
 });
 
-test('external-only chat can add Amplifier and mixed room can remove a participant',async()=>{
+test('external-only chat can add Amplifier and mixed room can remove a participant with exact payloads',async()=>{
  const calls=[];
  const extSession={id:'ext-1',status:'idle',sessionKind:'root',workspace:'/work/proj',externalAgent:{id:'soren',label:'Soren'}};
  const mixedSession={
@@ -69,41 +67,137 @@ test('external-only chat can add Amplifier and mixed room can remove a participa
   const addAmp=details.findAllByType('button').find(b=>text(b)==='Add Amplifier');
   assert.ok(addAmp);
   await renderAct(async()=>{await addAmp.props.onClick()});
-  assert.ok(calls.some(c=>c.name==='conversation.participants.add'&&c.args.sessionId==='ext-1'&&c.args.includeLocalAgent===true));
+  assert.deepEqual(
+   calls.find(c=>c.name==='conversation.participants.add'),
+   {name:'conversation.participants.add',args:{sessionId:'ext-1',includeLocalAgent:true}},
+  );
 
   await renderAct(async()=>{root.update(React.createElement(ChatPages,{page:'session-details',state:{view:{}},session:mixedSession,act,open:()=>{}}))});
   const mixDetails=root.root.findAllByType('details').find(d=>text(d.findByType('summary'))==='Participants (2)');
   await renderAct(async()=>{mixDetails.props.onToggle({currentTarget:{open:true}})});
   const removeSoren=mixDetails.findByProps({'aria-label':'Remove Soren'});
   await renderAct(async()=>{await removeSoren.props.onClick()});
-  assert.ok(calls.some(c=>c.name==='conversation.participants.remove'&&c.args.sessionId==='mix-1'&&c.args.participantId==='soren'));
+  assert.deepEqual(
+   calls.find(c=>c.name==='conversation.participants.remove'),
+   {name:'conversation.participants.remove',args:{sessionId:'mix-1',participantId:'soren'}},
+  );
  }finally{await renderAct(async()=>root?.unmount())}
 });
 
-test('managed and working chats disable participant mutations with clear guidance',async()=>{
+test('shared-external rooms, reserved local ID, and missing-workspace chats enforce membership bounds',async()=>{
  const calls=[];
- const managed={id:'m-1',status:'idle',sessionKind:'root',location:{kind:'managed'},workspace:'/managed/m-1'};
- const working={
-  id:'w-1',status:'working',sessionKind:'root',workspace:'/work/proj',
-  participants:[
-   {id:'local',kind:'native-amplifier',label:'Amplifier',status:'working'},
-   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
-  ],
-  externalAgent:{participation:'shared',participants:[{id:'soren',label:'Soren'}],capabilities:{nativeControls:true}},
+ const sharedExternal={
+  id:'sh-1',status:'idle',sessionKind:'root',workspace:'/work/proj',
+  externalAgent:{participation:'shared',participants:[{id:'soren',label:'Soren'},{id:'nova',label:'Nova'}]},
  };
- const act=async(name,args)=>{calls.push({name,args});return {accepted:true,result:{agents:[{id:'nova',label:'Nova'}]}}};
+ const reservedLocal={
+  id:'res-1',status:'idle',sessionKind:'root',workspace:'/work/proj',
+  externalAgent:{id:'local',label:'External Local'},
+ };
+ const noWorkspace={id:'nw-1',status:'idle',sessionKind:'root',workspace:''};
+ const act=async(name,args)=>{calls.push({name,args});return {accepted:true,result:{agents:[{id:'soren',label:'Soren'},{id:'echo',label:'Echo'}]}}};
  let root;
  try{
-  await renderAct(async()=>{root=create(React.createElement(ConversationParticipants,{session:managed,state:{},act}))});
+  await renderAct(async()=>{root=create(React.createElement(ConversationParticipants,{session:sharedExternal,state:{},act}))});
   await renderAct(async()=>{root.root.findByType('details').props.onToggle({currentTarget:{open:true}})});
+  assert.equal(root.root.findAllByProps({'data-action':'conversation.participants.remove'}).length,2);
+  assert.ok(root.root.findAllByType('button').some(b=>text(b)==='Add Amplifier'));
+  assert.deepEqual(root.root.findByType('select').findAllByType('option').map(o=>o.props.value),['echo']);
+
+  await renderAct(async()=>{root.update(React.createElement(ConversationParticipants,{session:reservedLocal,state:{},act}))});
+  assert.equal(root.root.findAllByType('button').some(b=>text(b)==='Add Amplifier'),false);
+
+  calls.length=0;
+  await renderAct(async()=>{root.update(React.createElement(ConversationParticipants,{session:noWorkspace,state:{},act}))});
+  assert.deepEqual(calls,[]);
+  assert.match(text(root.root.findByType('details')),/Choose a workspace/);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('ownership-blocked, pendingConfiguration, archived, read-only, non-root, managed and working chats block edits',async()=>{
+ const calls=[];
+ const act=async(name,args)=>{calls.push({name,args});return {accepted:true,result:{agents:[{id:'nova',label:'Nova'}]}}};
+ const cases=[
+  {label:'ownership-blocked',session:{id:'o-1',status:'idle',sessionKind:'root',workspace:'/w',ownership:{status:'yielded'}},state:{}},
+  {label:'archived-org',session:{id:'ar-1',status:'idle',sessionKind:'root',workspace:'/w'},state:{conversationOrganization:{archived:{'ar-1':true}}}},
+  {label:'read-only',session:{id:'ro-1',status:'idle',sessionKind:'root',workspace:'/w',historyReadOnlyReason:'Read only'},state:{}},
+  {label:'non-root',session:{id:'nr-1',status:'idle',sessionKind:'subagent',workspace:'/w'},state:{}},
+ ];
+ let root;
+ try{
+  for(const item of cases){
+   calls.length=0;
+   await renderAct(async()=>{
+    if(root)root.update(React.createElement(ConversationParticipants,{session:item.session,state:item.state,act}));
+    else root=create(React.createElement(ConversationParticipants,{session:item.session,state:item.state,act}));
+   });
+   await renderAct(async()=>{root.root.findByType('details').props.onToggle({currentTarget:{open:true}})});
+   assert.deepEqual(calls,[],`${item.label} should not load external agent catalog`);
+   assert.equal(root.root.findAllByProps({'data-action':'conversation.participants.add'}).length,0,item.label);
+   assert.equal(root.root.findAllByProps({'data-action':'conversation.participants.remove'}).length,0,item.label);
+  }
+
+  // Managed chat shows promote guidance without fetching catalog.
+  calls.length=0;
+  await renderAct(async()=>{root.update(React.createElement(ConversationParticipants,{session:{id:'m-1',status:'idle',sessionKind:'root',location:{kind:'managed'},workspace:'/managed/m-1'},state:{},act}))});
   assert.deepEqual(calls,[]);
   assert.match(text(root.root.findByType('details')),/Promote this chat to a workspace/);
 
-  await renderAct(async()=>{root.update(React.createElement(ConversationParticipants,{session:working,state:{},act}))});
-  await renderAct(async()=>{root.root.findByType('details').props.onToggle({currentTarget:{open:true}})});
-  assert.match(text(root.root.findByType('details')),/Wait for active work to finish/);
-  for(const btn of root.root.findAllByProps({'data-action':'conversation.participants.remove'})){
-   assert.equal(btn.props.disabled,true);
+  // pendingConfiguration and working status disable mutation buttons.
+  for(const busy of [{status:'working'},{status:'idle',pendingConfiguration:{bundle:'other'}}]){
+   const sess={
+    id:'b-1',sessionKind:'root',workspace:'/w',...busy,
+    participants:[{id:'local',kind:'native-amplifier',label:'Amplifier'},{id:'soren',kind:'external-acp',label:'Soren'}],
+    externalAgent:{participation:'shared',participants:[{id:'soren',label:'Soren'}],capabilities:{nativeControls:true}},
+   };
+   await renderAct(async()=>{root.update(React.createElement(ConversationParticipants,{session:sess,state:{},act}))});
+   assert.match(text(root.root.findByType('details')),/Wait for active work to finish/);
+   for(const btn of root.root.findAllByProps({'data-action':'conversation.participants.remove'})){
+    assert.equal(btn.props.disabled,true);
+   }
   }
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('catalog errors retry cleanly, mutation errors display inline, single-flight and unmount/session-switch fences hold',async()=>{
+ let failCatalog=true;
+ let resolveMutation;
+ const calls=[];
+ const act=async(name,args)=>{
+  calls.push({name,args});
+  if(name==='externalAgents.list'){
+   if(failCatalog){failCatalog=false;return {accepted:false,error:'Catalog offline'}}
+   return {accepted:true,result:{agents:[{id:'soren',label:'Soren'}]}};
+  }
+  if(args.externalAgentId==='soren'&&!resolveMutation){
+   return new Promise(resolve=>{resolveMutation=resolve});
+  }
+  return {accepted:false,error:'Resolve pending approvals first.'};
+ };
+ const s1={id:'s-1',status:'idle',sessionKind:'root',workspace:'/w'};
+ const s2={id:'s-2',status:'idle',sessionKind:'root',workspace:'/w'};
+ let root;
+ try{
+  await renderAct(async()=>{root=create(React.createElement(ConversationParticipants,{session:s1,state:{},act}))});
+  await renderAct(async()=>{root.root.findByType('details').props.onToggle({currentTarget:{open:true}})});
+  assert.match(text(root.root.findByType('details')),/Catalog offline/);
+  const retryBtn=root.root.findAllByType('button').find(b=>text(b)==='Retry');
+  await renderAct(async()=>{await retryBtn.props.onClick()});
+  assert.deepEqual(root.root.findByType('select').findAllByType('option').map(o=>o.props.value),['soren']);
+
+  // Single-flight: clicking twice while in flight dispatches only once.
+  const addBtn=root.root.findByProps({'data-action':'conversation.participants.add'});
+  await renderAct(async()=>{addBtn.props.onClick();addBtn.props.onClick()});
+  assert.equal(calls.filter(c=>c.name==='conversation.participants.add').length,1);
+
+  // Switching sessions before the promise resolves fences the late reply.
+  await renderAct(async()=>{root.update(React.createElement(ConversationParticipants,{session:s2,state:{},act}))});
+  await renderAct(async()=>{resolveMutation({accepted:true,result:{}})});
+  assert.doesNotMatch(text(root.root.findByType('details')),/Added Soren/);
+
+  // Explicit refusal displays role="alert" inline.
+  const addBtn2=root.root.findByProps({'data-action':'conversation.participants.add'});
+  await renderAct(async()=>{await addBtn2.props.onClick()});
+  assert.match(text(root.root.findByProps({role:'alert'})),/Resolve pending approvals first\./);
  }finally{await renderAct(async()=>root?.unmount())}
 });
