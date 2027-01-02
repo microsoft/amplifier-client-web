@@ -24,7 +24,7 @@ import {
  X,
 } from 'lucide-react';
 import { ChatPlan } from './chat-plan';
-import { isExternalOnlyConversation } from './external-participants';
+import { externalParticipants, isExternalOnlyConversation } from './external-participants';
 import { ParticipantAddPanel, useConversationParticipants } from './conversation-participants.jsx';
 import { sessionStatus } from './session-status';
 import { activityFor, sessionIdentity } from './navigation-presentation';
@@ -272,7 +272,7 @@ function OverviewChatActions({ session, state, act }) {
      >
       <Pin aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>{pinned ? 'Unpin' : 'Pin'}</strong></span>
      </button>
-     {!session.externalAgent && (
+     {!isExternalOnlyConversation(session) && (
       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-share')}>
        <Share2 aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Share or save</strong></span>
       </button>
@@ -395,6 +395,11 @@ function OverviewDisclosure({ id, title, draft, defaultOpen = false, onSectionCh
  );
 }
 
+function normalizeExternalSummaryId(id) {
+ const raw = String(id || '').trim().toLowerCase();
+ return raw.startsWith('external:') ? raw.slice('external:'.length) : raw;
+}
+
 function mergeOverviewParticipants(participants, roster, hasNative) {
  const externalById = new Map();
  let nativeRow = null;
@@ -407,12 +412,14 @@ function mergeOverviewParticipants(participants, roster, hasNative) {
  let nativeAssigned = false;
  const merged = (participants || []).map(participant => {
   if (participant.kind === 'human') return { ...participant, removeId: null, removeLabel: '' };
-  const extMatch = participant.id ? externalById.get(participant.id.toLowerCase()) : null;
+  const extKey = normalizeExternalSummaryId(participant.id);
+  const extMatch = extKey ? externalById.get(extKey) : null;
   if (extMatch) {
    matchedIds.add(extMatch.id.toLowerCase());
    return { ...participant, removeId: extMatch.id, removeLabel: extMatch.label || participant.name || extMatch.id };
   }
-  if (hasNative && nativeRow && !nativeAssigned) {
+  const isPrimaryEntry = (participant.role || participant.meta || '').toLowerCase() === 'primary';
+  if (hasNative && nativeRow && !nativeAssigned && isPrimaryEntry) {
    nativeAssigned = true;
    matchedIds.add('local');
    return { ...participant, removeId: 'local', removeLabel: participant.name || nativeRow.label || 'Amplifier' };
@@ -481,7 +488,15 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
  const dotTone = statusDotTone(session, state);
  const pinned = Boolean(session && (state?.pinnedSessionIds || []).includes(session.id));
  const externalOnly = isExternalOnlyConversation(session);
- const hasFailure = Boolean(session && (session.failure || session.error || session.moduleFailures?.length > 0));
+ const hasFailure = Boolean(
+  session && (
+   session.failure
+   || session.error
+   || session.moduleFailures?.length > 0
+   || session.externalAgent?.error
+   || externalParticipants(session).some(row => Boolean(row?.error))
+  ),
+ );
  const canRemoveParticipants = pm.editable && pm.roster.length > 1;
  const openPanel = panel => act('view.update', { patch: { panel } });
 
@@ -527,14 +542,13 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
       </button>
       <button
        type="button"
-       className="a-ov-quick-btn"
+       className={`a-ov-quick-btn${pinned ? ' is-active' : ''}`}
        data-overview-action="pin"
-       aria-pressed={pinned}
        onClick={() => act('session.pin', { id: session.id, pinned: !pinned })}
       >
        <Pin aria-hidden="true" /><span>{pinned ? 'Unpin' : 'Pin'}</span>
       </button>
-      {!session.externalAgent && (
+      {!externalOnly && (
        <button
         type="button"
         className="a-ov-quick-btn"
@@ -599,7 +613,7 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
          aria-expanded={addParticipantOpen}
          onClick={() => setAddParticipantOpen(v => !v)}
         >
-         <Plus aria-hidden="true" />
+         {!addParticipantOpen && <Plus aria-hidden="true" />}
          <span>{addParticipantOpen ? 'Done' : 'Add'}</span>
         </button>
        )}
@@ -610,6 +624,25 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
        {displayParticipants.map(participant => {
         const active = participant.kind !== 'human' && isAgentActive(participant);
         const removable = canRemoveParticipants && Boolean(participant.removeId);
+        const filterButton = (
+         <button
+          type="button"
+          className="a-ov-row"
+          data-action="view.update"
+          data-participant-agent={participant.id}
+          data-agent-id={participant.id}
+          aria-pressed={active || undefined}
+          aria-label={active ? `Clear ${participant.name} chat filter` : `Filter chats by ${participant.name}`}
+          title={active ? `Clear ${participant.name} chat filter` : `Find chats with ${participant.name}`}
+          onClick={() => filterByAgent(participant)}
+         >
+          <span className="a-ov-row-left">
+           <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
+           <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
+          </span>
+          {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
+         </button>
+        );
         return (
          <React.Fragment key={participant.id}>
           {participant.kind === 'human' ? (
@@ -622,23 +655,7 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
            </div>
           ) : removable ? (
            <div className="a-ov-participant-row" data-participant-id={participant.removeId}>
-            <button
-             type="button"
-             className="a-ov-row"
-             data-action="view.update"
-             data-participant-agent={participant.id}
-             data-agent-id={participant.id}
-             aria-pressed={active || undefined}
-             aria-label={active ? `Clear ${participant.name} chat filter` : `Filter chats by ${participant.name}`}
-             title={active ? `Clear ${participant.name} chat filter` : `Find chats with ${participant.name}`}
-             onClick={() => filterByAgent(participant)}
-            >
-             <span className="a-ov-row-left">
-              <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
-              <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
-             </span>
-             {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
-            </button>
+            {filterButton}
             <button
              type="button"
              className="a-icon a-ov-participant-remove"
@@ -651,25 +668,7 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
              <X aria-hidden="true" />
             </button>
            </div>
-          ) : (
-           <button
-            type="button"
-            className="a-ov-row"
-            data-action="view.update"
-            data-participant-agent={participant.id}
-            data-agent-id={participant.id}
-            aria-pressed={active || undefined}
-            aria-label={active ? `Clear ${participant.name} chat filter` : `Filter chats by ${participant.name}`}
-            title={active ? `Clear ${participant.name} chat filter` : `Find chats with ${participant.name}`}
-            onClick={() => filterByAgent(participant)}
-           >
-            <span className="a-ov-row-left">
-             <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
-             <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
-            </span>
-            {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
-           </button>
-          )}
+          ) : filterButton}
           {participant.subagents?.length > 0 && (
            <div className="a-ov-subagents">
             {participant.subagents.map(sub => {
