@@ -629,3 +629,19 @@ test('unbooted MCP App whose initial load failed with 409 self-heals on resume w
   assert.equal(reportCalls.at(-1).status,'ready','Self-healed MCP App boots cleanly on resume');
  }finally{await act(async()=>component.unmount())}
 });
+
+test('contract_changed and review_required use calm review phase instead of red error status bar',async()=>{
+ for(const status of ['contract_changed','review_required']){
+  globalThis.fetch=async()=>response({...available,status,canReconnect:false,message:"This tool's action schemas changed. The saved document is retained; review tool changes before enabling live features."});
+  const reports=[];let component;
+  await act(async()=>{component=create(React.createElement(McpAppViewer,{canvas:{id:`calm-${status}`,open:true},act:async(name,args)=>reports.push(args)}),{createNodeMock:node=>node.type==='iframe'?{contentWindow:{}}:null})});
+  try{
+   const statusBar=component.root.findByProps({role:'status'});
+   assert.equal(statusBar.props['data-phase'],'review',`${status} maps to calm review phase`);
+   assert.equal(statusBar.props.className.includes('error'),false,`${status} omits alarming red error class`);
+   assert.equal(reports.at(-1).status,'pending',`${status} does not report a render error`);
+   const banner=component.root.findByProps({'data-tone':'info'});
+   assert.equal(banner.props['aria-label'],'Tool update available');
+  }finally{await act(async()=>component.unmount())}
+ }
+});

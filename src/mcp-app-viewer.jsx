@@ -4,7 +4,7 @@ import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react
 import {AppBridge} from '@modelcontextprotocol/ext-apps/app-bridge';
 import {McpSandboxTransport,sandboxDescriptor,SANDBOX_NONCE} from './mcp-app-proxy.js';
 import {McpOperation} from './mcp-tasks.jsx';
-import {AlertCircle,Check,Loader,RefreshCw} from 'lucide-react';
+import {AlertCircle,Check,Info,Loader,RefreshCw} from 'lucide-react';
 import {request} from './api';
 import {useMcpAppTheme} from './mcp-app-theme';
 import {MCP_MODEL_CONTEXT,MCP_VISIBILITY,useMcpAppVisibility} from './mcp-app-lifecycle';
@@ -28,6 +28,8 @@ async function command(action,args,signal,id=crypto.randomUUID()){
  }
  throw new Error('No completion received. Inspect Smart Tools activity before retrying.');
 }
+
+const availabilityPhase=status=>['ready','saved_version'].includes(status)?'ready':['contract_changed','review_required'].includes(status)?'review':'error';
 
 const viewTarget=canvas=>Object.fromEntries(['viewId','resourceId','resourceRevision','generation'].filter(key=>canvas[key]!=null).map(key=>[key,canvas[key]]));
 const viewUrl=(canvas,path,params={})=>{const query=new URLSearchParams({...viewTarget(canvas),...params}).toString();return `/api/canvas/${encodeURIComponent(canvas.id)}/${path}${query?'?'+query:''}`};
@@ -180,7 +182,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
     const availability=await request(viewUrl(current.current,'status'),{signal:controller.signal});
     if(live&&check===availabilityRevision&&epoch===availabilityEpoch.current){
      rememberConnection(availability);
-     if(initialized)report(['ready','saved_version'].includes(availability.status)?'ready':'error',availability.message);
+     if(initialized)report(availabilityPhase(availability.status),availability.message);
      clearCatalog();
     }
     return availability;
@@ -363,7 +365,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
       if(!live)return;
       if(result)await attemptBridge.sendToolResult(result);
       const availability=connection.current;
-      report(['ready','saved_version'].includes(availability?.status)?'ready':'error',availability?.message||'Tool view connected');
+      report(availabilityPhase(availability?.status),availability?.message||'Tool view connected');
      }catch(error){report('error',error.message)}
     };
     attemptBridge.onerror=error=>{if(bridgeRef.current===attemptBridge)report('error',error.message);};
@@ -439,7 +441,8 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
    if(!active())return;
    rememberConnection(result);
    if(result.status==='ready')resetCatalog.current?.();
-   report?.(result.status==='ready'&&booted.current?'ready':'error',result.status==='ready'&&!booted.current?'Tool reconnected. Reload the saved view to retry initialization.':result.message);
+   const phase=result.status==='ready'?(booted.current?'ready':'error'):availabilityPhase(result.status);
+   report?.(phase,result.status==='ready'&&!booted.current?'Tool reconnected. Reload the saved view to retry initialization.':result.message);
   }catch(error){
    if(!active())return;
    try{const available=await request(viewUrl(target,'status'));if(active())rememberConnection(available);}catch{}
@@ -449,7 +452,7 @@ export function McpAppViewer({canvas,act,dispatch=act,connectionKey,lifecycleRef
  };
  return <div className="a-mcp-app-viewer" style={{display:'flex',flexDirection:'column',flex:1,width:'100%',height:'100%',minHeight:0}}>
   <CanvasControl inline={status.phase==='error'}><div data-phase={status.phase} className={`a-mcp-status a-canvas-result ${status.phase==='error'?'error':status.phase==='ready'?'success':''}`} role="status">
-   {status.phase==='error'?<AlertCircle/>:status.phase==='ready'?<Check/>:<Loader className="a-progress-spinner"/>}<span>{status.text}</span>
+   {status.phase==='error'?<AlertCircle/>:status.phase==='ready'?<Check/>:status.phase==='review'?<Info/>:<Loader className="a-progress-spinner"/>}<span>{status.text}</span>
    {!canvas.readOnlyVersion&&recovery?.author!=='agent'&&<button type="button" className="a-icon" aria-label={recovering?'Reconnecting tool view…':'Reconnect tool view'} title={recovery?.canReconnect===false?recovery.message:'Reconnect without resetting unfinished inputs'} data-action="smartTools.reconnectView" disabled={recovering||recovery?.canReconnect===false} onClick={()=>reconnect()}><RefreshCw/></button>}
    {status.phase==='error'&&recovery?.source==='available'&&<button type="button" className="a-link" style={{whiteSpace:'nowrap'}} title="Reloading resets unfinished inputs in this tool view" data-action="canvas.view" onClick={()=>{if(window.confirm('Reload this saved tool view? Unfinished input inside it will be reset. Previous tool calls will not be replayed.'))act('canvas.view',{id:canvas.id,patch:{reload:Date.now()}})}}>Reload saved view</button>}
   </div></CanvasControl>
