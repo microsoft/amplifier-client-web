@@ -25,6 +25,7 @@ import {SettingsPageContext} from './settings-ui';
 import {SubagentHistoryButton} from './subagent-history';
 import {openContextInspector} from './context-inspector';
 import {conversationParticipants,externalParticipants,isExternalOnlyConversation,isMixedConversation} from './external-participants';
+import {ConversationParticipants} from './conversation-participants.jsx';
 import './chat-pages.css';
 
 export const chatPageTitles={
@@ -52,6 +53,7 @@ function Info({session,state,act,open,questionReviewState}){
   {(session.failure||session.error||session.moduleFailures?.length>0)&&<ConversationFailure session={session}/>}
   <dl className="a-chat-facts"><div><dt>Status</dt><dd>{session.status}</dd></div>{mixedParticipants.length>0&&<div><dt>Participants</dt><dd>{mixedParticipants.map(row=>row.label||row.id).join(', ')}</dd></div>}{session.createdAt&&<div><dt>Created</dt><dd>{new Date(session.createdAt*1000).toLocaleString()}</dd></div>}</dl>
   {session.workspace&&<CopyDetail label="Workspace / saved settings home" value={session.workspace}/>}
+  <ConversationParticipants key={session.id} session={session} state={state} act={act}/>
   <details><summary>Call receipts &amp; provider quota</summary><CapacityControls session={session} act={act} readOnly/></details>
   <details aria-busy={reading||undefined}><summary>Locations &amp; identifiers</summary>
    <SessionLink session={session} state={state} label="Session link"/>
@@ -126,6 +128,7 @@ export function ChatPages({page,state,session,act,dispatch=act,open,working,comp
    <SessionLink session={session} state={state} label="Session link"/>
    {extSessionId&&<CopyDetail label="Agent session ID" value={extSessionId}/>}
    {session.workspace&&<CopyDetail label="Workspace" value={session.workspace}/>}
+   <ConversationParticipants key={session.id} session={session} state={state} act={dispatch}/>
    <p role="status">{extError}</p>
    <button type="button" className="a-link" onClick={()=>open('chat-write-files')}>Access &amp; approvals</button>
   </div>;
