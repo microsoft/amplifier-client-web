@@ -21,6 +21,10 @@ test('unbound and malformed native states never produce local controls',()=>{
  for(const patch of [{version:2},{revision:-1},{revision:NaN},{deviceName:''},{deviceName:'x\0y'},{platform:'other'},{connections:null},{localService:{state:'assumed',summary:'Ready'}},{updates:null}])assert.equal(nativeSettingsSnapshot({...snapshot(),...patch}),null);
  const s=snapshot();s.connections[0].status='unknown';assert.equal(nativeSettingsSnapshot(s),null);
 });
+test('saved native connections do not impose a second Settings availability limit',()=>{
+ const s=snapshot();s.connections=Array.from({length:101},(_,i)=>({id:`saved-${i}`,name:`Computer ${i}`,status:'saved',isDefault:i===0}));
+ assert.equal(nativeSettingsSnapshot(s).connections.length,s.connections.length);
+});
 test('local actions have closed inputs and retain the displayed revision',()=>{
  assert.deepEqual(nativeSettingsArgs('preference',{key:'tempoEnabled',value:true,token:'private'},9),{revision:9,key:'tempoEnabled',value:true});
  assert.deepEqual(nativeSettingsArgs('connection-edit',{id:'local',address:'ignored'},9),{revision:9,id:'local'});
