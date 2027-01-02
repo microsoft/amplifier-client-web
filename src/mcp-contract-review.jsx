@@ -41,7 +41,7 @@ function buildSummary(changes,elevated){
   const reloadNote=changes?.documentChanged?' Updating also reloads this view and resets unsaved edits.':'';
   return `This update changes requested ${scope}. Review Technical details before updating.${reloadNote}`;
  }
- if(!changes)return 'Reload to use its new features, or keep your current view open.';
+ if(!changes)return 'Update to use its new features, or keep your current view open. Reloading this view resets unsaved edits.';
  const base=changes.documentChanged
   ?'Reload to use its new features. Unsaved edits in this view will reset; permissions haven\u2019t changed.'
   :'Update to reconnect live features. Your current view stays open and permissions haven\u2019t changed.';
@@ -64,7 +64,7 @@ function buildDiffRows(changes){
 function TechnicalDetails({changes,busy,elevated,confirmed,onApplyAlternative}){
  if(!changes){
   return <p className="a-mcp-review-muted">
-   {busy==='reading'?'Loading technical details\u2026':'Open to inspect action changes and requested permissions.'}
+   {busy==='reading'||busy==='checking'?'Loading technical details\u2026':'Open to inspect action changes and requested permissions.'}
   </p>;
  }
  const rows=buildDiffRows(changes);
@@ -106,6 +106,12 @@ function CompactReviewTrigger({needsReview,dismissed,busy,error,triggerRef,onReo
 
 function ReviewBanner({changes,elevated,busy,error,confirmed,detailsOpen,headingRef,onConfirm,onToggleDetails,onUpdate,onKeepCurrent,onApplyAlternative}){
  const isBusy=Boolean(busy);
+ const willReset=Boolean(changes?.documentChanged);
+ const primaryLabel=busy==='checking'
+  ?'Checking update\u2026'
+  :busy==='applying'
+   ?(willReset?'Reloading view\u2026':'Updating view\u2026')
+   :willReset?'Reload and reset edits':'Update view';
  return <section
   className="a-mcp-contract-review a-mcp-review-banner"
   data-tone={elevated?'warning':'info'}
@@ -136,7 +142,7 @@ function ReviewBanner({changes,elevated,busy,error,confirmed,detailsOpen,heading
   </div>
   <div className="a-mcp-review-actions">
    <button type="button" className="a-primary" disabled={isBusy||elevated&&!confirmed} onClick={onUpdate}>
-    {busy==='applying'?'Updating view\u2026':'Update view'}
+    {primaryLabel}
    </button>
    <button type="button" className="a-soft" disabled={isBusy} onClick={onKeepCurrent}>
     Keep current view
@@ -214,14 +220,15 @@ export function McpContractReview({canvas,recovery,command,onApplied}){
    if(elevated&&!confirmed)return Promise.resolve();
    return submitUpdate(review,Boolean(review.changes?.documentChanged));
   }
-  return runScoped('applying',async request=>{
+  return runScoped('checking',async request=>{
    const value=await command('smartTools.reviewView',{canvasId:canvas.id,expectedBindingRevision:recovery.bindingRevision});
    if(generation.current!==request)return;
-   if(hasElevatedContractRisk(value?.changes)||value?.changes?.previousDefinitionsAvailable===false){
+   if(hasElevatedContractRisk(value?.changes)||value?.changes?.previousDefinitionsAvailable===false||value?.changes?.documentChanged){
     setReview(value);setConfirmed(false);focusNext.current='heading';
     return;
    }
-   await sendUpdate(value,Boolean(value?.changes?.documentChanged));
+   setBusy('applying');
+   await sendUpdate(value,false);
    if(generation.current===request)await finishApply();
   });
  };

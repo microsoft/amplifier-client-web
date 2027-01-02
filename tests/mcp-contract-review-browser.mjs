@@ -13,7 +13,7 @@ const record=label=>checks.push({label,status:'PASS'});
 async function assertPrimaryActionUnclipped(page,contextLabel){
  const geometry=await page.evaluate(()=>{
   const banner=document.querySelector('.a-mcp-contract-review');
-  const updateBtn=[...banner.querySelectorAll('button')].find(b=>b.textContent.trim()==='Update view');
+  const updateBtn=banner.querySelector('.a-mcp-review-actions .a-primary');
   const keepBtn=[...banner.querySelectorAll('button')].find(b=>b.textContent.trim()==='Keep current view');
   const iframe=document.querySelector('iframe.a-canvas-html');
   const pre=banner.querySelector('.a-mcp-review-json');
@@ -65,7 +65,8 @@ try{
  const banner=page.locator('.a-mcp-contract-review');
  await expect(banner).toHaveAttribute('data-tone','info');
  await expect(page.getByRole('heading',{name:'This tool was updated',exact:true})).toBeVisible();
- await expect(banner).toContainText('Reload to use its new features');
+ await expect(banner).toContainText('Update to use its new features');
+ await expect(banner).toContainText('Reloading this view resets unsaved edits');
  await expect(page.getByRole('checkbox')).toHaveCount(0);
  await expect(page.locator('.a-mcp-review-details')).not.toHaveAttribute('open','');
  await assertPrimaryActionUnclipped(page,'benign-collapsed-460x620');
@@ -76,6 +77,8 @@ try{
  await expect(page.locator('.a-mcp-review-details')).toHaveAttribute('open','');
  await expect(page.locator('.a-mcp-review-json')).toBeVisible();
  await expect(banner).toContainText('export_csv');
+ await expect(banner).toContainText('Unsaved edits in this view will reset');
+ await expect(page.getByRole('button',{name:'Reload and reset edits',exact:true})).toBeVisible();
  await assertPrimaryActionUnclipped(page,'benign-expanded-460x620');
 
  await page.setViewportSize({width:360,height:480});
@@ -90,14 +93,22 @@ try{
  await expect(page.getByRole('heading',{name:'This tool was updated',exact:true})).toBeFocused();
  record('Keep current view collapses to compact trigger and restores logical keyboard focus');
 
- // 4. One-click benign Update view completes without checkboxes
+ // 4. Benign documentChanged=true Update view stops to show unsaved-edits warning before discarding input
  await page.getByRole('button',{name:'Update view',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'This tool was updated',exact:true})).toBeFocused();
+ await expect(banner).toContainText('Unsaved edits in this view will reset');
+ await expect(page.getByRole('checkbox')).toHaveCount(0);
+ const reloadBtn=page.getByRole('button',{name:'Reload and reset edits',exact:true});
+ await expect(reloadBtn).toBeEnabled();
+ assert.equal(await page.evaluate(()=>window.reviewFixture.getApplied()),0);
+ await assertPrimaryActionUnclipped(page,'benign-confirm-reload-360x480');
+ await reloadBtn.click();
  await expect.poll(()=>page.evaluate(()=>window.reviewFixture.getApplied())).toBe(1);
  const benignCalls=await page.evaluate(()=>window.reviewFixture.getCalls());
  assert.equal(benignCalls.at(-1).action,'smartTools.updateView');
  assert.equal(benignCalls.at(-1).args.replaceDocument,true);
  assert.equal(benignCalls.at(-1).args.discardLocalInput,true);
- record('Benign Update view completes in one click without extra checkboxes');
+ record('Benign documentChanged=true requires explicit Reload and reset edits confirmation after showing unsaved-edits warning');
 
  // 5. Elevated-permission path: blocks one-click apply, switches to warning tone, requires checkbox, stays unclipped
  await page.setViewportSize({width:420,height:540});
@@ -107,7 +118,7 @@ try{
  await expect(banner).toHaveAttribute('data-tone','warning');
  await expect(page.getByRole('heading',{name:'Permission changes need confirmation',exact:true})).toBeFocused();
  await expect(banner).toContainText('network access and device or browser permissions');
- const updateBtn=page.getByRole('button',{name:'Update view',exact:true});
+ const updateBtn=page.getByRole('button',{name:'Reload and reset edits',exact:true});
  await expect(updateBtn).toBeDisabled();
  await assertPrimaryActionUnclipped(page,'elevated-warning-420x540');
 
