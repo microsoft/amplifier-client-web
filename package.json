@@ -38,6 +38,7 @@
     "test:accent-contrast-browser": "node tests/accent-contrast-browser.mjs",
     "test:dot-diagram-browser": "node tests/dot-diagram-browser.mjs",
     "test:canvas-reload-browser": "node tests/canvas-reload-browser.mjs",
+    "test:mcp-contract-review-browser": "node tests/mcp-contract-review-browser.mjs",
     "test:mobile-keyboard-browser": "node tests/mobile-keyboard-input-browser.mjs"
   },
   "dependencies": {

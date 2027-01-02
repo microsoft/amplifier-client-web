@@ -39,8 +39,9 @@ try{
   await tags.fill('{}');await page.getByRole('button',{name:'Run tool',exact:true}).click();await expect(tags).toBeFocused();await expect(tags).toHaveAttribute('aria-invalid','true');record('Wrong JSON shape fails beside preserved input');
   await tags.fill('["safe"]');await page.getByRole('button',{name:'Run tool',exact:true}).click();await expect(page.getByRole('button',{name:'Run tool',exact:true})).toBeDisabled();await expect(page.getByText('Running the tool…',{exact:true})).toBeVisible();
   await label.fill('Draft during pending');await page.evaluate(()=>window.toolsFixture.release());await expect(page.getByText('Tool finished',{exact:true})).toBeVisible();await expect(label).toHaveValue('Draft during pending');record('Pending is visible and cannot resubmit; completion preserves later draft');
-  const review=page.getByRole('button',{name:'Review tool changes',exact:true});await review.focus();await page.keyboard.press('Enter');await expect(page.getByRole('heading',{name:'Review tool changes',exact:true})).toBeFocused();
-  await page.getByRole('checkbox',{name:/Open updated live view/}).check();await page.getByRole('checkbox',{name:/I understand this replaces/}).check();await page.getByRole('button',{name:'Cancel review',exact:true}).click();await expect(review).toBeFocused();record('Review/cancel moves focus logically without approving or resetting the document');
+  const keepBtn=page.getByRole('button',{name:'Keep current view',exact:true});await keepBtn.focus();await page.keyboard.press('Enter');
+  const review=page.getByRole('button',{name:'Review tool changes',exact:true});await expect(review).toBeFocused();
+  await page.keyboard.press('Enter');await expect(page.getByRole('heading',{name:'This tool was updated',exact:true})).toBeFocused();record('Review/dismiss moves focus logically without approving or resetting the document');
   if(output)await mkdir(output,{recursive:true});
   for(const width of [1280,320]){
    await page.setViewportSize({width,height:900});await label.focus();
