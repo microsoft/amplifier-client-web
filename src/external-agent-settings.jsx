@@ -2,52 +2,43 @@ import React,{useEffect,useRef,useState} from 'react';
 import {useSettingsDraft} from './settings-drafts';
 import {SettingsActions} from './settings-layout';
 
-const blank=()=>({label:'',command:'',arguments:'',cwd:'',sessionCwd:'',externalOutputs:false,externalQuestions:false,externalOutbox:false,outboxEnabled:false,outboxUrl:'',outboxTokenFile:'',outboxPollIntervalSeconds:'15'});
+const blank=()=>({label:'',command:'',arguments:'',cwd:'',sessionCwd:'',externalCanvas:true,externalOutputs:false,externalQuestions:false,externalReturns:false});
 const blankDiscovery=()=>({url:'',tokenFile:'',caFile:''});
 const editor=agent=>{
- return {...blank(),...agent,externalOutputs:agent.externalOutputs===true,externalQuestions:agent.externalQuestions===true,externalOutbox:agent.externalOutbox===true||agent.outbox?.enabled===true,outboxEnabled:agent.outbox?.enabled===true,outboxUrl:agent.outbox?.url||'',outboxTokenFile:agent.outbox?.tokenFile||'',outboxPollIntervalSeconds:String(agent.outbox?.pollIntervalSeconds??15),arguments:(agent.args||[]).join('\n')};
+ const {externalOutbox:_externalOutbox,outbox:_outbox,...rest}=agent;
+ const externalCanvas=rest.externalCanvas!==false;
+ return {...blank(),...rest,externalCanvas,externalOutputs:externalCanvas&&rest.externalOutputs===true,externalQuestions:externalCanvas&&rest.externalQuestions===true,externalReturns:externalCanvas&&rest.externalReturns===true,arguments:(rest.args||[]).join('\n')};
 };
 function capabilityChange(current,key,value){
+ if(current?.externalCanvas===false&&['externalOutputs','externalQuestions','externalReturns'].includes(key))return current;
  const next={...current,[key]:value};
- if(key==='externalOutbox'&&!value)next.outboxEnabled=false;
+ if(key==='externalCanvas'&&!value){
+  next.externalOutputs=false;
+  next.externalQuestions=false;
+  next.externalReturns=false;
+ }
  return next;
 }
-function outboxConfiguration(draft,saved){
- const previous=saved?.outbox,enabled=!!draft.externalOutbox&&!!draft.outboxEnabled;
- if(!draft.externalOutbox||(!enabled&&!previous))return undefined;
- return {...(previous||{}),enabled,...(enabled?{url:draft.outboxUrl.trim(),tokenFile:draft.outboxTokenFile.trim(),pollIntervalSeconds:Number(draft.outboxPollIntervalSeconds)}:{})};
-}
-function outboxConfigurationValid(draft){
- if(!draft?.externalOutbox||!draft.outboxEnabled)return true;
- const interval=Number(draft.outboxPollIntervalSeconds);
- return !!draft.outboxUrl.trim()&&!!draft.outboxTokenFile.trim()&&Number.isInteger(interval)&&interval>=1&&interval<=3600;
-}
 function configuration(draft,saved){
- const {id,label,command,cwd,sessionCwd,instanceId}=draft,outbox=outboxConfiguration(draft,saved);
+ const {id,label,command,cwd,sessionCwd,instanceId}=draft,canvas=draft.externalCanvas!==false;
  // Preserve exact launch arguments when editing only the name or directories.
  // A valid saved argument can itself contain a newline or be an empty string.
  const args=draft.arguments===saved?.arguments&&saved.args?saved.args:draft.arguments===''?[]:draft.arguments.split('\n').map(value=>value.replace(/\r$/,''));
- return {...(id?{id}:{}),label:label.trim(),command,args,...(cwd?{cwd}:{}),...(sessionCwd?{sessionCwd}:{}),...(sessionCwd&&draft.includeChatWorkspace?{includeChatWorkspace:true}:{}),...(instanceId?{instanceId}:{}),...(draft.externalOutputs?{externalOutputs:true}:{}),...(draft.externalQuestions?{externalQuestions:true}:{}),...(draft.externalOutbox?{externalOutbox:true}:{}),...(outbox?{outbox}:{})};
+ return {...(id?{id}:{}),label:label.trim(),command,args,...(cwd?{cwd}:{}),...(sessionCwd?{sessionCwd}:{}),...(sessionCwd&&draft.includeChatWorkspace?{includeChatWorkspace:true}:{}),...(instanceId?{instanceId}:{}),...(!canvas?{externalCanvas:false}:saved?.externalCanvas===false?{externalCanvas:true}:{}),...(canvas&&draft.externalOutputs?{externalOutputs:true}:{}),...(canvas&&draft.externalQuestions?{externalQuestions:true}:{}),...(canvas&&draft.externalReturns?{externalReturns:true}:{})};
 }
 
 function ScopedCapabilities({value,onChange,disabled=false,prefix}){
+ const canvas=value.externalCanvas!==false;
  const set=(key,checked)=>onChange(key,checked);
  return <fieldset className="a-external-agent-capabilities" data-private="true" disabled={disabled}>
   <legend>Scoped MCP capabilities</legend>
-  <p className="a-caption">Outputs, Decision Cards / Questions, and Owner Outbox are opt-in and scoped to chats with this external agent.</p>
-  <p className="a-external-agent-capability-note" role="note"><strong>Canvas</strong> is exposed by this host to ACP peers that support MCP, but cannot currently be enabled or disabled per connection in Settings.</p>
-  <label htmlFor={`${prefix}-outputs`}><input id={`${prefix}-outputs`} type="checkbox" checked={!!value.externalOutputs} onChange={e=>set('externalOutputs',e.target.checked)}/>Outputs</label>
-  <label htmlFor={`${prefix}-questions`}><input id={`${prefix}-questions`} type="checkbox" checked={!!value.externalQuestions} onChange={e=>set('externalQuestions',e.target.checked)}/>Decision Cards / Questions</label>
-  <label htmlFor={`${prefix}-owner-outbox`}><input id={`${prefix}-owner-outbox`} type="checkbox" checked={!!value.externalOutbox} onChange={e=>set('externalOutbox',e.target.checked)}/>Owner Outbox</label>
-  {value.externalOutbox&&<div className="a-external-agent-outbox">
-   <label htmlFor={`${prefix}-outbox-enabled`}><input id={`${prefix}-outbox-enabled`} type="checkbox" checked={!!value.outboxEnabled} onChange={e=>set('outboxEnabled',e.target.checked)}/>Enable this assistant's private outbox poller</label>
-   {value.outboxEnabled&&<>
-    <label htmlFor={`${prefix}-outbox-url`}>Personal Assistant Outbox URL</label><input id={`${prefix}-outbox-url`} value={value.outboxUrl} onChange={e=>set('outboxUrl',e.target.value)} placeholder="http://127.0.0.1:47911" autoComplete="off" spellCheck={false} required/>
-    <label htmlFor={`${prefix}-outbox-token-file`}>Outbox token file path</label><input id={`${prefix}-outbox-token-file`} value={value.outboxTokenFile} onChange={e=>set('outboxTokenFile',e.target.value)} placeholder="/path/to/private/outbox-token" autoComplete="off" spellCheck={false} required/>
-    <label htmlFor={`${prefix}-outbox-poll-interval`}>Poll interval (seconds)</label><input id={`${prefix}-outbox-poll-interval`} type="number" min="1" max="3600" step="1" value={value.outboxPollIntervalSeconds} onChange={e=>set('outboxPollIntervalSeconds',e.target.value)}/>
-    <p className="a-caption">Use a loopback HTTP origin or an HTTPS origin, plus a private token-file path. The token value is never entered or displayed here.</p>
-   </>}
-  </div>}
+  <p className="a-caption">Canvas is enabled by default for ACP agents that support HTTP MCP. Turn it off for remote or SSH agents that cannot reach this host. Outputs, Decision Cards / Questions, and Requested Returns are opt-in, require Canvas, and are scoped to chats with this external agent.</p>
+  <label htmlFor={`${prefix}-canvas`}><input id={`${prefix}-canvas`} type="checkbox" checked={canvas} onChange={e=>set('externalCanvas',e.target.checked)}/>Canvas</label>
+  <div className="a-external-agent-capability-dependents">
+   <label htmlFor={`${prefix}-outputs`}><input id={`${prefix}-outputs`} type="checkbox" checked={canvas&&!!value.externalOutputs} disabled={disabled||!canvas} onChange={e=>set('externalOutputs',e.target.checked)}/>Outputs</label>
+   <label htmlFor={`${prefix}-questions`}><input id={`${prefix}-questions`} type="checkbox" checked={canvas&&!!value.externalQuestions} disabled={disabled||!canvas} onChange={e=>set('externalQuestions',e.target.checked)}/>Decision Cards / Questions</label>
+   <label htmlFor={`${prefix}-returns`}><input id={`${prefix}-returns`} type="checkbox" checked={canvas&&!!value.externalReturns} disabled={disabled||!canvas} onChange={e=>set('externalReturns',e.target.checked)}/>Requested Returns</label>
+  </div>
  </fieldset>;
 }
 
@@ -183,10 +174,10 @@ export function ExternalAgentSettings({act,navigate=()=>{}}){
    if(alive.current){setAgents(result.agents);clearEditor();setNotice(command.name.endsWith('remove')?'Connection removed. Saved chats are kept.':'Connection saved. Choose it when starting a new chat.')}
   }catch(e){if(alive.current&&!e.unconfirmed&&e.status>=400&&e.status<500&&e.status!==408)setPending(null);throw e}
  });
- const valid=!!draft?.label.trim()&&!!draft?.command.trim()&&outboxConfigurationValid(draft);
+ const valid=!!draft?.label.trim()&&!!draft?.command.trim();
  const blockers=discoveryResult?.result?.blockers||[];
  const existingDiscovery=discoveryResult&&agents?.find(agent=>agent.id===discoveryResult.result.entry.id);
- const discoveryValid=!!discoveryResult&&Array.isArray(blockers)&&blockers.length===0&&!existingDiscovery&&!!discoveryCapabilities.label?.trim()&&!!discoveryCapabilities.command?.trim()&&outboxConfigurationValid(discoveryCapabilities);
+ const discoveryValid=!!discoveryResult&&Array.isArray(blockers)&&blockers.length===0&&!existingDiscovery&&!!discoveryCapabilities.label?.trim()&&!!discoveryCapabilities.command?.trim();
  return <section className="a-settings-section" aria-label="External agents">
   <p>Connect agents that speak ACP, including Constellation instances. Choose an agent when you start a chat; its model and tools are configured in that agent.</p>
   {!draft?<><InstanceDiscoverySection busy={busy} form={discoveryForm} result={discoveryResult} capabilities={discoveryCapabilities} pending={discoveryPending} blockers={blockers} existing={existingDiscovery} valid={discoveryValid} urlInputRef={discoveryUrlInput} saveButtonRef={discoverySaveButton} onChange={changeDiscovery} onDiscover={discover} onClear={cancelDiscovery} onCapabilityChange={changeDiscoveryCapability} onSave={saveDiscovered}/>
