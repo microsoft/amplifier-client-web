@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
+ AlertCircle,
  Bug,
  Check,
  ChevronRight,
@@ -15,13 +16,16 @@ import {
  Paperclip,
  Pencil,
  Pin,
+ Plus,
  Settings,
  Share2,
  Shield,
  Trash2,
+ X,
 } from 'lucide-react';
 import { ChatPlan } from './chat-plan';
-import { isExternalOnlyConversation } from './external-participants';
+import { externalParticipants, isExternalOnlyConversation } from './external-participants';
+import { ParticipantAddPanel, useConversationParticipants } from './conversation-participants.jsx';
 import { sessionStatus } from './session-status';
 import { activityFor, sessionIdentity } from './navigation-presentation';
 import { SavedArtifacts, chatArtifacts } from './canvas-library';
@@ -268,7 +272,7 @@ function OverviewChatActions({ session, state, act }) {
      >
       <Pin aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>{pinned ? 'Unpin' : 'Pin'}</strong></span>
      </button>
-     {!session.externalAgent && (
+     {!isExternalOnlyConversation(session) && (
       <button type="button" className="a-canvas-popover-row" role="menuitem" onClick={() => openPanel('chat-share')}>
        <Share2 aria-hidden="true" /><span className="a-canvas-popover-row-main"><strong>Share or save</strong></span>
       </button>
@@ -391,6 +395,59 @@ function OverviewDisclosure({ id, title, draft, defaultOpen = false, onSectionCh
  );
 }
 
+function normalizeExternalSummaryId(id) {
+ const raw = String(id || '').trim().toLowerCase();
+ return raw.startsWith('external:') ? raw.slice('external:'.length) : raw;
+}
+
+function mergeOverviewParticipants(participants, roster, hasNative) {
+ const externalById = new Map();
+ let nativeRow = null;
+ for (const row of roster || []) {
+  if (!row?.id) continue;
+  if (row.kind === 'native-amplifier') nativeRow = row;
+  else externalById.set(row.id.toLowerCase(), row);
+ }
+ const matchedIds = new Set();
+ let nativeAssigned = false;
+ const merged = (participants || []).map(participant => {
+  if (participant.kind === 'human') return { ...participant, removeId: null, removeLabel: '' };
+  const extKey = normalizeExternalSummaryId(participant.id);
+  const extMatch = extKey ? externalById.get(extKey) : null;
+  if (extMatch) {
+   matchedIds.add(extMatch.id.toLowerCase());
+   return { ...participant, removeId: extMatch.id, removeLabel: extMatch.label || participant.name || extMatch.id };
+  }
+  const isPrimaryEntry = (participant.role || participant.meta || '').toLowerCase() === 'primary';
+  const isNativeRosterEntry = Boolean(nativeRow)
+   && String(participant.id || '').toLowerCase() === String(nativeRow.id).toLowerCase();
+  if (hasNative && nativeRow && !nativeAssigned && (isPrimaryEntry || isNativeRosterEntry)) {
+   nativeAssigned = true;
+   matchedIds.add('local');
+   return { ...participant, removeId: 'local', removeLabel: nativeRow.label || participant.name || 'Amplifier' };
+  }
+  return { ...participant, removeId: null, removeLabel: '' };
+ });
+ for (const row of roster || []) {
+  if (!row?.id) continue;
+  const key = row.kind === 'native-amplifier' ? 'local' : row.id.toLowerCase();
+  if (matchedIds.has(key)) continue;
+  const isNative = row.kind === 'native-amplifier';
+  const name = row.label || (isNative ? 'Amplifier' : row.id);
+  merged.push({
+   id: row.id,
+   name,
+   initial: (name.trim()[0] || 'A').toUpperCase(),
+   kind: 'agent',
+   meta: isNative ? 'Amplifier' : 'External agent',
+   subagents: [],
+   removeId: row.id,
+   removeLabel: name,
+  });
+ }
+ return merged;
+}
+
 export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectionChange = changeDraft, onFilter, onOpenUsage, visible = true }) {
  const session = state.sessions?.find(row => row.id === state.selectedSessionId);
  const outputs = chatArtifacts(state);
@@ -413,10 +470,17 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
   ...new Map((session?.messages || []).flatMap(row => row.attachments || []).map(row => [row.id || row.name, row])).values(),
  ];
 
+ const [addParticipantOpen, setAddParticipantOpen] = useState(false);
+ useEffect(() => { setAddParticipantOpen(false); }, [session?.id]);
+ const pm = useConversationParticipants({ session, state, act: dispatch, active: addParticipantOpen });
+
  const rawAgentSummary = resolveSessionAgentSummary(session, state);
  const { known: participantsKnown, participants } = sessionAgentParticipants(session, state);
+ const displayParticipants = participantsKnown && participants.length > 0
+  ? mergeOverviewParticipants(participants, pm.roster, pm.hasNative)
+  : participants;
  const historyIncomplete = Boolean(rawAgentSummary && rawAgentSummary.coverage !== 'unknown' && rawAgentSummary.participantsKnown === false);
- const nonPrimaryParticipantCount = participants.filter(p => p.kind !== 'human' && (p.role || '').toLowerCase() !== 'primary').length;
+ const nonPrimaryParticipantCount = displayParticipants.filter(p => p.kind !== 'human' && (p.role || '').toLowerCase() !== 'primary').length;
  const { isActive: isAgentActive, select: filterByAgent, error: filterError } = useAgentChatFilter(session?.id, state, act);
  const hasActivePlan = Boolean(
   session?.execution?.plan && !session.execution.plan.unavailable && Array.isArray(session.execution.plan.items) && session.execution.plan.items.length > 0,
@@ -424,6 +488,19 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
  const ctx = contextSummaryFor(session);
  const statusInfo = sessionStatus(session);
  const dotTone = statusDotTone(session, state);
+ const pinned = Boolean(session && (state?.pinnedSessionIds || []).includes(session.id));
+ const externalOnly = isExternalOnlyConversation(session);
+ const hasFailure = Boolean(
+  session && (
+   session.failure
+   || session.error
+   || session.moduleFailures?.length > 0
+   || session.externalAgent?.error
+   || externalParticipants(session).some(row => Boolean(row?.error))
+  ),
+ );
+ const canRemoveParticipants = pm.editable && pm.roster.length > 1;
+ const openPanel = panel => act('view.update', { patch: { panel } });
 
  const workspaceOpen = () => {
   if (!workspace) return;
@@ -455,6 +532,61 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
      </div>
     </div>
     {session && <SessionLink session={session} state={state} label="Session link" compact />}
+    {session && (
+     <div className="a-ov-quick-actions" role="group" aria-label="Quick chat actions">
+      <button
+       type="button"
+       className="a-ov-quick-btn"
+       data-overview-action="rename"
+       onClick={() => openPanel('chat-rename')}
+      >
+       <Pencil aria-hidden="true" /><span>Rename</span>
+      </button>
+      <button
+       type="button"
+       className={`a-ov-quick-btn${pinned ? ' is-active' : ''}`}
+       data-overview-action="pin"
+       onClick={() => act('session.pin', { id: session.id, pinned: !pinned })}
+      >
+       <Pin aria-hidden="true" /><span>{pinned ? 'Unpin' : 'Pin'}</span>
+      </button>
+      {!externalOnly && (
+       <button
+        type="button"
+        className="a-ov-quick-btn"
+        data-overview-action="share"
+        onClick={() => openPanel('chat-share')}
+       >
+        <Share2 aria-hidden="true" /><span>Share</span>
+       </button>
+      )}
+      <button
+       type="button"
+       className="a-ov-quick-btn"
+       data-overview-action="info"
+       onClick={() => openPanel('session-details')}
+      >
+       <Info aria-hidden="true" /><span>Chat info</span>
+      </button>
+     </div>
+    )}
+    {hasFailure && (
+     <button
+      type="button"
+      className="a-ov-row a-ov-error-banner"
+      data-overview-action="error-details"
+      onClick={() => openPanel(externalOnly ? 'session-details' : 'chat-error')}
+     >
+      <span className="a-ov-row-left">
+       <AlertCircle aria-hidden="true" />
+       <span className="a-ov-row-text">
+        <span className="a-ov-row-title">Error details</span>
+        <span className="a-ov-row-sub">Review recorded failure or recovery options</span>
+       </span>
+      </span>
+      <span className="a-ov-row-right"><ChevronRight aria-hidden="true" /></span>
+     </button>
+    )}
    </section>
 
    {/* 2. Plan (only when active) */}
@@ -465,20 +597,54 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
    )}
 
    {/* 3. Participants (Constellation-aligned vertical list — honest omission when coverage === 'unknown', honest note when participantsKnown === false) */}
-   {((participantsKnown && (participants.length > 0 || historyIncomplete)) || activeWorkers.length > 0 || attentionWorkers.length > 0) && (
+   {((participantsKnown && (displayParticipants.length > 0 || historyIncomplete)) || activeWorkers.length > 0 || attentionWorkers.length > 0) && (
     <section className="a-ov-section" data-overview-section="participants" aria-label="Participants">
      <div className="a-ov-head">
       <h3 className="a-ov-title">Participants</h3>
-      {participantsKnown && participants.length > 0 && (
-       <span className="a-ov-meta">
-        {participants.length === 1 ? '1 agent' : `${participants.length} in conversation`}
-       </span>
-      )}
+      <div className="a-ov-head-right">
+       {participantsKnown && displayParticipants.length > 0 && (
+        <span className="a-ov-meta">
+         {displayParticipants.length === 1 ? '1 agent' : `${displayParticipants.length} in conversation`}
+        </span>
+       )}
+       {pm.editable && (
+        <button
+         type="button"
+         className="a-ov-add-btn"
+         data-overview-action="participants-add-toggle"
+         aria-expanded={addParticipantOpen}
+         onClick={() => setAddParticipantOpen(v => !v)}
+        >
+         {!addParticipantOpen && <Plus aria-hidden="true" />}
+         <span>{addParticipantOpen ? 'Done' : 'Add'}</span>
+        </button>
+       )}
+      </div>
      </div>
-     {participantsKnown && participants.length > 0 && (
+     {participantsKnown && displayParticipants.length > 0 && (
       <div className="a-ov-list">
-       {participants.map(participant => {
+       {displayParticipants.map(participant => {
         const active = participant.kind !== 'human' && isAgentActive(participant);
+        const removable = canRemoveParticipants && Boolean(participant.removeId);
+        const filterButton = (
+         <button
+          type="button"
+          className="a-ov-row"
+          data-action="view.update"
+          data-participant-agent={participant.id}
+          data-agent-id={participant.id}
+          aria-pressed={active || undefined}
+          aria-label={active ? `Clear ${participant.name} chat filter` : `Filter chats by ${participant.name}`}
+          title={active ? `Clear ${participant.name} chat filter` : `Find chats with ${participant.name}`}
+          onClick={() => filterByAgent(participant)}
+         >
+          <span className="a-ov-row-left">
+           <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
+           <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
+          </span>
+          {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
+         </button>
+        );
         return (
          <React.Fragment key={participant.id}>
           {participant.kind === 'human' ? (
@@ -489,25 +655,22 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
             </span>
             {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
            </div>
-          ) : (
-           <button
-            type="button"
-            className="a-ov-row"
-            data-action="view.update"
-            data-participant-agent={participant.id}
-            data-agent-id={participant.id}
-            aria-pressed={active || undefined}
-            aria-label={active ? `Clear ${participant.name} chat filter` : `Filter chats by ${participant.name}`}
-            title={active ? `Clear ${participant.name} chat filter` : `Find chats with ${participant.name}`}
-            onClick={() => filterByAgent(participant)}
-           >
-            <span className="a-ov-row-left">
-             <span className="a-avatar-sq" aria-hidden="true">{participant.initial}</span>
-             <span className="a-ov-row-text"><span className="a-ov-row-title">{participant.name}</span></span>
-            </span>
-            {participant.meta && <span className="a-ov-row-right">{participant.meta}</span>}
-           </button>
-          )}
+          ) : removable ? (
+           <div className="a-ov-participant-row" data-participant-id={participant.removeId}>
+            {filterButton}
+            <button
+             type="button"
+             className="a-icon a-ov-participant-remove"
+             data-action="conversation.participants.remove"
+             aria-label={`Remove ${participant.removeLabel}`}
+             title={`Remove ${participant.removeLabel}`}
+             disabled={pm.controlsDisabled}
+             onClick={() => pm.removeParticipant(participant.removeId, participant.removeLabel)}
+            >
+             <X aria-hidden="true" />
+            </button>
+           </div>
+          ) : filterButton}
           {participant.subagents?.length > 0 && (
            <div className="a-ov-subagents">
             {participant.subagents.map(sub => {
@@ -537,6 +700,13 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
        })}
       </div>
      )}
+     {addParticipantOpen && pm.editable && (
+      <div className="a-ov-participants-panel" data-overview-participants-panel>
+       <ParticipantAddPanel pm={pm} showFeedback={false} />
+      </div>
+     )}
+     {pm.notice && <p className="a-caption" role="status">{pm.notice}</p>}
+     {pm.error && <p role="alert">{pm.error}</p>}
      {historyIncomplete && (
       <p className="a-ov-agent-unknown" data-participants-unknown="true">
        {nonPrimaryParticipantCount > 0
@@ -635,12 +805,48 @@ export function ChatOverview({ state, act, dispatch = act, changeDraft, onSectio
     </section>
    )}
 
-   {/* 6. Activity & Usage (when recorded / metrics enabled) */}
-   {session && (showUsage || showPermissions || finishedWorkerCount > 0 || workspace) && (
-    <section className="a-ov-section" data-overview-section="activity" aria-label="Activity and usage">
+   {/* 6. Activity, Access & Settings */}
+   {session && (
+    <section className="a-ov-section" data-overview-section="activity" aria-label="Activity and settings">
      <div className="a-ov-head">
-      <h3 className="a-ov-title">Activity &amp; Usage</h3>
+      <h3 className="a-ov-title">Activity &amp; Settings</h3>
      </div>
+     <button
+      type="button"
+      className="a-ov-row"
+      data-overview-action="access-approvals"
+      onClick={() => openPanel('chat-write-files')}
+     >
+      <span className="a-ov-row-left">
+       <Shield aria-hidden="true" />
+       <span className="a-ov-row-text">
+        <span className="a-ov-row-title">Access &amp; approvals</span>
+        <span className="a-ov-row-sub">
+         {session.fileAccessPending ? 'File access update pending' : 'Ask when needed or Full access'}
+        </span>
+       </span>
+      </span>
+      <span className="a-ov-row-right"><ChevronRight aria-hidden="true" /></span>
+     </button>
+     {!externalOnly && (
+      <button
+       type="button"
+       className="a-ov-row"
+       data-overview-action="chat-settings"
+       onClick={() => openPanel('chat-advanced')}
+      >
+       <span className="a-ov-row-left">
+        <Settings aria-hidden="true" />
+        <span className="a-ov-row-text">
+         <span className="a-ov-row-title">Chat settings</span>
+         <span className="a-ov-row-sub">
+          {session.bundle ? `${session.bundle} · Memory, model & tools` : 'Memory, model, tools & automation'}
+         </span>
+        </span>
+       </span>
+       <span className="a-ov-row-right"><ChevronRight aria-hidden="true" /></span>
+      </button>
+     )}
      {showUsage && (
       <button
        type="button"

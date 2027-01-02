@@ -7,6 +7,7 @@ import {createServer} from 'vite';
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]}});
 const {ConversationParticipants}=await server.ssrLoadModule('/src/conversation-participants.jsx');
 const {ChatPages}=await server.ssrLoadModule('/src/chat-pages.jsx');
+const {ChatOverview}=await server.ssrLoadModule('/src/work-overview.jsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test.after(()=>server.close());
 
@@ -199,5 +200,174 @@ test('catalog errors retry cleanly, mutation errors display inline, single-fligh
   const addBtn2=root.root.findByProps({'data-action':'conversation.participants.add'});
   await renderAct(async()=>{await addBtn2.props.onClick()});
   assert.match(text(root.root.findByProps({role:'alert'})),/Resolve pending approvals first\./);
+ }finally{await renderAct(async()=>root?.unmount())}
+});
+
+test('ChatOverview surfaces inline Participants Add/Remove without duplicates on real external:<id> summaries, quick actions, Access & settings, and error banners',async()=>{
+ const calls=[];
+ const extSession={
+  id:'soren-1',title:'Soren Chat',status:'idle',sessionKind:'root',workspace:'/work/soren',
+  externalAgent:{id:'soren',label:'Soren'},
+  // Real host shape from chat_agents.py::_external_entry uses external:<id>.
+  agentSummary:{primary:{id:'external:soren',label:'Soren'},participants:[],participantsKnown:true},
+ };
+ const mixedPreTurn={
+  id:'mix-ov-1',title:'Mixed Chat',status:'idle',sessionKind:'root',workspace:'/work/soren',bundle:'work-amp-dev',
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',status:'idle'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+  ],
+  externalAgent:{label:'Amplifier, Soren',participation:'shared',participants:[{id:'soren',label:'Soren',status:'idle'}],capabilities:{nativeControls:true}},
+  // Newly-added Soren before its first turn (not yet in agentSummary.participants).
+  agentSummary:{primary:{id:'work-amp-dev',label:'Work · Amplifier development'},participants:[],participantsKnown:true},
+  error:'Tool execution failed',
+ };
+ const mixedAfterTurn={
+  ...mixedPreTurn,
+  id:'mix-ov-2',
+  error:null,
+  agentSummary:{
+   primary:{id:'work-amp-dev',label:'Work · Amplifier development'},
+   participants:[{id:'external:soren',label:'Soren',count:2}],
+   participantsKnown:true,
+  },
+ };
+ const sharedExternalRoom={
+  id:'sh-ov-1',title:'Shared External',status:'idle',sessionKind:'root',workspace:'/work/soren',
+  participants:[
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle',error:'Agent disconnected'},
+   {id:'nova',kind:'external-acp',label:'Nova',status:'idle'},
+  ],
+  agentSummary:{
+   primary:null,
+   participants:[{id:'external:soren',label:'Soren',count:1},{id:'external:nova',label:'Nova',count:1}],
+   participantsKnown:true,
+  },
+ };
+ const mixedNullPrimaryWithExplorer={
+  id:'mix-null-1',title:'Mixed Without Bundle Primary',status:'idle',sessionKind:'root',workspace:'/work/soren',
+  participants:[
+   {id:'local',kind:'native-amplifier',label:'Amplifier',status:'idle'},
+   {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+  ],
+  agentSummary:{
+   primary:null,
+   participants:[{id:'external:soren',label:'Soren',count:1},{id:'foundation:explorer',label:'Explorer',count:3}],
+   participantsKnown:true,
+  },
+ };
+ const act=async(name,args)=>{
+  calls.push({name,args});
+  if(name==='externalAgents.list')return {accepted:true,result:{agents:[{id:'soren',label:'Soren'},{id:'nova',label:'Nova'}]}};
+  return {accepted:true,result:{}};
+ };
+ const stateFor=session=>({
+  selectedSessionId:session.id,
+  selectedWorkspaceId:'ws-1',
+  pinnedSessionIds:[],
+  sessions:[session],
+  workspaces:[{id:'ws-1',name:'Soren',path:'/work/soren'}],
+  view:{canvasDraft:{library:true}},
+  client:{hostInstanceId:'h1'},
+ });
+ let root;
+ try{
+  // 1. External-only chat with real external:<id> primary: exact 1 row ("1 agent"), no duplicate, no Remove.
+  await renderAct(async()=>{root=create(React.createElement(ChatOverview,{state:stateFor(extSession),act,changeDraft:()=>{}}))});
+  assert.deepEqual(calls,[]);
+  const extPart=root.root.findByProps({'data-overview-section':'participants'});
+  assert.match(text(extPart),/1 agent/);
+  assert.equal(extPart.findAllByProps({'data-action':'view.update'}).length,1);
+  assert.equal(extPart.findAllByProps({'data-action':'conversation.participants.remove'}).length,0);
+  assert.equal(root.root.findAllByProps({'data-overview-action':'share'}).length,0);
+  assert.equal(root.root.findAllByProps({'data-overview-action':'chat-settings'}).length,0);
+  assert.equal(root.root.findAllByProps({'data-overview-action':'access-approvals'}).length,1);
+
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'participants-add-toggle'}).props.onClick()});
+  assert.deepEqual(calls,[{name:'externalAgents.list',args:{}}]);
+  const panel=root.root.findByProps({'data-overview-participants-panel':true});
+  const addAmp=panel.findAllByType('button').find(b=>text(b)==='Add Amplifier');
+  assert.ok(addAmp);
+  await renderAct(async()=>{await addAmp.props.onClick()});
+  assert.deepEqual(calls[1],{name:'conversation.participants.add',args:{sessionId:'soren-1',includeLocalAgent:true}});
+
+  // Quick actions + Access & approvals dispatch exact panels/actions.
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'rename'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-rename'}}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'pin'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'session.pin',args:{id:'soren-1',pinned:true}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'info'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'session-details'}}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'access-approvals'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-write-files'}}});
+
+  // 2. Mixed chat before Soren's first turn: 2 rows, non-nested sibling Remove buttons, Share visible, Chat settings, Error details.
+  calls.length=0;
+  await renderAct(async()=>{root.update(React.createElement(ChatOverview,{state:stateFor(mixedPreTurn),act,changeDraft:()=>{}}))});
+  const partSection=root.root.findByProps({'data-overview-section':'participants'});
+  assert.match(text(partSection),/2 in conversation/);
+  assert.equal(partSection.findAllByProps({'data-action':'view.update'}).length,2);
+  const removeBtns=partSection.findAllByProps({'data-action':'conversation.participants.remove'});
+  assert.equal(removeBtns.length,2);
+  // Assert filter and remove buttons are never nested inside each other.
+  for(const filterBtn of partSection.findAllByProps({'data-action':'view.update'})){
+   assert.equal(filterBtn.findAllByType('button').length,1);
+  }
+  const removeSoren=partSection.findByProps({'aria-label':'Remove Soren'});
+  await renderAct(async()=>{await removeSoren.props.onClick()});
+  assert.deepEqual(calls[0],{name:'conversation.participants.remove',args:{sessionId:'mix-ov-1',participantId:'soren'}});
+  assert.match(text(partSection),/Removed Soren\./);
+  assert.equal(root.root.findAllByProps({'data-overview-action':'share'}).length,1);
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'share'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-share'}}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'chat-settings'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-advanced'}}});
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'error-details'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'chat-error'}}});
+
+  // 3. Mixed chat AFTER Soren's first turn (external:soren in agentSummary.participants): still exact 2 rows, no duplicate.
+  await renderAct(async()=>{root.update(React.createElement(ChatOverview,{state:stateFor(mixedAfterTurn),act,changeDraft:()=>{}}))});
+  const afterPart=root.root.findByProps({'data-overview-section':'participants'});
+  assert.match(text(afterPart),/2 in conversation/);
+  assert.equal(afterPart.findAllByProps({'data-action':'view.update'}).length,2);
+  assert.equal(afterPart.findAllByProps({'data-action':'conversation.participants.remove'}).length,2);
+
+  // 4. Canonical participants-only external room (no session.externalAgent): exact 2 rows, Share hidden, participant error opens session-details.
+  calls.length=0;
+  await renderAct(async()=>{root.update(React.createElement(ChatOverview,{state:stateFor(sharedExternalRoom),act,changeDraft:()=>{}}))});
+  const shPart=root.root.findByProps({'data-overview-section':'participants'});
+  assert.match(text(shPart),/2 in conversation/);
+  assert.equal(shPart.findAllByProps({'data-action':'view.update'}).length,2);
+  assert.equal(shPart.findAllByProps({'data-action':'conversation.participants.remove'}).length,2);
+  assert.equal(root.root.findAllByProps({'data-overview-action':'share'}).length,0);
+  await renderAct(async()=>{root.root.findByProps({'data-overview-action':'error-details'}).props.onClick()});
+  assert.deepEqual(calls.at(-1),{name:'view.update',args:{patch:{panel:'session-details'}}});
+
+  // 5. Mixed chat with primary:null and historical Explorer: Explorer is NOT removable, Amplifier is appended with participantId 'local'.
+  calls.length=0;
+  await renderAct(async()=>{root.update(React.createElement(ChatOverview,{state:stateFor(mixedNullPrimaryWithExplorer),act,changeDraft:()=>{}}))});
+  const nullPart=root.root.findByProps({'data-overview-section':'participants'});
+  assert.equal(nullPart.findAllByProps({'aria-label':'Remove Explorer'}).length,0);
+  const removeAmp=nullPart.findByProps({'aria-label':'Remove Amplifier'});
+  await renderAct(async()=>{await removeAmp.props.onClick()});
+  assert.deepEqual(calls[0],{name:'conversation.participants.remove',args:{sessionId:'mix-null-1',participantId:'local'}});
+
+  // 6. Mixed chat falling back directly to session.participants (empty agentSummary): exact 2 rows (no duplicate Amplifier) and 2 Remove buttons.
+  calls.length=0;
+  const mixedFallback={
+   id:'mix-fallback-1',title:'Mixed Fallback',status:'idle',sessionKind:'root',workspace:'/work/soren',
+   participants:[
+    {id:'local',kind:'native-amplifier',label:'Amplifier',status:'idle'},
+    {id:'soren',kind:'external-acp',label:'Soren',status:'idle'},
+   ],
+   agentSummary:{primary:null,participants:[],participantsKnown:true},
+  };
+  await renderAct(async()=>{root.update(React.createElement(ChatOverview,{state:stateFor(mixedFallback),act,changeDraft:()=>{}}))});
+  const fbPart=root.root.findByProps({'data-overview-section':'participants'});
+  assert.match(text(fbPart),/2 in conversation/);
+  assert.equal(fbPart.findAllByProps({'data-action':'view.update'}).length,2);
+  assert.equal(fbPart.findAllByProps({'data-action':'conversation.participants.remove'}).length,2);
+  await renderAct(async()=>{await fbPart.findByProps({'aria-label':'Remove Amplifier'}).props.onClick()});
+  assert.deepEqual(calls[0],{name:'conversation.participants.remove',args:{sessionId:'mix-fallback-1',participantId:'local'}});
  }finally{await renderAct(async()=>root?.unmount())}
 });

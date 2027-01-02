@@ -4,7 +4,7 @@ import {ownershipState} from './ownership';
 
 const BUSY_STATUSES=new Set(['working','starting','stopping','pausing','resuming','paused']);
 
-function currentRoster(session){
+export function currentParticipantRoster(session){
  const explicit=conversationParticipants(session);
  if(explicit.length)return explicit;
  if(hasNativeParticipant(session)){
@@ -13,13 +13,118 @@ function currentRoster(session){
  return [];
 }
 
-function isEditableRoot(session,state){
+export function isEditableParticipantRoot(session,state){
  if(!session?.id)return false;
  if(session.sessionKind&&session.sessionKind!=='root')return false;
  const archived=Boolean(session.archived||state?.conversationOrganization?.archived?.[session.id]);
  if(archived||session.historyReadOnlyReason)return false;
  if(ownershipState(session).blocked)return false;
  return true;
+}
+
+export function useConversationParticipants({session,state,act,active=false}){
+ const roster=currentParticipantRoster(session);
+ const hasNative=hasNativeParticipant(session);
+ const hasReservedLocalExternal=roster.some(row=>row.kind!=='native-amplifier'&&row.id==='local');
+ const editable=isEditableParticipantRoot(session,state);
+ const isManaged=session?.location?.kind==='managed';
+ const hasWorkspace=typeof session?.workspace==='string'&&session.workspace.trim().length>0;
+ const canAddExternal=editable&&!isManaged&&hasWorkspace;
+ const busySession=BUSY_STATUSES.has(session?.status)||Boolean(session?.configurationBusy)||Boolean(session?.pendingConfiguration);
+ const hostKey=state?.client?.hostInstanceId||'';
+
+ const [catalog,setCatalog]=useState({key:'',loading:false,agents:[],error:''});
+ const [retry,setRetry]=useState(0);
+ const [selectedId,setSelectedId]=useState('');
+ const [mutating,setMutating]=useState(false);
+ const [error,setError]=useState('');
+ const [notice,setNotice]=useState('');
+ const alive=useRef(true);
+ const inFlight=useRef(false);
+ const generation=useRef(0);
+ const actRef=useRef(act);
+ actRef.current=act;
+
+ useEffect(()=>{
+  alive.current=true;
+  inFlight.current=false;
+  setMutating(false);
+  setError('');
+  setNotice('');
+  setSelectedId('');
+  return()=>{alive.current=false;inFlight.current=false;generation.current++};
+ },[session?.id]);
+
+ const catalogKey=JSON.stringify([hostKey,retry]);
+ useEffect(()=>{
+  if(!active||!canAddExternal)return;
+  if(catalog.key===catalogKey&&!catalog.loading&&!catalog.error)return;
+  let currentFetch=true;
+  setCatalog({key:catalogKey,loading:true,agents:[],error:''});
+  Promise.resolve().then(()=>actRef.current('externalAgents.list',{})).then(response=>{
+   if(!currentFetch||!alive.current)return;
+   if(response?.accepted!==true||!Array.isArray(response.result?.agents)){
+    throw Error(response?.error||'Could not load external agents.');
+   }
+   setCatalog({key:catalogKey,loading:false,agents:response.result.agents,error:''});
+  }).catch(err=>{
+   if(currentFetch&&alive.current){
+    setCatalog({key:catalogKey,loading:false,agents:[],error:err?.message||'Could not load external agents.'});
+   }
+  });
+  return()=>{currentFetch=false};
+ },[active,canAddExternal,catalogKey]);
+
+ const memberIds=new Set(roster.map(row=>row.id));
+ const availableExternal=(catalog.agents||[]).filter(agent=>agent?.id&&agent.id!=='local'&&!memberIds.has(agent.id));
+ const effectiveSelected=availableExternal.some(agent=>agent.id===selectedId)?selectedId:(availableExternal[0]?.id||'');
+ const controlsDisabled=!editable||busySession||mutating;
+
+ async function runMutation(action,args,successText){
+  if(controlsDisabled||inFlight.current||!session?.id)return;
+  const current=++generation.current;
+  inFlight.current=true;
+  setMutating(true);
+  setError('');
+  setNotice('');
+  try{
+   const response=await actRef.current(action,args);
+   if(!alive.current||current!==generation.current)return;
+   if(response?.accepted!==true)throw Error(response?.error||'Could not update conversation participants.');
+   setNotice(successText);
+  }catch(err){
+   if(alive.current&&current===generation.current)setError(err?.message||'Could not update conversation participants.');
+  }finally{
+   if(current===generation.current){
+    inFlight.current=false;
+    if(alive.current)setMutating(false);
+   }
+  }
+ }
+
+ return {
+  roster,
+  hasNative,
+  hasReservedLocalExternal,
+  editable,
+  isManaged,
+  hasWorkspace,
+  canAddExternal,
+  busySession,
+  catalog,
+  catalogReady:catalog.key===catalogKey,
+  availableExternal,
+  selectedId:effectiveSelected,
+  setSelectedId,
+  mutating,
+  controlsDisabled,
+  notice,
+  error,
+  retryCatalog:()=>setRetry(v=>v+1),
+  addAmplifier:()=>runMutation('conversation.participants.add',{sessionId:session?.id,includeLocalAgent:true},'Added Amplifier.'),
+  addExternal:(externalAgentId,label)=>runMutation('conversation.participants.add',{sessionId:session?.id,externalAgentId},`Added ${label}.`),
+  removeParticipant:(participantId,label)=>runMutation('conversation.participants.remove',{sessionId:session?.id,participantId},`Removed ${label}.`),
+ };
 }
 
 function ParticipantRow({row,canRemove,disabled,onRemove}){
@@ -77,125 +182,53 @@ function AddExternalControls({catalog,catalogReady,availableExternal,selectedId,
  </div>;
 }
 
-export function ConversationParticipants({session,state,act}){
- const roster=currentRoster(session);
- const hasNative=hasNativeParticipant(session);
- const hasReservedLocalExternal=roster.some(row=>row.kind!=='native-amplifier'&&row.id==='local');
- const editable=isEditableRoot(session,state);
- const isManaged=session?.location?.kind==='managed';
- const hasWorkspace=typeof session?.workspace==='string'&&session.workspace.trim().length>0;
- const canAddExternal=editable&&!isManaged&&hasWorkspace;
- const busySession=BUSY_STATUSES.has(session?.status)||Boolean(session?.configurationBusy)||Boolean(session?.pendingConfiguration);
- const hostKey=state?.client?.hostInstanceId||'';
-
- const [open,setOpen]=useState(false);
- const [catalog,setCatalog]=useState({key:'',loading:false,agents:[],error:''});
- const [retry,setRetry]=useState(0);
- const [selectedId,setSelectedId]=useState('');
- const [mutating,setMutating]=useState(false);
- const [error,setError]=useState('');
- const [notice,setNotice]=useState('');
- const alive=useRef(true);
- const inFlight=useRef(false);
- const generation=useRef(0);
- const actRef=useRef(act);
- actRef.current=act;
-
- useEffect(()=>{
-  alive.current=true;
-  inFlight.current=false;
-  setMutating(false);
-  setError('');
-  setNotice('');
-  setSelectedId('');
-  return()=>{alive.current=false;inFlight.current=false;generation.current++};
- },[session?.id]);
-
- const catalogKey=JSON.stringify([hostKey,retry]);
- useEffect(()=>{
-  if(!open||!canAddExternal)return;
-  if(catalog.key===catalogKey&&!catalog.loading&&!catalog.error)return;
-  let active=true;
-  setCatalog({key:catalogKey,loading:true,agents:[],error:''});
-  Promise.resolve().then(()=>actRef.current('externalAgents.list',{})).then(response=>{
-   if(!active||!alive.current)return;
-   if(response?.accepted!==true||!Array.isArray(response.result?.agents)){
-    throw Error(response?.error||'Could not load external agents.');
-   }
-   setCatalog({key:catalogKey,loading:false,agents:response.result.agents,error:''});
-  }).catch(err=>{
-   if(active&&alive.current){
-    setCatalog({key:catalogKey,loading:false,agents:[],error:err?.message||'Could not load external agents.'});
-   }
-  });
-  return()=>{active=false};
- },[open,canAddExternal,catalogKey]);
-
- if(!session?.id||!roster.length)return null;
-
- const memberIds=new Set(roster.map(row=>row.id));
- const availableExternal=(catalog.agents||[]).filter(agent=>agent?.id&&agent.id!=='local'&&!memberIds.has(agent.id));
- const effectiveSelected=availableExternal.some(agent=>agent.id===selectedId)?selectedId:(availableExternal[0]?.id||'');
- const controlsDisabled=!editable||busySession||mutating;
-
- async function runMutation(action,args,successText){
-  if(controlsDisabled||inFlight.current)return;
-  const current=++generation.current;
-  inFlight.current=true;
-  setMutating(true);
-  setError('');
-  setNotice('');
-  try{
-   const response=await actRef.current(action,args);
-   if(!alive.current||current!==generation.current)return;
-   if(response?.accepted!==true)throw Error(response?.error||'Could not update conversation participants.');
-   setNotice(successText);
-  }catch(err){
-   if(alive.current&&current===generation.current)setError(err?.message||'Could not update conversation participants.');
-  }finally{
-   if(current===generation.current){
-    inFlight.current=false;
-    if(alive.current)setMutating(false);
-   }
-  }
- }
-
- return <details className="a-chat-participants" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-  <summary>Participants ({roster.length})</summary>
-  <ul className="a-chat-participants-list">
-   {roster.map(row=><ParticipantRow
-    key={row.id}
-    row={row}
-    canRemove={roster.length>1&&editable}
-    disabled={controlsDisabled}
-    onRemove={(participantId,label)=>runMutation('conversation.participants.remove',{sessionId:session.id,participantId},`Removed ${label}.`)}
-   />)}
-  </ul>
-  {editable&&busySession&&<p className="a-caption" role="status">Wait for active work to finish before changing participants.</p>}
-  {editable&&!hasNative&&!hasReservedLocalExternal&&<div className="a-chat-participants-add">
+export function ParticipantAddPanel({pm,showFeedback=true}){
+ return <>
+  {pm.editable&&pm.busySession&&<p className="a-caption" role="status">Wait for active work to finish before changing participants.</p>}
+  {pm.editable&&!pm.hasNative&&!pm.hasReservedLocalExternal&&<div className="a-chat-participants-add">
    <button
     type="button"
     className="a-soft"
     data-action="conversation.participants.add"
-    disabled={controlsDisabled}
-    onClick={()=>runMutation('conversation.participants.add',{sessionId:session.id,includeLocalAgent:true},'Added Amplifier.')}
+    disabled={pm.controlsDisabled}
+    onClick={pm.addAmplifier}
    >Add Amplifier</button>
   </div>}
-  {editable&&isManaged&&<p className="a-caption">Promote this chat to a workspace to add external agents.</p>}
-  {editable&&!isManaged&&!hasWorkspace&&<p className="a-caption">Choose a workspace to add external agents.</p>}
-  {canAddExternal&&<AddExternalControls
-   catalog={catalog}
-   catalogReady={catalog.key===catalogKey}
-   availableExternal={availableExternal}
-   selectedId={effectiveSelected}
-   disabled={controlsDisabled}
-   mutating={mutating}
-   hasNative={hasNative}
-   onSelect={setSelectedId}
-   onAdd={(externalAgentId,label)=>runMutation('conversation.participants.add',{sessionId:session.id,externalAgentId},`Added ${label}.`)}
-   onRetry={()=>setRetry(v=>v+1)}
+  {pm.editable&&pm.isManaged&&<p className="a-caption">Promote this chat to a workspace to add external agents.</p>}
+  {pm.editable&&!pm.isManaged&&!pm.hasWorkspace&&<p className="a-caption">Choose a workspace to add external agents.</p>}
+  {pm.canAddExternal&&<AddExternalControls
+   catalog={pm.catalog}
+   catalogReady={pm.catalogReady}
+   availableExternal={pm.availableExternal}
+   selectedId={pm.selectedId}
+   disabled={pm.controlsDisabled}
+   mutating={pm.mutating}
+   hasNative={pm.hasNative}
+   onSelect={pm.setSelectedId}
+   onAdd={pm.addExternal}
+   onRetry={pm.retryCatalog}
   />}
-  {notice&&<p className="a-caption" role="status">{notice}</p>}
-  {error&&<p role="alert">{error}</p>}
+  {showFeedback&&pm.notice&&<p className="a-caption" role="status">{pm.notice}</p>}
+  {showFeedback&&pm.error&&<p role="alert">{pm.error}</p>}
+ </>;
+}
+
+export function ConversationParticipants({session,state,act}){
+ const [open,setOpen]=useState(false);
+ const pm=useConversationParticipants({session,state,act,active:open});
+ if(!session?.id||!pm.roster.length)return null;
+
+ return <details className="a-chat-participants" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
+  <summary>Participants ({pm.roster.length})</summary>
+  <ul className="a-chat-participants-list">
+   {pm.roster.map(row=><ParticipantRow
+    key={row.id}
+    row={row}
+    canRemove={pm.roster.length>1&&pm.editable}
+    disabled={pm.controlsDisabled}
+    onRemove={pm.removeParticipant}
+   />)}
+  </ul>
+  <ParticipantAddPanel pm={pm}/>
  </details>;
 }

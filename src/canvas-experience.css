@@ -128,8 +128,28 @@
 #amp-one .a-ov-section{padding:13px 0;border-bottom:1px solid color-mix(in srgb,var(--a-line) 75%,transparent);display:flex;flex-direction:column;gap:7px;min-width:0}
 #amp-one .a-ov-section:last-child{border-bottom:0}
 #amp-one .a-ov-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#amp-one .a-ov-head-right{display:inline-flex;align-items:center;gap:6px;min-width:0}
 #amp-one .a-ov-title{font-family:var(--a-font-heading,inherit);font-size:11.5px;font-weight:700;color:var(--a-muted);letter-spacing:.04em;text-transform:uppercase;margin:0}
 #amp-one .a-ov-meta{font-size:11.5px;color:var(--a-muted)}
+#amp-one .a-ov-add-btn{display:inline-flex;align-items:center;gap:3px;height:22px;min-height:22px;padding:0 7px;border:1px solid color-mix(in srgb,var(--a-line) 85%,transparent);border-radius:999px;background:transparent;color:var(--a-ink);font-size:11px;font-weight:600;cursor:pointer}
+#amp-one .a-ov-add-btn:hover{background:color-mix(in srgb,var(--a-surface) 85%,transparent);border-color:var(--a-accent);color:var(--a-accent)}
+#amp-one .a-ov-add-btn[aria-expanded="true"]{background:var(--a-tint);border-color:var(--a-accent);color:var(--a-accent)}
+#amp-one .a-ov-add-btn>svg{width:12px;height:12px;flex:none}
+#amp-one .a-ov-quick-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
+#amp-one .a-ov-quick-btn{display:inline-flex;align-items:center;gap:5px;height:26px;min-height:26px;padding:0 8px;border:1px solid color-mix(in srgb,var(--a-line) 80%,transparent);border-radius:var(--a-control-radius,7px);background:transparent;color:var(--a-muted);font-size:11.5px;font-weight:500;cursor:pointer}
+#amp-one .a-ov-quick-btn:hover{background:color-mix(in srgb,var(--a-surface) 85%,transparent);color:var(--a-ink);border-color:color-mix(in srgb,var(--a-ink) 22%,transparent)}
+#amp-one .a-ov-quick-btn.is-active{background:var(--a-tint);border-color:var(--a-accent);color:var(--a-accent)}
+#amp-one .a-ov-quick-btn>svg{width:12.5px;height:12.5px;flex:none}
+#amp-one .a-ov-participant-row{display:flex;align-items:center;gap:2px;margin:0 -8px;width:calc(100% + 16px)}
+#amp-one .a-ov-participant-row>.a-ov-row{flex:1;min-width:0;margin:0;width:auto}
+#amp-one .a-ov-participant-remove{width:26px;min-width:26px;height:26px;min-height:26px;padding:4px;flex:none;color:var(--a-muted);border-radius:var(--a-control-radius,7px)}
+#amp-one .a-ov-participant-remove:hover:not(:disabled){background:color-mix(in srgb,var(--a-danger) 12%,transparent);color:var(--a-danger)}
+#amp-one .a-ov-participant-remove>svg{width:13px;height:13px}
+#amp-one .a-ov-participants-panel{display:flex;flex-direction:column;gap:8px;padding:8px 0 2px;border-top:1px solid color-mix(in srgb,var(--a-line) 60%,transparent)}
+#amp-one .a-ov-participants-panel .a-chat-participants-add{display:flex;flex-direction:column;gap:6px}
+#amp-one .a-ov-participants-panel .a-chat-participants-add label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:500;color:var(--a-muted)}
+#amp-one .a-ov-participants-panel .a-chat-participants-add select{width:100%;max-width:100%;box-sizing:border-box}
+#amp-one .a-ov-participants-panel .a-chat-participants-add .a-soft{align-self:flex-start}
 #amp-one .a-ov-empty{margin:0;font-size:12.5px;color:var(--a-muted);line-height:1.5}
 #amp-one .a-ov-meta-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 #amp-one .a-ov-meta-actions{display:inline-flex;align-items:center;gap:4px;min-width:0}
@@ -146,6 +166,8 @@
 #amp-one .a-ov-more-btn:hover{background:color-mix(in srgb,var(--a-surface) 85%,transparent);color:var(--a-ink)}
 #amp-one .a-ov-list{display:flex;flex-direction:column;gap:2px}
 #amp-one .a-ov-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 8px;margin:0 -8px;width:calc(100% + 16px);min-height:36px;border:0;border-radius:var(--a-control-radius,7px);background:transparent;color:var(--a-ink);text-align:left;cursor:pointer;box-sizing:border-box}
+#amp-one .a-ov-row.a-ov-error-banner{background:color-mix(in srgb,var(--a-danger) 10%,transparent);margin-top:2px}
+#amp-one .a-ov-row.a-ov-error-banner .a-ov-row-left>svg,#amp-one .a-ov-row.a-ov-error-banner .a-ov-row-title{color:var(--a-danger)}
 #amp-one .a-ov-row.is-static{cursor:default}
 #amp-one .a-ov-row:not(.is-static):hover{background:color-mix(in srgb,var(--a-surface) 85%,transparent)}
 #amp-one .a-ov-row[aria-pressed="true"]{background:var(--a-tint);color:var(--a-accent)}
