@@ -308,11 +308,12 @@ export const settingsCatalog={
   ]},
   {id:'updates',title:'Updates & repair',pages:[
    page('updates','Updates','This Amplifier installation',{
-    readActions:['updates.check','updates.diagnostics'],writeActions:['updates.install','updates.waitForIdle','updates.cancelWait','updates.forceRestart'],
-    keywords:['version','release','restart','automatic updates'],
+    readActions:['updates.check','updates.diagnostics'],writeActions:['updates.install','updates.waitForIdle','updates.cancelWait','updates.forceRestart','settings.update'],
+    keywords:['version','release','restart','automatic updates','check frequency','update frequency','interval','update channel'],
     sections:[section('Updates',[
      control('Update Amplifier',['update now','restart to finish'],['updates.check'],['updates.install']),
      control('Update when idle',['wait for work to finish'],['updates.check'],['updates.waitForIdle','updates.cancelWait']),
+     control('Check frequency',['update frequency','how often','interval','hourly','daily'],[],['settings.update']),
     ])],
    }),
    page('repair','Backup & repair','This Amplifier installation',{

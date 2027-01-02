@@ -82,30 +82,47 @@ test('a different attempt progresses without bringing old failures into the page
  assert.doesNotMatch(html,/This is a different update attempt|Last update did not finish:|Last recorded failure/);
 });
 
-test('one automatic update preference replaces detailed scheduling controls',async()=>{
+test('automatic update preferences include Keep Amplifier up to date and Check frequency',async()=>{
  const calls=[];let root;
  await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:state(),act:(name,args)=>calls.push({name,args})}))});
- assert.equal(root.root.findAllByProps({id:'update-frequency'}).length,0);
+ const frequency=root.root.findByProps({id:'update-frequency'});
+ assert.equal(frequency.props.value,'4');
+ assert.equal(frequency.props.disabled,false);
+ assert.deepEqual(frequency.findAllByType('option').map(node=>node.props.value),['1','4','8','24']);
  assert.equal(root.root.findAllByType('input').filter(node=>node.props.type==='checkbox').length,1);
  assert.deepEqual(calls,[]);
+ await renderAct(async()=>frequency.props.onChange({target:{value:'1'}}));
+ await renderAct(async()=>frequency.props.onChange({target:{value:'24'}}));
+ await renderAct(async()=>frequency.props.onChange({target:{value:'6'}}));
  await renderAct(async()=>root.root.findByType('input').props.onChange({target:{checked:false}}));
- assert.deepEqual(calls,[{name:'settings.update',args:{patch:{updates:{autoInstall:false}}}}]);
+ assert.deepEqual(calls,[
+  {name:'settings.update',args:{patch:{updates:{intervalHours:1}}}},
+  {name:'settings.update',args:{patch:{updates:{intervalHours:24}}}},
+  {name:'settings.update',args:{patch:{updates:{autoInstall:false}}}},
+ ]);
  await renderAct(async()=>root.unmount());
 });
 
-test('removing schedule UI preserves saved intervals without submitting a replacement',async()=>{
+test('Check frequency preserves legacy saved intervals without submitting a replacement and respects autoCheck off',async()=>{
  for(const intervalHours of [6,168]){
   const calls=[];let root;const initial={...state(),settings:{updates:{intervalHours}}};
   await renderAct(async()=>{root=create(React.createElement(UpdateSettings,{state:initial,act:(name,args)=>calls.push({name,args})}))});
-  assert.equal(root.root.findAllByProps({id:'update-frequency'}).length,0);
+  const frequency=root.root.findByProps({id:'update-frequency'});
+  assert.equal(frequency.props.value,String(intervalHours));
+  const options=frequency.findAllByType('option');
+  assert.deepEqual(options.map(node=>node.props.value),[String(intervalHours),'1','4','8','24']);
+  assert.equal(options[0].props.disabled,true);
+  assert.match(options[0].children.join(''),new RegExp(`Every ${intervalHours} hours \\(saved\\)`));
   assert.equal(initial.settings.updates.intervalHours,intervalHours);
   assert.deepEqual(calls,[]);
+  await renderAct(async()=>frequency.props.onChange({target:{value:'1'}}));
+  assert.deepEqual(calls,[{name:'settings.update',args:{patch:{updates:{intervalHours:1}}}}]);
   await renderAct(async()=>root.unmount());
  }
- const savedDaily={...state(),settings:{updates:{intervalHours:24}}};
- const html=renderToStaticMarkup(React.createElement(UpdateSettings,{state:savedDaily,act:()=>{}}));
- assert.doesNotMatch(html,/Update preferences|Every 4 hours/);
- assert.doesNotMatch(html,/update-frequency-saved/);
+ const pausedState={...state(),settings:{updates:{autoCheck:false,autoInstall:false,intervalHours:8}}};
+ const pausedHtml=renderToStaticMarkup(React.createElement(UpdateSettings,{state:pausedState,act:()=>{}}));
+ assert.match(pausedHtml,/<select id="update-frequency"[^>]*disabled=""/);
+ assert.match(pausedHtml,/Automatic checks are off\. Turn on Keep Amplifier up to date to resume\./);
 });
 
 const release={version:'0.6.4',title:'Shared settings',changes:['Workspace settings now apply.'],notices:[{id:'shared',title:'Review shared settings',detail:'A setting affects other apps.',action:'Check your workspace.'}]};
